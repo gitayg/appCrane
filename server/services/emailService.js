@@ -164,16 +164,68 @@ export async function notifySecretReveal(app, env, actor, keys) {
   }
 }
 
+const MB = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+
 /**
- * Tell an app's owners AND the platform admins that an app's /data has crossed
- * its disk quota (v2.44.0).
- *
- * Platform admins are on this one — unlike the secret-reveal notice — because
- * the quota is not enforced by the kernel. An app over budget is consuming a
- * shared host filesystem, so the blast radius of ignoring it is every other app
- * on the box, which is the platform admin's problem and not only the owner's.
+ * Subject and body of a disk-limit notice (services/appDisk/sweep.js). kind is
+ * the audit action: disk-soft-limit, disk-hard-limit-near, disk-not-mounted,
+ * disk-layer-soft-limit, disk-layer-hard-limit or disk-layer-hard-limit-stop.
  */
-export async function notifyDiskQuota(app, env, usedBytes, quotaBytes) {
+export function diskLimitMail(app, env, kind, d) {
+  const head = `App: ${app.name} (${app.slug})\nEnvironment: ${env}\n`;
+  const time = `Time: ${new Date().toISOString()}\n`;
+  if (kind === 'disk-soft-limit') {
+    let text = `An app's data is over its disk soft limit.\n\n${head}`;
+    text += `Used: ${MB(d.used_bytes)}\nSoft limit: ${MB(d.soft_bytes)}\nHard limit: ${MB(d.hard_bytes)}\n${time}`;
+    text += d.enforced
+      ? `\nThe hard limit is enforced: this env's /data is a fixed-size disk image, and a write past\n${MB(d.hard_bytes)} fails with "no space left on device" in this app only.\n`
+      : `\nThe hard limit is NOT enforced (advisory): this env is not on a disk image yet, so nothing\nstops the app from writing more. The host filesystem is shared, so an app that keeps\ngrowing can fill the disk and take every other app on this box down with it.\n`;
+    text += `\nACTION: reclaim space in the app's /data, or raise the soft and hard limits\n(app page > Resources > Disk) if this usage is legitimate.\n`;
+    if (!d.enforced) text += `A platform admin can enforce the hard limit with "Convert to a disk image" there.\n`;
+    return { subject: `[AppCrane] DISK SOFT LIMIT - ${app.slug} ${env} (${MB(d.used_bytes)} of ${MB(d.soft_bytes)})`, text };
+  }
+  if (kind === 'disk-hard-limit-near') {
+    let text = `An app's disk image is nearly full.\n\n${head}`;
+    text += `Used: ${MB(d.used_bytes)}\nFree: ${MB(d.avail_bytes)}\nFilesystem size: ${MB(d.fs_bytes)}\nHard limit: ${MB(d.hard_bytes)}\n${time}`;
+    text += `\nWhen the image is full, every write the app makes to /data fails with\n"no space left on device". Other apps are not affected.\n`;
+    text += `\nACTION: reclaim space in the app's /data, or have a platform admin raise the\nhard limit (app page > Resources > Disk), which grows the image while it runs.\n`;
+    return { subject: `[AppCrane] DISK NEARLY FULL - ${app.slug} ${env} (${MB(d.used_bytes)} of ${MB(d.fs_bytes)})`, text };
+  }
+  if (kind === 'disk-not-mounted') {
+    let text = `An app's disk image is NOT MOUNTED at its data directory.\n\n${head}`;
+    text += `Image file present: ${d.image ? 'yes' : 'no'}\nMount unit present: ${d.unit ? 'yes' : 'no'}\nHard limit: ${MB(d.hard_bytes)}\n${time}`;
+    text += `\nAppCrane refuses to start this env's container until the image is mounted, so the app\ndoes not write into the empty directory underneath. If it is running now, its /data\nis not its real data.\n`;
+    text += `\nACTION: deploy again or use Restart on the app page: both mount the image first.\nIf that fails, a platform admin checks the mount unit on the server (systemctl status).\n`;
+    return { subject: `[AppCrane] DISK IMAGE NOT MOUNTED - ${app.slug} ${env}`, text };
+  }
+  if (kind === 'disk-layer-hard-limit') {
+    let text = `An app container's writable layer is over its HARD limit and was not stopped yet.\n\n${head}`;
+    text += `Writable layer: ${MB(d.layer_bytes)}\nLayer hard limit: ${MB(d.layer_hard_bytes)}\nNot stopped because: ${d.not_stopped_because}\n${time}`;
+    text += `\nAppCrane stops the container at the next disk sweep (every 5 minutes) once that has cleared.\n`;
+    text += `\nACTION: make the app write its files under /data, or raise the layer limits.\n`;
+    return { subject: `[AppCrane] CONTAINER LAYER HARD LIMIT - ${app.slug} ${env} (${MB(d.layer_bytes)})`, text };
+  }
+  if (kind === 'disk-layer-soft-limit') {
+    let text = `An app container's writable layer is over its soft limit.\n\n${head}`;
+    text += `Writable layer: ${MB(d.layer_bytes)}\nLayer soft limit: ${MB(d.layer_soft_bytes)}\nLayer hard limit: ${MB(d.layer_hard_bytes)}\n${time}`;
+    text += `\nThe app is writing outside /data (and outside its declared volumes), into the\ncontainer's own filesystem. That space is lost at the next deploy or restart.\n`;
+    text += `At the hard limit AppCrane stops the container.\n`;
+    text += `\nACTION: make the app write its files under /data, or clear its temporary files.\n`;
+    return { subject: `[AppCrane] CONTAINER LAYER SOFT LIMIT - ${app.slug} ${env} (${MB(d.layer_bytes)})`, text };
+  }
+  let text = `An app container was STOPPED: its writable layer reached the hard limit.\n\n${head}`;
+  text += `Writable layer: ${MB(d.layer_bytes)}\nLayer hard limit: ${MB(d.layer_hard_bytes)}\n${time}`;
+  text += `\nThe app was writing outside /data, into the container's own filesystem, which is\non the shared host disk. It stays stopped until it is recreated.\n`;
+  text += `\nACTION: deploy again or use Restart on the app page: both recreate the container with a\nfresh layer. Then make the app write its files under /data, or raise the layer limits.\n`;
+  return { subject: `[AppCrane] CONTAINER STOPPED (LAYER HARD LIMIT) - ${app.slug} ${env}`, text };
+}
+
+/**
+ * Tell an app's owners AND the platform admins that an app env crossed a disk
+ * limit. Platform admins are on it because an unenforced limit or a writable
+ * layer is space taken from the shared host filesystem.
+ */
+export async function notifyDiskLimit(app, env, kind, detail) {
   const { getDb } = await import('../db.js');
   const db = getDb();
 
@@ -184,24 +236,10 @@ export async function notifyDiskQuota(app, env, usedBytes, quotaBytes) {
   const recipients = [...new Set([...securityRecipients(db, app.id), ...admins])];
   if (!recipients.length) return;
 
-  const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
-  const subject = `[AppCrane] DISK QUOTA EXCEEDED - ${app.slug} ${env} (${mb(usedBytes)})`;
-
-  let body = `An app's data directory is over its disk budget.\n\n`;
-  body += `App: ${app.name} (${app.slug})\n`;
-  body += `Environment: ${env}\n`;
-  body += `Used: ${mb(usedBytes)}\n`;
-  body += `Quota: ${mb(quotaBytes)}\n`;
-  body += `Time: ${new Date().toISOString()}\n`;
-  body += `\nThis quota is ADVISORY — nothing stops the app from writing more.\n`;
-  body += `The host filesystem is shared, so an app that keeps growing can fill\n`;
-  body += `the disk and take every other app on this box down with it.\n`;
-  body += `\nACTION: reclaim space in the app's /data, or raise the platform\n`;
-  body += `setting 'app_disk_quota_mb' if this usage is legitimate.\n`;
-
+  const { subject, text } = diskLimitMail(app, env, kind, detail);
   for (const to of recipients) {
-    await sendEmail({ to, subject, text: body, fromName: 'AppCrane Security' }).catch(e => {
-      log.error(`Failed to send disk-quota notification to ${to}: ${e.message}`);
+    await sendEmail({ to, subject, text, fromName: 'AppCrane Security' }).catch(e => {
+      log.error(`Failed to send ${kind} notification to ${to}: ${e.message}`);
     });
   }
 }

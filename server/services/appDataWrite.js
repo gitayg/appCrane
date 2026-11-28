@@ -22,6 +22,7 @@ import { lstatSync, statSync, lchownSync, fchownSync, mkdirSync, mkdtempSync, op
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { randomBytes } from 'crypto';
+import { AppError } from '../utils/errors.js';
 
 const run = promisify(execFile);
 export const CONTAINER_DATA_PATH = '/data';
@@ -154,28 +155,100 @@ async function writeIntoContainer(container, rel, buf, { owner, newDirs }) {
  * Write `buf` to /data/<rel> of the app's `env` container. Returns
  * { via: 'container' | 'host' } so callers can report which path was taken.
  */
-export async function writeAppData({ dataDir, slug, env, rel, buf }) {
+export async function writeAppData({ dataDir, slug, env, rel, buf, app = null }) {
   assertCleanRel(rel);
   const container = `appcrane-${slug}-${env}`;
   const root = join(dataDir, 'apps', slug, env, 'shared', 'data');
+  // `app` (its row): an env on a disk image is written only with it mounted.
+  if (app) await assertDataMounted(app, env);
   // Running OR stopped: docker cp works on both and resolves the path inside
   // the container (verified live: a link to /etc in a stopped container's
   // bind-mounted /data wrote the container's /etc, not the host's). Checking
   // "stopped" and then writing on the host left a race: the container can start
   // in between (commit review of v2.97.1).
   if (await containerState(container) !== 'absent') {
-    await writeIntoContainer(container, rel, buf, { owner: dataOwner(root), newDirs: missingParents(root, rel) });
+    try {
+      await writeIntoContainer(container, rel, buf, { owner: dataOwner(root), newDirs: missingParents(root, rel) });
+    } catch (e) {
+      if (isDiskFull(e)) throw await diskFullError({ slug, env });
+      throw e;
+    }
     return { via: 'container' };
   }
-  mkdirSync(root, { recursive: true });
-  const owner = dataOwner(root);
-  const target = confinedHostPath(root, rel, { createParents: true, owner });
-  const tmp = join(dirname(target), `.appcrane-tmp-${randomBytes(8).toString('hex')}`);
-  const fd = openSync(tmp, 'wx', 0o644); // exclusive: never opens an existing file or link
+  let tmp = null;
   try {
-    writeSync(fd, buf);
-    chownQuiet(() => fchownSync(fd, owner.uid, owner.gid));
-  } finally { closeSync(fd); }
-  renameSync(tmp, target); // rename replaces a path, it does not follow a link at the target
+    mkdirSync(root, { recursive: true });
+    const owner = dataOwner(root);
+    const target = confinedHostPath(root, rel, { createParents: true, owner });
+    tmp = join(dirname(target), `.appcrane-tmp-${randomBytes(8).toString('hex')}`);
+    const fd = openSync(tmp, 'wx', 0o644); // exclusive: never opens an existing file or link
+    try {
+      writeSync(fd, buf);
+      chownQuiet(() => fchownSync(fd, owner.uid, owner.gid));
+    } finally { closeSync(fd); }
+    renameSync(tmp, target); // rename replaces a path, it does not follow a link at the target
+  } catch (e) {
+    if (!isDiskFull(e)) throw e;
+    // The partial file would hold on to the space the write could not get.
+    if (tmp) rmSync(tmp, { force: true });
+    throw await diskFullError({ slug, env });
+  }
   return { via: 'host' };
+}
+
+/** A write that failed because the filesystem under it is full (ENOSPC, or a tool's message for it). */
+export function isDiskFull(e) {
+  return e?.code === 'ENOSPC' || /no space left on device|\bENOSPC\b/i.test(`${e?.stderr || ''} ${e?.message || ''}`);
+}
+
+/**
+ * The 507 DISK_FULL error for a write into an app env's shared/ that ran out
+ * of space. When the env has its own disk image, what filled is that image,
+ * so the error names its hard limit; otherwise it is the server's own disk,
+ * and raising a limit would not help.
+ */
+export async function diskFullError({ slug, env, what = 'The write' }) {
+  let state = null;
+  let limits = null;
+  try {
+    const app = await appBySlug(slug);
+    if (app) {
+      const disk = await import('./appDisk/index.js');
+      state = await disk.diskState(app, env);
+      limits = disk.getDiskLimits(app.id, env);
+    }
+  } catch (_) {}
+  if (state?.enforced === true || state?.mounted === true) {
+    const hardMb = state.image_mb ?? limits?.hard_mb ?? null;
+    return new AppError(
+      `${what} failed: disk full: ${slug} ${env} reached its hard limit${hardMb ? ` of ${hardMb} MB` : ''}. `
+      + 'Free space in its /data, or raise the hard limit (app Resources > Disk, platform admin).',
+      507, 'DISK_FULL',
+    );
+  }
+  return new AppError(
+    `${what} failed: disk full: the server's disk holding ${slug} ${env}'s /data has no space left `
+    + '(no per-app hard limit is enforced on this env, so raising one would not help). Free space on the server.',
+    507, 'DISK_FULL',
+  );
+}
+
+async function appBySlug(slug) {
+  const { getDb } = await import('../db.js');
+  return getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(slug) || null;
+}
+
+/**
+ * Refuses (409 DISK_NOT_MOUNTED) a host-side read or write of an env's
+ * shared/ while that env keeps its data on a disk image that is not mounted:
+ * it would go to the empty directory underneath the mount point.
+ */
+export async function assertDataMounted(app, env) {
+  const s = await (await import('./appDisk/index.js')).diskState(app, env);
+  if (s?.state !== 'active' || s.mounted === true) return;
+  throw new AppError(
+    `The disk image of ${app.slug} ${env} is not mounted at its data directory, so nothing was read or written there: `
+    + `it would have used the empty directory underneath.${s.reason ? ` (${s.reason})` : ''} A Restart or a deploy tries to mount it again, and does not start the app while it cannot.`,
+    409, 'DISK_NOT_MOUNTED',
+  );
 }

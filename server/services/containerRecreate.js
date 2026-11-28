@@ -265,6 +265,9 @@ async function recreate({ app, env, actor, reason, precheck, onStop }) {
   // an app with a declared volume came back with an empty directory where its
   // state had been, and an app that needs a command came back exiting 0 — from
   // an action whose entire contract is "same app, fresh env vars".
+  // An env with a disk image starts only with it mounted, and is checked before
+  // anything below writes into shared/ or stops the running container.
+  await (await import('./appDisk/index.js')).assertDiskReadyForStart(app, env);
   const { mounts: containerVolumes } =
     resolveVolumeMounts({ sharedDir, paths: parseVolumePaths(app.volume_paths) });
   for (const vol of containerVolumes) if (!vol.base) mkdirSync(vol.host, { recursive: true });

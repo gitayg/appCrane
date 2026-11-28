@@ -60,6 +60,7 @@ tcp:2'; do ${P} tcp:9 "$a" >/dev/null 2>&1; echo "rc=$?"; done
 
 test('non-root AppCrane: without the helper the skeleton goes in without the DROP (warned, recorded); install-host-hardening.sh installs helper and sudoers, the run user can sudo exactly it, and the next Apply adds the DROP; a broken sudoers file takes it out again', { skip: skipNet(R) }, () => {
   const out = runNet(R, `
+    cp /src/scripts/appcrane-app-disk.sh /opt/appcrane/scripts/
     useradd -m app; chown -R app:app /opt/appcrane
     hh
     echo @@V1; iptables -S DOCKER-USER

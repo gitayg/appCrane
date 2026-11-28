@@ -5,6 +5,7 @@ import { logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import { stepUpRefusal, ctxFromReq, windowMinutes } from '../services/stepUp.js';
 import { PROTECTED_ROUTE_KEYS, READ_ONLY_KEYS } from '../services/settingsOwnedKeys.js';
+import { platformDefaults, storedDefault } from '../services/appDisk/store.js';
 import { DB_ALLOWLIST_MODES, DEFAULT_DB_ALLOWLIST_MODE, parseDbAllowlistMode, dbModeWeakens } from '../services/hostFirewall/dbMode.js';
 
 // /api/settings/protected/:key (v2.147.0): settings whose value is a
@@ -45,6 +46,20 @@ const int = (min, max, def, weakerWhen) => ({
 
 const lower = (v) => String(v ?? '').trim().toLowerCase();
 
+// A soft default must stay below its hard default. The disk soft default is
+// checked against the hard default in force; a hard default only against a
+// soft default that was set (an unset one follows the hard default down).
+const below = (spec, otherOf, label) => ({
+  ...spec,
+  check(db, n) {
+    const other = otherOf(db);
+    if (other == null) return;
+    const [soft, hard] = spec.isSoft ? [n, other] : [other, n];
+    if (soft >= hard) throw new AppError(`the ${label} soft default (${soft} MB) must be below its hard default (${hard} MB)`, 400, 'VALIDATION');
+  },
+});
+const soft = (spec) => ({ ...spec, isSoft: true });
+
 export const SPEC = Object.freeze({
   host_gateway_auto_repair: onOff('1', '0', (r) => ['0', 'false', 'off'].includes(lower(r))),
   supply_chain_verify_enabled: onOff('1', '0', (r) => (r ?? '1') !== '1'),
@@ -60,6 +75,11 @@ export const SPEC = Object.freeze({
   restart_incident_retention_days: int(1, 3650, 90, 'lowered'),
   max_dev_containers: int(1, 1000, 5, 'raised'),
   app_disk_quota_mb: int(1, 10_000_000, 2048, 'raised'),
+  app_disk_soft_mb: below(soft(int(1, 10_000_000, 2048, 'raised')), (db) => platformDefaults(db).hard_mb, 'disk'),
+  app_disk_hard_mb: below(int(64, 10_000_000, 5120, 'raised'), (db) => storedDefault(db, 'app_disk_soft_mb'), 'disk'),
+  app_layer_soft_mb: below(soft(int(1, 10_000_000, 2048, 'raised')), (db) => platformDefaults(db).layer_hard_mb, 'layer'),
+  app_layer_hard_mb: below(int(1, 10_000_000, 8192, 'raised'), (db) => platformDefaults(db).layer_soft_mb, 'layer'),
+  app_disk_auto_new: onOff('1', '0', (r) => ['0', 'false', 'off'].includes(lower(r))),
   db_allowlist_mode: {
     kind: 'enum', values: DB_ALLOWLIST_MODES, default: DEFAULT_DB_ALLOWLIST_MODE,
     parse(v) {
@@ -129,6 +149,7 @@ export function createProtectedSettingsRouter() {
     const s = SPEC[key];
     const db = getDb();
     const value = s.parse((req.body || {}).value);
+    if (s.check) s.check(db, Number(value));
     const beforeRaw = raw(db, key);
     const from = s.effective(beforeRaw);
     const to = s.effective(value);

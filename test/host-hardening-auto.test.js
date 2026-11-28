@@ -23,6 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_SRC = readFileSync(join(ROOT, 'scripts', 'host-hardening.sh'), 'utf8');
 const PUB_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-publish-chain.sh'), 'utf8');
 const DB_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-db-chain.sh'), 'utf8');
+const DISK_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-app-disk.sh'), 'utf8');
 
 const { initDb, getDb } = await import('../server/db.js');
 const { hashApiKey } = await import('../server/services/encryption.js');
@@ -39,7 +40,7 @@ const REPO_SCRIPT = `${REPO}/scripts/host-hardening.sh`;
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 const enoent = (p) => Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' });
 const INSTALLED = H.expectedInstalledCopy(REPO_SRC, REPO);
-const HELPERS = `publish_chain_sha256=${sha(PUB_SRC)}\ndb_chain_sha256=${sha(DB_SRC)}\n`;
+const HELPERS = `publish_chain_sha256=${sha(PUB_SRC)}\ndb_chain_sha256=${sha(DB_SRC)}\napp_disk_sha256=${sha(DISK_SRC)}\n`;
 const STAMP = `version=2.145.0\nsource_sha256=${sha(REPO_SRC)}\ninstalled_sha256=${sha(INSTALLED)}\n${HELPERS}`;
 
 function fakeSpawn({ code = 0, out = '==> done\n', hold = null, never = false } = {}) {
@@ -60,7 +61,7 @@ function fakeSpawn({ code = 0, out = '==> done\n', hold = null, never = false } 
 }
 
 function host({ uid = 0, platform = 'linux', files = {}, systemd = true, iptables = true, sudoRule = true, spawn = fakeSpawn(), lastSync } = {}) {
-  const f = { [REPO_SCRIPT]: REPO_SRC, [`${REPO}/scripts/appcrane-publish-chain.sh`]: PUB_SRC, [`${REPO}/scripts/appcrane-db-chain.sh`]: DB_SRC, ...files };
+  const f = { [REPO_SCRIPT]: REPO_SRC, [`${REPO}/scripts/appcrane-publish-chain.sh`]: PUB_SRC, [`${REPO}/scripts/appcrane-db-chain.sh`]: DB_SRC, [`${REPO}/scripts/appcrane-app-disk.sh`]: DISK_SRC, ...files };
   for (const k of Object.keys(f)) if (f[k] === null) delete f[k];
   const order = [];
   const deps = {

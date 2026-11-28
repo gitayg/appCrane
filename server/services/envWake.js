@@ -83,6 +83,10 @@ async function defaultVerifyTrust(app, env) {
   }
 }
 
+async function defaultAssertDisk(app, env) {
+  await (await import('./appDisk/index.js')).assertDiskReadyForStart(app, env);
+}
+
 async function defaultAudit(appId, action, detail, userId = null) {
   const { logAudit } = await import('../middleware/audit.js');
   logAudit(userId, appId, action, detail, userId ? null : 'system');
@@ -125,6 +129,7 @@ function defaultDeps() {
     probe: probeServing,
     admit: defaultAdmit,
     verifyTrust: defaultVerifyTrust,
+    assertDisk: defaultAssertDisk,
     audit: defaultAudit,
     recoverSoon: async () => (await import('./containerRecovery.js')).recoverSoon(),
     notifyInactive: notifyInactiveSleep,
@@ -198,6 +203,9 @@ export async function wakeEnv(app, env, { reason = 'request', userId = null } = 
     try {
       await d.admit(app, env);
       await d.verifyTrust(app, env);
+      // Its disk image (services/appDisk) mounted, or `docker start` would
+      // bring it up on the empty directory underneath.
+      await d.assertDisk(app, env);
     } catch (e) {
       setSleepState(d.db, app.id, env, { state: 'sleeping', last_error: String(e.message).slice(0, 500) });
       log.warn(`[env-wake] ${app.slug} ${env} not woken: ${e.message}`);

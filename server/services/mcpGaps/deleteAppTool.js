@@ -35,12 +35,22 @@ export const deleteAppTool = {
       throw new Error(`Forbidden: deleting ${app.slug} requires the app owner or a platform admin, with app.delete granted in the role matrix.`);
     }
     assertToolStepUp(user, 'delete_app', app);
-    logAudit(user.id, app.id, 'app-delete', { via: 'mcp', slug: app.slug }, user.kind || 'agent');
     const { deleteApp } = await import('../appDelete.js');
-    const out = await deleteApp(app);
+    let out;
+    try {
+      out = await deleteApp(app);
+    } catch (e) {
+      // A refused delete (a disk image that could not be released) left the app
+      // in place, so it is audited as refused; an MCP error carries only its
+      // message, so the code goes into it.
+      logAudit(user.id, app.id, 'app-delete-refused', { via: 'mcp', slug: app.slug, code: e.code || null, error: e.message }, user.kind || 'agent');
+      if (e.code && !e.message.startsWith(`${e.code}:`)) e.message = `${e.code}: ${e.message}`;
+      throw e;
+    }
+    const stillThere = !!getDb().prepare('SELECT 1 FROM apps WHERE id = ?').get(app.id);
+    logAudit(user.id, stillThere ? app.id : null, 'app-delete', { via: 'mcp', slug: app.slug, ...(out.disk_lost && { disk_lost: out.disk_lost }) }, user.kind || 'agent');
     const { reloadCaddy } = await import('../caddy.js');
     reloadCaddy().catch(() => {});
-    const stillThere = !!getDb().prepare('SELECT 1 FROM apps WHERE id = ?').get(app.id);
     return {
       deleted: !stillThere,
       slug: out.slug,
@@ -48,6 +58,7 @@ export const deleteAppTool = {
       ...(out.aws_secrets_retained && { aws_secrets_retained: out.aws_secrets_retained }),
       moved_to_trash: out.moved_to_trash,
       ...(out.leftovers_kept && { leftovers_kept: out.leftovers_kept }),
+      ...(out.disk_lost && { disk_lost: out.disk_lost }),
       ...(out.off_site_copies_retained && (isPlatformAdmin(user) ? { off_site_copies_retained: out.off_site_copies_retained } : { off_site_copies_note: 'Platform off-site backups taken before this delete may still contain this app. A platform admin can see where.' })),
     };
   },

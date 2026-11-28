@@ -13,6 +13,7 @@ import { dumpScope, restoreDatabase, rowsForScope } from '../services/managedDbB
 import { runWithAppStopped, envsForRestore, restoreStatus, describeSteps } from '../services/managedDbRestoreGuard.js';
 import { logAudit } from '../middleware/audit.js';
 import { isPlatformAdmin } from '../utils/roles.js';
+import { isDiskFull, diskFullError, assertDataMounted } from '../services/appDataWrite.js';
 
 const router = Router();
 const execFileAsync = promisify(execFile);
@@ -62,6 +63,9 @@ router.post('/:slug/backup/:env', requireAppUser, auditMiddleware('backup-create
   const dataDir = process.env.DATA_DIR || './data';
 
   const sourceDir = join(dataDir, 'apps', app.slug, env, 'shared', 'data');
+  // Unmounted, shared/data is the empty directory under the image, and the
+  // backup would silently be of nothing.
+  await assertDataMounted(app, env);
   const backupDir = join(dataDir, 'backups', app.slug);
   mkdirSync(backupDir, { recursive: true });
 
@@ -216,6 +220,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
   }
 
   const targetDir = join(dataDir, 'apps', req.app.slug, backup.env, 'shared', 'data');
+  await assertDataMounted(req.app, backup.env);
   mkdirSync(targetDir, { recursive: true });
 
   const envs = envsForRestore(req.app.id, { env: backup.env, tenants: includeDb ? databases.map((d) => d.tenant || '') : [] });
@@ -228,6 +233,9 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
       try {
         await execFileAsync('tar', ['-xzf', backup.file_path, '-C', targetDir], { timeout: 120000 });
       } catch (e) {
+        // Restored through the mounted shared/data, so a backup larger than
+        // the env's hard limit stops here with ENOSPC.
+        if (isDiskFull(e)) throw await diskFullError({ slug: req.app.slug, env: backup.env, what: 'Restore' });
         throw new AppError(`Restore failed: ${e.message}`, 500, 'RESTORE_FAILED');
       }
       const restored = [];
@@ -302,6 +310,8 @@ router.post('/:slug/copy-data', requireAppUser, auditMiddleware('copy-data'), as
   const dataDir = process.env.DATA_DIR || './data';
   const prodData = join(dataDir, 'apps', req.app.slug, 'production', 'shared', 'data');
   const sandData = join(dataDir, 'apps', req.app.slug, 'sandbox', 'shared', 'data');
+  await assertDataMounted(req.app, 'production');
+  await assertDataMounted(req.app, 'sandbox');
 
   if (!existsSync(prodData)) {
     throw new AppError('No production data to copy', 404, 'NO_DATA');
@@ -312,10 +322,12 @@ router.post('/:slug/copy-data', requireAppUser, auditMiddleware('copy-data'), as
   try {
     await execFileAsync('rsync', ['-a', '--delete', prodData + '/', sandData + '/'], { timeout: 120000 });
   } catch (e) {
+    if (isDiskFull(e)) throw await diskFullError({ slug: req.app.slug, env: 'sandbox', what: 'Copy' });
     // Fallback to cp if rsync not available
     try {
       await execFileAsync('cp', ['-r', prodData + '/.', sandData + '/'], { timeout: 120000 });
     } catch (e2) {
+      if (isDiskFull(e2)) throw await diskFullError({ slug: req.app.slug, env: 'sandbox', what: 'Copy' });
       throw new AppError(`Copy failed: ${e2.message}`, 500, 'COPY_FAILED');
     }
   }

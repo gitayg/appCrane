@@ -1,8 +1,4 @@
 import net from 'net';
-import { execFile } from 'child_process';
-import { existsSync } from 'fs';
-import { join, resolve } from 'path';
-import { promisify } from 'util';
 import { getDb } from '../db.js';
 import { getPortsForSlot } from './portAllocator.js';
 import { fetchAppProbe } from './appProbeFetch.js';
@@ -13,8 +9,6 @@ import { restoreInProgress } from './managedDbRestoreGuard.js';
 import { envIsSleepingById } from './envSleepState.js';
 import { captureContainer } from './restartCapture.js';
 import { recordIncident, restartDecision, noteBackoffRestart, expectPlanned } from './restartIncidents.js';
-
-const execFileAsync = promisify(execFile);
 
 const PROBE_TIMEOUT_MS = 5000;
 
@@ -31,42 +25,18 @@ const HEALTHY = 200;
 
 let checkIntervals = new Map();
 
-// ── Disk-quota detection (v2.44.0) ───────────────────────────────────────────
+// ── Disk limits (services/appDisk) ──────────────────────────────────────────
 //
-// The tenant quota deployer.js injects as APPCRANE_TENANT_QUOTA_BYTES is
-// ADVISORY: /data is a plain bind mount with no --storage-opt and no project
-// quota, so the number only binds an app that chooses to honour it. Nothing
-// stops an app from filling a shared host filesystem and taking every other app
-// on the box down with it — a whole-platform outage caused by one app's bug.
-//
-// Enforcement is not something this file can do (see the note below on what it
-// would take). Detection is: measure what each app's /data actually holds and
-// tell a human before the disk runs out, rather than after.
-//
-// Interval: 15 minutes, on its own timer rather than folded into runCheck().
-// The liveness probes run every 30s per app-env and a directory walk is orders
-// of magnitude more expensive than a socket connect; disk usage is also a
-// slow-moving quantity, so probing it 30x more often buys nothing and would
-// make the health checker the heaviest thing on the box.
-const DISK_CHECK_MS = 15 * 60_000;
-
-// Re-alert at most daily per app-env while it stays over. The first crossing is
-// the signal; repeating it every 15 minutes for a week turns the alert into
-// something people filter, which is the failure mode this whole item is about.
-// Held in memory on purpose: a restart re-alerts, and re-stating an unresolved
-// over-quota condition after a restart is correct behaviour, not noise.
-const DISK_ALERT_COOLDOWN_MS = 24 * 60 * 60_000;
-
-// Platform-wide default budget per app-env, overridable with the
-// `app_disk_quota_mb` setting. Chosen as a detection threshold, not a
-// contract — apps on this platform are web services with a SQLite file and
-// uploads, so a 2 GB /data is already unusual enough to be worth a look.
-const DEFAULT_APP_QUOTA_MB = 2048;
-
-const DISK_CHECK_CONCURRENCY = 3;
+// The tenant quota deployer.js injects as APPCRANE_TENANT_QUOTA_BYTES is still
+// cooperative: it splits an app's /data between tenants only if the app honours
+// it. The app as a whole is held to its disk limits by services/appDisk: a soft
+// limit that warns and, once the env is on a fixed-size disk image, a hard
+// limit the kernel enforces (ENOSPC in that app only). The sweep runs on its
+// own 5-minute timer here, not inside runCheck(): the liveness probes run every
+// 30s and a du walk of an env not yet on an image costs far more than a probe.
+const DISK_SWEEP_MS = 5 * 60_000;
 
 let diskTimer = null;
-const diskAlertedAt = new Map();
 
 export async function mapLimit(items, limit, fn) {
   let next = 0;
@@ -74,94 +44,8 @@ export async function mapLimit(items, limit, fn) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-/**
- * Bytes held under `dir`, or null if it cannot be measured.
- *
- * `du -sk` rather than a JS walk: the case being detected is a directory with
- * an enormous number of files, which is exactly where a per-entry readdir/stat
- * loop in the event loop gets slow enough to matter.
- *
- * A non-zero exit is not treated as failure on its own. du exits 1 when it
- * cannot descend into a subdirectory — routine now that containers run
- * non-root and write their own trees — but still prints the total for
- * everything it did read. An undercount is a usable lower bound; discarding it
- * would blind the check on precisely the busiest apps.
- */
-async function measureDirBytes(dir) {
-  try {
-    const { stdout } = await execFileAsync('du', ['-sk', dir], { timeout: 120_000, maxBuffer: 1 << 20 });
-    const kb = parseInt(String(stdout).trim().split(/\s+/)[0], 10);
-    return Number.isFinite(kb) ? kb * 1024 : null;
-  } catch (e) {
-    const kb = parseInt(String(e.stdout || '').trim().split(/\s+/)[0], 10);
-    if (Number.isFinite(kb)) return kb * 1024;
-    log.warn(`[disk-quota] could not measure ${dir}: ${e.message}`);
-    return null;
-  }
-}
-
-/**
- * Measure every app's mounted /data and alert on anything over quota.
- *
- * WHAT THIS DOES NOT DO: it does not stop the write. Real enforcement needs the
- * filesystem in the loop — an XFS project quota on the app's data subtree, or a
- * per-app loopback image mounted at /data (or a Docker volume created with
- * --storage-opt size=, which needs a quota-capable backing filesystem). All
- * three are host-provisioning decisions and belong in deployer.js and the
- * install path, not here. Until one of them lands, an app over budget is
- * something a human is told about, not something the kernel refuses.
- */
 export async function runDiskChecks() {
-  const db = getDb();
-  const configured = Number(
-    db.prepare("SELECT value FROM settings WHERE key = 'app_disk_quota_mb'").get()?.value
-  );
-  const quotaBytes = (Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_APP_QUOTA_MB) * 1024 * 1024;
-
-  const dataDir = resolve(process.env.DATA_DIR || './data');
-  const apps = db.prepare('SELECT id, name, slug FROM apps').all();
-  const targets = [];
-  for (const app of apps) {
-    for (const env of ['production', 'sandbox']) {
-      // Mirrors deployer.js: the container's /data is this host directory.
-      const dir = resolve(join(dataDir, 'apps', app.slug, env, 'shared', 'data'));
-      if (existsSync(dir)) targets.push({ app, env, dir });
-    }
-  }
-  // A few du walks at a time: one at a time took the sweep past its own
-  // interval on a host with many apps, all at once would saturate the disk.
-  await mapLimit(targets, DISK_CHECK_CONCURRENCY, async (t) => { t.used = await measureDirBytes(t.dir); });
-
-  for (const { app, env, used } of targets) {
-    const key = `${app.id}-${env}`;
-
-    if (used == null || used <= quotaBytes) {
-      // Clear the cooldown once back under, so the next crossing alerts again
-      // instead of being swallowed by a stale 24h suppression.
-      diskAlertedAt.delete(key);
-      continue;
-    }
-
-    log.error(`[disk-quota] ${app.slug} ${env} is over budget: ${Math.round(used / 1024 / 1024)} MB used of ${Math.round(quotaBytes / 1024 / 1024)} MB`);
-
-    const lastAlert = diskAlertedAt.get(key) || 0;
-    if (Date.now() - lastAlert < DISK_ALERT_COOLDOWN_MS) continue;
-    diskAlertedAt.set(key, Date.now());
-
-    try {
-      const { logAudit } = await import('../middleware/audit.js');
-      logAudit(null, app.id, 'disk-quota-exceeded', { env, used_bytes: used, quota_bytes: quotaBytes });
-    } catch (e) {
-      log.warn(`[disk-quota] audit write failed for ${app.slug}: ${e.message}`);
-    }
-
-    try {
-      const { notifyDiskQuota } = await import('./emailService.js');
-      await notifyDiskQuota(app, env, used, quotaBytes);
-    } catch (e) {
-      log.error(`[disk-quota] alert for ${app.slug} ${env} failed to send: ${e.message}`);
-    }
-  }
+  return (await import('./appDisk/index.js')).runDiskSweep();
 }
 
 /**
@@ -179,13 +63,16 @@ export function startHealthChecker() {
     scheduleCheck(config);
   }
 
-  // Deliberately no immediate first run: boot is the busiest moment on the box
-  // and an over-quota disk is not a condition that changes in 15 minutes.
+  // Deliberately no immediate first run: boot is the busiest moment on the box.
   if (!diskTimer) {
+    // A convert cut short by the restart that is booting us now: settled once
+    // from the helper's status, so the env does not read 'converting' forever.
+    import('./appDisk/index.js').then((m) => m.settleStaleConverts())
+      .catch(e => log.error(`[app-disk] settling interrupted converts failed: ${e.message}`));
     jobStarted('disk-quota');
     diskTimer = setInterval(() => {
-      trackJob('disk-quota', runDiskChecks).catch(e => log.error(`[disk-quota] sweep failed: ${e.message}`));
-    }, DISK_CHECK_MS);
+      trackJob('disk-quota', runDiskChecks).catch(e => log.error(`[app-disk] sweep failed: ${e.message}`));
+    }, DISK_SWEEP_MS);
   }
 
   log.info(`Health checker started for ${configs.length} endpoints`);
@@ -436,6 +323,12 @@ export async function autoRestart(config, { newFails, status = 0, probeError = n
   const detail = { consecutive_fails: newFails, probe_error: probeError, last_status: status || null };
   log.warn(`[AUTO-RESTART] ${config.slug} ${config.env} (${newFails} consecutive failures)`);
   try {
+    const { restartHoldReason } = await import('./appDisk/index.js');
+    const hold = await restartHoldReason(config.app_id, config.env, config.slug);
+    if (hold) {
+      log.warn(`[AUTO-RESTART] ${config.slug} ${config.env} not restarted: ${hold}`);
+      return { outcome: 'held', reason: hold };
+    }
     // `docker restart` cannot bring back a container that no longer
     // exists; container recovery runs the live release again instead.
     const { containerMissing, recoverSoon } = await import('./containerRecovery.js');

@@ -677,7 +677,7 @@ test('platform mail neither consumes nor is starved by an app budget', async () 
 });
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 5. Disk-quota detection
+// 5. Disk soft limit (services/appDisk sweep)
 // ═════════════════════════════════════════════════════════════════════════════
 
 const QUOTA_MB = 1;
@@ -691,15 +691,15 @@ function seedDataDir(slug, env, bytes) {
 }
 
 const quotaAudits = (appId) => db.prepare(
-  "SELECT * FROM audit_log WHERE app_id = ? AND action = 'disk-quota-exceeded'"
+  "SELECT * FROM audit_log WHERE app_id = ? AND action = 'disk-soft-limit'"
 ).all(appId);
 
-const quotaMails = () => inbox.filter(m => header(m.raw, 'Subject').includes('DISK QUOTA EXCEEDED'));
+const quotaMails = () => inbox.filter(m => header(m.raw, 'Subject').includes('DISK SOFT LIMIT'));
 
 /**
  * Fire the sweep by advancing its own timer.
  *
- * The interval is 15 minutes, so a real wait is out — but driving the timer
+ * The interval is 5 minutes, so a real wait is out — but driving the timer
  * rather than the (unexported) sweep function also proves the thing most likely
  * to break silently: that startHealthChecker actually schedules it. Only
  * setInterval is mocked, so the polling below still runs on the real clock.
@@ -708,7 +708,7 @@ async function sweep() {
   mock.timers.enable({ apis: ['setInterval'] });
   try {
     startHealthChecker();
-    mock.timers.tick(15 * 60_000 + 1);
+    mock.timers.tick(5 * 60_000 + 1);
   } finally {
     stopHealthChecker();
     mock.timers.reset();
@@ -718,19 +718,20 @@ async function sweep() {
 test('an app over its disk budget produces an audit row and mails owners AND platform admins', async () => {
   seedDataDir('sn-diskbig', 'sandbox', 3 * 1024 * 1024);
   seedDataDir('sn-disksmall', 'sandbox', 4 * 1024);
-  db.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_disk_quota_mb', ?)").run(String(QUOTA_MB));
+  db.prepare("INSERT OR REPLACE INTO settings (key,value) VALUES ('app_disk_soft_mb', ?)").run(String(QUOTA_MB));
 
   const before = inbox.length;
   await sweep();
 
-  await waitFor(() => quotaAudits(BIG_ID), 'the disk-quota audit row');
+  await waitFor(() => quotaAudits(BIG_ID), 'the disk-soft-limit audit row');
   const rows = quotaAudits(BIG_ID);
   assert.equal(rows.length, 1);
   const detail = JSON.parse(rows[0].detail);
   assert.equal(detail.env, 'sandbox');
-  assert.ok(detail.used_bytes > detail.quota_bytes,
-    `the alert fired below the line: ${detail.used_bytes} <= ${detail.quota_bytes}`);
-  assert.equal(detail.quota_bytes, QUOTA_MB * 1024 * 1024, 'the app_disk_quota_mb setting was ignored');
+  assert.ok(detail.used_bytes >= detail.soft_bytes,
+    `the alert fired below the line: ${detail.used_bytes} < ${detail.soft_bytes}`);
+  assert.equal(detail.soft_bytes, QUOTA_MB * 1024 * 1024, 'the app_disk_soft_mb setting was ignored');
+  assert.equal(detail.enforced, false, 'an env not on a disk image was reported as enforced');
 
   // Wait for the FULL recipient set, not merely the first mail. waitFor returns
   // on any non-empty array, so waiting for "a mail" and then asserting two is a
@@ -739,7 +740,7 @@ test('an app over its disk budget produces an audit row and mails owners AND pla
   // runner — the sends are sequential, so the slower the box the wider the gap.
   const mails = await waitFor(
     () => (quotaMails().length >= 2 ? quotaMails() : null),
-    'both disk-quota alert mails (owner + platform admin)',
+    'both disk soft-limit alert mails (owner + platform admin)',
   );
   await settle();
   assert.equal(quotaMails().length, 2,
@@ -752,7 +753,7 @@ test('an app over its disk budget produces an audit row and mails owners AND pla
 
   const body = rendered(mails[0].raw);
   assert.ok(body.includes('sn-diskbig'), 'the alert does not name the app');
-  assert.ok(/ADVISORY|advisory/.test(body),
+  assert.ok(/NOT enforced \(advisory\)/.test(body),
     'the alert does not say the quota is unenforced — an operator who assumes the platform stopped ' +
     'the write will not go free the space');
   assert.ok(inbox.length > before);
@@ -773,7 +774,7 @@ test('an app comfortably under its budget stays silent', async () => {
 });
 
 test('a still-over app is not re-alerted inside the cooldown', async () => {
-  // 15-minute sweeps against a condition that takes days to resolve: re-alerting
+  // 5-minute sweeps against a condition that takes days to resolve: re-alerting
   // every sweep is how an alert becomes something people filter, which is the
   // failure this whole item is about.
   const mailsBefore = quotaMails().length;

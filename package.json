@@ -1,11 +1,11 @@
 {
   "name": "appcrane",
-  "version": "2.148.1",
+  "version": "2.149.0",
   "engines": {
     "node": ">=22 <23"
   },
   "description": "AppCrane - Self-service app hosting and deployment.",
-  "license": "AGPL-3.0-only",
+  "license": "Elastic-2.0",
   "private": true,
   "homepage": "https://github.com/gitayg/appCrane#readme",
   "repository": {

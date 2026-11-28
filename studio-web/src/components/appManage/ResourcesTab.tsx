@@ -6,6 +6,7 @@ import { guaranteedHint } from '../../utils/guaranteedMemory'
 import { BackupsCard } from '../BackupsCard'
 import { ManagedDatabaseCard } from '../ManagedDatabaseCard'
 import { LlmGatewayAppCard } from '../llm/LlmGatewayAppCard'
+import { DiskCard } from './DiskCard'
 import { EnvTable, type EnvRow } from './EnvTable'
 import { MetricsHistory } from './MetricsChart'
 import { healthOf } from './OverviewTab'
@@ -93,6 +94,7 @@ export function ResourcesTab({ ctx }: { ctx: ManageCtx }) {
       <EnvTable caption="Resources" rows={rows} dots={Object.fromEntries(ENVS.map(e => [e, healthOf(ctx, e).dot]))} />
       <div className="am2-cards">
         <MetricsHistory slug={slug} reload={ctx.reload} />
+        <DiskCard slug={slug} isPlatformAdmin={isPlatformAdmin} reload={ctx.reload} onMsg={ctx.onMsg} />
         <ManagedDatabaseCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <LlmGatewayAppCard slug={slug} isPlatformAdmin={isPlatformAdmin} onMsg={ctx.onMsg} />
       </div>

@@ -185,6 +185,7 @@ const INSTALL = join(ROOT, 'scripts', 'install-host-hardening.sh');
 const DEST = '/usr/local/lib/appcrane/host-hardening.sh';
 const PUBLISH_HELPER = join(ROOT, 'scripts', 'appcrane-publish-chain.sh');
 const DB_HELPER = join(ROOT, 'scripts', 'appcrane-db-chain.sh');
+const DISK_HELPER = join(ROOT, 'scripts', 'appcrane-app-disk.sh');
 
 test('install.sh installs the sudo copy after running the script, passing the run user, without aborting on failure', () => {
   execFileSync('bash', ['-n', INSTALL]);
@@ -212,7 +213,7 @@ const skipSudo = sudoImage ? false : 'docker (or the package mirror) unavailable
 function installRun(runUser, after = '') {
   const body = [
     'mkdir -p /opt/appcrane/scripts /mnt/data',
-    'cp /src/host-hardening.sh /src/install-host-hardening.sh /src/appcrane-publish-chain.sh /src/appcrane-db-chain.sh /opt/appcrane/scripts/',
+    'cp /src/host-hardening.sh /src/install-host-hardening.sh /src/appcrane-publish-chain.sh /src/appcrane-db-chain.sh /src/appcrane-app-disk.sh /opt/appcrane/scripts/',
     'chown -R app:app /opt/appcrane',
     'printf "DATA_DIR=/mnt/data\\n" > /opt/appcrane/.env',
     `echo "@@INSTALL"; bash /opt/appcrane/scripts/install-host-hardening.sh ${runUser} 2>&1; echo "@@EXIT $?"`,
@@ -228,11 +229,13 @@ function installRun(runUser, after = '') {
     'echo "@@DBHELPER"; stat -c \'%U:%G %a\' /usr/local/lib/appcrane/appcrane-db-chain.sh 2>&1; cmp /src/appcrane-db-chain.sh /usr/local/lib/appcrane/appcrane-db-chain.sh && echo same',
     'echo "@@DBSUDOERS"; cat /etc/sudoers.d/appcrane-db-chain 2>/dev/null || echo "@@MISSING"',
     'echo "@@DBSUDOERSMODE"; stat -c \'%U:%G %a\' /etc/sudoers.d/appcrane-db-chain 2>&1',
+    'echo "@@DISKHELPER"; stat -c \'%U:%G %a\' /usr/local/lib/appcrane/appcrane-app-disk.sh 2>&1; cmp /src/appcrane-app-disk.sh /usr/local/lib/appcrane/appcrane-app-disk.sh && echo same',
+    'echo "@@DISKCONF"; cat /etc/appcrane/app-disk.conf 2>/dev/null || echo "@@MISSING"',
     after,
     'echo "@@END"',
   ].join('\n');
   return execFileSync('docker', ['run', '--rm', '--tmpfs', '/mnt/data:size=64m',
-    '-v', `${SCRIPT}:/src/host-hardening.sh:ro`, '-v', `${INSTALL}:/src/install-host-hardening.sh:ro`, '-v', `${PUBLISH_HELPER}:/src/appcrane-publish-chain.sh:ro`, '-v', `${DB_HELPER}:/src/appcrane-db-chain.sh:ro`,
+    '-v', `${SCRIPT}:/src/host-hardening.sh:ro`, '-v', `${INSTALL}:/src/install-host-hardening.sh:ro`, '-v', `${PUBLISH_HELPER}:/src/appcrane-publish-chain.sh:ro`, '-v', `${DB_HELPER}:/src/appcrane-db-chain.sh:ro`, '-v', `${DISK_HELPER}:/src/appcrane-app-disk.sh:ro`,
     sudoImage, 'bash', '-c', body], { encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
@@ -262,6 +265,8 @@ test('install-host-hardening: root-owned copy with REPO_DIR baked, sudoers rule 
   assert.equal(sec('DBHELPER').trim(), 'root:root 755\nsame');
   assert.match(sec('DBSUDOERS'), /^app ALL=\(root\) NOPASSWD: \/usr\/local\/lib\/appcrane\/appcrane-db-chain\.sh$/m);
   assert.equal(sec('DBSUDOERSMODE').trim(), 'root:root 440');
+  assert.equal(sec('DISKHELPER').trim(), 'root:root 755\nsame');
+  assert.equal(sec('DISKCONF').trim(), 'DATA_DIR=/mnt/data');
   assert.equal(sec('DBL').trim(), 'rc=0', 'the run user may sudo the installed DB helper with arguments');
   assert.equal(sec('DBREPO').trim(), 'rc=1', 'the repo copy of the DB helper is not sudoable');
   assert.match(sec('L'), /rc=0$/m, 'sudo -n -l <copy> exits 0 when permitted');
@@ -281,4 +286,22 @@ test('install-host-hardening: a root run user gets the copy but no sudoers rule'
   assert.match(out, /^@@PUBSUDOERS\n@@MISSING$/m, out);
   assert.equal(section(out, 'DBHELPER').trim(), 'root:root 755\nsame', 'the DB helper is installed for a root server too');
   assert.match(out, /^@@DBSUDOERS\n@@MISSING$/m, out);
+  assert.equal(section(out, 'DISKHELPER').trim(), 'root:root 755\nsame', 'the disk helper is installed for a root server too');
+  assert.equal(section(out, 'DISKCONF').trim(), 'DATA_DIR=/mnt/data');
+});
+
+test('install-host-hardening: a DATA_DIR the disk helper cannot use only leaves the helper without a config; the rest still installs', { skip: skipSudo }, () => {
+  const out = installRun('app', [
+    'printf "DATA_DIR=/mnt/data # moved\\n" > /opt/appcrane/.env; rm /usr/local/lib/appcrane/host-hardening.version',
+    'echo "@@AGAIN"; bash /opt/appcrane/scripts/install-host-hardening.sh app 2>&1; echo "rc=$?"',
+    'echo "@@AFTER"; cat /etc/appcrane/app-disk.conf 2>/dev/null || echo none; grep -c "^app_disk_sha256=" /usr/local/lib/appcrane/host-hardening.version; cat /etc/sudoers.d/appcrane-app-disk | grep -v "^#"',
+  ].join('\n'));
+  assert.match(out, /^@@EXIT 0$/m, out);
+  assert.equal(section(out, 'DISKHELPER').trim(), 'root:root 755\nsame');
+  assert.equal(section(out, 'DISKCONF').trim(), 'DATA_DIR=/mnt/data', 'the first run writes the config');
+  const again = section(out, 'AGAIN');
+  assert.match(again, /app-disk: DATA_DIR is not a plain absolute path .*: \/mnt\/data # moved; \/etc\/appcrane\/app-disk\.conf not written/, again);
+  assert.match(again.trim(), /rc=0$/, 'the install does not stop');
+  assert.deepEqual(section(out, 'AFTER').trim().split('\n'), ['none', '1', 'app ALL=(root) NOPASSWD: /usr/local/lib/appcrane/appcrane-app-disk.sh'],
+    'the old config is removed (the helper refuses rather than use a stale data root); the stamp and the sudoers rule are still written');
 });

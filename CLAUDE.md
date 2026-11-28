@@ -47,6 +47,12 @@ If settings or configuration appear wiped, always check `/data` first.
 AppCrane stores all persistent state (database, env vars, app configs) under the `DATA_DIR` path (default: `./data`).
 Settings that "disappear" are usually still on disk — the process may have restarted pointing at a different working directory or `DATA_DIR` env var.
 
+An app environment on a disk image (v2.149.0+) keeps its data in
+`/var/lib/appcrane/disks/<slug>/<env>.img`, outside `DATA_DIR`, mounted at
+`apps/<slug>/<env>/shared`. If that `shared/` looks empty and is mode 0000, the image is
+not mounted: check `appcrane-app-disk.sh status <slug> <env>` before assuming data loss.
+Backups and `DATA_DIR` copies do not include the image files.
+
 ## Releasing: pick the version number from main
 Run `git fetch origin && npm run version:next` (add `--minor` for a feature release,
 `-- --write` to set package.json and package-lock.json once release-notes.json has the

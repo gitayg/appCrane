@@ -55,6 +55,11 @@ export const PROTECTED_ROUTE_KEYS = Object.freeze([
   'app_access_mail_enabled',
   'max_dev_containers',
   'app_disk_quota_mb',
+  'app_disk_soft_mb',
+  'app_disk_hard_mb',
+  'app_layer_soft_mb',
+  'app_layer_hard_mb',
+  'app_disk_auto_new',
   'db_allowlist_mode',
 ]);
 

@@ -46,6 +46,7 @@ import { AutoPatchPolicyCard } from '../components/autoPatch/AutoPatchPolicyCard
 import { VulnAlertsCard } from '../components/vulnAlerts/VulnAlertsCard'
 import { RuntimePatchCard } from '../components/autoPatch/RuntimePatchCard'
 import { AppIsolationCard } from '../components/AppIsolationCard'
+import { AppDisksCard } from '../components/AppDisksCard'
 import { ContainerRuntimeCard } from '../components/containerRuntime/ContainerRuntimeCard'
 import { SignupRequestsCard } from '../components/sso/SignupRequestsCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
@@ -1531,7 +1532,7 @@ export function Settings() {
       {panel('github', <GithubTab />)}
       {panel('mail', <MailTab />)}
       {panel('backup', <BackupTab />)}
-      {panel('jobs', <><ServerCapacity /><JobHealth /><EventRetentionCard /></>)}
+      {panel('jobs', <><ServerCapacity /><AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
       {panel('compliance', <EvidencePackPanel />)}
       {/* v2.6.9: skills tab removed from Settings — now top-level /skills */}
       {panel('branding', <BrandingTab />)}

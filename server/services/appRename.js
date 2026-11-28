@@ -11,6 +11,7 @@ import log from '../utils/logger.js';
 import { syncAppCoders } from './crew.js';
 import { reconcilerLive } from './reconcileState.js';
 import { appDirsFor, dataRoot } from './appTrash.js';
+import { logAudit } from '../middleware/audit.js';
 
 // Renaming an app, for both front doors.
 //
@@ -213,6 +214,29 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
     try { coder.evict(oldSlug, 'app renamed'); } catch (e) { log.warn(`Rename ${oldSlug} -> ${newSlug}: coder container not evicted: ${e.message}`); }
   }
 
+  const undoSlug = () => db.transaction(() => {
+    db.pragma('defer_foreign_keys = ON');
+    db.prepare('UPDATE app_skills SET app_slug = ? WHERE app_slug = ?').run(oldSlug, newSlug);
+    db.prepare('UPDATE apps SET slug = ?, slug_aliases = ? WHERE id = ?')
+      .run(oldSlug, previousAliases, app.id);
+    db.prepare('DELETE FROM app_slug_renames WHERE id = ?').run(renameLogId);
+  })();
+
+  // Each env's disk image is unmounted from apps/<old>/<env>/shared before that
+  // directory moves (services/appDisk). A refusal (busy, still in use) stops
+  // the rename here, with nothing moved.
+  const appDisk = await import('./appDisk/index.js');
+  try {
+    await appDisk.beforeAppRename(oldSlug, app.id);
+  } catch (e) {
+    undoSlug();
+    throw new AppError(
+      `The rename was stopped before anything moved: a disk image of '${oldSlug}' could not be unmounted (${e.message}). `
+      + `The app is still '${oldSlug}' and its containers have been stopped — redeploy it.`,
+      e.status || 409, e.code || 'DISK_BUSY',
+    );
+  }
+
   // The row already says newSlug, so a failure here is the inconsistency in the
   // other direction — a row naming a path that is not there. Put it back.
   // Absolute paths under the moved directories are rewritten in the same
@@ -230,18 +254,32 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
     for (const [from, to] of moved.reverse()) {
       try { renameSync(to, from); } catch (err) { log.error(`Rename rollback: could not move ${to} back: ${err.message}`); }
     }
-    db.transaction(() => {
-      db.pragma('defer_foreign_keys = ON');
-      db.prepare('UPDATE app_skills SET app_slug = ? WHERE app_slug = ?').run(oldSlug, newSlug);
-      db.prepare('UPDATE apps SET slug = ?, slug_aliases = ? WHERE id = ?')
-        .run(oldSlug, previousAliases, app.id);
-      db.prepare('DELETE FROM app_slug_renames WHERE id = ?').run(renameLogId);
-    })();
+    undoSlug();
+    // beforeAppRename unmounted the disk images; mount them back at the old path.
+    for (const env of ['production', 'sandbox']) {
+      await appDisk.assertDiskReadyForStart({ ...app, slug: oldSlug }, env)
+        .catch((err) => log.error(`Rename rollback: the disk image of ${oldSlug} ${env} was not mounted again: ${err.message}`));
+    }
     throw new AppError(
       `Could not move the app's data directory (${e.message}). The rename was rolled back; `
       + `the app is still '${oldSlug}' and its containers have been stopped — redeploy it.`,
       500, 'RENAME_FAILED',
     );
+  }
+  // Each disk image is re-pointed at apps/<new>/<env>/shared and mounted there,
+  // before the redeploys below start containers on it. An env that failed is
+  // reported; each start then tries the mount once and is refused
+  // (DISK_NOT_MOUNTED, the deployment row marked failed with that reason), not
+  // run on the empty directory under the mount.
+  let diskErrors = [];
+  try {
+    diskErrors = (await appDisk.onAppRenamed(oldSlug, newSlug, app.id))?.failed || [];
+  } catch (e) {
+    log.warn(`Rename ${oldSlug} -> ${newSlug}: app disk images not re-pointed: ${e.message}`);
+    diskErrors = ['production', 'sandbox'];
+  }
+  if (diskErrors.length) {
+    logAudit(userId ?? null, app.id, 'app-disk-rename-failed', { old_slug: oldSlug, new_slug: newSlug, envs: diskErrors });
   }
   const oldPrefix = oldDir + sep;
 
@@ -291,7 +329,7 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
     }
   }
 
-  return { old_slug: oldSlug, new_slug: newSlug, redirect, redeploying: liveEnvs.map((r) => r.env) };
+  return { old_slug: oldSlug, new_slug: newSlug, redirect, redeploying: liveEnvs.map((r) => r.env), ...(diskErrors.length && { disk_errors: diskErrors }) };
 }
 
 /** Every stored absolute path under a moved directory, re-pointed, in one transaction. */

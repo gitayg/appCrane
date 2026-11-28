@@ -1,5 +1,6 @@
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { AppError } from '../utils/errors.js';
 import { deleteAppCoderRows } from './crewAppCoderAgents.js';
 import { announce } from './crew.js';
 import { retainedAppSecrets } from './secretRefs.js';
@@ -20,6 +21,27 @@ export async function deleteApp(app) {
     const { stopApp } = await import('../services/docker.js');
     await stopApp(slug, 'production').catch(() => {});
     await stopApp(slug, 'sandbox').catch(() => {});
+  } catch (e) {}
+
+  // Each env's disk image, mounted at apps/<slug>/<env>/shared: its data is
+  // copied back into the directory underneath and the image removed, so the
+  // trash below keeps the data it says it keeps. With the containers stopped
+  // and before anything else of the app is removed; a failure stops the delete.
+  // An env whose image file was already gone is released anyway (CORE audits
+  // disk-image-lost); the response says so, since its data went with the image.
+  let diskLost = [];
+  try {
+    diskLost = (await (await import('./appDisk/index.js')).onAppDeleted(app))?.lost || [];
+  } catch (e) {
+    log.error(`App delete '${slug}' stopped: the app disk images were not released: ${e.message}`);
+    throw new AppError(
+      `The app was not deleted: its data could not be copied off its disk image (${e.message}). `
+      + 'Its containers were stopped and nothing else was removed; Restart or redeploy it to bring it back.',
+      e.status || 409, e.code || 'DISK_RELEASE_FAILED',
+    );
+  }
+
+  try {
     // Nothing removed a deleted app's images, so every delete left them on
     // disk forever. Before the rows go: it reads this app's deployments.
     const { removeAppImages } = await import('../services/docker.js');
@@ -143,6 +165,7 @@ export async function deleteApp(app) {
     ...(kept.length && { leftovers_kept: kept }),
     ...(awsRetained && { aws_secrets_retained: awsRetained }),
     ...(offSite && { off_site_copies_retained: offSite }),
+    ...(diskLost.length && { disk_lost: diskLost }),
   };
 }
 

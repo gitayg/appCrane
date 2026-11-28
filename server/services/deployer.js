@@ -1433,7 +1433,6 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // its mkdir and chown happen inside the helper container the seeding step
   // below runs (volumeHelper.js), never by a host path walk.
   const hostOwnedVolumes = containerVolumes.filter((vol) => !vol.base);
-  for (const vol of hostOwnedVolumes) mkdirSync(vol.host, { recursive: true });
 
   // Bind-mounted volumes inherit host ownership, not container ownership.
   // Our Dockerfile runs as the `node` user (UID 1000 in node:*-alpine), so
@@ -1460,32 +1459,34 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // throwaway root container of the pinned helper image: there, once the disk
   // and memory gates have passed and Docker is known to answer, rather than
   // here, where a deploy about to be refused would pull the helper first.
-  const chownDetails = [];
+  //
+  // The mkdir and chown run inside the try below, after the disk-image gate: an
+  // env whose image is not mounted has a root-owned, immutable shared/ under the
+  // mount point, so they would fail there before the deployment row is marked.
   const refusedChowns = [];
-  for (const vol of hostOwnedVolumes) {
-    try {
-      await execFileAsync('chown', ['-R', '1000:1000', vol.host], { timeout: 30000 });
-      chownDetails.push(`chown 1000:1000 ${vol.host} (${vol.container}) → ok`);
-    } catch (e) {
-      refusedChowns.push(vol);
-      chownDetails.push(
-        `chown 1000:1000 ${vol.host} (${vol.container}) → refused on the host (${e?.stderr?.toString().trim() || e.message}); ` +
-        `retried as root in a helper container before the app starts.`,
-      );
+  const prepareHostVolumes = async () => {
+    const chownDetails = [];
+    for (const vol of hostOwnedVolumes) mkdirSync(vol.host, { recursive: true });
+    for (const vol of hostOwnedVolumes) {
+      try {
+        await execFileAsync('chown', ['-R', '1000:1000', vol.host], { timeout: 30000 });
+        chownDetails.push(`chown 1000:1000 ${vol.host} (${vol.container}) → ok`);
+      } catch (e) {
+        refusedChowns.push(vol);
+        chownDetails.push(
+          `chown 1000:1000 ${vol.host} (${vol.container}) → refused on the host (${e?.stderr?.toString().trim() || e.message}); ` +
+          `retried as root in a helper container before the app starts.`,
+        );
+      }
     }
-  }
-  const chownDetail = chownDetails.join('\n');
+    return chownDetails.join('\n');
+  };
 
   const deployLogWriter = createDeployLog(deployId, db);
   const deployLog = deployLogWriter.lines;
   const appendLog = deployLogWriter.append;
 
   log.info(`[deploy:${deployId}] ${app.slug}/${env} started${opts.rollback ? ' (rollback)' : ''}`);
-
-  // v2.6.15: surface the data-volume chown result captured during dir
-  // setup. Was silently swallowed; now visible in the deploy log so an
-  // operator chasing "fetch failed" can rule volume permissions in/out.
-  if (chownDetail) appendLog(chownDetail);
 
   // Hoisted so the failure handler can remove this attempt's checkout.
   let releaseDir;
@@ -1525,6 +1526,20 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     const early = await admitAppStart({ app, env, ...admissionCtx });
     if (early.warned) appendLog(`⚠ ${early.message}`);
     if (early.cpu?.warned) appendLog(`⚠ ${early.cpu.message}`);
+
+    // The env's disk image (appDisk): a brand-new env gets one before anything
+    // is written into shared/, and an env that has one must have it mounted, or
+    // the build, the volume seeding and the container would all write to the
+    // empty directory underneath it.
+    const appDisk = await import('./appDisk/index.js');
+    await appDisk.ensureDiskForFirstDeploy(app, env);
+    await appDisk.assertDiskReadyForStart(app, env);
+
+    // v2.6.15: surface the data-volume chown result captured during dir
+    // setup. Was silently swallowed; now visible in the deploy log so an
+    // operator chasing "fetch failed" can rule volume permissions in/out.
+    const chownDetail = await prepareHostVolumes();
+    if (chownDetail) appendLog(chownDetail);
 
     // Trim any accumulated release backlog BEFORE cloning, so an app whose disk
     // filled from repeated failed deploys can self-heal on its next attempt
@@ -2268,6 +2283,8 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     // appcrane.db-scope label APPCRANE-DB reads (hostFirewall/dbDesired.js).
     let dbScope = null;
 
+    // Checked again after the build, before the running container is stopped.
+    await appDisk.assertDiskReadyForStart(app, env);
     await dockerStop(app.slug, env).catch(() => {});
 
     // v2.7.30: surface env injection in the deploy log — KEY NAMES ONLY,
@@ -2609,6 +2626,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
       await dockerStop(app.slug, env).catch(() => {});
       revertStagedManifestRules(stagedRules);
+      let revertRefused = null;
       if (prevImage) {
         appendLog(`Reverting to previous image: ${prevImage}`);
         // Same command and same mounts as the forward start. A rollback that
@@ -2616,9 +2634,14 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
         // in — no command means the previous image now exits 0, and fewer
         // mounts means the recovery container cannot see the state the failed
         // one was writing.
-        await dockerStart({ slug: app.slug, env, image: prevImage, hostPort: bePort, containerPort: app.container_port, command: parseContainerCommand(app.container_command), envVars: runtimeEnvVars, volumes: [...containerVolumes, ...dbCertMounts], memoryMb: limits.max_ram_mb, cpus: limits.max_cpu_percent / 100, dbScope, admission: false }).catch(() => {});
+        await appDisk.assertDiskReadyForStart(app, env)
+          .then(() => dockerStart({ slug: app.slug, env, image: prevImage, hostPort: bePort, containerPort: app.container_port, command: parseContainerCommand(app.container_command), envVars: runtimeEnvVars, volumes: [...containerVolumes, ...dbCertMounts], memoryMb: limits.max_ram_mb, cpus: limits.max_cpu_percent / 100, dbScope, admission: false }))
+          .catch((e) => { if (/^DISK_/.test(e?.code || '')) revertRefused = e; });
+        if (revertRefused) appendLog(`Previous version not started: ${revertRefused.message}`);
       }
-      const restoreNote = prevImage
+      const restoreNote = revertRefused
+        ? `The previous version was NOT restored: ${revertRefused.message}`
+        : prevImage
         ? 'Previous version restored.'
         : 'Container destroyed (first deploy, no previous version to fall back to). See deploy log above for container output captured before rollback.';
       throw new Error(

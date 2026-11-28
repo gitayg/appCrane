@@ -61,7 +61,7 @@ function writeState(db, state) {
     .run(STATE_KEY, JSON.stringify(state));
 }
 
-/** version=, source_sha256=, installed_sha256=, publish_chain_sha256=, db_chain_sha256= lines of the stamp; null when absent or unreadable. */
+/** version=, source_sha256=, installed_sha256=, publish_chain_sha256=, db_chain_sha256=, app_disk_sha256= lines of the stamp; null when absent or unreadable. */
 export function parseStamp(text) {
   const out = {};
   for (const line of String(text).split('\n')) {
@@ -120,9 +120,9 @@ export function retryDelay(res, o = {}) {
  * checkout's script (by sha256) and the installed bytes are that script with
  * only REPO_DIR baked in. Either check failing means do not run it.
  */
-// The two root-owned helpers install-host-hardening.sh copies byte for byte
+// The three root-owned helpers install-host-hardening.sh copies byte for byte
 // next to the script, by the stamp key that records each one's sha256.
-const HELPER_STAMPS = [['publish_chain_sha256', 'appcrane-publish-chain.sh'], ['db_chain_sha256', 'appcrane-db-chain.sh']];
+const HELPER_STAMPS = [['publish_chain_sha256', 'appcrane-publish-chain.sh'], ['db_chain_sha256', 'appcrane-db-chain.sh'], ['app_disk_sha256', 'appcrane-app-disk.sh']];
 
 export function installedCopyMatches(d) {
   const read = (p) => { try { return d.readFile(p); } catch (_) { return null; } };

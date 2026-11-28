@@ -834,6 +834,8 @@ app.get('/api/notes', (req, res) => {
   (`<APPCRANE_TENANT_ROOT>/<org>/u<id>/storage/`) — same isolation, same purge.
 - Optional quota: set `"tenant_quota_mb": <n>` in `deployhub.json`; AppCrane
   injects `APPCRANE_TENANT_QUOTA_BYTES` for the app to enforce before writes.
+  The platform's own per-environment hard limit (a fixed-size disk image, when
+  the platform admin has enabled it) is enforced by the kernel regardless.
 - The full helper (storage + quota functions, tests, a runnable example) lives
   at `packages/tenant` in the AppCrane repo — copy it instead of the snippet
   above if you want those extras. It is not published to npm.

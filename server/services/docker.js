@@ -1275,6 +1275,10 @@ export async function stopApp(slug, env) {
 
 export async function restartApp(slug, env) {
   const name = containerName(slug, env);
+  // The health checker's restart and the restart after a database restore: an
+  // env on a disk image restarts only with it mounted (services/appDisk).
+  const app = getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
+  if (app) await (await import('./appDisk/index.js')).assertDiskReadyForStart(app, env);
   const running = await (await import('./imageTrust/dockerImage.js')).containerImageId(name);
   if (!running.error) {
     await (await import('./imageTrust/verify.js')).enforceImageTrust({ slug, env, image: running.ref, imageId: running.id, what: 'restart' });

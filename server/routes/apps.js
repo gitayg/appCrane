@@ -1838,7 +1838,7 @@ router.delete('/:slug', requireAppAccess, requireStepUp('delete_app'), auditMidd
   }
 
   const { deleteApp } = await import('../services/appDelete.js');
-  const { slug, managed_databases: dbDrop, aws_secrets_retained: awsRetained, moved_to_trash: trashed, leftovers_kept: kept, off_site_copies_retained: offSite } = await deleteApp(req.app);
+  const { slug, managed_databases: dbDrop, aws_secrets_retained: awsRetained, moved_to_trash: trashed, leftovers_kept: kept, off_site_copies_retained: offSite, disk_lost: diskLost } = await deleteApp(req.app);
 
   // Update Caddy config (removes app routes) — after the 200 is on the wire.
   reloadCaddyAfterResponse(res, 'app delete');
@@ -1848,6 +1848,7 @@ router.delete('/:slug', requireAppAccess, requireStepUp('delete_app'), auditMidd
     managed_databases: dbDrop,
     moved_to_trash: trashed,
     ...(kept && { leftovers_kept: kept }),
+    ...(diskLost?.length && { disk_lost: diskLost }),
     ...(offSite && (isPlatformAdmin(req.user) ? { off_site_copies_retained: offSite } : { off_site_copies_note: 'Platform off-site backups taken before this delete may still contain this app. A platform admin can see where.' })),
     ...(awsRetained && { aws_secrets_retained: awsRetained }),
   });

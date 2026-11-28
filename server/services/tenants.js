@@ -1,5 +1,6 @@
 import { rmSync } from 'fs';
-import { confinedHostPath } from './appDataWrite.js';
+import { confinedHostPath, assertDataMounted } from './appDataWrite.js';
+import { AppError } from '../utils/errors.js';
 import { removeInsideAppData } from './docker.js';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -45,7 +46,10 @@ function orgSlug(org) {
 /**
  * Delete a tenant's data dir for one app across every env. Best-effort and
  * idempotent — a non-existent dir (non-multitenant app, or a tenant that never
- * wrote anything) is a no-op. Never throws into the caller.
+ * wrote anything) is a no-op. Given the app's row, throws only 409
+ * DISK_NOT_MOUNTED, after the other env is done, when an env's disk image is
+ * not mounted: its data is in the image, not in the empty directory
+ * underneath, so nothing there was purged.
  */
 /** The image of the app's container for `env`, or null when it has none. */
 async function containerImage(name) {
@@ -58,17 +62,19 @@ async function containerImage(name) {
   }
 }
 
-export async function purgeTenant(slug, email, userId) {
+export async function purgeTenant(slug, email, userId, app = null) {
   const dataDir = resolve(process.env.DATA_DIR || './data');
   const org = orgFromEmail(email);
   const rel = tenantDirRel(org, userId);
   let removed = 0;
+  const unmounted = [];
   for (const env of ['production', 'sandbox']) {
     const base = resolve(join(dataDir, 'apps', slug, env, 'shared', 'data'));
     const target = resolve(join(base, rel));
     // Path-traversal guard: target must stay strictly within the app's data root.
     if (target !== base && !target.startsWith(base + sep)) continue;
     try {
+      if (app) await assertDataMounted(app, env);
       // The app's code can change its own tenants/ tree while this runs (a
       // purge happens on revoke, usually with the app up), so a host-side
       // check-then-delete can be redirected by a link swapped in between.
@@ -90,10 +96,14 @@ export async function purgeTenant(slug, email, userId) {
       }
       removed++;
     } catch (e) {
+      if (e.code === 'DISK_NOT_MOUNTED') unmounted.push(env);
       log.warn(`purgeTenant: ${slug}/${env}: tenant ${rel} NOT purged (${e.message}); remove it by hand`);
     }
   }
   if (removed) log.info(`purgeTenant: purged ${rel} for app ${slug} (${removed} env(s))`);
+  if (unmounted.length) {
+    throw new AppError(`Tenant ${rel} of ${slug} was not purged in ${unmounted.join(' and ')}: the disk image there is not mounted.`, 409, 'DISK_NOT_MOUNTED');
+  }
 }
 
 /**
@@ -106,9 +116,9 @@ export async function purgeTenant(slug, email, userId) {
 export async function purgeRevokedTenants(db, userId, email, appIds) {
   for (const appId of appIds) {
     try {
-      const app = db.prepare('SELECT slug, multitenant FROM apps WHERE id = ?').get(appId);
+      const app = db.prepare('SELECT id, slug, multitenant FROM apps WHERE id = ?').get(appId);
       if (!app?.multitenant) continue;
-      await purgeTenant(app.slug, email, userId);
+      await purgeTenant(app.slug, email, userId, app);
     } catch (e) {
       log.warn(`purgeRevokedTenants: app ${appId} user ${userId}: ${e.message}`);
     }

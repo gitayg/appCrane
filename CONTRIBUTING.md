@@ -11,13 +11,11 @@ pull requests are all welcome.
 
 ## Contributor License Agreement (CLA)
 
-AppCrane is **dual-licensed**: the public license is the
-[GNU AGPL v3.0](LICENSE), and a separate **commercial license** is offered to
-organizations that cannot accept the AGPL's copyleft (see
-[COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md)). For that dual-licensing to
-remain possible, the project must hold the rights to relicense every
-contribution — a single AGPL-only contribution would otherwise make the code
-impossible to offer commercially.
+AppCrane is published under the [Elastic License 2.0](LICENSE). Some client
+pieces (`packages/tenant`, `packages/mcp`, the `work-review` plugin) are MIT.
+The project needs the right to license every contribution under those terms,
+and under future terms if the license changes, so contributions are accepted
+under the agreement below.
 
 **By submitting a contribution (a pull request, patch, or any code or content),
 you agree that:**
@@ -28,8 +26,8 @@ you agree that:**
 3. You grant the AppCrane project maintainer a **perpetual, worldwide,
    non-exclusive, royalty-free, irrevocable license** to use, reproduce,
    modify, distribute, sublicense, and **relicense** your contribution —
-   including under the AGPL v3.0 **and** under separate commercial or
-   proprietary terms — as part of AppCrane or any derivative work.
+   including under the Elastic License 2.0, the MIT license, or other
+   terms the maintainer chooses — as part of AppCrane or any derivative work.
 4. Your contribution is provided "as is", without warranty of any kind.
 
 If you cannot agree to these terms, please don't submit a contribution — open an

@@ -24,7 +24,7 @@ export const JOBS = {
   'credential-check': { label: 'Platform credential checker',       cadenceMs: 15 * MIN },
   'metrics-sampler':  { label: 'Container metrics sampler',         cadenceMs: 5 * MIN },
   'github-pr-poller': { label: 'GitHub PR poller',                  cadenceMs: 5 * MIN },
-  'disk-quota':       { label: 'Disk quota sweep',                  cadenceMs: 15 * MIN },
+  'disk-quota':       { label: 'App disk sweep',                    cadenceMs: 5 * MIN },
   'cron-scheduler':   { label: 'App cron scheduler',                cadenceMs: MIN },
   'crew-retention':   { label: 'Crew history retention',            cadenceMs: DAY },
   'db-auth-alerts':   { label: 'Managed database login alerts',     cadenceMs: 3 * MIN },

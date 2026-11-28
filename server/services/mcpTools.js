@@ -2077,6 +2077,12 @@ const TOOLS = [
       const execFileAsync = (await import('util')).promisify((await import('child_process')).execFile);
       const containerName = `appcrane-${app.slug}-${env}`;
       const cpSpec = `${containerName}:${safeDest}`;
+      const toData = safeDest === '/data' || safeDest.startsWith('/data/');
+      const { assertDataMounted, isDiskFull, diskFullError } = await import('./appDataWrite.js');
+      // An MCP error carries only its message, so the code goes into it.
+      if (toData) {
+        await assertDataMounted(app, env).catch((e) => { e.message = `${e.code}: ${e.message}`; throw e; });
+      }
       try {
         // -a: the copy belongs to the container's user. Without it docker cp
         // keeps the staged file's owner, root, and an app running as node gets
@@ -2085,6 +2091,11 @@ const TOOLS = [
           timeout: 30000,
         });
       } catch (e) {
+        if (toData && isDiskFull(e)) {
+          const full = await diskFullError({ slug: app.slug, env });
+          full.message = `DISK_FULL: ${full.message}`;
+          throw full;
+        }
         const detail = e.stderr?.toString().trim() || e.message;
         throw new Error(`docker cp into ${cpSpec} failed: ${detail}`);
       }
@@ -4527,7 +4538,9 @@ const TOOLS = [
       // Measured before the write, which creates whatever is missing.
       const dataRoot = resolve(process.env.DATA_DIR || './data', 'apps', app.slug, env, 'shared', 'data');
       const createdDirs = missingDataDirs(dataRoot, rel);
-      const { via } = await writeAppData({ dataDir: resolve(process.env.DATA_DIR || './data'), slug: app.slug, env, rel, buf });
+      // An MCP error carries only its message, so the 507's code goes into it.
+      const { via } = await writeAppData({ dataDir: resolve(process.env.DATA_DIR || './data'), slug: app.slug, env, rel, buf, app })
+        .catch((e) => { if (e.code === 'DISK_FULL' || e.code === 'DISK_NOT_MOUNTED') e.message = `${e.code}: ${e.message}`; throw e; });
 
       const sha256 = createHash('sha256').update(buf).digest('hex');
       log.info(`MCP: /data write ${app.slug}/${env}/${rel} ← ${buf.length} bytes (sha256=${sha256.slice(0, 12)}) by user ${user.id}`);

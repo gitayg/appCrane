@@ -70,6 +70,7 @@ export function recordEvent(ev) {
 const REVEAL_ACTIONS = new Set(['env-reveal', 'secret-reveal', 'env_file.reveal']);
 const WARNING_ACTIONS = new Set([
   'user-set-role', 'app-set-role', 'platform-policy-change', 'disk-quota-exceeded', 'server-restart',
+  'disk-soft-limit', 'disk-hard-limit-near', 'disk-not-mounted', 'disk-layer-soft-limit', 'disk-layer-hard-limit', 'disk-layer-hard-limit-stop', 'disk-image-lost',
   'self-update-triggered', 'user-regen-key', 'user-set-password', 'view-as-start', 'oauth-client-authorized',
 ]);
 const WARNING_RE = /delete|deprovision|restore|revoke|evict/;

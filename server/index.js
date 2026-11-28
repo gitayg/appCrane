@@ -1195,6 +1195,8 @@ app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egr
 app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
 app.use('/api/container-runtime', (await import('./routes/containerRuntime.js')).adminRouter); // gVisor runtime platform default (platform admin)
 app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); // /api/apps/:slug/runtime
+app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits
+app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
 app.use('/api/apps', managedDbRoutes);   // /api/apps/:slug/database — shared Postgres/MariaDB, one DB + one user per app
 app.use('/api/apps', notificationsRoutes); // /api/apps/:slug/notifications

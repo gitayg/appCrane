@@ -27,6 +27,15 @@
 # exactly that path: AppCrane keeps the APPCRANE-DB chain (which app containers
 # may reach which managed database port) in step with the databases it hands out.
 #
+# And scripts/appcrane-app-disk.sh goes to
+# /usr/local/lib/appcrane/appcrane-app-disk.sh with a fourth sudoers rule for
+# exactly that path (per-app disk images that cap each app's shared/ directory),
+# plus /etc/appcrane/app-disk.conf naming DATA_DIR (from .env, as host-hardening.sh
+# reads it): the helper reads its data root only from that root-owned file, so
+# editing .env later cannot point it anywhere else. Re-run this script after
+# moving DATA_DIR. The images themselves live in /var/lib/appcrane/disks
+# (root 0700, created here), outside anything the run user owns. Skipped off Linux.
+#
 # run-user defaults to the User= of appcrane.service, then $SUDO_USER, then root.
 # A root run user needs no sudoers rule, so none is written.
 
@@ -49,6 +58,11 @@ PUB_SUDOERS_FILE=/etc/sudoers.d/appcrane-publish-chain
 DB_SRC="$REPO_DIR/scripts/appcrane-db-chain.sh"
 DB_DEST="$DEST_DIR/appcrane-db-chain.sh"
 DB_SUDOERS_FILE=/etc/sudoers.d/appcrane-db-chain
+DISK_SRC="$REPO_DIR/scripts/appcrane-app-disk.sh"
+DISK_DEST="$DEST_DIR/appcrane-app-disk.sh"
+DISK_SUDOERS_FILE=/etc/sudoers.d/appcrane-app-disk
+DISK_CONF=/etc/appcrane/app-disk.conf
+DISK=0; [[ "$(uname -s)" == Linux ]] && DISK=1
 
 RUN_USER="${1:-}"
 if [[ -z "$RUN_USER" ]] && [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
@@ -59,6 +73,7 @@ RUN_USER="${RUN_USER:-${SUDO_USER:-root}}"
 [[ -f "$SRC" ]] || die "$SRC not found"
 [[ -f "$PUB_SRC" ]] || die "$PUB_SRC not found"
 [[ -f "$DB_SRC" ]] || die "$DB_SRC not found"
+(( ! DISK )) || [[ -f "$DISK_SRC" ]] || die "$DISK_SRC not found"
 [[ "$REPO_DIR" != *"'"* ]] || die "Repo path contains a single quote: $REPO_DIR"
 [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "Not a valid user name: $RUN_USER"
 id -u "$RUN_USER" >/dev/null 2>&1 || die "User does not exist: $RUN_USER"
@@ -94,17 +109,56 @@ chown root:root "$_tmp"
 chmod 0755 "$_tmp"
 mv -f "$_tmp" "$DB_DEST"
 log "host-hardening: installed $DB_DEST (root:root 0755)"
+if (( DISK )); then
+  _tmp="$(mktemp "$DEST_DIR/.appcrane-app-disk.XXXXXX")"
+  cat "$DISK_SRC" > "$_tmp"
+  chown root:root "$_tmp"
+  chmod 0755 "$_tmp"
+  mv -f "$_tmp" "$DISK_DEST"
+  log "host-hardening: installed $DISK_DEST (root:root 0755)"
+  DATA_DIR="$REPO_DIR/data"
+  if [[ -f "$REPO_DIR/.env" ]]; then
+    _dd="$(sed -n 's/^DATA_DIR=//p' "$REPO_DIR/.env" | tail -n1 | tr -d '"'"'"'')"
+    if [[ -n "$_dd" ]]; then
+      [[ "$_dd" == /* ]] && DATA_DIR="$_dd" || DATA_DIR="$REPO_DIR/$_dd"
+    fi
+  fi
+  [[ -d "$DATA_DIR" ]] && DATA_DIR="$(cd -P -- "$DATA_DIR" && pwd -P)"
+  DATA_DIR="${DATA_DIR%/}"
+  for _t in losetup mkfs.ext4 resize2fs dumpe2fs findmnt systemd-escape chattr lsattr flock; do
+    command -v "$_t" >/dev/null 2>&1 || warn "app-disk: $_t not found; per-app disk images need util-linux and e2fsprogs"
+  done
+  install -d -o root -g root -m 0755 /etc/appcrane /var/lib/appcrane
+  install -d -o root -g root -m 0700 /var/lib/appcrane/disks
+  chown root:root /var/lib/appcrane/disks && chmod 0700 /var/lib/appcrane/disks
+  # A DATA_DIR the helper could not use leaves it without a config (it then
+  # refuses every command) instead of stopping the rest of this install.
+  if [[ "$DATA_DIR" =~ ^/[A-Za-z0-9._/-]*[A-Za-z0-9._-]$ && "/$DATA_DIR/" != */../* && "/$DATA_DIR/" != */./* && "$DATA_DIR" != *//* ]]; then
+    [[ -d "$DATA_DIR" ]] || warn "app-disk: $DATA_DIR does not exist yet; the helper refuses to run until it does"
+    _tmp="$(mktemp /etc/appcrane/.app-disk.XXXXXX)"
+    printf 'DATA_DIR=%s\n' "$DATA_DIR" > "$_tmp"
+    chown root:root "$_tmp"
+    chmod 0644 "$_tmp"
+    mv -f "$_tmp" "$DISK_CONF"
+    log "host-hardening: wrote $DISK_CONF (DATA_DIR=$DATA_DIR)"
+  else
+    rm -f "$DISK_CONF"
+    warn "app-disk: DATA_DIR is not a plain absolute path (letters, digits, . _ - /): $DATA_DIR; $DISK_CONF not written, so per-app disk images stay off until it is fixed and this script runs again"
+  fi
+fi
 
 # Version stamp, written last: AppCrane runs the installed copy by itself after
 # an upgrade only when source_sha256 equals the sha256 of the checkout's script
-# and publish_chain_sha256 / db_chain_sha256 those of its two helpers (copied
-# byte for byte), so a release that changes only a helper is flagged stale too.
+# and publish_chain_sha256 / db_chain_sha256 / app_disk_sha256 those of its
+# helpers (copied byte for byte), so a release that changes only a helper is
+# flagged stale too.
 STAMP="$DEST_DIR/host-hardening.version"
 _ver="$(grep -m1 -oE '"version"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "$REPO_DIR/package.json" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
 _tmp="$(mktemp "$DEST_DIR/.host-hardening-version.XXXXXX")"
 printf 'version=%s\nsource_sha256=%s\ninstalled_sha256=%s\npublish_chain_sha256=%s\ndb_chain_sha256=%s\n' \
   "${_ver:-unknown}" "$(sha256sum "$_src" | cut -d' ' -f1)" "$(sha256sum "$DEST" | cut -d' ' -f1)" \
   "$(sha256sum "$PUB_DEST" | cut -d' ' -f1)" "$(sha256sum "$DB_DEST" | cut -d' ' -f1)" > "$_tmp"
+(( ! DISK )) || printf 'app_disk_sha256=%s\n' "$(sha256sum "$DISK_DEST" | cut -d' ' -f1)" >> "$_tmp"
 rm -f "$_src"
 chown root:root "$_tmp"
 chmod 0644 "$_tmp"
@@ -159,3 +213,18 @@ if ! visudo -cf "$_tmp" >/dev/null; then
 fi
 mv -f "$_tmp" "$DB_SUDOERS_FILE"
 log "host-hardening: sudoers written: $DB_SUDOERS_FILE ($RUN_USER may run $DB_DEST)"
+
+(( DISK )) || exit 0
+_tmp="$(mktemp /etc/sudoers.d/.appcrane-app-disk.XXXXXX)"
+cat > "$_tmp" <<SUDOERS
+# Written by AppCrane scripts/install-host-hardening.sh
+# Lets ${RUN_USER} manage per-app disk images; the script validates its arguments and reads DATA_DIR only from ${DISK_CONF}.
+${RUN_USER} ALL=(root) NOPASSWD: ${DISK_DEST}
+SUDOERS
+chown root:root "$_tmp"
+chmod 0440 "$_tmp"
+if ! visudo -cf "$_tmp" >/dev/null; then
+  rm -f "$_tmp"; die "Generated sudoers rule is invalid — $DISK_SUDOERS_FILE not written"
+fi
+mv -f "$_tmp" "$DISK_SUDOERS_FILE"
+log "host-hardening: sudoers written: $DISK_SUDOERS_FILE ($RUN_USER may run $DISK_DEST)"
