@@ -45,6 +45,9 @@ const GiB = 1024 * MiB;
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
 const db = getDb();
+// These tests are about memory admission; the fake docker answers `docker info` with
+// memory figures only, so the runtime is pinned to runc rather than gVisor's lookup.
+db.prepare("INSERT INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const adm = await import('../server/services/memoryAdmission.js');
 const snap = await import('../server/services/dockerSnapshot.js');
 const { notifyMemoryAdmission } = await import('../server/services/memoryAdmissionMail.js');
@@ -329,8 +332,7 @@ test('warn mode starts the container and notifies; off mode skips the measuremen
   adm._resetMemoryAdmissionForTests();
   await docker.startApp(startOpts('w2', 'sandbox', 99999));
   db.prepare("DELETE FROM settings WHERE key = 'cpu_admission_mode'").run();
-  // The runtime check (docker info Runtimes, gVisor is the default) is not a measurement.
-  assert.equal(calls().filter(c => (c[0] === 'info' && !c.includes('{{json .Runtimes}}')) || c[0] === 'ps').length, 0, 'off: no measurement');
+  assert.equal(calls().filter(c => c[0] === 'info' || c[0] === 'ps').length, 0, 'off: no measurement');
   assert.equal(calls().filter(c => c[0] === 'run').length, 1);
 });
 

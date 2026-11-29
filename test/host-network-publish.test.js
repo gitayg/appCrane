@@ -240,6 +240,7 @@ test('PORT in .env below 1024 or in the base allow list: refused, every chain le
   for (const p of ['22', '1000:2000', '70000', '50000:40000']) assert.match(block(out, 'BOOTDBOUT'), new RegExp(`db port '${p}' in /var/lib/appcrane/host-network\\.state is not usable — skipped`));
   assert.deepEqual(block(out, 'SAVE5').split('\n').filter((l) => /-j DROP$/.test(l)), [
     '-A APPCRANE-INPUT -i eth0 -p tcp -m tcp --dport 5001 -m conntrack --ctstate NEW -j DROP',
+    '-A APPCRANE-INPUT -i eth0 -p tcp -m tcp --dport 5003 -m conntrack --ctstate NEW -j DROP',
     '-A APPCRANE-INPUT -i eth0 -p tcp -m tcp --dport 45432 -m conntrack --ctstate NEW -j DROP',
     '-A APPCRANE-INPUT -i docker0 -p tcp -m multiport --dports 45432 -m conntrack --ctstate NEW -j DROP',
   ], 'a tampered db_ports drops only the usable entries');

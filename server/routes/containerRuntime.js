@@ -27,7 +27,7 @@ async function settingsView() {
   return {
     default: def,
     default_source: source,
-    default_fallback_runc: source === 'builtin' && def === 'runsc' && !host.runsc,
+    default_fallback_runc: source === 'builtin' && def === 'runsc' && !host.error && !host.runsc,
     host,
     exceptions: exceptions(),
     takes_effect: TAKES_EFFECT,

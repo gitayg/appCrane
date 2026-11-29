@@ -502,9 +502,25 @@ hn_db_ports() {
   done
 }
 
-# hn_input_chain <iptables|ip6tables> <app port> <ext> <db ports>
+# The coder egress proxy's port (server/services/egress/container.js
+# proxyPort()): held to the app port's rules, since it is dropped on <EXT> too.
+hn_proxy_port() {
+  local v; v="$(hn_env_get APPCRANE_EGRESS_PROXY_PORT)"
+  [[ -z "$v" ]] && v=5003
+  if ! hn_app_port_ok "$v"; then
+    warn "network: APPCRANE_EGRESS_PROXY_PORT=$v in $REPO_DIR/.env is below 1024, above 65535 or a port the baseline accepts — 5003 used for the egress proxy rules"
+    v=5003
+  fi
+  echo "$v"
+}
+
+# hn_input_chain <iptables|ip6tables> <app port> <ext> <db ports> [<egress proxy port>]
 hn_input_chain() {
-  local ipt="$1" appport="$2" ext="$3" p rules="" bridge=""
+  local ipt="$1" appport="$2" ext="$3" pp="${5:-}" p rules="" bridge="" proxy=""
+  if [[ -n "$pp" ]]; then
+    for p in docker0 br-+ appcrane-egr0; do proxy+="-A APPCRANE-INPUT -i $p -p tcp --dport $pp -j ACCEPT"$'\n'; done
+    proxy+="-A APPCRANE-INPUT -i $ext -p tcp --dport $pp -m conntrack --ctstate NEW -j DROP"$'\n'
+  fi
   for p in $4; do rules+="-A APPCRANE-INPUT -i $ext -p tcp --dport $p -m conntrack --ctstate NEW -j DROP"$'\n'; bridge+="${bridge:+,}$p"; done
   [[ -n "$bridge" ]] && rules+="-A APPCRANE-INPUT -i docker0 -p tcp -m multiport --dports $bridge -m conntrack --ctstate NEW -j DROP"$'\n'
   "${ipt}-restore" -w --noflush <<EOF || return 1
@@ -513,7 +529,7 @@ hn_input_chain() {
 -A APPCRANE-INPUT -i docker0 -p tcp --dport $appport -j ACCEPT
 -A APPCRANE-INPUT -i br-+ -p tcp --dport $appport -j ACCEPT
 -A APPCRANE-INPUT -i $ext -p tcp --dport $appport -m conntrack --ctstate NEW -j DROP
-${rules}-A APPCRANE-INPUT -j RETURN
+${proxy}${rules}-A APPCRANE-INPUT -j RETURN
 COMMIT
 EOF
   "$ipt" -w -C INPUT -j APPCRANE-INPUT 2>/dev/null || "$ipt" -w -I INPUT 1 -j APPCRANE-INPUT
@@ -552,13 +568,14 @@ hn_in() { local x="$1" e; shift; for e in "$@"; do [[ "$e" == "$x" ]] && return 
 
 hn_ufw_add() { ufw prepend "$@" >/dev/null 2>&1 || ufw "$@" >/dev/null; }
 
-# hn_ufw <ext> <app port> <db ports> <bridges> <bridges known: yes|no>
+# hn_ufw <ext> <app port> <db ports> <bridges> <bridges known: yes|no> <egress proxy port>
 hn_ufw() {
-  local ext="$1" appport="$2" dbs="$3" bridges="$4" known="$5" p b line rule tag
+  local ext="$1" appport="$2" dbs="$3" bridges="$4" known="$5" pp="$6" p b line rule tag
   local -a ext_rules=() br_rules=() db_rules=()
-  ext_rules+=("deny in on $ext to any port $appport")
+  ext_rules+=("deny in on $ext to any port $appport" "deny in on $ext to any port $pp proto tcp")
   for p in $dbs; do ext_rules+=("deny in on $ext to any port $p proto tcp"); db_rules+=("deny in on docker0 to any port $p proto tcp"); done
-  for b in $bridges; do br_rules+=("allow in on $b to any port $appport proto tcp"); done
+  for b in $bridges; do br_rules+=("allow in on $b to any port $appport proto tcp" "allow in on $b to any port $pp proto tcp"); done
+  br_rules+=("allow in on appcrane-egr0 to any port $pp proto tcp")
 
   while IFS= read -r line; do
     [[ "$line" =~ ^ufw\ (.*)\ comment\ \'appcrane-(ext|bridge|db)\'$ ]] || continue
@@ -593,7 +610,7 @@ hn_ufw() {
     hn_ufw_add $rule comment appcrane-bridge || warn "network: ufw would not add: $rule"
   done
   hn_ufw_bridges_first || warn "network: an AppCrane bridge allow in ufw is behind a deny (ufw has no prepend?); containers may not reach AppCrane at host.docker.internal:$appport"
-  log "network: ufw denies tcp $appport${dbs:+ $dbs} on $ext${dbs:+ and tcp $dbs on docker0}; allows tcp $appport on ${bridges:-no bridge} ahead of every deny; default policy and other rules untouched"
+  log "network: ufw denies tcp $appport $pp${dbs:+ $dbs} on $ext${dbs:+ and tcp $dbs on docker0}; allows tcp $appport on ${bridges:-no bridge} and the egress proxy's tcp $pp on ${bridges:+$bridges }appcrane-egr0 ahead of every deny; default policy and other rules untouched"
 }
 
 hn_input_chain_remove() {
@@ -610,11 +627,13 @@ hn_state_get() { [[ -f "$HN_STATE" ]] && sed -n "s/^$1=//p" "$HN_STATE" | tail -
 # Re-applies what the last host-hardening run decided. Run by
 # appcrane-host-network.service; it never widens or narrows anything itself.
 hn_boot() {
-  local ext="" i mode appport du drop dbs="" p
+  local ext="" i mode appport du drop dbs="" p pp
   if [[ ! -f "$HN_STATE" ]]; then warn "network: $HN_STATE missing — run scripts/host-hardening.sh"; return 1; fi
   mode="$(hn_state_get input_mode)"; appport="$(hn_state_get app_port)"
   du="$(hn_state_get docker_user)"; drop="$(hn_state_get publish_drop)"
   if ! hn_app_port_ok "$appport"; then warn "network: app_port '$appport' in $HN_STATE is not usable — INPUT not applied"; mode=none; fi
+  pp="$(hn_state_get proxy_port)"
+  if [[ -n "$pp" ]] && ! hn_app_port_ok "$pp"; then warn "network: proxy_port '$pp' in $HN_STATE is not usable — egress proxy rules skipped"; pp=""; fi
   for p in $(hn_state_get db_ports); do
     if hn_port_spec_ok "$p"; then dbs+=" $p"; else warn "network: db port '$p' in $HN_STATE is not usable — skipped"; fi
   done
@@ -624,8 +643,8 @@ hn_boot() {
   if hn_have6; then hn_docker_user_mode ip6tables fd00:ec2::254 "$ext" "$du" "$drop" || return 1; fi
   case "$mode" in
     appcrane-input|refused)
-      hn_input_chain iptables "$appport" "$ext" "$dbs" || return 1
-      if hn_have6; then hn_input_chain ip6tables "$appport" "$ext" "$dbs" || return 1; fi ;;
+      hn_input_chain iptables "$appport" "$ext" "$dbs" "$pp" || return 1
+      if hn_have6; then hn_input_chain ip6tables "$appport" "$ext" "$dbs" "$pp" || return 1; fi ;;
   esac
   log "network: DOCKER-USER (${du:-skeleton}, public interface $ext, DROP ${drop:-no}) and INPUT ($mode) re-applied"
 }
@@ -702,7 +721,7 @@ hn_write_state() {
 # A failed run keeps the last decision, so the boot unit goes on applying it.
 hn_fail() {
   local keep=()
-  [[ -f "$HN_STATE" ]] && mapfile -t keep < <(grep -E '^(input_mode|input_policy|input_policy_set|allow|app_port|db_ports|bridges|docker_user|db_chain|publish_drop|publish_drop_reason|run_user)=' "$HN_STATE")
+  [[ -f "$HN_STATE" ]] && mapfile -t keep < <(grep -E '^(input_mode|input_policy|input_policy_set|allow|app_port|proxy_port|db_ports|bridges|docker_user|db_chain|publish_drop|publish_drop_reason|run_user)=' "$HN_STATE")
   hn_write_state ${keep[@]+"${keep[@]}"} "result=failed" "error=$1" "ext=${2:-}"
 }
 
@@ -736,7 +755,7 @@ ExecStart=$HN_BOOT_SCRIPT
 WantedBy=docker.service multi-user.target"
 
 hn_main() {
-  local ext appport dbs fam="IPv4" mode policy interim=no bridges="" known=yes restored="" ipt
+  local ext appport pp dbs fam="IPv4" mode policy interim=no bridges="" known=yes restored="" ipt
   local listeners="" ss_ok=yes runuser drop=yes why="" unsynced du=skeleton have6=no
   if ! command -v iptables >/dev/null 2>&1 || ! command -v iptables-restore >/dev/null 2>&1; then
     log "network: iptables not installed — skipped"
@@ -755,6 +774,7 @@ hn_main() {
     return 1
   fi
 
+  pp="$(hn_proxy_port)"
   dbs="$(hn_db_ports | paste -sd' ' -)"
   hn_retired_knobs
   hn_have6 && have6=yes
@@ -818,7 +838,7 @@ hn_main() {
       known=no; bridges=""
       warn "network: Docker could not be asked for its bridges — ufw bridge allows left as they are"
     fi
-    hn_ufw "$ext" "$appport" "$dbs" "$bridges" "$known"
+    hn_ufw "$ext" "$appport" "$dbs" "$bridges" "$known" "$pp"
   else
     mode=appcrane-input
     # v2.145.0 set the INPUT policy to DROP itself (its state has no
@@ -830,17 +850,17 @@ hn_main() {
       done
       [[ -n "$restored" ]] && warn "network: INPUT policy set back to ACCEPT (${restored# }) — v2.145.0 had set DROP; AppCrane no longer changes it. Set your own default-deny (for example with ufw) if you want one"
     fi
-    if ! hn_input_chain iptables "$appport" "$ext" "$dbs" || { [[ "$have6" == yes ]] && ! hn_input_chain ip6tables "$appport" "$ext" "$dbs"; }; then
+    if ! hn_input_chain iptables "$appport" "$ext" "$dbs" "$pp" || { [[ "$have6" == yes ]] && ! hn_input_chain ip6tables "$appport" "$ext" "$dbs" "$pp"; }; then
       warn "network: could not write APPCRANE-INPUT"
       hn_fail "iptables refused the APPCRANE-INPUT chain" "$ext"
       return 1
     fi
-    log "network: APPCRANE-INPUT drops new tcp $appport${dbs:+ $dbs} on $ext${dbs:+ and new tcp $dbs on docker0} and accepts tcp $appport from the container bridges; INPUT policy and every other port untouched"
+    log "network: APPCRANE-INPUT drops new tcp $appport $pp${dbs:+ $dbs} on $ext${dbs:+ and new tcp $dbs on docker0}, accepts tcp $appport from the container bridges and the egress proxy's tcp $pp from them and appcrane-egr0; INPUT policy and every other port untouched"
   fi
   policy="$(hn_policy iptables)"
 
   hn_write_state "result=ok" "ext=$ext" "families=$fam" \
-    "input_mode=$mode" "input_policy=$policy" "input_policy_set=no" "input_policy_restored=${restored# }" "allow=" "app_port=$appport" \
+    "input_mode=$mode" "input_policy=$policy" "input_policy_set=no" "input_policy_restored=${restored# }" "allow=" "app_port=$appport" "proxy_port=$pp" \
     "db_ports=$dbs" "bridges=$bridges" "uncovered=" \
     "run_user=$runuser" "docker_user=$du" "db_chain=$([[ "$du" == skeleton ]] && echo yes || echo no)" "publish_drop=$drop" "publish_drop_reason=$why"
 

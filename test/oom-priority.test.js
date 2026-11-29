@@ -79,6 +79,9 @@ test('argv: app container, helper builders and the redis restore helper carry th
   const { _resetMemoryAdmissionForTests } = await import('../server/services/memoryAdmission.js');
   const { initDb, getDb } = await import('../server/db.js');
   initDb();
+  // The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+  // depend on the gVisor default's runtime lookup (refused when the list cannot be read).
+  getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
   getDb().prepare("INSERT INTO settings (key, value) VALUES ('memory_admission_mode', 'off')").run();
   _resetMemoryAdmissionForTests();
   await docker.startApp({ slug: 'oomapp', env: 'production', image: 'nginx:1', hostPort: 39101, memoryMb: 256 });

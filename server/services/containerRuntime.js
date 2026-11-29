@@ -255,7 +255,9 @@ export async function runtimeRunArgs(slug, db = getDb(), { dns = true } = {}) {
   if (eff.runtime === 'runc') return [];
   const host = await hostRuntimes({ fresh: true });
   if (!host.runsc) {
-    if (onlyBuiltinRunsc(eff, db)) { warnFallback(slug); return []; }
+    // Only a runtime list that was read and lacks runsc falls back; a failed
+    // `docker info` refuses, so a transient error cannot downgrade isolation.
+    if (!host.error && onlyBuiltinRunsc(eff, db)) { warnFallback(slug); return []; }
     throw unavailable(`App '${slug}'`, host);
   }
   noteRunscUnderFips();
@@ -276,7 +278,8 @@ export async function appliedRuntime(containerName) {
 export async function runtimeStatus(app, containerName, db = getDb()) {
   const eff = effectiveRuntime(app, db);
   const applied = await appliedRuntime(containerName);
-  const fallback = onlyBuiltinRunsc(eff, db) && !(await hostRuntimes()).runsc;
+  const hostNow = await hostRuntimes();
+  const fallback = onlyBuiltinRunsc(eff, db) && !hostNow.error && !hostNow.runsc;
   const desired = fallback ? 'runc' : eff.runtime;
   const appliedRank = applied === 'runsc' ? 1 : applied ? 0 : null;
   return {

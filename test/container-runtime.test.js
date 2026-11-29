@@ -398,3 +398,17 @@ test('the Container runtime card reads default_source and default_fallback_runc 
   assert.match(card, /\{s\?\.default_fallback_runc && \(/);
   assert.match(card, /sudo bash scripts\/host-hardening\.sh/);
 });
+
+// A `docker info` that fails reads as "no runsc"; falling back on it would let a
+// transient daemon error start a built-in-default app under runc on a gVisor host.
+test('built-in runsc default when the runtime list cannot be read: refused, not downgraded to runc', async () => {
+  const a = mkApp('rt-info-fails');
+  CR._setDockerForTests(async (args) => { if (args[0] === 'info') throw new Error('daemon unreachable'); return ''; });
+  try {
+    await assert.rejects(CR.runtimeRunArgs(a.slug), (e) => e.code === 'RUNTIME_UNAVAILABLE' && /daemon unreachable/.test(e.message));
+    const st = await CR.runtimeStatus(a, 'appcrane-rt-info-fails-sandbox');
+    assert.equal(st.desired, 'runsc', 'health must not claim the runc fallback when the host could not be read');
+  } finally {
+    setHost(RUNC_ONLY);
+  }
+});

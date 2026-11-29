@@ -90,6 +90,9 @@ test('argv: app container and helpers carry the weight', async () => {
   const docker = await import('../server/services/docker.js');
   const { initDb, getDb } = await import('../server/db.js');
   initDb();
+  // The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+  // depend on the gVisor default's runtime lookup (refused when the list cannot be read).
+  getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
   getDb().prepare("INSERT INTO settings (key, value) VALUES ('memory_admission_mode', 'off'), ('cpu_admission_mode', 'off')").run();
   await docker.startApp({ slug: 'cpuapp', env: 'production', image: 'nginx:1', hostPort: 39102, memoryMb: 256 });
   const run = runs('run');

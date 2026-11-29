@@ -1,4 +1,8 @@
 {
+  "2.151.1": [
+    "The coder egress proxy works out of the box: host hardening now allows its port from the container networks and blocks it from outside, so observe mode records connections and enforce mode can start.",
+    "If the server cannot list Docker's runtimes, an app that defaults to gVisor is refused instead of quietly starting under runc."
+  ],
   "2.151.0": [
     "Apps run under gVisor by default, on new and existing servers: each app moves the next time its container is recreated (a deploy or restart), and a platform admin can keep one on runc with a reason.",
     "A server without gVisor keeps running apps under runc and says so in Settings, with the command that installs it (host hardening); a runtime an admin or plan requires explicitly is still refused without it.",

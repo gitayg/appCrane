@@ -33,13 +33,16 @@ const PUBLISHED = '-A APPCRANE-PUBLISH -p udp -m conntrack --ctorigdstport 31001
 const SAVE = 'for t in iptables ip6tables; do $t-save -t filter | grep -v "^#" | sed "s/ \\[[0-9]*:[0-9]*\\]$//"; done';
 
 // APPCRANE-INPUT holds AppCrane's own surfaces only: its port accepted from
-// the container bridges, new connections to its port and the managed database
+// the container bridges, the coder egress proxy's port accepted from them and
+// appcrane-egr0, new connections to both ports and the managed database
 // ports dropped on the public interface, new connections to the database ports
 // dropped from docker0, nothing else.
-const chain = (ext = 'eth0', dbs = ['45432', '43306', '47017', '46379:46878']) => [
+const chain = (ext = 'eth0', dbs = ['45432', '43306', '47017', '46379:46878'], proxy = '5003') => [
   '-A APPCRANE-INPUT -i docker0 -p tcp -m tcp --dport 5001 -j ACCEPT',
   '-A APPCRANE-INPUT -i br-+ -p tcp -m tcp --dport 5001 -j ACCEPT',
-  ...['5001', ...dbs].map((p) => `-A APPCRANE-INPUT -i ${ext} -p tcp -m tcp --dport ${p} -m conntrack --ctstate NEW -j DROP`),
+  `-A APPCRANE-INPUT -i ${ext} -p tcp -m tcp --dport 5001 -m conntrack --ctstate NEW -j DROP`,
+  ...['docker0', 'br-+', 'appcrane-egr0'].map((i) => `-A APPCRANE-INPUT -i ${i} -p tcp -m tcp --dport ${proxy} -j ACCEPT`),
+  ...[proxy, ...dbs].map((p) => `-A APPCRANE-INPUT -i ${ext} -p tcp -m tcp --dport ${p} -m conntrack --ctstate NEW -j DROP`),
   `-A APPCRANE-INPUT -i docker0 -p tcp -m multiport --dports ${dbs.join(',')} -m conntrack --ctstate NEW -j DROP`,
   '-A APPCRANE-INPUT -j RETURN',
 ];

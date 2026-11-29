@@ -152,6 +152,9 @@ const clearLogs = () => { lines.warn.length = 0; lines.info.length = 0; };
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// depend on the gVisor default's runtime lookup (refused when the list cannot be read).
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 
 const { startApp } = await import('../server/services/docker.js');

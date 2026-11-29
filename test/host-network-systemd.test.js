@@ -74,7 +74,7 @@ test('systemd: unit enabled and active, interim unit removed after it, chains ba
     assert.match(out, /^@@OLD\ninactive\n.*No such file.*\n.*No such file/m);
     assert.match(out, /^@@WANTS\n2$/m);
     assert.ok(out.includes(`@@V4\n${SKELETON}`), out);
-    assert.ok(out.includes(`@@RESTARTED\n${SKELETON}${INPUT}5\n`), `PartOf=docker.service re-applies on a Docker restart: ${out}`);
+    assert.ok(out.includes(`@@RESTARTED\n${SKELETON}${INPUT}6\n`), `PartOf=docker.service re-applies on a Docker restart: ${out}`);
 
     dk('restart', name);
     waitBooted(name);

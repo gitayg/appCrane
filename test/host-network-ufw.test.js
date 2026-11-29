@@ -92,8 +92,9 @@ test('ufw: only scoped rules added (5001 and the DB ports denied on eth0, the DB
   assert.ok(!a1.includes('ufw deny 5001'), 'the global deny 5001 is gone');
   const bridges = ['docker0', 'br-a2d101c04cff'];
   assert.deepEqual(a1.filter((l) => !before.includes(l)).sort(), [
-    ...bridges.map((b) => `ufw allow in on ${b} to any port 5001 proto tcp comment 'appcrane-bridge'`),
-    ...EXT.map((p) => `ufw deny in on eth0 to any port ${p.replace('/tcp', ' proto tcp')} comment 'appcrane-ext'`),
+    ...bridges.flatMap((b) => ['5001', '5003'].map((p) => `ufw allow in on ${b} to any port ${p} proto tcp comment 'appcrane-bridge'`)),
+    "ufw allow in on appcrane-egr0 to any port 5003 proto tcp comment 'appcrane-bridge'",
+    ...[...EXT, '5003/tcp'].map((p) => `ufw deny in on eth0 to any port ${p.replace('/tcp', ' proto tcp')} comment 'appcrane-ext'`),
     ...EXT.slice(1).map((p) => `ufw deny in on docker0 to any port ${p.replace('/tcp', ' proto tcp')} comment 'appcrane-db'`),
   ].sort());
   assert.ok(!a1.some((l) => /^ufw allow (22|80|443)\//.test(l)), 'no 22, 80 or 443 allow added');
@@ -114,6 +115,7 @@ test('ufw: only scoped rules added (5001 and the DB ports denied on eth0, the DB
   const a3 = added(out, 'ADDED3');
   assert.ok(!a3.some((l) => l.includes('br-a2d101c04cff')), 'the stale bridge rule is deleted');
   assert.match(out, /ufw rule no longer AppCrane's deleted: allow in on br-a2d101c04cff to any port 5001 proto tcp/);
+  assert.match(out, /ufw rule no longer AppCrane's deleted: allow in on br-a2d101c04cff to any port 5003 proto tcp/);
   assertBridgesFirst(block(out, 'NUM3'), ['docker0', 'br-3725c188229b']);
   assert.equal(a3.length, a1.length);
 
@@ -122,7 +124,7 @@ test('ufw: only scoped rules added (5001 and the DB ports denied on eth0, the DB
   assertBridgesFirst(n4, ['docker0', 'br-3725c188229b']);
 
   assert.match(out, /Docker could not be asked for its bridges — ufw bridge allows left as they are/);
-  assert.equal(added(out, 'ADDED5').filter((l) => /appcrane-bridge/.test(l)).length, 2, 'Docker down: the bridge allows are kept');
+  assert.equal(added(out, 'ADDED5').filter((l) => /appcrane-bridge/.test(l)).length, 5, 'Docker down: the bridge allows are kept');
   const a6 = added(out, 'ADDED6').filter((l) => /appcrane-db/.test(l));
   assert.deepEqual(a6.sort(), ['55432', '43306', '47017', '46379:46878'].map((p) => `ufw deny in on docker0 to any port ${p} proto tcp comment 'appcrane-db'`).sort(),
     'a database port AppCrane no longer uses loses its docker0 deny');
