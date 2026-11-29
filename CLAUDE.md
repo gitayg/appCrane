@@ -10,6 +10,11 @@ origin/main`, `npm install`, rebuilds the admin SPA, and restarts. So the source
 for any deployed box is its `git remote -v` — you don't pull from a separate distribution
 channel.
 
+`crane update` (cli/index.js) is the other path: it runs the CLI already on disk, so a
+fix to it applies from the update after the one that ships it. Since v2.150.1 it applies
+the Node floor before `git reset` and rebuilds better-sqlite3 when it does not load;
+older CLIs need `npm rebuild better-sqlite3` by hand after a Node major change.
+
 ## Releasing: regenerate the MCP connector catalogue
 When an `appcrane_*` MCP tool is **added, renamed or removed**, or its **input schema
 changes** (a new or renamed argument), two things must be regenerated before the

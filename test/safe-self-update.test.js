@@ -280,6 +280,21 @@ test('preflight refuses a target whose admin SPA build fails, and one that needs
   assert.equal(git(env.live, 'rev-parse', 'HEAD'), head);
 });
 
+// npm keeps an installed better-sqlite3 binary across a Node major change; the
+// staged tree must prove it loads on the Node that will run it.
+test('preflight refuses a target whose better-sqlite3 does not load, and the live tree is untouched', async () => {
+  const env = await setup('native-fails');
+  const stale = "node -e \"const fs=require('fs');fs.mkdirSync('node_modules/better-sqlite3',{recursive:true});fs.writeFileSync('node_modules/better-sqlite3/index.js','const e=new Error(\\'NODE_MODULE_VERSION 127\\');e.code=\\'ERR_DLOPEN_FAILED\\';throw e')\"";
+  writeRelease(env.dev, { version: '2.0.0', postinstall: stale });
+  const head = git(env.live, 'rev-parse', 'HEAD');
+  const r = runUpdate(env);
+  assert.equal(r.preflight.ok, false);
+  assert.equal(r.preflight.step, 'native', r.preflight.error);
+  assert.match(r.preflight.error, /NODE_MODULE_VERSION 127/);
+  assert.equal(git(env.live, 'rev-parse', 'HEAD'), head);
+  assert.equal(read(env.live, 'node_modules', '.marker'), '1.0.0');
+});
+
 test('a target that crashes at boot is rolled back: previous SHA, node_modules, SPA and the DB snapshot', async () => {
   const env = await setup('boot-crash');
   writeRelease(env.dev, { version: '2.0.0', mode: 'crash', migrations: ['001-base.sql', '002-new.sql'] });

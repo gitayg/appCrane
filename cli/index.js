@@ -306,8 +306,43 @@ program
       const fromVersion = readVersion();
       out.info(`Current version: v${fromVersion}`);
 
-      out.info('Pulling latest from GitHub...');
-      const pullOutput = execSync('git fetch origin && git reset --hard origin/main', { cwd: projectDir, stdio: 'pipe' }).toString().trim();
+      out.info('Fetching latest from GitHub...');
+      execFileSync('git', ['fetch', 'origin'], { cwd: projectDir, stdio: 'pipe' });
+
+      // The runtime comes first, before the tree moves: a refusal here leaves
+      // the host exactly as it was. Same policy and commands as self-update.
+      const { planNodeUpgrade, verifyUpgrade } = await import('../server/services/nodeUpgrade.js');
+      const { serviceNode, pathFor, ensureNativeModules } = await import('../server/services/nativeModules.js');
+      const svcNode = serviceNode();
+      const svcEnv = { ...process.env, PATH: pathFor(svcNode) };
+      let floor = null;
+      try {
+        const m = String(JSON.parse(execFileSync('git', ['show', 'origin/main:package.json'], { cwd: projectDir, stdio: 'pipe' }).toString())?.engines?.node || '').match(/(\d+)/);
+        if (m) floor = Number(m[1]);
+      } catch (_) {}
+      if (floor) {
+        const which = (bin) => { try { return execSync(`command -v ${bin}`, { stdio: 'pipe' }).toString().trim(); } catch (_) { return ''; } };
+        const pathMajor = () => Number(execFileSync(svcNode, ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '').split('.')[0]);
+        const plan = planNodeUpgrade({
+          currentMajor: pathMajor(), floor, platform: process.platform,
+          isRoot: process.getuid?.() === 0, hasApt: !!which('apt-get'), nodePath: svcNode.includes('/') ? svcNode : which('node'),
+          skipEnv: process.env.APPCRANE_SKIP_NODE_UPGRADE, arch: process.arch,
+        });
+        if (plan.upgrade && !plan.security && plan.commands) {
+          out.info(plan.message);
+          for (const [bin, args] of plan.commands) {
+            execFileSync(bin, args, { stdio: 'pipe', timeout: 300000, env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } });
+          }
+          const v = verifyUpgrade(pathMajor(), floor);
+          if (!v.ok) { out.err(`Update stopped before anything changed: ${v.message}`); process.exit(1); }
+          out.ok(v.message);
+        } else if (plan.blocking) {
+          out.err(`Update stopped before anything changed: ${plan.message}`);
+          process.exit(1);
+        }
+      }
+
+      const pullOutput = execSync('git reset --hard origin/main', { cwd: projectDir, stdio: 'pipe' }).toString().trim();
       console.log(pullOutput);
 
       const toVersion = readVersion();
@@ -319,11 +354,19 @@ program
 
       out.info('Installing dependencies...');
       try {
-        execSync('npm install --omit=dev --prefer-offline', { cwd: projectDir, stdio: 'pipe', timeout: 120000 });
+        execSync('npm install --omit=dev --prefer-offline', { cwd: projectDir, stdio: 'pipe', timeout: 600000, env: svcEnv });
         out.ok('Dependencies installed');
       } catch (e) {
-        out.warn('npm install failed: ' + e.message);
+        out.err('npm install failed, so AppCrane was not restarted (the running process still has the previous release): ' + e.message);
+        process.exit(1);
       }
+
+      const native = ensureNativeModules(projectDir, { node: svcNode, onLog: (m) => out.info(m) });
+      if (!native.ok) {
+        out.err(`AppCrane was not restarted: ${native.error}`);
+        process.exit(1);
+      }
+      if (native.rebuilt) out.ok('Rebuilt better-sqlite3 for this Node');
 
       out.info('Restarting AppCrane...');
       try {

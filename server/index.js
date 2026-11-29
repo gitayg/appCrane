@@ -820,13 +820,17 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
           return execFileSync('/bin/sh', ['-c', `command -v ${bin}`], { stdio: 'pipe' }).toString().trim();
         } catch (_) { return ''; }
       };
+      // The Node this service runs, not the first one on PATH: a host can carry a
+      // second Node earlier on PATH (production: /usr/local/bin/node 22 ahead of
+      // the unit's /usr/bin/node 24). safe-boot.sh picks Node through PATH itself.
+      const runNode = process.env.APPCRANE_SAFE_BOOT === '1' ? 'node' : process.execPath;
       const plan = planNodeUpgrade({
         currentMajor: Number(process.versions.node.split('.')[0]),
         floor: incomingFloor,
         platform: process.platform,
         isRoot: typeof process.getuid === 'function' && process.getuid() === 0,
         hasApt: !!which('apt-get'),
-        nodePath: which('node'),
+        nodePath: runNode === 'node' ? which('node') : runNode,
         skipEnv: process.env.APPCRANE_SKIP_NODE_UPGRADE,
         arch: process.arch,
         underSafeBoot: process.env.APPCRANE_SAFE_BOOT === '1',
@@ -883,7 +887,7 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
         // Asked of the node now on PATH, not of this process: it keeps running
         // the binary it started with and would report the old version whatever
         // apt did.
-        settle(verdictFor(execFileSync('node', ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '')));
+        settle(verdictFor(execFileSync(runNode, ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '')));
       } else if (plan.security) {
         log.warn(`[self-update] ${plan.message}`);
       } else if (plan.blocking) {
@@ -900,9 +904,10 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
     const {
       preflightUpdate, discardStaging, applyStagedRelease, buildPendingRecord,
     } = await import('./services/selfUpdate.js');
-    const pathNode = execFileSync('node', ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '');
+    const runNode = process.env.APPCRANE_SAFE_BOOT === '1' ? 'node' : process.execPath;
+    const pathNode = execFileSync(runNode, ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '');
     const preflight = preflightUpdate({
-      cwd, sha: targetSha, db: getDb(), nodeVersion: pathNode, skipEngineCheck: !!req.query.force,
+      cwd, sha: targetSha, db: getDb(), nodeVersion: pathNode, nodeBin: runNode, skipEngineCheck: !!req.query.force,
       onLog: (m) => log.info(`[self-update] ${m}`),
     });
     if (!preflight.ok) {

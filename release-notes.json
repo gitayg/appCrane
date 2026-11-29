@@ -1,9 +1,15 @@
 {
+  "2.150.1": [
+    "`crane update` brings Node up to the release's version before it updates, and rebuilds the database module when Node changed, instead of restarting into a crash.",
+    "It no longer restarts AppCrane when installing dependencies fails or the database module does not load; the running version stays up.",
+    "Updating from the dashboard checks that the database module loads on the new Node before anything changes.",
+    "Both use the Node AppCrane actually runs on, so a second Node earlier on the server's PATH no longer makes the dashboard update refuse or build for the wrong version."
+  ],
   "2.150.0": [
     "The coder works on GitHub apps that sign in with a personal access token: Release opens a pull request and previews its branch in sandbox; production changes only when the pull request is merged.",
     "AI-written code runs in a tighter sandbox (isolated network, read-only root, gVisor when the app needs it), and a platform admin can log or limit where it connects (observe by default).",
     "FIPS 140-3 mode on any Linux: AppCrane brings its own validated OpenSSL module, FIPS builds of Caddy and Trivy, and FIPS database images; MongoDB needs Enterprise there, and webhook secrets get a Rotate button.",
-    "AppCrane now runs on Node 24; an existing server moves to it on its next update."
+    "AppCrane now runs on Node 24. Updating from the dashboard installs it when AppCrane runs as root with apt or starts through safe-boot.sh; otherwise install Node 24 first."
   ],
   "2.149.0": [
     "Per-app disk limits: each app environment gets a soft limit that warns and a hard limit that is enforced. A platform admin can move an environment's data onto its own fixed-size disk image, so a write past the hard limit fails with \"disk full\" and no other app is affected; new environments get one on their first deploy. Files written inside the container are capped by stopping a container over its limit. Warnings go to the owners and platform admins. On an existing server, an admin runs the host hardening installer again before any app can move.",

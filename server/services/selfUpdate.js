@@ -11,6 +11,7 @@ import { execFileSync } from 'child_process';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, cpSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { ensureSpaBuilt } from './spaBuilder.js';
+import { probeNativeModules, pathFor } from './nativeModules.js';
 
 const SPA_OUT = join('docs', 'admin-app');
 const STAMP = '.built-from';
@@ -75,7 +76,7 @@ export function pendingMigrationsAt(cwd, sha, db) {
  * Prove the target commit installs and builds, without touching the live tree.
  * Returns {ok, step?, error?, sha, targetVersion, pendingMigrations, spa, stagingDir}.
  */
-export function preflightUpdate({ cwd, sha, db, nodeVersion, skipEngineCheck = false, onLog = () => {} }) {
+export function preflightUpdate({ cwd, sha, db, nodeVersion, nodeBin = 'node', skipEngineCheck = false, onLog = () => {} }) {
   const { root, staging } = workDirs(cwd);
   const fail = (step, error) => ({ ok: false, step, error, sha, stagingDir: staging });
   const git = (args, dir = cwd) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', timeout: 60000 }).toString().trim();
@@ -105,9 +106,12 @@ export function preflightUpdate({ cwd, sha, db, nodeVersion, skipEngineCheck = f
   try {
     onLog('preflight: npm ci --omit=dev in staging');
     execFileSync('npm', ['ci', '--omit=dev', '--prefer-offline', '--no-audit', '--no-fund'], {
-      cwd: staging, stdio: 'pipe', timeout: 600000,
+      cwd: staging, stdio: 'pipe', timeout: 600000, env: { ...process.env, PATH: pathFor(nodeBin) },
     });
   } catch (e) { return fail('install', errText(e)); }
+
+  const native = probeNativeModules(staging, { node: nodeBin });
+  if (!native.ok) return fail('native', `better-sqlite3 was installed but does not load on the Node that will run it: ${native.error}`);
 
   const liveStamp = join(cwd, SPA_OUT, STAMP);
   if (existsSync(liveStamp)) {
