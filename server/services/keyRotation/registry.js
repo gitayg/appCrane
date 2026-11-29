@@ -27,6 +27,7 @@ export const COLUMNS = [
   ['secret_connections', ['credentials_enc']],
   ['api_connections', ['credentials_enc', 'identity_secret_enc']],
   ['app_egress_tokens', ['token_encrypted']],
+  ['helper_egress_tokens', ['token_encrypted']],
   ['it_setup_changes', ['after_enc', 'before_enc']],
 ];
 

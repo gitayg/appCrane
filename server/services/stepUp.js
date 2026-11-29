@@ -45,6 +45,7 @@ export const ACTIONS = Object.freeze({
   reveal_production_secret: Object.freeze({ label: 'reveal a production secret', keys: 'grant', perApp: true }),
   promote_production: Object.freeze({ label: 'promote to production', keys: 'allow', perApp: true }),
   delete_app: Object.freeze({ label: 'delete an app', keys: 'grant', apiKey: 'allow', perApp: true }),
+  rotate_webhook_secret: Object.freeze({ label: "rotate an app's webhook secret", keys: 'grant', apiKey: 'grant', perApp: true }),
   manage_api_keys: Object.freeze({ label: 'create or rotate API keys', keys: 'allow', perApp: false }),
   security_settings: Object.freeze({ label: 'change sign-in, SSO, SCIM or security settings', keys: 'grant', apiKey: 'allow', perApp: false }),
   grant_platform_admin: Object.freeze({ label: 'grant platform admin', keys: 'grant', apiKey: 'allow', perApp: false }),

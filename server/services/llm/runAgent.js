@@ -25,6 +25,8 @@ import log from '../../utils/logger.js';
 import { OOM_APP_FLAG } from '../oomPriority.js';
 import { CPU_APP_FLAG } from '../cpuPriority.js';
 import { getPlatformAnthropicKey, writeSecretEnvFile } from '../platformAnthropicKey.js';
+import { helperSandboxArgs, fitHelperArgv, releaseHelperSandbox } from '../builder/helperSandbox.js';
+import { studioNpmCacheDir, NPM_CACHE_MOUNT } from '../appstudio/workspacePush.js';
 
 const DEFAULT_TIMEOUT = parseInt(process.env.CODER_TIMEOUT_MS || '1800000', 10);
 
@@ -398,6 +400,13 @@ class Agent extends EventEmitter {
     this._startCleanups = [];
     this._stderrTail = [];
     this._stdinCredential = stdinCredential;
+    this._resolveSandbox = null;
+  }
+
+  // run mode: the network and runtime flags are only known asynchronously
+  // (helperSandboxArgs), so start() resolves them and splices them in at `at`.
+  deferSandboxArgs(fn, at) {
+    this._resolveSandbox = { fn, at };
   }
 
   /** Last ~20 lines of docker/agent stderr — useful for diagnosing nonzero exit codes. */
@@ -444,6 +453,25 @@ class Agent extends EventEmitter {
   }
 
   start() {
+    if (!this._resolveSandbox) {
+      this._dockerArgs = fitHelperArgv(this._dockerArgs);
+      return this._spawn();
+    }
+    const { fn, at } = this._resolveSandbox;
+    this._resolveSandbox = null;
+    Promise.resolve().then(fn).then((extra) => {
+      if (this._stopped) { releaseHelperSandbox(extra); return; }
+      this._dockerArgs.splice(at, 0, ...extra);
+      this._dockerArgs = fitHelperArgv(this._dockerArgs);
+      this.registerCleanup(() => { releaseHelperSandbox(extra); });
+      this._spawn();
+    }, (err) => {
+      this._runCleanups();
+      if (!this._stopped) this.emit('error', err);
+    });
+  }
+
+  _spawn() {
     // detached: true → process group leader so stop() can kill grandchildren too
     this._child = spawn('docker', this._dockerArgs, { stdio: 'pipe', detached: true });
     this._timer = setTimeout(() => {
@@ -545,10 +573,23 @@ export function runAgentExec({
 // ── run mode — used by enhancement coder + Ask (fresh container per job) ──
 
 export function runAgentNew(opts) {
-  const { args, secrets, cleanups, stdinCredential } = buildRunAgentNew(opts);
+  const { args, secrets, cleanups, stdinCredential, sandboxAt } = buildRunAgentNew(opts);
   const agent = new Agent(args, opts.timeoutMs ?? DEFAULT_TIMEOUT, secrets, stdinCredential);
   for (const fn of cleanups) agent.registerCleanup(fn);
+  if (opts.sandboxArgs == null) {
+    agent.deferSandboxArgs(() => helperSandboxArgs(agentSandboxOpts(opts)), sandboxAt);
+  }
   return agent;
+}
+
+/** The argv runAgentNew starts, sandbox flags resolved, minus the credential (as runAgentNewArgs). */
+export async function runAgentNewResolvedArgs(opts) {
+  return fitHelperArgv(runAgentNewArgs({ ...opts, sandboxArgs: await helperSandboxArgs(agentSandboxOpts(opts)) }));
+}
+
+// egressKind: which helper kind the egress log files the run under (helperPolicy.js HELPER_KINDS).
+function agentSandboxOpts(opts) {
+  return { slug: opts.appSlug || null, kind: opts.egressKind || 'agent', name: opts.containerName || null };
 }
 
 /**
@@ -607,11 +648,13 @@ function buildRunAgentNew({
   allowedTools  = [],                    // MCP tool names pre-approved for Plan / Edits-only modes
   secrets       = [],                    // further values scrubbed from the agent's output
   addHosts      = [],                    // --add-host entries, e.g. 'host.docker.internal:host-gateway'
-  readOnlyRoot  = false,                 // --read-only root filesystem
-  tmpfs         = [],                    // --tmpfs specs, e.g. '/tmp:rw,size=512m'
+  readOnlyRoot  = true,                  // --read-only root filesystem
+  tmpfs         = null,                  // --tmpfs specs; null = /tmp and the home dir
+  npmCache      = null,                  // bind the app's npm cache (NPM_CACHE_MOUNT); null = when appSlug is set and the workspace is rw
   pidsLimit     = 256,
   pull          = null,                  // --pull policy: 'never' | 'missing' | 'always'
-  memorySwap    = null,                  // --memory-swap; null leaves Docker's default
+  memorySwap    = null,                  // --memory-swap; null pins it to --memory (no swap)
+  sandboxArgs   = null,                  // helperSandboxArgs() result; null = runAgentNew resolves it at start
   cmd           = null,                  // argv replacing `sh -c <claude ...>` (tests only)
 }) {
   if (!image) throw new Error('runAgentNew: image required');
@@ -619,11 +662,13 @@ function buildRunAgentNew({
   if (pull != null && !PULL_POLICIES.has(pull)) throw new Error(`runAgentNew: unsupported pull policy '${pull}'`);
 
   // SECURITY hardening (v1.27.34 H7): drop all Linux capabilities,
-  // forbid suid escalation, cap PIDs. Network stays default because
-  // the agent needs to reach GitHub + npm; further isolation would
-  // require a per-app outbound proxy (out of scope today).
+  // forbid suid escalation, cap PIDs. The network and the gVisor runtime come
+  // from helperSandboxArgs (the isolated app network, which still has outbound
+  // NAT for GitHub, npm and Anthropic), spliced in at sandboxAt.
   const args = ['run', '--rm'];
   if (pull) args.push('--pull', pull);
+  const sandboxAt = args.length;
+  if (sandboxArgs) args.push(...sandboxArgs);
   args.push(
     OOM_APP_FLAG,
     CPU_APP_FLAG,
@@ -632,13 +677,20 @@ function buildRunAgentNew({
     `--pids-limit=${pidsLimit}`,
   );
   if (readOnlyRoot) args.push('--read-only');
-  for (const t of tmpfs) args.push('--tmpfs', t);
+  for (const t of tmpfs ?? (readOnlyRoot ? [
+    '/tmp:rw,exec,nosuid,nodev,size=512m',
+    `${homeDir}:rw,exec,nosuid,nodev,size=256m,uid=100,gid=101,mode=0700`,
+    // A bind below ~/.claude (skills, credentials) makes Docker create it as
+    // root on the home tmpfs, so the agent could not write its own state there.
+    ...(claudeHomeDir ? [] : [`${homeDir}/.claude:rw,exec,nosuid,nodev,size=128m,uid=100,gid=101,mode=0700`]),
+  ] : [])) args.push('--tmpfs', t);
   for (const h of addHosts) args.push('--add-host', h);
   if (containerName) args.push('--name', containerName);
   args.push('--label', 'appcrane=true');
   for (const [k, v] of Object.entries(labels)) args.push('--label', `${k}=${v}`);
   args.push(`--memory=${memory}`);
-  if (memorySwap) args.push(`--memory-swap=${memorySwap}`);
+  // Equal to --memory: no swap. Omitted, Docker defaults to 2x (docker.js startApp).
+  args.push(`--memory-swap=${memorySwap || memory}`);
   args.push(`--cpus=${cpus}`);
   args.push('--workdir', workdir);
   args.push('-e', `HOME=${homeDir}`);
@@ -688,6 +740,13 @@ function buildRunAgentNew({
     args.push('-v', `${m.host}:${m.container}${m.mode ? `:${m.mode}` : ''}`);
     preflight.push({ path: m.container, mode: m.mode === 'ro' ? 'r' : 'rw', label: 'Extra mount' });
   }
+  // npm's cache on the host, per app (the dir AppStudio's own npm helper uses),
+  // not in the home tmpfs: there it counted against --memory and an ordinary
+  // `npm install` of a Next.js + MUI app ran out of space (ENOSPC at 256m).
+  if (npmCache ?? (!!appSlug && workspaceMode !== 'ro')) {
+    args.push('-v', `${studioNpmCacheDir(appSlug)}:${NPM_CACHE_MOUNT}`, '-e', `npm_config_cache=${NPM_CACHE_MOUNT}`);
+    preflight.push({ path: NPM_CACHE_MOUNT, mode: 'dw', label: 'npm cache' });
+  }
 
   // Bind skills assigned to this app under ~/.claude/skills/ so the CLI's
   // native loader discovers them. The mount dir is a per-call symlink farm;
@@ -717,7 +776,7 @@ function buildRunAgentNew({
   } else {
     args.push(image, ...tail);
   }
-  return { args, bareArgs, secrets: [cred.oauthToken, cred.apiKey, ...secrets], cleanups, stdinCredential: stdinCred };
+  return { args, bareArgs, sandboxAt, secrets: [cred.oauthToken, cred.apiKey, ...secrets], cleanups, stdinCredential: stdinCred };
 }
 
 // One-shot wrapper: run a fresh container, collect text + usage into a Promise.

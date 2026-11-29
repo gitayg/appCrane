@@ -999,9 +999,12 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
   const egressMod = await import('./egress/container.js');
   const egress = await egressMod.egressPlan({ slug, env });
   // gVisor (services/containerRuntime.js): [] for runc, ['--runtime=runsc']
-  // when policy requires it, or a throw when the host lacks runsc — before the
-  // stop, so a refused start leaves the running container serving.
-  const runtimeArgs = await (await import('./containerRuntime.js')).runtimeRunArgs(slug);
+  // plus the upstream resolv.conf mount when policy requires it, or a throw
+  // when the host lacks runsc or a reachable nameserver — before the stop, so
+  // a refused start leaves the running container serving. An egress-enforced
+  // app gets no resolver of its own: it shares the anchor's, which points
+  // nowhere on purpose, and reaches the internet only through the proxy.
+  const runtimeArgs = await (await import('./containerRuntime.js')).runtimeRunArgs(slug, undefined, { dns: !egress });
 
   await stopApp(slug, env).catch(() => {});
   // Now that nothing of this app is running, a declared volume's path is

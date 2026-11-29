@@ -1,0 +1,160 @@
+name: FIPS images (managed databases + Studio)
+
+# The managed Postgres, MariaDB and Redis images and the Studio (coder) image
+# with OpenSSL 3.5.9 and its FIPS provider (CMVP #5586) built from the official
+# tarball per the security policy (infra/fips/openssl/build-openssl.sh), for
+# AppCrane's FIPS mode (docs/FIPS-IMAGES.md, server/services/fipsImages.js).
+#
+#   tag fips-images-v*  build every image for linux/amd64 and linux/arm64 and
+#                       push to ghcr.io/<owner>/appcrane-<engine>-fips:<tag>
+#                       (the tags fipsImages.js names) plus :<tag>-<release>
+#   pull_request        build linux/amd64 only and run the image checks,
+#                       publish nothing
+#   workflow_dispatch   same as pull_request
+#
+# Every image runs appcrane-fips-check while it is built (the core and the
+# provider are 3.5.9, the provider is active, the default provider is not
+# loaded, MD5 is refused, the server binaries resolve this OpenSSL), so a
+# build that would not run in FIPS mode fails here. linux/amd64 is the
+# architecture of the security policy's tested Linux environments; linux/arm64
+# is built too and is outside them.
+
+on:
+  push:
+    tags: ['fips-images-v*']
+  pull_request:
+    paths: ['infra/fips/openssl/**', 'infra/fips/postgres/**', 'infra/fips/mariadb/**', 'infra/fips/redis/**',
+            'infra/fips/studio.Dockerfile', '.github/workflows/fips-images.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: postgres-16
+            repo: appcrane-postgres-fips
+            file: infra/fips/postgres/Dockerfile
+            base: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+            tag: 16.16-openssl3.5.9
+          - name: postgres-17
+            repo: appcrane-postgres-fips
+            file: infra/fips/postgres/Dockerfile
+            base: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+            tag: 17.12-openssl3.5.9
+          - name: mariadb-11.4
+            repo: appcrane-mariadb-fips
+            file: infra/fips/mariadb/Dockerfile
+            base: mariadb:11.4.14-noble@sha256:3142de550b6cd60c30636e2b260eb2f923fe10a5675e88dc86a8ea09eacda8c5
+            tag: 11.4.14-openssl3.5.9
+          - name: mariadb-12.3
+            repo: appcrane-mariadb-fips
+            file: infra/fips/mariadb/Dockerfile
+            base: mariadb:12.3.4-noble@sha256:7a6c5d2070f93bb2b233ca818e46dc5ae2f25dd655f794e5216e36dba2d114a3
+            tag: 12.3.4-openssl3.5.9
+          - name: redis-8.10
+            repo: appcrane-redis-fips
+            file: infra/fips/redis/Dockerfile
+            base: redis:8.10.3-trixie@sha256:91cc9227bca4d2f717b1ad33d2ebba8127c16b0c2ca731dd9e6010d7629227a5
+            tag: 8.10.3-openssl3.5.9
+          - name: studio-node24
+            repo: appcrane-studio-fips
+            file: infra/fips/studio.Dockerfile
+            base: node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+            tag: node24.22.3-openssl3.5.9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # SECURITY: the tag reaches the shell through env, and is checked
+      # against a strict charset before use.
+      - name: Image name
+        id: name
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ matrix.repo }}
+          IMAGE_TAG: ${{ matrix.tag }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/${REPO}"
+          tags="${image}:${IMAGE_TAG}"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            printf '%s' "$TAG" | grep -Eq '^fips-images-v[0-9A-Za-z.-]{1,40}$' || { echo "Refusing tag: $TAG" >&2; exit 1; }
+            tags="${tags},${image}:${IMAGE_TAG}-${TAG#fips-images-}"
+          fi
+          echo "image=${image}" >> "$GITHUB_OUTPUT"
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_EVENT_NAME}" = push ]; then
+            echo "platforms=linux/amd64,linux/arm64" >> "$GITHUB_OUTPUT"
+          else
+            echo "platforms=linux/amd64" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Build (and push on a tag)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/fips
+          file: ${{ matrix.file }}
+          build-args: |
+            BASE=${{ matrix.base }}
+            NODE_BASE=${{ matrix.base }}
+          platforms: ${{ steps.name.outputs.platforms }}
+          push: ${{ github.event_name == 'push' }}
+          load: ${{ github.event_name != 'push' }}
+          provenance: false
+          tags: ${{ steps.name.outputs.tags }}
+
+      - name: Run the FIPS check in the built image (amd64)
+        if: github.event_name != 'push'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          IMAGE_TAG: ${{ matrix.tag }}
+        run: |
+          set -euo pipefail
+          docker run --rm --user 0 --entrypoint /usr/local/bin/appcrane-fips-check "${IMAGE}:${IMAGE_TAG}"
+
+      - name: Attest build provenance
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.name.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+      - name: Summary
+        if: github.event_name == 'push'
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          IMAGE_TAG: ${{ matrix.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "${IMAGE}:${IMAGE_TAG}"
+            echo ""
+            echo "    ${IMAGE}@${DIGEST}"
+          } >> "$GITHUB_STEP_SUMMARY"

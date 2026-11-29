@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -73,6 +73,8 @@ writeFileSync(
   // Exit 0 with a value the daemon does not actually have: some Docker
   // versions render a missing template value this way instead of failing.
   + '  if (process.env.CRANE_TEST_INSPECT_JUNK) { process.stdout.write(process.env.CRANE_TEST_INSPECT_JUNK + "\\n"); process.exit(0); }\n'
+  // The tar export asks for the id and size together.
+  + '  if (argv.join(" ").includes("{{.Size}}")) { process.stdout.write("sha256:" + "0".repeat(64) + "|" + (process.env.CRANE_TEST_IMAGE_SIZE || "1000") + "\\n"); process.exit(0); }\n'
   // A real daemon answers --format {{.Id}} with a bare sha256 image id.
   + '  process.stdout.write("sha256:" + "0".repeat(64) + "\\n"); process.exit(0);\n'
   + '}\n'
@@ -81,7 +83,22 @@ writeFileSync(
   + '  writeFileSync(pulled, "1");\n'
   + '  process.stdout.write("Status: Downloaded\\n"); process.exit(0);\n'
   + '}\n'
+  + 'if (argv[0] === "save") {\n'
+  + '  if (process.env.CRANE_TEST_SAVE_FAIL) fail(process.env.CRANE_TEST_SAVE_FAIL);\n'
+  // A classic-store tar: its manifest names the image id as the config, and
+  // docker save writes it 0600 whatever the umask.
+  + '  const out = argv[argv.indexOf("-o") + 1];\n'
+  + '  const d = require("fs").mkdtempSync(out + ".m-");\n'
+  + '  writeFileSync(join(d, "manifest.json"), JSON.stringify([{ Config: "blobs/sha256/" + "0".repeat(64), Layers: [] }]));\n'
+  + '  require("child_process").execFileSync("tar", ["-cf", out, "-C", d, "manifest.json"]);\n'
+  + '  require("fs").chmodSync(out, 0o600);\n'
+  + '  process.exit(0);\n'
+  + '}\n'
+  + 'if (argv[0] === "info") { process.stdout.write(JSON.stringify([["Backing Filesystem", "extfs"], ["Supports d_type", "true"]]) + "\\n"); process.exit(0); }\n'
   + 'if (argv[0] === "run") {\n'
+  // Whether the tar bound into the scanner exists while the scanner runs.
+  + '  const bind = argv.find((a) => a.endsWith(":/scan/image.tar:ro"));\n'
+  + '  writeFileSync(f + ".tar", JSON.stringify({ bind, exists: !!bind && existsSync(bind.split(":")[0]) }));\n'
   + '  if (process.env.CRANE_TEST_SCAN_FATAL) fail(process.env.CRANE_TEST_SCAN_FATAL);\n'
   + '  if (process.env.CRANE_TEST_SCAN_GARBAGE) { process.stdout.write("not json at all"); process.exit(0); }\n'
   + '  const rf = process.env.CRANE_TEST_REPORT_FILE;\n'
@@ -96,7 +113,15 @@ process.env.CRANE_TEST_REPORT_FILE = REPORT_FILE;
 process.env.PATH = `${SHIM_DIR}:${process.env.PATH}`;
 
 function dockerCalls() {
-  return readdirSync(ARGV_DIR).sort().map(f => JSON.parse(readFileSync(join(ARGV_DIR, f), 'utf8')));
+  return readdirSync(ARGV_DIR).filter(f => !f.endsWith('.tar')).sort().map(f => JSON.parse(readFileSync(join(ARGV_DIR, f), 'utf8')));
+}
+/** What the shim saw of the bound tar during each `docker run`. */
+function tarSeen() {
+  return readdirSync(ARGV_DIR).filter(f => f.endsWith('.tar')).map(f => JSON.parse(readFileSync(join(ARGV_DIR, f), 'utf8')));
+}
+const TAR_ROOT = join(DATA_DIR, 'trivy-scan');
+function tarDirsLeft() {
+  try { return readdirSync(TAR_ROOT); } catch { return []; }
 }
 const PULLED_MARKER = join(DATA_DIR, 'scanner-pulled');
 function reset() {
@@ -108,6 +133,8 @@ function reset() {
   delete process.env.CRANE_TEST_SCAN_FATAL;
   delete process.env.CRANE_TEST_SCAN_GARBAGE;
   delete process.env.CRANE_TEST_INSPECT_JUNK;
+  delete process.env.CRANE_TEST_SAVE_FAIL;
+  delete process.env.CRANE_TEST_IMAGE_SIZE;
   // A failed pull is remembered for 15 minutes (deploys skip without waiting);
   // each test starts from a process that has not tried one.
   _setScannerDockerForTests(null);
@@ -208,6 +235,9 @@ const { scanApp, latestScan, compareVersions } = await import('../server/service
 const {
   SCANNER_IMAGE, scanTargetFor, mapTrivyReport, ensureScanner, runScanner, scanImage, _setScannerDockerForTests,
 } = await import('../server/services/imageScan.js');
+// The free-space rule before a tar export is tested in trivy-sbom-tar.test.js;
+// here the disk is a roomy fake, since the machine running this may be over 90% full.
+(await import('../server/services/trivyImageTar.js'))._setStatfsForTests(async () => ({ bsize: 4096, blocks: 2 ** 30, bavail: 2 ** 29 }));
 
 let slot = 900;
 function makeImageApp(slug, { imageRef = 'odoo:19' } = {}) {
@@ -349,9 +379,12 @@ test('the scanner is invoked against the digest, and the tag never appears', asy
 
   await scanApp(db, app, 'production', 'deploy');
 
+  const saves = dockerCalls().filter(c => c[0] === 'save');
+  assert.equal(saves.length, 1, JSON.stringify(saves));
+  assert.equal(saves[0][saves[0].length - 1], digest, `exported ${JSON.stringify(saves[0])}`);
   const args = runArgs();
-  assert.equal(args[args.length - 1], digest, `scanned ${args[args.length - 1]}`);
-  assert.ok(!args.includes('odoo:19'), `the moving tag reached docker: ${JSON.stringify(args)}`);
+  assert.deepEqual(args.slice(-2), ['--input', '/scan/image.tar'], JSON.stringify(args));
+  for (const call of dockerCalls()) assert.ok(!call.includes('odoo:19'), `the moving tag reached docker: ${JSON.stringify(call)}`);
 });
 
 test('the scanner runs in a pinned container, not as a host binary', async () => {
@@ -369,10 +402,19 @@ test('the scanner runs in a pinned container, not as a host binary', async () =>
   assert.match(SCANNER_IMAGE, /^aquasec\/trivy:\d+\.\d+\.\d+$/);
   assert.ok(!SCANNER_IMAGE.endsWith(':latest'));
 
-  // The socket mount is what lets Trivy read the image out of the LOCAL
-  // daemon; without it Trivy falls back to 'remote' and needs the registry
-  // credentials all over again.
-  assert.ok(args.includes('/var/run/docker.sock:/var/run/docker.sock'), JSON.stringify(args));
+  // No docker socket: it is root on the host. Trivy reads a `docker save`
+  // tar, bound read-only, on the isolated app network rather than docker0
+  // next to the managed databases, with no capabilities and a read-only root.
+  assert.ok(!args.some(a => a.includes('docker.sock')), JSON.stringify(args));
+  const flag = (name) => args[args.indexOf(name) + 1];
+  assert.equal(flag('--network'), 'appcrane-apps', JSON.stringify(args));
+  assert.ok(args.includes('--cap-drop=ALL'), JSON.stringify(args));
+  assert.equal(flag('--security-opt'), 'no-new-privileges', JSON.stringify(args));
+  assert.ok(args.includes('--read-only'), JSON.stringify(args));
+  assert.equal(flag('--tmpfs'), '/tmp', JSON.stringify(args));
+  const bind = args.find(a => a.endsWith(':/scan/image.tar:ro'));
+  assert.ok(bind && bind.startsWith(`${TAR_ROOT}/`), JSON.stringify(args));
+  assert.ok(args.indexOf(bind) < args.indexOf(SCANNER_IMAGE), 'the tar bind must be a docker flag, not a Trivy argument');
   // The vulnerability database is cached between scans. Measured: 12.5s cold
   // against 2.1s warm.
   assert.ok(args.some(a => a.endsWith(':/root/.cache/trivy')), JSON.stringify(args));
@@ -381,6 +423,39 @@ test('the scanner runs in a pinned container, not as a host binary', async () =>
   assert.ok(args.includes('--scanners') && args.includes('vuln'), JSON.stringify(args));
   assert.ok(args.includes('--format') && args.includes('json'), JSON.stringify(args));
   assert.ok(args.includes('--rm'), JSON.stringify(args));
+});
+
+test('the image tar exists while Trivy reads it and is gone after success and every failure', async () => {
+  const cases = [
+    ['success', () => setReport(VULNERABLE_REPORT), true],
+    ['Trivy fails', () => { process.env.CRANE_TEST_SCAN_FATAL = 'FATAL boom'; }, true],
+    ['Trivy output unparseable', () => { process.env.CRANE_TEST_SCAN_GARBAGE = '1'; }, true],
+    ['docker save fails', () => { process.env.CRANE_TEST_SAVE_FAIL = 'Error response from daemon: No such image'; }, false],
+  ];
+  for (const [label, arrange, ran] of cases) {
+    reset();
+    arrange();
+    const run = await runScanner(`x@sha256:${'c'.repeat(64)}`);
+    assert.equal(run.ok, label === 'success', `${label}: ${JSON.stringify(run)}`);
+    const seen = tarSeen();
+    assert.equal(seen.length, ran ? 1 : 0, `${label}: ${JSON.stringify(seen)}`);
+    if (ran) {
+      assert.equal(seen[0].exists, true, `${label}: the tar was not there while Trivy ran`);
+      assert.match(seen[0].bind, new RegExp(`^${TAR_ROOT}/[0-9a-f]{32}/image\\.tar:/scan/image\\.tar:ro$`));
+    }
+    assert.deepEqual(tarDirsLeft(), [], `${label}: a tar directory was left behind`);
+  }
+  assert.equal(statSync(TAR_ROOT).mode & 0o777, 0o700);
+});
+
+test('an image too large for the free disk is refused before docker save starts', async () => {
+  reset();
+  process.env.CRANE_TEST_IMAGE_SIZE = String(2 ** 60);
+  const run = await runScanner(`x@sha256:${'c'.repeat(64)}`);
+  assert.equal(run.ok, false);
+  assert.match(run.error, /^image scan failed for x@sha256:c{64}: not enough free space to export/);
+  assert.deepEqual(dockerCalls().filter(c => c[0] === 'save' || c[0] === 'run'), [], 'a save or scan started');
+  assert.deepEqual(tarDirsLeft(), []);
 });
 
 // ---------------------------------------------------------------------------

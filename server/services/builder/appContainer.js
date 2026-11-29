@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { mkdirSync, chmodSync, existsSync, rmSync, readdirSync, mkdtempSync, openSync, closeSync, renameSync } from 'fs';
+import { mkdirSync, chmodSync, existsSync, rmSync, readdirSync, mkdtempSync, openSync, closeSync, renameSync, writeFileSync, readFileSync, readSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
 import { getDb } from '../../db.js';
@@ -17,6 +17,10 @@ import { OOM_APP_FLAG } from '../oomPriority.js';
 import { CPU_APP_FLAG } from '../cpuPriority.js';
 import { admitContainer, reserveMemory } from '../memoryAdmission.js';
 import { resolveHostGatewayAddHostSync } from '../hostGateway.js';
+import { helperSandboxArgs, fitHelperArgv, releaseHelperSandboxFor } from './helperSandbox.js';
+import { NPM_CACHE_MOUNT } from '../appstudio/workspacePush.js';
+import { isolatedGitArgs, isolatedGitEnv } from '../localGit.js';
+import { isGitHubCoderApp, githubCoderToken, cleanGithubRepo, githubHostGit, fetchGithubCommit } from './githubRelease.js';
 
 const STUDIO_IMAGE  = process.env.APPSTUDIO_IMAGE || 'appcrane-studio:latest';
 const IDLE_EVICT_MS = parseInt(process.env.CODER_IDLE_MS || '1800000', 10); // 30 min
@@ -117,6 +121,20 @@ export function attachmentsDirFor(slug, sessionId) { return join(appDir(slug), '
 export const STUDIO_UID = 100;
 export const STUDIO_GID = 101;
 
+// npm's cache for the coder container, on the host: in a tmpfs it counted
+// against --memory and ran out of space. Its own dir, not AppStudio's
+// (workspacePush.studioNpmCacheDir), and wiped with the workspace on evict:
+// shared by the app's coder users exactly as the container itself is.
+export function coderNpmCacheDirFor(slug) { return join(appDir(slug), 'npm-cache'); }
+
+function prepareCoderNpmCacheDir(slug) {
+  const dir = coderNpmCacheDirFor(slug);
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o777);
+  try { execFileSync('chown', [`${STUDIO_UID}:${STUDIO_GID}`, dir], { stdio: 'pipe' }); } catch (_) {}
+  return dir;
+}
+
 function prepareTranscriptDir(slug) {
   const dir = transcriptDirFor(slug);
   mkdirSync(dir, { recursive: true });
@@ -197,30 +215,154 @@ export function setClaudeSessionId(slug, id) {
   if (c?.ready && id && c.claudeSessionId !== id) c.claudeSessionId = id;
 }
 
+// A GitHub-connected app's unreleased work, saved when its workspace is evicted
+// or swept on restart: one git bundle per rescue, outside the workspace. There
+// is no credentialed push from a timer, so it stays on this host and the next
+// workspace gets it back as a branch, agent/saved-<ts>.
+export function savedWorkDirFor(slug) { return join(appDir(slug), 'saved'); }
+
+const SAVED_BUNDLE_RE = /^(\d{10,16})-([A-Za-z0-9][A-Za-z0-9._-]*)\.bundle$/;
+// A branch an earlier rescue brought into the workspace. It goes into the next
+// rescue too, because its bundle is deleted once it has been imported.
+const SAVED_REF_RE = /^refs\/heads\/agent\/saved-\d{10,16}$/;
+
+// The commit a workspace was cloned at, recorded by AppCrane outside the
+// workspace (the agent can rewrite every ref inside it). A GitHub release cuts
+// its pull request branch from this commit.
+function workspaceBaseFile(slug) { return join(appDir(slug), 'workspace-base.json'); }
+
+export function workspaceBaseCommit(slug, workspaceDir = null) {
+  try {
+    const rec = JSON.parse(readFileSync(workspaceBaseFile(slug), 'utf8')); // host-read-ok: AppCrane's own record, outside the workspace
+    if (workspaceDir && resolve(String(workspaceDir)) !== resolve(String(rec.workspaceDir))) return null;
+    return /^[0-9a-f]{40}$/.test(rec.sha) ? rec.sha : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function hostGitSync(dir, args, extra = []) {
+  return execFileSync('git', isolatedGitArgs(null, [...extra, '-C', dir, ...args]), { // host-git-ok: pre-mount
+    env: isolatedGitEnv(), stdio: ['ignore', 'pipe', 'pipe'], timeout: 300000,
+  }).toString();
+}
+
+function bundlePrerequisites(file) {
+  const fd = openSync(file, 'r'); // host-read-ok: a bundle in AppCrane's own saved dir, not the workspace
+  try {
+    const buf = Buffer.alloc(64 * 1024);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const header = buf.subarray(0, n).toString('latin1').split('\n\n')[0];
+    return header.split('\n').filter((l) => /^-[0-9a-f]{40}/.test(l)).map((l) => l.slice(1, 41));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Bring every saved bundle into a fresh workspace: its HEAD as
+ * agent/saved-<ts>, and any agent/saved-* branch it carries under its own
+ * name. Returns the bundle files that were imported; the caller deletes them
+ * once the workspace is in use, since from then on the workspace holds the
+ * work and its own rescue saves it again.
+ */
+async function importSavedWork(app, workspaceDir, remote, onLog) {
+  const dir = savedWorkDirFor(app.slug);
+  if (!existsSync(dir)) return [];
+  const imported = [];
+  const files = [];
+  for (const name of readdirSync(dir).filter((n) => SAVED_BUNDLE_RE.test(n)).sort()) {
+    const ts = SAVED_BUNDLE_RE.exec(name)[1];
+    const file = join(dir, name);
+    try {
+      const refspecs = [];
+      for (const line of hostGitSync(workspaceDir, ['bundle', 'list-heads', file]).split('\n')) {
+        const ref = line.trim().split(/\s+/)[1];
+        if (ref === 'HEAD') refspecs.push(`HEAD:refs/heads/agent/saved-${ts}`);
+        else if (SAVED_REF_RE.test(ref || '')) refspecs.push(`${ref}:${ref}`);
+      }
+      if (!refspecs.length) throw new Error('the bundle carries no branch to import');
+      const missing = bundlePrerequisites(file).filter((sha) => {
+        try { hostGitSync(workspaceDir, ['cat-file', '-e', `${sha}^{commit}`]); return false; } catch (_) { return true; }
+      });
+      for (const sha of missing) await fetchGithubCommit(join(workspaceDir, '.git'), sha, { ...remote, branch: app.branch || 'main' });
+      hostGitSync(workspaceDir, ['fetch', '--quiet', '--no-tags', '--', file, ...refspecs], ['-c', 'protocol.file.allow=always']);
+      imported.push(...refspecs.map((r) => r.split(':')[1].replace(/^refs\/heads\//, '')));
+      files.push(file);
+    } catch (err) {
+      log.warn(`appContainer: could not bring saved work ${name} into ${app.slug}'s workspace (kept at ${file}): ${err.message}`);
+    }
+  }
+  if (imported.length) onLog?.(`[appContainer:git] Unreleased work saved from earlier sessions is on ${imported.join(', ')}`);
+  return files;
+}
+
+// A GitHub-connected app: a host-side clone with the app's PAT in git's
+// environment only. The origin URL git records carries no credential, and
+// refs/remotes/origin/<branch> is there for the eviction rescue to bundle
+// against.
+async function cloneGitHubWorkspace(app, workspaceDir, onLog) {
+  const token = await githubCoderToken(app);
+  const { url } = cleanGithubRepo(app);
+  const branch = app.branch || 'main';
+  if (branch.startsWith('-')) throw new Error(`refusing branch ${JSON.stringify(branch)}: it would read as a git option`);
+  onLog?.(`[appContainer:git] Cloning ${url} for ${app.slug} (${branch})…`);
+  await githubHostGit(null, [
+    'clone', '--quiet', '--template=', '--depth', '1', '--branch', branch, '--', url, workspaceDir,
+  ], { url, token });
+  const sha = hostGitSync(workspaceDir, ['rev-parse', 'HEAD']).trim();
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`the fresh clone of ${app.slug} has no commit at HEAD`);
+  writeFileSync(workspaceBaseFile(app.slug), JSON.stringify({ workspaceDir, sha }), { mode: 0o600 });
+  return importSavedWork(app, workspaceDir, { url, token }, onLog);
+}
+
+/**
+ * Save a leftover workspace's unreleased work the way an eviction does, then
+ * remove it. If the rescue fails the workspace is moved aside (as the restart
+ * sweep does), never deleted.
+ */
+function rescueThenRemove(slug, workspaceDir, why) {
+  if (!existsSync(workspaceDir)) return null;
+  let preserved;
+  try {
+    preserved = preserveWorkspace(slug, workspaceDir);
+    if (preserved?.preserved) log.info(`appContainer: saved unreleased work for ${slug} to ${preserved.branch} (${why})`);
+  } catch (err) {
+    const aside = join(appDir(slug), `unsaved-workspace-${Date.now()}`);
+    try { renameSync(workspaceDir, aside); } catch (_) {}
+    log.error(`appContainer: could not save ${slug}'s workspace (${why}: ${err.message}); kept it at ${aside}`);
+    return { preserved: false, reason: 'error', error: err.message, keptAt: aside };
+  }
+  try { rmSync(workspaceDir, { recursive: true, force: true }); } catch (_) {}
+  return preserved;
+}
+
 async function cloneWorkspace(app, branchName, onLog) {
   const workspaceDir = workspaceDirFor(app.slug);
-  // No workspace caching — start fresh every time the container is created
-  if (existsSync(workspaceDir)) {
-    try { rmSync(workspaceDir, { recursive: true, force: true }); } catch (_) {}
-  }
+  // No workspace caching — start fresh every time the container is created,
+  // but never at the cost of work a leftover workspace still holds.
+  rescueThenRemove(app.slug, workspaceDir, 'before a fresh clone');
   mkdirSync(workspaceDir, { recursive: true });
   chmodSync(workspaceDir, 0o777);
 
-  // The coder works on Crane-hosted apps only. Both routes that create a
-  // container (POST /api/coder/:slug/session and .../resume) run
-  // assertCraneHosted first, so a GitHub-backed app cannot get here; this is
-  // the second check, not the first. The GitHub clone branch that stood here
-  // (and the token handling it needed) was removed in v2.92.1: v2.83.0
-  // retired /api/agents and gated resume, which left it unreachable.
-  if (!usesLocalRepo(app)) {
-    throw new Error(`The coder works on Crane-hosted apps only, and ${app.slug} is not one.`);
+  // The coder works on Crane-hosted apps and on GitHub-connected apps with a
+  // personal access token. Both routes that create a container (POST
+  // /api/coder/:slug/session and .../resume) run assertCodable first; this is
+  // the second check, not the first.
+  rmSync(workspaceBaseFile(app.slug), { force: true });
+  let importedBundles = [];
+  if (isGitHubCoderApp(app)) {
+    importedBundles = await cloneGitHubWorkspace(app, workspaceDir, onLog);
+  } else if (!usesLocalRepo(app)) {
+    throw new Error(`The coder works on Crane-hosted and GitHub-connected apps only, and ${app.slug} is neither.`);
+  } else {
+    // Crane-hosted source: the repo is a bare repo on this host, reached by
+    // path. There is no remote, so there is no credential. localGit's clone runs
+    // git with the host's config, hooks and credential helpers cut off, exactly
+    // as a deploy clone does.
+    onLog?.(`[appContainer:git] Cloning Crane-hosted repo for ${app.slug} (${app.branch || 'main'})…`);
+    await cloneLocalRepoForDeploy(app, workspaceDir, app.branch || 'main');
   }
-  // Crane-hosted source: the repo is a bare repo on this host, reached by
-  // path. There is no remote, so there is no credential. localGit's clone runs
-  // git with the host's config, hooks and credential helpers cut off, exactly
-  // as a deploy clone does.
-  onLog?.(`[appContainer:git] Cloning Crane-hosted repo for ${app.slug} (${app.branch || 'main'})…`);
-  await cloneLocalRepoForDeploy(app, workspaceDir, app.branch || 'main');
 
   // Host git is safe HERE and only here: the directory was just removed and
   // re-cloned by AppCrane, and no container mounts it yet (startContainer runs
@@ -246,13 +388,63 @@ async function cloneWorkspace(app, branchName, onLog) {
   // user it could not write there.
   try { execFileSync('chown', ['-R', `${STUDIO_UID}:${STUDIO_GID}`, workspaceDir], { stdio: 'pipe' }); } catch (_) {}
 
-  return workspaceDir;
+  return { workspaceDir, importedBundles };
 }
 
 // The --memory=2g below, in MB, for memory admission.
 export const CODER_MEMORY_MB = 2048;
 
-function startContainer(slug, workspaceDir, onLog) {
+// Read-only root, as the Crew app coder has it (crewAppCoderRunner.js). The
+// agent writes ~/.claude.json and ~/.claude/shell-snapshots; the
+// second tmpfs keeps ~/.claude the agent's own, because Docker creates the
+// missing parent of a deeper bind as root (measured: ~/.claude root 0755 on a
+// home tmpfs alone, and mkdir ~/.claude/shell-snapshots denied). `exec`
+// because Docker mounts a --tmpfs noexec otherwise, and scripts the agent puts
+// under ~ then fail with 126. npm's cache is not in ~ but in the app's host
+// cache dir (coderNpmCacheDirFor).
+export const CODER_TMPFS = [
+  '/tmp:rw,exec,nosuid,nodev,size=512m',
+  `/home/studio:rw,exec,nosuid,nodev,size=512m,uid=${STUDIO_UID},gid=${STUDIO_GID},mode=0700`,
+  `/home/studio/.claude:rw,exec,nosuid,nodev,size=128m,uid=${STUDIO_UID},gid=${STUDIO_GID},mode=0700`,
+];
+
+export async function coderRunArgs({ slug, containerName, workspaceDir, transcriptDir, credsFile = null, skillsDir = null, npmCacheDir = null }) {
+  // SECURITY hardening (v1.27.34 H7): drop all caps, no-new-privs, pids-limit.
+  const args = [
+    'run', '-d', '--rm',
+    '--name', containerName,
+    '--label', 'appcrane=true',
+    '--label', 'appcrane.container.type=app',
+    '--label', `app.slug=${slug}`,
+    ...await helperSandboxArgs({ slug, kind: 'coder', name: containerName }),
+    OOM_APP_FLAG,
+    CPU_APP_FLAG,
+    '--memory=2g', '--memory-swap=2g', '--cpus=1',
+    '--cap-drop=ALL',
+    '--security-opt', 'no-new-privileges:true',
+    '--pids-limit=512',
+    '--read-only',
+    ...CODER_TMPFS.flatMap((t) => ['--tmpfs', t]),
+    // The coder's read-only AppCrane MCP endpoint (services/coderMcpKey.js).
+    // A name for a route the bridge already has, the convention
+    // CRANE_INTERNAL_URL uses (services/hostGateway.js): what the agent may do
+    // there is decided by its per-turn key on the server, not by the network.
+    '--add-host', resolveHostGatewayAddHostSync(),
+    '-v', `${workspaceDir}:/workspace`,
+    '-v', `${transcriptDir}:${CONTAINER_CLAUDE_PROJECTS_DIR}`,
+  ];
+  if (npmCacheDir) args.push('-v', `${npmCacheDir}:${NPM_CACHE_MOUNT}`, '-e', `npm_config_cache=${NPM_CACHE_MOUNT}`);
+  // Mount creds at BOTH credentials.json and .credentials.json — newer
+  // Claude Code releases moved to the dot-prefixed path. Mount both so a
+  // CLI version bump in the studio image doesn't silently break auth.
+  if (credsFile) args.push('-v', `${credsFile}:/home/studio/.claude/credentials.json`);
+  if (credsFile) args.push('-v', `${credsFile}:/home/studio/.claude/.credentials.json`);
+  if (skillsDir) args.push('-v', `${skillsDir}:/home/studio/.claude/skills:ro`);
+  args.push(STUDIO_IMAGE, 'tail', '-f', '/dev/null');
+  return fitHelperArgv(args);
+}
+
+async function startContainer(slug, workspaceDir, onLog) {
   const containerName = containerNameFor(slug);
   // Clean up any leftover container with the same name (previous AppCrane process)
   try { execFileSync('docker', ['rm', '-f', containerName], { stdio: 'pipe', timeout: 10000 }); } catch (_) {}
@@ -269,35 +461,11 @@ function startContainer(slug, workspaceDir, onLog) {
   // so the next `claude -p --resume <id>` fails and the model starts over
   // behind a chat log the user still sees in full.
   const transcriptDir = prepareTranscriptDir(slug);
-  // SECURITY hardening (v1.27.34 H7): drop all caps, no-new-privs, pids-limit.
-  // Network stays default — agent needs GitHub + npm.
-  const args = [
-    'run', '-d', '--rm',
-    '--name', containerName,
-    '--label', 'appcrane=true',
-    '--label', 'appcrane.container.type=app',
-    '--label', `app.slug=${slug}`,
-    OOM_APP_FLAG,
-    CPU_APP_FLAG,
-    '--memory=2g', '--cpus=1',
-    '--cap-drop=ALL',
-    '--security-opt', 'no-new-privileges:true',
-    '--pids-limit=512',
-    // The coder's read-only AppCrane MCP endpoint (services/coderMcpKey.js).
-    // A name for a route the bridge already has, the convention
-    // CRANE_INTERNAL_URL uses (services/hostGateway.js): what the agent may do
-    // there is decided by its per-turn key on the server, not by the network.
-    '--add-host', resolveHostGatewayAddHostSync(),
-    '-v', `${workspaceDir}:/workspace`,
-    '-v', `${transcriptDir}:${CONTAINER_CLAUDE_PROJECTS_DIR}`,
-  ];
-  // Mount creds at BOTH credentials.json and .credentials.json — newer
-  // Claude Code releases moved to the dot-prefixed path. Mount both so a
-  // CLI version bump in the studio image doesn't silently break auth.
-  if (credsMount)  args.push('-v', `${credsMount.tmpFile}:/home/studio/.claude/credentials.json`);
-  if (credsMount)  args.push('-v', `${credsMount.tmpFile}:/home/studio/.claude/.credentials.json`);
-  if (skillsMount) args.push('-v', `${skillsMount.dir}:/home/studio/.claude/skills:ro`);
-  args.push(STUDIO_IMAGE, 'tail', '-f', '/dev/null');
+  const args = await coderRunArgs({
+    slug, containerName, workspaceDir, transcriptDir,
+    credsFile: credsMount?.tmpFile || null, skillsDir: skillsMount?.dir || null,
+    npmCacheDir: prepareCoderNpmCacheDir(slug),
+  });
 
   onLog?.(`[appContainer] Starting ${containerName}…`);
   const out = execFileSync('docker', args, { stdio: 'pipe', timeout: 30000 });
@@ -330,7 +498,8 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
     } catch (_) {
       log.warn(`appContainer: ${slug} container disappeared, recreating`);
       containers.delete(slug);
-      notifyEvict(slug, 'container-vanished');
+      const preserved = rescueThenRemove(slug, existing.workspaceDir, 'its container vanished');
+      notifyEvict(slug, 'container-vanished', preserved);
     }
   }
 
@@ -345,7 +514,7 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
       what: 'coder session', subject: `the coder for ${slug}`,
     });
     await ensureStudioImage(onLog);
-    const workspaceDir = await cloneWorkspace(app, branchName, onLog);
+    const { workspaceDir, importedBundles } = await cloneWorkspace(app, branchName, onLog);
     try {
       await writeSnapshot(app, workspaceDir, onLog);
     } catch (err) {
@@ -355,7 +524,7 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
     const release = reserveMemory(name, CODER_MEMORY_MB * 1024 * 1024);
     let started;
     try {
-      started = startContainer(slug, workspaceDir, onLog);
+      started = await startContainer(slug, workspaceDir, onLog);
     } finally {
       release();
     }
@@ -374,6 +543,7 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
       credsCleanup,
     };
     containers.set(slug, c);
+    for (const file of importedBundles) { try { rmSync(file, { force: true }); } catch (_) {} }
     log.info(`appContainer: created for ${slug} (container ${containerId.slice(0, 12)}, branch ${branchName})`);
     return c;
   })();
@@ -486,10 +656,11 @@ function preserveWorkspace(slug, workspaceDir, forSession = null) {
 
   const db = getDb();
   const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
-  // A GitHub-backed app is untouched: its source lives behind a remote it has
-  // its own branch-and-push flow for, and a credentialed push is not something
-  // to start from a timer.
-  if (!app || !usesLocalRepo(app)) return { preserved: false, reason: 'not_crane_hosted' };
+  // A GitHub-connected app's work is saved as a bundle on this host
+  // (saveGitHubWorkspace): a credentialed push is not something to start from
+  // a timer.
+  const github = !!app && isGitHubCoderApp(app);
+  if (!app || (!github && !usesLocalRepo(app))) return { preserved: false, reason: 'not_crane_hosted' };
 
   const session = forSession || db.prepare(`
     SELECT id, user_id FROM coder_sessions
@@ -498,7 +669,8 @@ function preserveWorkspace(slug, workspaceDir, forSession = null) {
   `).get(slug, workspaceDir);
   if (!session) return { preserved: false, reason: 'no_session' };
 
-  const branch = assertPreserveBranchSafe(agentPreserveBranch(session.user_id, session.id), app);
+  const branch = github ? null : assertPreserveBranchSafe(agentPreserveBranch(session.user_id, session.id), app);
+  if (github && !SAFE_BRANCH_ID_RE.test(String(session.id))) throw new Error(`appContainer: refusing to save work for session ${JSON.stringify(String(session.id))}`);
 
   gitIn(workspaceDir, ['add', '-A']);
   let staged = stagedPaths(workspaceDir);
@@ -530,16 +702,25 @@ function preserveWorkspace(slug, workspaceDir, forSession = null) {
   }
 
   const head = gitIn(workspaceDir, ['rev-parse', 'HEAD']).trim();
+  const savedRefs = github
+    ? gitIn(workspaceDir, ['for-each-ref', '--format=%(objecttype) %(refname)', 'refs/heads/agent/'])
+      .split('\n').map((l) => l.trim().split(' ')).filter(([t, r]) => t === 'commit' && SAVED_REF_RE.test(r || '')).map(([, r]) => r)
+    : [];
   // Nothing new at all — neither an uncommitted edit nor a commit the agent made
   // itself — so there is nothing to write. An empty ref would be noise a user
   // has to read and dismiss.
-  let upstream = null;
-  try { upstream = gitIn(workspaceDir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${app.branch || 'main'}^{commit}`]).trim(); } catch (_) {}
+  let upstream = github ? workspaceBaseCommit(slug, workspaceDir) : null;
+  if (!upstream) {
+    try { upstream = gitIn(workspaceDir, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${app.branch || 'main'}^{commit}`]).trim(); } catch (_) {}
+  }
   // Both come out of a repository the agent can rewrite and go back in as
   // argv (bundle create, update-ref), so they must be object names, nothing else.
   if (!/^[0-9a-f]{40}$/.test(head)) throw new Error(`workspace HEAD is not a commit id: ${JSON.stringify(head.slice(0, 80))}`);
   if (upstream && !/^[0-9a-f]{40}$/.test(upstream)) upstream = null;
-  if (!staged.length && head === upstream) return { preserved: false, reason: 'no_changes', skippedEnvFiles };
+  const savedAhead = savedRefs.length && upstream
+    ? Number(gitIn(workspaceDir, ['rev-list', '--count', ...savedRefs, '--not', upstream]).trim()) > 0
+    : savedRefs.length > 0;
+  if (!staged.length && head === upstream && !savedAhead) return { preserved: false, reason: 'no_changes', skippedEnvFiles };
 
   // A session can be evicted more than once: it is resumed, gets a FRESH clone
   // of the deploy branch, and is evicted again. That second commit is not a
@@ -562,6 +743,7 @@ function preserveWorkspace(slug, workspaceDir, forSession = null) {
   // AppCrane created, with localGit's scratch environment and hooks cut off;
   // the bundle is data — objects and one ref — and git executes nothing from
   // it. Not to `origin` either: remote.origin.url is the agent's to rewrite.
+  if (github) return saveGitHubWorkspace(slug, workspaceDir, session, upstream, { head, savedRefs, files: staged.length, skippedEnvFiles });
   const bundle = bundleWorkspace(workspaceDir, upstream);
   try {
     const targets = [branch, ...Array.from({ length: 9 }, (_, i) => `${branch}.${i + 2}`)];
@@ -575,6 +757,31 @@ function preserveWorkspace(slug, workspaceDir, forSession = null) {
   } finally {
     bundle.cleanup();
   }
+}
+
+/**
+ * A GitHub-connected app's rescue: the same bundle (HEAD's commits the base does
+ * not have, plus the agent/saved-* branches an earlier rescue brought in), kept
+ * under savedWorkDirFor(slug) instead of being unbundled into a repository. The
+ * next workspace fetches it as agent/saved-<ts>.
+ */
+function saveGitHubWorkspace(slug, workspaceDir, session, upstream, { head, savedRefs = [], files, skippedEnvFiles }) {
+  const dir = savedWorkDirFor(slug);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const ts = String(Date.now());
+  const final = join(dir, `${ts}-${session.id}.bundle`);
+  const partial = `${final}.partial`;
+  const fd = openSync(partial, 'w', 0o600); // host-read-ok: a write fd in AppCrane's own saved dir, not the workspace
+  try {
+    gitIn(workspaceDir, ['bundle', 'create', '-', 'HEAD', ...savedRefs, ...(upstream ? ['--not', upstream] : [])], { stdout: fd, timeout: 300000 });
+  } catch (err) {
+    closeSync(fd);
+    rmSync(partial, { force: true });
+    throw err;
+  }
+  closeSync(fd);
+  renameSync(partial, final);
+  return { preserved: true, branch: `agent/saved-${ts}`, bundle: final, commit: head, files, skippedEnvFiles };
 }
 
 /**
@@ -620,6 +827,7 @@ export function evict(slug, reason = 'manual', { preserved: alreadyPreserved = n
     // Nothing in memory — still kill any leftover container from a previous process
     try { execFileSync('docker', ['rm', '-f', `appcrane-app-${slug}`], { stdio: 'pipe', timeout: 10000 }); } catch (_) {}
   }
+  releaseHelperSandboxFor(containerNameFor(slug));
 
   // After the container is stopped, so nothing inside it is writing to the
   // workspace while it is staged; before the wipe, which is the whole point.
@@ -650,6 +858,8 @@ export function evict(slug, reason = 'manual', { preserved: alreadyPreserved = n
   }
   // No workspace caching — wipe the directory so the next session re-clones fresh
   try { rmSync(workspaceDir, { recursive: true, force: true }); } catch (_) {}
+  try { rmSync(workspaceBaseFile(slug), { force: true }); } catch (_) {}
+  try { rmSync(coderNpmCacheDirFor(slug), { recursive: true, force: true }); } catch (_) {}
   if (c) log.info(`appContainer: evicted ${slug} (${reason})`);
   notifyEvict(slug, reason, preserved);
   return !!c;
@@ -724,8 +934,9 @@ export function recoverOrphans() {
       const dir = join(root, slug);
       let entries = [];
       try { entries = readdirSync(dir); } catch (_) { continue; }
+      entries.sort((a, b) => (a === 'workspace' ? -1 : b === 'workspace' ? 1 : 0));
       for (const entry of entries) {
-        if (entry === 'claude-projects' || entry === 'attachments' || entry.startsWith('unsaved-workspace-')) continue;
+        if (entry === 'claude-projects' || entry === 'attachments' || entry === 'saved' || entry.startsWith('unsaved-workspace-')) continue;
         // A restart must not be the one eviction that loses unreleased work: save
         // it to agent/<user>/<session> first, as an idle eviction does. If that
         // fails, keep the workspace aside rather than delete it.

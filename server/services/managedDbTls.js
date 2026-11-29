@@ -88,8 +88,10 @@ const R = SERVER_RUNTIME_PATH;
  * A FIXED literal: the only variable part is the engine user, which comes from
  * the table above. Nothing a caller supplies reaches this string.
  */
-export function installSnippet(engine) {
-  const user = ENGINE_USER[engine];
+export function installSnippet(engine, { user: as = null } = {}) {
+  // `as`: the MongoDB Enterprise image's user (managedMongo.js), the only other one.
+  if (as !== null && !(engine === 'mongo' && as === 'mongod')) throw new Error(`managedDbTls: no engine user '${as}' for '${engine}'`);
+  const user = as || ENGINE_USER[engine];
   if (!user) throw new Error(`managedDbTls: no engine user for '${engine}'`);
   // Redis also carries admin.key: the client key AppCrane's own redis-cli
   // presents to the instance's per-scope CA (dbCerts.ensureRedisAdminCert).

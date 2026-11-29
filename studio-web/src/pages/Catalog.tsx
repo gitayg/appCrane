@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { adminApi } from '../adminApi'
+import { adminApi, ApiError } from '../adminApi'
+import { MongoFipsNotice } from '../components/crypto/MongoFipsNotice'
+import { getMongoProvisionView, type MongoProvisionView, type MongoMissing } from '../components/crypto/mongoFips'
 import { useAppTabs } from '../components/AppTabsContext'
 import { serverDate } from '../utils/serverDate'
 import { PasswordInput } from '../components/secret/PasswordInput'
@@ -1064,6 +1066,17 @@ function InstallDialog({ entry, onClose, onCreated }: {
   // the 409 branch in submit().
   const [takenSlug, setTakenSlug] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
+  // MongoDB under APPCRANE_FIPS (server/services/fipsMongo.js): whether a new
+  // MongoDB database can be created now, asked before Deploy so a refusal is
+  // explained here rather than after the app row exists.
+  const [mongoFips, setMongoFips] = useState<MongoProvisionView | null>(null)
+  const loadMongoFips = useCallback(() => {
+    if (need?.engine !== 'mongo') return
+    getMongoProvisionView().then(setMongoFips).catch(() => setMongoFips(null))
+  }, [need?.engine])
+  useEffect(() => { loadMongoFips() }, [loadMongoFips])
+  const [fipsRefusal, setFipsRefusal] = useState<{ mode: string; missing: MongoMissing[]; settings_path: string } | null>(null)
+  const mongoRefused = Boolean(need?.engine === 'mongo' && dbMode === 'provision' && mongoFips?.refused)
   const [done, setDone] = useState<
     { slug: string; name: string; deploying: boolean; provisioned: boolean; injectedEnv: string[]; wroteEnv: string[] } | null
   >(null)
@@ -1143,6 +1156,7 @@ function InstallDialog({ entry, onClose, onCreated }: {
   if (!portOk) blockers.push('a container port between 1 and 65535')
   if (!healthOk) blockers.push("a health path starting with '/'")
   if (exposed && !ack) blockers.push('the acknowledgement below')
+  if (mongoRefused) blockers.push('MongoDB Enterprise set up for FIPS mode (see the database section)')
 
   async function submit() {
     setSubmitting(true)
@@ -1325,6 +1339,19 @@ function InstallDialog({ entry, onClose, onCreated }: {
         // distinct from either neighbour, because the retry is of the DATABASE,
         // not of the app: pressing Deploy again from this dialog would create a
         // second app under a second slug.
+        const fips = err instanceof ApiError && err.code === 'FIPS_MONGO_COMMUNITY'
+          ? (err.details as { fips_mongo?: { mode: string; missing: MongoMissing[]; settings_path: string } }).fips_mongo
+          : undefined
+        if (fips) {
+          setFipsRefusal(fips)
+          setWarning(
+            'The app was created, but its MongoDB database was not: this AppCrane requires FIPS mode and MongoDB Enterprise is not ' +
+            'set up yet (see below). The first deploy was NOT started. Once it is set up, provision the database from Manage and deploy.',
+          )
+          setDone({ slug, name: name.trim(), deploying: false, provisioned: false, injectedEnv: [], wroteEnv })
+          setSubmitting(false)
+          return
+        }
         setWarning(
           'The app was created, but provisioning its ' + need.engineLabel + ' database failed: ' +
           (err instanceof Error ? err.message : String(err)) +
@@ -1487,6 +1514,9 @@ function InstallDialog({ entry, onClose, onCreated }: {
                   {warning}
                 </div>
               )}
+              {fipsRefusal && (
+                <MongoFipsNotice mode={fipsRefusal.mode} missing={fipsRefusal.missing} refused settingsPath={fipsRefusal.settings_path} />
+              )}
               <div style={{ display: 'flex', gap: 8 }}>
                 <button className="btn btn-accent" onClick={() => navigate('/applications')}>Watch the deploy</button>
                 <button className="btn" onClick={onCreated}>Back to the catalogue</button>
@@ -1558,6 +1588,12 @@ function InstallDialog({ entry, onClose, onCreated }: {
                       The password is generated on the server, stored encrypted and never returned to this page,
                       so there is nothing here to copy or leak. That user can reach this app's database and no
                       other on that server.
+                      {need.engine === 'mongo' && mongoFips && (mongoFips.refused || mongoFips.warning) && (
+                        <div style={{ marginTop: 8, color: 'var(--text)' }}>
+                          <MongoFipsNotice mode={mongoFips.mode} missing={mongoFips.missing} refused={mongoFips.refused}
+                            settingsPath={mongoFips.settings_path} onReady={loadMongoFips} />
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <>

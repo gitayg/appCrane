@@ -21,12 +21,16 @@
 # --tls-cert / --tls-key: skip ACME and use a pre-provisioned cert (required for
 #   HSTS-preloaded domains where browsers block HTTP challenges).
 #
+# --fips: run AppCrane's Node process with the OpenSSL FIPS provider AppCrane
+#   ships (scripts/fips-enable.sh, docs/FIPS.md): downloaded and checked
+#   against its pinned SHA-256, or built here when no pinned build exists.
+#
 # Flags override env vars. ADMIN_NAME defaults to "admin" when not set.
 # Re-running is safe — every step is idempotent.
 
 set -euo pipefail
 
-NODE_MAJOR=22
+NODE_MAJOR=24
 REPO_URL="https://github.com/gitayg/appCrane.git"
 
 log()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
@@ -41,10 +45,11 @@ while [[ $# -gt 0 ]]; do
     --admin-name)   ADMIN_NAME="${2:?--admin-name requires a value}";    shift 2 ;;
     --tls-cert)     TLS_CERT_FILE="${2:?--tls-cert requires a value}";   shift 2 ;;
     --tls-key)      TLS_KEY_FILE="${2:?--tls-key requires a value}";     shift 2 ;;
+    --fips)         CRANE_FIPS=1;                                        shift ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | grep '^#' | sed 's/^# \?//'
       exit 0 ;;
-    *) die "Unknown flag: $1  (supported: --domain, --admin-email, --admin-name, --tls-cert, --tls-key)" ;;
+    *) die "Unknown flag: $1  (supported: --domain, --admin-email, --admin-name, --tls-cert, --tls-key, --fips)" ;;
   esac
 done
 
@@ -444,6 +449,22 @@ for _ in {1..20}; do
   curl -fsS http://localhost:5001/api/info >/dev/null 2>&1 && break
   sleep 0.5
 done
+
+# ---------- FIPS provider (--fips) ---------------------------------------
+
+if [[ "${CRANE_FIPS:-0}" == 1 ]]; then
+  log "Enabling FIPS mode for AppCrane (scripts/fips-enable.sh)"
+  if ! "$REPO_DIR/scripts/fips-enable.sh"; then
+    warn "No usable prebuilt FIPS provider; building it from the OpenSSL source"
+    "$REPO_DIR/scripts/fips-enable.sh" --from-source || die "FIPS mode could not be enabled; see the output above and docs/FIPS.md"
+  fi
+  log "Installing the FIPS build of Caddy (scripts/fips-caddy.sh)"
+  bash "$REPO_DIR/scripts/fips-caddy.sh" install || warn "The FIPS build of Caddy could not be installed; Caddy stays outside the FIPS claim (docs/FIPS-GO.md)"
+  for _ in {1..20}; do
+    curl -fsS http://localhost:5001/api/info >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+fi
 
 # ---------- admin init ---------------------------------------------------
 

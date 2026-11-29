@@ -318,7 +318,13 @@ router.get('/:slug/database', requireAppAccess, async (req, res) => {
     rethrowEngineError(err);
   }
 
-  res.json({ databases, engines: svc.SUPPORTED_ENGINES, ...sandboxDbFields(req, databases) });
+  let mongoFips = null;
+  if (databases.some((d) => d.engine === 'mongo')) {
+    const fipsMongo = await import('../services/fipsMongo.js');
+    const s = fipsMongo.mongoFipsStatus();
+    mongoFips = { mode: s.mode ?? null, server_edition: s.server_edition ?? null, ok: Boolean(s.ok), settings_path: fipsMongo.SETTINGS_PATH };
+  }
+  res.json({ databases, engines: svc.SUPPORTED_ENGINES, mongo_fips: mongoFips, ...sandboxDbFields(req, databases) });
 });
 
 /**
@@ -702,6 +708,56 @@ serversRouter.get('/servers', requireAuth, requirePlatformAdmin, async (_req, re
   }
 
   res.json({ servers });
+});
+
+/**
+ * MongoDB under APPCRANE_FIPS (services/fipsMongo.js).
+ *
+ *   GET  /mongo-fips                 any signed-in user: can a NEW Mongo
+ *                                    database be created now, and if not, what
+ *                                    is missing (the provisioning dialog)
+ *   GET  /mongo-enterprise           platform admin: the Enterprise set-up
+ *   PUT  /mongo-enterprise           platform admin, dashboard session,
+ *                                    step-up: { image?, acknowledge?,
+ *                                    reference?, withdraw? }; a new image is
+ *                                    pulled and measured before it is stored
+ *   POST /mongo-enterprise/convert   same gate, { confirm: true }: restart the
+ *                                    shared server on Enterprise in FIPS mode
+ *
+ * The licence acknowledgement is a person's statement, so no API key, MCP key
+ * or agent can give it (requireStepUp lets a platform-admin API key through).
+ */
+function requireMongoEnterpriseSession(req, _res, next) {
+  if (req.auth_kind !== 'session') {
+    return next(new AppError('The MongoDB Enterprise setting is changed only from a signed-in dashboard session, not with an API key, MCP key or agent: it records a person\'s licence confirmation.', 403, 'SESSION_REQUIRED'));
+  }
+  next();
+}
+
+serversRouter.get('/mongo-fips', requireAuth, async (_req, res) => {
+  const fipsMongo = await import('../services/fipsMongo.js');
+  res.json(fipsMongo.provisionView());
+});
+
+serversRouter.get('/mongo-enterprise', requireAuth, requirePlatformAdmin, async (_req, res) => {
+  const fipsMongo = await import('../services/fipsMongo.js');
+  res.json(fipsMongo.enterpriseView());
+});
+
+serversRouter.put('/mongo-enterprise', requireAuth, requirePlatformAdmin, requireMongoEnterpriseSession, requireStepUp('security_settings'), async (req, res) => {
+  const fipsMongo = await import('../services/fipsMongo.js');
+  res.json(await fipsMongo.updateEnterpriseSetting(req.body, req.user));
+});
+
+serversRouter.post('/mongo-enterprise/convert', requireAuth, requirePlatformAdmin, requireMongoEnterpriseSession, requireStepUp('security_settings'), async (req, res) => {
+  const svc = await engineModule();
+  const fipsMongo = await import('../services/fipsMongo.js');
+  try {
+    await svc.convertMongoServer(req.user, { confirm: req.body?.confirm === true });
+  } catch (err) {
+    rethrowEngineError(err);
+  }
+  res.json({ ...fipsMongo.enterpriseView(), message: 'The managed MongoDB server now runs MongoDB Enterprise in FIPS mode on its existing data.' });
 });
 
 export default router;

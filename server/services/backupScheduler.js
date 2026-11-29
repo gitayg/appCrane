@@ -23,6 +23,7 @@ import { PassThrough, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import { exportDataArchive } from './configBackup.js';
 import { s3PutObject, s3GetObject, s3DeleteObject, s3UploadStream, s3DeleteObjects, DEFAULT_PART_SIZE } from './s3.js';
+import { assertS3SecretUsable } from './hmacKeys.js';
 import { encryptStream, archiveKey, ENC_SUFFIX, signManifest } from './backupCrypto.js';
 import { RETENTION_DEFAULTS } from './backupRetention.js';
 import {
@@ -215,6 +216,7 @@ export function getBackupConfig() {
 }
 
 export function setBackupConfig(patch, userId) {
+  if (patch.secret_access_key) assertS3SecretUsable(patch.secret_access_key);
   const db = getDb();
   if (patch.encrypt === undefined && !get(db, K.bucket) && patch.bucket) set(db, K.encrypt, encryptSetting(db), userId);
   const map = { enabled: v => set(db, K.enabled, v ? '1' : '0', userId),

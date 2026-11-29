@@ -23,6 +23,7 @@ import { makeGuardedLookup, assertHostNotBlocked, isBlockedAddress } from './rem
 import { getServiceTokenPlaintext } from './appServiceToken.js';
 import { renderEvent } from './tasksEvents.js';
 import log from '../utils/logger.js';
+import { isFipsKeyLengthError } from './hmacKeys.js';
 
 export const WEBHOOK_LIMITS = Object.freeze({
   URL_MAX: 2048,
@@ -151,8 +152,15 @@ async function deliver(appId, eventId) {
     const token = getServiceTokenPlaintext(app);
     if (!token) { last = { ok: false, reason: 'no_service_token', permanent: true }; break; }
     const ts = String(Math.floor(Date.now() / 1000));
+    let signature;
+    try { signature = signBody(token, ts, body); } catch (e) {
+      if (!isFipsKeyLengthError(e)) throw e;
+      log.warn(`[tasks] webhook for app ${appId} not sent: WEBHOOK_SECRET_TOO_SHORT_FOR_FIPS, the app's service token is shorter than 14 bytes, which the FIPS provider refuses as an HMAC key; clear its stored service token and redeploy, which issues a new 32-byte one`);
+      last = { ok: false, reason: 'service_token_too_short_for_fips', permanent: true };
+      break;
+    }
     last = await post(url, {
-      headers: { 'X-AppCrane-Timestamp': ts, 'X-AppCrane-Signature': signBody(token, ts, body), 'X-AppCrane-Event-Id': String(ev.id) },
+      headers: { 'X-AppCrane-Timestamp': ts, 'X-AppCrane-Signature': signature, 'X-AppCrane-Event-Id': String(ev.id) },
       body,
     });
     if (last.ok || last.permanent) break;

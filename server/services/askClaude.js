@@ -14,6 +14,7 @@ import { runLocalAskJob } from './askLocalRepo.js';
 import { OOM_APP_FLAG } from './oomPriority.js';
 import { CPU_APP_FLAG } from './cpuPriority.js';
 import { getPlatformAnthropicKey } from './platformAnthropicKey.js';
+import { helperSandboxArgs, releaseHelperSandboxFor } from './builder/helperSandbox.js';
 
 const ASK_IMAGE      = process.env.APPSTUDIO_IMAGE || 'appcrane-studio:latest';
 const ASK_MODEL      = process.env.APPSTUDIO_CODER_MODEL || 'claude-sonnet-4-6';
@@ -98,6 +99,50 @@ function cloneInContainer(containerName, app, branch, onLog) {
   });
 }
 
+/** The `docker run` argv of an Ask session container. Exported for tests. */
+export function askContainerArgs({ containerName, sandbox, credsFile = null, skillsDir = null }) {
+  // The container starts idle; CLONE_SCRIPT then clones, strips the remote and
+  // disables the credential helper — ask containers cannot commit or push.
+  // BRANCH and REPO_URL are env vars instead of inline-interpolated into the
+  // shell command so a parser slip in ensureSessionContainer's validators can't escalate
+  // to command injection (the inner shell expands "$BRANCH", which docker
+  // sets verbatim from the -e flag — no extra shell parsing pass).
+  // SECURITY hardening (v1.27.34 H7): drop all caps, no-new-privs, pids-limit.
+  // The isolated app network (outbound NAT for the clone and Anthropic) and the
+  // app's runtime come from helperSandboxArgs. Read-only root: the clone, /tmp
+  // and the home dir are tmpfs, and the clone counts against --memory.
+  const dockerArgs = [
+    'run', '-d',
+    '--name', containerName,
+    '--label', 'appcrane=true',
+    '--label', 'appcrane.container.type=ask',
+    ...sandbox,
+    OOM_APP_FLAG,
+    CPU_APP_FLAG,
+    '--memory=1g', '--memory-swap=1g', '--cpus=0.5',
+    '--cap-drop=ALL',
+    '--security-opt', 'no-new-privileges:true',
+    '--pids-limit=256',
+    '--read-only',
+    '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=128m',
+    '--tmpfs', '/home/studio:rw,exec,nosuid,nodev,size=128m,uid=100,gid=101,mode=0700',
+    '--tmpfs', '/home/studio/.claude:rw,exec,nosuid,nodev,size=64m,uid=100,gid=101,mode=0700',
+    '--tmpfs', '/workspace:rw,exec,nosuid,nodev,size=512m,uid=100,gid=101,mode=0755',
+    '-e', `ASK_MODEL=${ASK_MODEL}`,
+  ];
+  // No ANTHROPIC_API_KEY on the container itself: only runAgentExec runs
+  // claude here, and it hands the key to that one `docker exec` in an
+  // --env-file. A key set at `docker run` would sit in the container's config
+  // for `docker inspect` for the whole session.
+  // Mount creds at BOTH credentials.json and .credentials.json — newer
+  // Claude Code releases moved to the dot-prefixed path.
+  if (credsFile) dockerArgs.push('-v', `${credsFile}:/home/studio/.claude/credentials.json`);
+  if (credsFile) dockerArgs.push('-v', `${credsFile}:/home/studio/.claude/.credentials.json`);
+  if (skillsDir) dockerArgs.push('-v', `${skillsDir}:/home/studio/.claude/skills:ro`);
+  dockerArgs.push(ASK_IMAGE, 'tail', '-f', '/dev/null');
+  return dockerArgs;
+}
+
 async function ensureSessionContainer(sessionId, app, onLog) {
   if (liveSessions.has(sessionId)) {
     const s = liveSessions.get(sessionId);
@@ -137,44 +182,15 @@ async function ensureSessionContainer(sessionId, app, onLog) {
     throw new Error(`Refusing to start ask container for ${app.slug}: github_url is not http(s)`);
   }
 
+  // Before the mounts below, so a refused start (runsc required, host lacks it) leaves none.
+  const sandbox = await helperSandboxArgs({ slug: app.slug, kind: 'ask', name: containerName });
   // Bind skills assigned to this app as ~/.claude/skills/ — same mechanism
   // as the builder session container, so Ask gets the same skill set the
   // app's Builder uses.
   const skillsMount = prepareSkillsMount(app.slug);
   // Per-app Claude OAuth credentials (if uploaded) override the global API key.
   const credsMount = prepareClaudeCredentialsMount(app.slug);
-
-  // The container starts idle; CLONE_SCRIPT then clones, strips the remote and
-  // disables the credential helper — ask containers cannot commit or push.
-  // BRANCH and REPO_URL are env vars instead of inline-interpolated into the
-  // shell command so a parser slip in the validators above can't escalate
-  // to command injection (the inner shell expands "$BRANCH", which docker
-  // sets verbatim from the -e flag — no extra shell parsing pass).
-  // SECURITY hardening (v1.27.34 H7): drop all caps, no-new-privs, pids-limit.
-  // Network stays default — clone needs GitHub access.
-  const dockerArgs = [
-    'run', '-d',
-    '--name', containerName,
-    '--label', 'appcrane=true',
-    '--label', 'appcrane.container.type=ask',
-    OOM_APP_FLAG,
-    CPU_APP_FLAG,
-    '--memory=1g', '--cpus=0.5',
-    '--cap-drop=ALL',
-    '--security-opt', 'no-new-privileges:true',
-    '--pids-limit=256',
-    '-e', `ASK_MODEL=${ASK_MODEL}`,
-  ];
-  // No ANTHROPIC_API_KEY on the container itself: only runAgentExec runs
-  // claude here, and it hands the key to that one `docker exec` in an
-  // --env-file. A key set at `docker run` would sit in the container's config
-  // for `docker inspect` for the whole session.
-  // Mount creds at BOTH credentials.json and .credentials.json — newer
-  // Claude Code releases moved to the dot-prefixed path.
-  if (credsMount)  dockerArgs.push('-v', `${credsMount.tmpFile}:/home/studio/.claude/credentials.json`);
-  if (credsMount)  dockerArgs.push('-v', `${credsMount.tmpFile}:/home/studio/.claude/.credentials.json`);
-  if (skillsMount) dockerArgs.push('-v', `${skillsMount.dir}:/home/studio/.claude/skills:ro`);
-  dockerArgs.push(ASK_IMAGE, 'tail', '-f', '/dev/null');
+  const dockerArgs = askContainerArgs({ containerName, sandbox, credsFile: credsMount?.tmpFile, skillsDir: skillsMount?.dir });
 
   try {
     execFileSync('docker', dockerArgs, { stdio: 'pipe', timeout: 15000 });
@@ -182,6 +198,7 @@ async function ensureSessionContainer(sessionId, app, onLog) {
   } catch (err) {
     // No session exists yet, so stopSession cannot clean up after a failed start.
     try { execFileSync('docker', ['rm', '-f', containerName], { stdio: 'pipe', timeout: 15000 }); } catch (_) {}
+    releaseHelperSandboxFor(containerName);
     if (credsMount)  { try { credsMount.cleanup();  } catch (_) {} }
     if (skillsMount) { try { skillsMount.cleanup(); } catch (_) {} }
     throw err;
@@ -267,6 +284,7 @@ export function stopSession(sessionId) {
   clearTimeout(session.idleTimer);
   clearTimeout(session.maxTimer);
   try { execFileSync('docker', ['rm', '-f', session.containerName], { stdio: 'pipe', timeout: 15000 }); } catch (_) {}
+  releaseHelperSandboxFor(session.containerName);
   // credsCleanup before skillsCleanup so refreshed Claude tokens get
   // captured back to the DB before the tmpdir is wiped.
   if (session.credsCleanup)  { try { session.credsCleanup();  } catch (_) {} }

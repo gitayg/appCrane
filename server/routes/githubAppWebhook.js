@@ -23,6 +23,7 @@ import { getAppConfig, getWebhookSecret } from '../services/githubApp.js';
 import { handleGithubAppEvent } from '../services/githubAppWebhook.js';
 import { claimDelivery, recordDeliveryResult } from '../services/githubAppWebhookState.js';
 import log from '../utils/logger.js';
+import { isFipsKeyLengthError, shortKeyForFipsError } from '../services/hmacKeys.js';
 
 export const WEBHOOK_BODY_LIMIT = '10mb';
 
@@ -60,7 +61,17 @@ router.post('/', async (req, res) => {
   }
 
   const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-  if (!signatureMatches(raw, req.headers['x-hub-signature-256'], secret)) {
+  let matches;
+  try {
+    matches = signatureMatches(raw, req.headers['x-hub-signature-256'], secret);
+  } catch (e) {
+    if (!isFipsKeyLengthError(e)) throw e;
+    const err = shortKeyForFipsError('GitHub App webhook secret',
+      'rotate it: Settings -> GitHub App -> "Send webhook settings to GitHub" replaces a secret shorter than 16 characters with a new 32-byte one and sends it to GitHub.');
+    log.warn(`[github-app] ${err.code}: delivery refused, the stored webhook secret is too short for the FIPS provider`);
+    return res.status(err.status).json({ error: err.message, code: err.code, fix: err.fix });
+  }
+  if (!matches) {
     return res.status(401).json({ error: 'Missing or invalid X-Hub-Signature-256.' });
   }
 

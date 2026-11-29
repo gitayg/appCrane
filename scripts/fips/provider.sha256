@@ -1,0 +1,4 @@
+# SHA-256 of each provider tarball .github/workflows/fips-provider.yml builds and
+# scripts/fips-enable.sh accepts. CI fails when its build differs from a line here.
+# linux-x64 is added from the first CI run (no x64 build machine was available).
+47257f9364af0d21ac9f0fe7c822f9f37cf1c6dc61155587cfb91f2c73b14724  appcrane-fips-provider-3.5.9-linux-arm64.tar.gz

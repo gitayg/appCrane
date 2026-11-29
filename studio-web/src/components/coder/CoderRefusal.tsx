@@ -24,6 +24,16 @@ const HEADINGS: Record<string, string> = {
   FORBIDDEN:        'You do not have permission',
   VALIDATION:       'That request was not valid',
   INSUFFICIENT_MEMORY: 'Not enough memory on the server',
+  GITHUB_APP_READ_ONLY:  'The AppCrane GitHub App cannot push',
+  NO_GITHUB_TOKEN:       'No GitHub token to push with',
+  NO_BASE_COMMIT:        'This workspace’s starting commit is unknown',
+  BASE_FETCH_FAILED:     'GitHub did not return the starting commit',
+  DELETE_PATH_NOT_FOUND: 'That file is not in the repository',
+  EMPTY_TREE:            'That would delete every file',
+  COMMIT_FAILED:         'The release commit could not be built',
+  PUSH_FAILED:           'The branch could not be pushed to GitHub',
+  RELEASE_REFUSED:       'That release was refused',
+  BAD_REPO_URL:          'This app’s GitHub URL is not a repository',
 }
 
 /** Extra guidance the server message does not carry, keyed by code. */
@@ -36,6 +46,13 @@ const HINTS: Record<string, string> = {
     + 'changes to a branch and pauses their session; a running turn is never interrupted.',
   BUILDER_BUSY:
     'A running turn is never interrupted. Try again once it finishes.',
+  GITHUB_APP_READ_ONLY:
+    'Open the app’s settings and connect GitHub with a personal access token that can write '
+    + 'to the repository. The GitHub App stays read-only on purpose.',
+  NO_GITHUB_TOKEN:
+    'Open the app’s settings and add a personal access token that can write to the repository.',
+  PUSH_FAILED:
+    'Nothing reached GitHub. Check that the app’s personal access token can still write to the repository.',
   ENV_FILE_IN_PUSH:
     'Nothing was released. Deselect the .env file and release the rest; set secrets '
     + 'through the app’s environment variables instead.',

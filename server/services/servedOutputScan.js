@@ -15,9 +15,10 @@
 // bundle queries, as the input to the RLS probe. Values never leave this file:
 // a finding carries the rule, the place and redact()'s prefix and length.
 
-import { readdirSync, readFileSync, lstatSync, existsSync } from 'fs';
+import { readdirSync, readFileSync, lstatSync, existsSync, realpathSync } from 'fs';
 import { join, relative, extname } from 'path';
 import { fetchAppProbe } from './appProbeFetch.js';
+import { isInside } from '../utils/paths.js';
 import { secretMatches } from './releaseSecretScan.js';
 import { jwtPayload } from './adopt/secrets.js';
 import { emptyRoutes, collectRoutes } from './unauthRouteDiscovery.js';
@@ -209,7 +210,7 @@ export async function crawlServed({ baseUrl, basePath = '/', fetchImpl = fetchAp
 export function builtDirsIn(releaseDir) {
   if (!releaseDir) return [];
   return BUILT_DIRS.map((d) => join(releaseDir, d)).filter((p) => {
-    try { return lstatSync(p).isDirectory(); } catch { return false; }
+    try { return lstatSync(p).isDirectory() && isInside(realpathSync(releaseDir), realpathSync(p)); } catch { return false; }
   });
 }
 

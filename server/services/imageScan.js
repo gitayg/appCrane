@@ -32,25 +32,24 @@
 // app on the box runs — so the scanner is pulled and run like anything else,
 // and the only thing an operator has to have is the thing they already have.
 //
-// The socket mount is what lets Trivy read the image out of the LOCAL daemon,
-// which matters: the deploy already pulled those bytes, and re-fetching them
-// from the registry would need the registry credentials all over again (Trivy's
-// 'remote' fallback is what produced "UNAUTHORIZED: authentication required"
-// when the image was not local). It also means the scanner container can drive
-// the daemon, which is a real grant — it is made to a version-pinned image, by
-// the same code path that already runs `docker pull` on operator-supplied
-// references, so it does not widen the trust boundary that the deploy path
-// already sits inside.
+// Trivy reads the image out of the LOCAL daemon, which matters: the deploy
+// already pulled those bytes, and re-fetching them from the registry would need
+// the registry credentials all over again (Trivy's 'remote' fallback is what
+// produced "UNAUTHORIZED: authentication required" when the image was not
+// local). It reads them from a `docker save` tar rather than through the docker
+// socket, which is root on the host: see trivyImageTar.js.
 //
 // ---------------------------------------------------------------------------
 // The invocation, measured rather than assumed
 // ---------------------------------------------------------------------------
 //
-//   docker run --rm
-//     -v /var/run/docker.sock:/var/run/docker.sock
+//   docker save -o <DATA_DIR>/trivy-scan/<random>/image.tar <digest-ref>
+//   docker run --rm --network appcrane-apps --cap-drop=ALL
+//     --security-opt no-new-privileges --read-only --tmpfs /tmp
+//     -v <tar>:/scan/image.tar:ro
 //     -v <DATA_DIR>/trivy-cache:/root/.cache/trivy
 //     aquasec/trivy:<pin> image --quiet --scanners vuln --format json
-//     --timeout <n>s <digest-ref>
+//     --timeout <n>s --input /scan/image.tar
 //
 // Every flag was checked against a real run of aquasec/trivy:0.74.0 on
 // alpine@sha256:0f2d… and python@sha256:b9e0…:
@@ -82,6 +81,8 @@ import { compareVersions } from './appScan.js';
 import { OOM_APP_FLAG } from './oomPriority.js';
 import { CPU_APP_FLAG } from './cpuPriority.js';
 import { noteJobFailure } from './jobHealth.js';
+import { withImageTar, trivySandboxArgs, SCAN_TAR_PATH } from './trivyImageTar.js';
+import { parseImageRef } from './imageSource.js';
 import log from '../utils/logger.js';
 
 const execFileAsync = promisify(execFile);
@@ -107,6 +108,41 @@ export function _setScannerDockerForTests(fn, { deployPullWaitMs = null, clock: 
 }
 
 export const SCANNER_IMAGE = 'aquasec/trivy:0.74.0';
+
+// APPCRANE_TRIVY_IMAGE replaces the scanner image, for a FIPS build of Trivy
+// (upstream publishes none). It has to be a Trivy image that takes the same
+// arguments, and it has to be pinned like the default: an explicit tag other
+// than latest, or a digest. An invalid value is refused, never replaced by the
+// default, so a deployer who asked for a FIPS scanner never gets the upstream
+// one without being told.
+export function scannerImage(env = process.env) {
+  const raw = env.APPCRANE_TRIVY_IMAGE;
+  if (raw === undefined || String(raw).trim() === '') return SCANNER_IMAGE;
+  const ref = String(raw).trim();
+  let parsed;
+  try {
+    parsed = parseImageRef(ref);
+  } catch (e) {
+    throw Object.assign(new Error(`APPCRANE_TRIVY_IMAGE is not a valid image reference: ${e.message}`), { code: 'SCANNER_IMAGE_INVALID' });
+  }
+  if (!parsed.digest && (parsed.tag === null || parsed.tag === 'latest')) {
+    throw Object.assign(
+      new Error(`APPCRANE_TRIVY_IMAGE "${ref}" is not pinned: give an explicit tag other than latest, or a digest (name@sha256:<64 hex>)`),
+      { code: 'SCANNER_IMAGE_INVALID' },
+    );
+  }
+  return ref;
+}
+
+/** { image, isDefault, error } for Settings -> Cryptography. Never throws. */
+export function scannerImageStatus(env = process.env) {
+  try {
+    const image = scannerImage(env);
+    return { image, isDefault: image === SCANNER_IMAGE, error: null };
+  } catch (e) {
+    return { image: null, isDefault: false, error: e.message };
+  }
+}
 
 // Pulling the scanner happens at most once per box; a first scan on a fresh
 // install should not fail because a 150 MB pull ran long on a slow link.
@@ -141,8 +177,6 @@ const SCAN_TIMEOUT_S = Math.floor(SCAN_TIMEOUT_MS / 1000) - 10;
 // default 1 MB maxBuffer would have truncated it into a JSON parse error, i.e.
 // into a fleet-wide 'error' on exactly the images with the most to report.
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
-
-const DOCKER_SOCKET = '/var/run/docker.sock';
 
 /** Where the vulnerability database is cached between scans. */
 function cacheDir() {
@@ -315,11 +349,11 @@ export function mapTrivyReport(report) {
 const IMAGE_ID_RE = /^sha256:[a-f0-9]{64}$/;
 
 /** Is the scanner image present locally? Resolves to its id, or null. */
-async function scannerImageId() {
+async function scannerImageId(image) {
   let stdout;
   try {
     ({ stdout } = await scannerDocker(
-      ['image', 'inspect', SCANNER_IMAGE, '--format', '{{.Id}}'],
+      ['image', 'inspect', image, '--format', '{{.Id}}'],
       { timeout: 60000 },
     ));
   } catch {
@@ -348,8 +382,10 @@ export function pullScannerImage() {
   if (inflightPull) return inflightPull;
   pullStartedAt = clock.now();
   inflightPull = (async () => {
+    let image = 'the scanner image';
     try {
-      await scannerDocker(['pull', SCANNER_IMAGE], {
+      image = scannerImage();
+      await scannerDocker(['pull', image], {
         timeout: SCANNER_PULL_TIMEOUT_MS,
         maxBuffer: 8 * 1024 * 1024,
       });
@@ -358,8 +394,8 @@ export function pullScannerImage() {
     } catch (err) {
       const error = (err.stderr || err.message || '').trim().split('\n').slice(-3).join(' ') || 'docker pull failed';
       lastPullFailure = { at: clock.now(), error };
-      if (err.code !== 'ENOENT') noteJobFailure(SCANNER_JOB, new Error(`scanner image ${SCANNER_IMAGE} could not be pulled: ${error}`));
-      log.warn(`[image-scan] pull of ${SCANNER_IMAGE} failed: ${error}`);
+      if (err.code !== 'ENOENT') noteJobFailure(SCANNER_JOB, new Error(`scanner image ${image} could not be pulled: ${error}`));
+      log.warn(`[image-scan] pull of ${image} failed: ${error}`);
       return { ok: false, error };
     } finally {
       inflightPull = null;
@@ -374,10 +410,12 @@ export function pullScannerImage() {
  * @returns {Promise<{ ok: boolean, pulled: boolean, error?: string }>} never rejects
  */
 export async function warmScannerImage() {
-  if (await scannerImageId()) return { ok: true, pulled: false };
-  log.info(`[image-scan] ${SCANNER_IMAGE} is not on this host; pulling it in the background`);
+  let image;
+  try { image = scannerImage(); } catch (e) { return { ok: false, pulled: false, error: e.message }; }
+  if (await scannerImageId(image)) return { ok: true, pulled: false };
+  log.info(`[image-scan] ${image} is not on this host; pulling it in the background`);
   const r = await pullScannerImage();
-  if (r.ok && await scannerImageId()) return { ok: true, pulled: true };
+  if (r.ok && await scannerImageId(image)) return { ok: true, pulled: true };
   return { ok: false, pulled: false, error: r.error || 'the pull reported success but the image is not present' };
 }
 
@@ -405,14 +443,16 @@ export async function warmScannerImage() {
  * @returns {Promise<{ ok: boolean, reason?: string }>} never throws
  */
 export async function ensureScanner({ allowPull = true } = {}) {
-  if (await scannerImageId()) return { ok: true };
+  let image;
+  try { image = scannerImage(); } catch (e) { return { ok: false, reason: `container image scanner unavailable: ${e.message}` }; }
+  if (await scannerImageId(image)) return { ok: true };
 
   const failed = lastPullFailure;
   if (!allowPull && !inflightPull && failed && clock.now() - failed.at < PULL_FAILURE_MEMORY_MS) {
     return {
       ok: false,
       reason:
-        `container image scanner unavailable: ${SCANNER_IMAGE} is not present on this host and could not be pulled — `
+        `container image scanner unavailable: ${image} is not present on this host and could not be pulled — `
         + `${failed.error} (at ${new Date(failed.at).toISOString()}; a deploy retries the pull from `
         + `${new Date(failed.at + PULL_FAILURE_MEMORY_MS).toISOString()}, a scheduled or manual scan retries it now)`,
     };
@@ -434,7 +474,7 @@ export async function ensureScanner({ allowPull = true } = {}) {
     return {
       ok: false,
       reason:
-        `container image scanner unavailable: ${SCANNER_IMAGE} is not present on this host yet; its pull did not `
+        `container image scanner unavailable: ${image} is not present on this host yet; its pull did not `
         + `finish within ${Math.round(waitMs / 1000)}s of starting and continues in the background, so this run was not scanned `
         + '- the next deploy or scheduled scan uses it once the pull completes',
     };
@@ -444,12 +484,12 @@ export async function ensureScanner({ allowPull = true } = {}) {
   // same reason the first check reads the output: the thing that has to be true
   // before `docker run` is that the image IS HERE, and the only statement about
   // that is the daemon's.
-  if (await scannerImageId()) return { ok: true };
+  if (await scannerImageId(image)) return { ok: true };
 
   return {
     ok: false,
     reason:
-      `container image scanner unavailable: ${SCANNER_IMAGE} is not present on this host`
+      `container image scanner unavailable: ${image} is not present on this host`
       + `${pull.error ? ` and could not be pulled — ${pull.error}` : ' after a pull that reported success'}`,
   };
 }
@@ -463,27 +503,25 @@ export async function ensureScanner({ allowPull = true } = {}) {
  * @returns {Promise<{ ok: boolean, report?: object, error?: string }>}
  */
 export async function runScanner(ref) {
-  const args = [
-    'run', '--rm',
-    OOM_APP_FLAG,
-    CPU_APP_FLAG,
-    '-v', `${DOCKER_SOCKET}:${DOCKER_SOCKET}`,
-    '-v', `${cacheDir()}:/root/.cache/trivy`,
-    SCANNER_IMAGE,
-    'image',
-    '--quiet',
-    '--scanners', 'vuln',
-    '--format', 'json',
-    '--timeout', `${SCAN_TIMEOUT_S}s`,
-    ref,
-  ];
-
   let stdout;
   try {
-    ({ stdout } = await execFileAsync('docker', args, {
+    ({ stdout } = await withImageTar(ref, { timeoutMs: SCAN_TIMEOUT_MS }, (tarPath, network) => execFileAsync('docker', [
+      'run', '--rm',
+      OOM_APP_FLAG,
+      CPU_APP_FLAG,
+      ...trivySandboxArgs(network, tarPath),
+      '-v', `${cacheDir()}:/root/.cache/trivy`,
+      scannerImage(),
+      'image',
+      '--quiet',
+      '--scanners', 'vuln',
+      '--format', 'json',
+      '--timeout', `${SCAN_TIMEOUT_S}s`,
+      '--input', SCAN_TAR_PATH,
+    ], {
       timeout: SCAN_TIMEOUT_MS,
       maxBuffer: SCAN_MAX_BUFFER,
-    }));
+    })));
   } catch (err) {
     // Trivy's FATAL line survives --quiet and is the only place the real reason
     // is stated (image not found, registry unauthorized, database download
@@ -605,4 +643,4 @@ export async function scanImage(db, app, env, { allowPull = true } = {}) {
   return { status: 'ok', ecosystem: mapped.ecosystem, packageCount: mapped.packageCount, findings: [], error: null };
 }
 
-export default { SCANNER_IMAGE, scanTargetFor, mapTrivyReport, ensureScanner, pullScannerImage, warmScannerImage, runScanner, scanImage };
+export default { SCANNER_IMAGE, scannerImage, scannerImageStatus, scanTargetFor, mapTrivyReport, ensureScanner, pullScannerImage, warmScannerImage, runScanner, scanImage };

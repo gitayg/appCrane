@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { spawn } from 'child_process';
+import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { inflateRawSync } from 'zlib';
@@ -10,6 +10,7 @@ import net from 'net';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import { SignedXml } from 'xml-crypto';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
 
 // SSO login CSRF. An attacker starts a login, completes it at the IdP as
 // themselves, and hands the victim the last step: the OIDC callback URL, or an
@@ -119,10 +120,7 @@ before(async () => {
   process.env.ENCRYPTION_KEY = ENCRYPTION_KEY;
   const { encrypt } = await import('../server/services/encryption.js');
   dataDir = mkdtempSync(join(tmpdir(), 'crane-sso-csrf-'));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=idp.example.com',
-    '-keyout', join(dataDir, 'idp.key'), '-out', join(dataDir, 'idp.crt')], { stdio: 'ignore' });
-  keyPem = readFileSync(join(dataDir, 'idp.key'), 'utf8');
-  certPem = readFileSync(join(dataDir, 'idp.crt'), 'utf8');
+  ({ keyPem, certPem } = selfSignedCert({ cn: 'idp.example.test' }));
 
   idp = await startIdp();
   const port = await freePort();

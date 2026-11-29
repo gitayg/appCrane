@@ -1083,9 +1083,9 @@ export async function rollbackApp(app, env, deploymentId, userId) {
   symlinkSync(releaseDir, currentLink);
 
   const rollbackInsert = db.prepare(`
-    INSERT INTO deployments (app_id, env, version, status, commit_hash, commit_sha, release_path, deployed_by, log)
-    VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?)
-  `).run(app.id, env, target.version, target.commit_hash, target.commit_sha || null, releaseDir, userId, `Rollback to deployment #${target.id}`);
+    INSERT INTO deployments (app_id, env, version, status, commit_hash, commit_sha, release_path, deployed_by, log, git_ref)
+    VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+  `).run(app.id, env, target.version, target.commit_hash, target.commit_sha || null, releaseDir, userId, `Rollback to deployment #${target.id}`, target.git_ref ?? null);
   const newId = rollbackInsert.lastInsertRowid;
 
   // v2.53.0: provenance travels with the rollback. Without this the restored
@@ -1160,6 +1160,12 @@ export async function promoteApp(app, userId, opts = {}) {
   if (!sandboxDeploy) throw new AppError('No live sandbox deployment to promote', 400, 'NO_SANDBOX_DEPLOY');
   if (opts.expectSandboxDeploymentId != null && sandboxDeploy.id !== opts.expectSandboxDeploymentId) {
     throw new AppError(`The live sandbox deployment is #${sandboxDeploy.id}, not #${opts.expectSandboxDeploymentId}; nothing was promoted.`, 409, 'SANDBOX_CHANGED');
+  }
+  if (sandboxDeploy.git_ref) {
+    throw new AppError(
+      `Sandbox is running the coder's pull request branch ${sandboxDeploy.git_ref}. Merge the pull request on GitHub, then promote the deploy of ${app.branch || 'main'}.`,
+      409, 'PREVIEW_NOT_PROMOTABLE',
+    );
   }
 
   // v2.7.12: promotion gate — only advance a HEALTHY sandbox to production.
@@ -1509,7 +1515,15 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // memory refusal.
   const deployedBy = db.prepare('SELECT deployed_by FROM deployments WHERE id = ?').get(deployId)?.deployed_by ?? null;
   const admissionCtx = { appId: app.id, userId: deployedBy, automatic: deployedBy == null };
+  const gitRef = opts.ref == null ? null : String(opts.ref);
   try {
+    if (gitRef !== null) {
+      const githubClone = !usesLocalRepo(app) && (app.source_type === 'github' || app.source_type === 'managed') && Boolean(app.github_url);
+      if (!gitRef || gitRef.startsWith('-') || isImageDeploy || opts.preExtractedDir || !githubClone) {
+        throw new AppError(`Deploying ref ${JSON.stringify(gitRef)} needs a GitHub-connected app built from a fresh clone; '${app.slug}' is not one.`, 400, 'REF_NOT_SUPPORTED');
+      }
+      db.prepare('UPDATE deployments SET git_ref = ? WHERE id = ?').run(gitRef, deployId);
+    }
     // Before the build, so a server with no memory for this container says so
     // now instead of after minutes of building; startApp checks again just
     // before it touches the running container.
@@ -1738,7 +1752,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
       const localRepo = usesLocalRepo(app);
       appendLog(localRepo
         ? `Cloning managed repo AMC_${app.slug} from this host's repository store (branch: ${app.branch || 'main'})...`
-        : `Cloning ${isManaged ? 'managed repo ' : ''}${app.github_url} (branch: ${app.branch || 'main'})...`);
+        : `Cloning ${isManaged ? 'managed repo ' : ''}${app.github_url} (branch: ${gitRef || app.branch || 'main'})...`);
 
       releaseDir = resolve(join(releasesDir, `${timestamp}-git`));
       mkdirSync(releaseDir, { recursive: true });
@@ -1822,7 +1836,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
         const scrubGit = (msg) => scrubToken(scrubToken(String(msg), installationToken), token);
 
         await cloneGitRelease({
-          cloneUrl, branch: app.branch || 'main', releaseDir,
+          cloneUrl, branch: gitRef || app.branch || 'main', releaseDir,
           targetCommit: opts.targetCommit, gitOpts, scrubGit, appendLog,
         });
       }
@@ -1863,7 +1877,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
       // new started. See services/supplyChainGate.js.
       const { startCommitVerification } = await import('./supplyChainGate.js');
       supplyChainGate = startCommitVerification({
-        app, releaseDir, branch: app.branch || 'main', appendLog,
+        app, releaseDir, branch: gitRef || app.branch || 'main', appendLog,
       });
     } else if (app.source_type === 'upload') {
       // v2.53.2: redeploy an upload app from the release it is already running.

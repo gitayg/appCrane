@@ -84,10 +84,15 @@ export function crewTurnContainerOptions({ slug, taskId, workspaceDir, claudeHom
     readOnlyRoot: true,
     tmpfs: [
       '/tmp:rw,exec,nosuid,nodev,size=512m',
-      '/home/studio:rw,nosuid,nodev,size=64m,uid=100,gid=101,mode=0700',
+      '/home/studio:rw,exec,nosuid,nodev,size=64m,uid=100,gid=101,mode=0700',
     ],
+    // npm's cache in the task's own home on the host, not the 64m home tmpfs
+    // (ENOSPC) and not a per-app cache another holder's turns would install from.
+    npmCache: false,
+    envVars: { npm_config_cache: '/home/studio/.claude/npm-cache' },
     // The per-turn coder MCP endpoint (services/coderMcpKey.js), as the app container has it.
     addHosts: [resolveHostGatewayAddHostSync()],
+    egressKind: 'crew',
   };
 }
 

@@ -31,6 +31,7 @@ import {
 } from '../coderMcpKey.js';
 import { coderSystemPrompt } from './deliveryPrompt.js';
 import { takeOverAppCoder, holderName } from './coderTakeover.js';
+import { isGitHubCoderApp } from './githubRelease.js';
 import log from '../../utils/logger.js';
 import { getPlatformAnthropicKey } from '../platformAnthropicKey.js';
 
@@ -83,13 +84,13 @@ function buildIntroMessage(app, workspaceDir, branchName, containerId, skillsMou
   const lines = [];
   lines.push(`👋 AppCrane Builder for ${app.name} (${app.slug})`);
   lines.push('');
-  // One sentence, not a branch on the app's repo backend. createSession is the
-  // only caller of this function, and its only caller is POST
-  // /api/coder/:slug/session, which runs assertCraneHosted first — so every app
-  // that ever reaches this line is Crane-hosted. The other half of the ternary
-  // described shipping a branch to GitHub, which /api/agents did and which went
-  // with it in v2.83.0; the release path below is the one that exists.
-  lines.push('I read and edit the code in your Crane-hosted repo and run shell commands. You can ask me to add features, fix bugs, refactor, or explain how something works. When you are happy with a change, release it: you pick which changed files to commit, and AppCrane deploys them to sandbox.');
+  // createSession is the only caller of this function, and its only caller is
+  // POST /api/coder/:slug/session, which runs assertCodable first — so every
+  // app that reaches this line is Crane-hosted or a GitHub-connected app with
+  // a personal access token, and the sentence names the release path it has.
+  lines.push(isGitHubCoderApp(app)
+    ? "I read and edit the code of this app, which lives in the app's GitHub repository, and run shell commands. You can ask me to add features, fix bugs, refactor, or explain how something works. When you are happy with a change, release it: you pick which changed files to commit, AppCrane opens a pull request with them on GitHub and previews that branch in sandbox. Production changes only when the pull request is merged."
+    : 'I read and edit the code in your Crane-hosted repo and run shell commands. You can ask me to add features, fix bugs, refactor, or explain how something works. When you are happy with a change, release it: you pick which changed files to commit, and AppCrane deploys them to sandbox.');
   lines.push('');
 
   lines.push('── Runtime ──');

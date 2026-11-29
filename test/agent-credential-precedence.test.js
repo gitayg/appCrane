@@ -38,6 +38,7 @@ mkdirSync(SHIM_DIR, { recursive: true });
 writeFileSync(
   join(SHIM_DIR, 'docker'),
   '#!/bin/sh\n' +
+  'if [ "$1" = network ]; then echo "false|172.20.0.0/16"; exit 0; fi\n' +
   'tok=""\n' +
   'for a in "$@"; do case "$a" in CLAUDE_CODE_OAUTH_TOKEN=*) tok="${a#CLAUDE_CODE_OAUTH_TOKEN=}";; esac; done\n' +
   // docker run delivers it on stdin (the container's wrapper reads one line).

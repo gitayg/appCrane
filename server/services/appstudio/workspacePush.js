@@ -2,7 +2,8 @@ import { execFileSync } from 'child_process';
 import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { runWorkspaceGit, runInWorkspace } from '../builder/workspaceRunner.js';
+import { runWorkspaceGit, runInWorkspace, runInWorkspaceAsync } from '../builder/workspaceRunner.js';
+import { releaseHelperSandbox } from '../builder/helperSandbox.js';
 
 // ---------------------------------------------------------------------------
 // AppStudio: the post-coding git and npm, out of the host
@@ -19,8 +20,10 @@ import { runWorkspaceGit, runInWorkspace } from '../builder/workspaceRunner.js';
 //
 //   - git add/commit run in a helper container (builder/workspaceRunner.js):
 //     no network, no capabilities, only the workspace mounted.
-//   - npm runs in a helper too. `npm install` is given the default bridge
-//     network because it has to reach the registry; `npm run build` gets none.
+//   - npm runs in a helper too. `npm install` has to reach the registry, so it
+//     gets the app's sandbox (builder/helperSandbox.js): the isolated app
+//     network, not docker0 where the managed databases sit, and the app's
+//     gVisor runtime; `npm run build` gets no network.
 //     The only other mount is a per-app npm cache AppCrane owns — per app so
 //     one app's install scripts cannot seed another app's cache.
 //   - the push leaves the workspace as a bundle of the new commits. The HOST
@@ -46,7 +49,7 @@ export function stagedFiles(workspaceDir) {
   return studioGit(workspaceDir, ['diff', '--cached', '--name-only', '-z']).toString('utf8').split('\0').filter(Boolean);
 }
 
-const NPM_CACHE_MOUNT = '/npm-cache';
+export const NPM_CACHE_MOUNT = '/npm-cache';
 
 /**
  * The npm cache a helper may write: one per app, under DATA_DIR, never inside
@@ -72,18 +75,25 @@ export function assertTopDir(dir) {
 }
 
 /**
- * npm in a helper container. `network` is 'bridge' only for an install, which
- * has to reach the registry; everything else runs with none. `cacheDir` is a
- * host directory AppCrane owns, per app.
+ * npm in a helper container. `sandbox` is helperSandboxArgs() for an install,
+ * which has to reach the registry and runs the agent's install scripts;
+ * without one it runs with no network. `cacheDir` is a host directory AppCrane
+ * owns, per app. Async: an install reaches the registry through the egress
+ * proxy, which runs on this event loop, so a synchronous run waited on itself
+ * until npm timed out (measured).
  */
-export function studioNpm(workspaceDir, npmArgs, { cacheDir, network = 'none', timeout = 300000 } = {}) {
-  return runInWorkspace(workspaceDir, ['npm', ...npmArgs], {
-    network,
-    mounts: cacheDir ? [{ host: cacheDir, target: NPM_CACHE_MOUNT }] : [],
-    env: { npm_config_cache: NPM_CACHE_MOUNT, npm_config_update_notifier: 'false', npm_config_fund: 'false' },
-    memory: '2g',
-    timeout,
-  });
+export async function studioNpm(workspaceDir, npmArgs, { cacheDir, sandbox = null, timeout = 300000 } = {}) {
+  try {
+    return await runInWorkspaceAsync(workspaceDir, ['npm', ...npmArgs], {
+      sandbox,
+      mounts: cacheDir ? [{ host: cacheDir, target: NPM_CACHE_MOUNT }] : [],
+      env: { npm_config_cache: NPM_CACHE_MOUNT, npm_config_update_notifier: 'false', npm_config_fund: 'false' },
+      memory: '2g',
+      timeout,
+    });
+  } finally {
+    if (sandbox) await releaseHelperSandbox(sandbox);
+  }
 }
 
 /**

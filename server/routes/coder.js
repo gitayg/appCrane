@@ -29,6 +29,7 @@ import { coderModeChoices, isAllowedCoderMode, DEFAULT_CODER_MODE } from '../ser
 import { saveAttachment, resolveAttachments } from '../services/builder/coderAttachments.js';
 import { watchReleaseDeploy } from '../services/builder/releaseWatch.js';
 import { usesLocalRepo, pushFilesToManagedRepo } from '../services/managedRepo.js';
+import { isGitHubCoderApp, githubCoderRefusal, releaseToPullRequest } from '../services/builder/githubRelease.js';
 import { getQueueState } from '../services/builder/appQueue.js';
 import { fetchReleasesAndChangelog, renderReleasesPage } from '../services/github/releases.js';
 import { isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
@@ -133,6 +134,25 @@ export function coderGaps(app, user) {
   let hosted;
   try {
     hosted = usesLocalRepo(app);
+    if (!hosted && isGitHubCoderApp(app)) {
+      hosted = true;
+      const refusal = githubCoderRefusal(app);
+      if (refusal?.code === 'GITHUB_APP_READ_ONLY') {
+        gaps.push({
+          code: 'GITHUB_APP_READ_ONLY',
+          title: 'This app signs in to GitHub with the read-only AppCrane GitHub App',
+          detail: refusal.message,
+          fix: 'Connect the app with a personal access token that can write to the repository (app settings, GitHub).',
+        });
+      } else if (refusal) {
+        gaps.push({
+          code: 'NO_GITHUB_TOKEN',
+          title: "This app has no GitHub token the coder can push with",
+          detail: refusal.message,
+          fix: 'Connect the app with a personal access token that can write to the repository (app settings, GitHub).',
+        });
+      }
+    }
   } catch (err) {
     gaps.push({
       code: 'UNKNOWN_SOURCE',
@@ -220,8 +240,13 @@ function canReleaseOn(app, user) {
   return row?.app_role === 'admin' || row?.app_role === 'owner';
 }
 
-function assertCraneHosted(app) {
+function assertCodable(app) {
   if (usesLocalRepo(app)) return;
+  if (isGitHubCoderApp(app)) {
+    const refusal = githubCoderRefusal(app);
+    if (refusal) throw new AppError(refusal.message, 400, refusal.code);
+    return;
+  }
   if (!app.github_url) {
     throw new AppError(
       'Builder needs source code to work on: this app has none. Create a Crane-hosted app.',
@@ -328,7 +353,7 @@ router.post('/:slug/session', auditMiddleware('coder.start'), async (req, res) =
   if (agentCredentialKind({ actingUserId: req.user.id, appSlug: app.slug }) === 'none') {
     throw new AppError(NO_CREDENTIAL_MESSAGE, 503, 'NOT_CONFIGURED');
   }
-  assertCraneHosted(app);
+  assertCodable(app);
 
   const logs = [];
   const onLog = (msg) => {
@@ -600,7 +625,7 @@ router.post('/:slug/session/:id/resume', auditMiddleware('coder.resume'), async 
   // could resume a GitHub-backed app into a clone path this tool no longer
   // supports, and the session would have no way to release its work.
   const app = getApp(req.params.slug, req.user);
-  assertCraneHosted(app);
+  assertCodable(app);
   const session = getSession(req.params.id, req.params.slug);
   assertSessionOwner(session, req.user);
   if (session.status !== 'paused') {
@@ -643,12 +668,12 @@ router.post('/:slug/session/:id/resume', auditMiddleware('coder.resume'), async 
 // from: a path it does not list is refused there.
 
 router.get('/:slug/session/:id/changes', (req, res) => {
-  getApp(req.params.slug, req.user);
+  const app = getApp(req.params.slug, req.user);
   const session = getSession(req.params.id, req.params.slug);
   if (!session.workspace_dir) {
     throw new AppError('Workspace not found — session may have been evicted', 400, 'NO_WORKSPACE');
   }
-  res.json({ files: listWorkspaceChanges(session.workspace_dir) });
+  res.json({ files: listWorkspaceChanges(session.workspace_dir, { symlinks: isGitHubCoderApp(app) }) });
 });
 
 // ── POST /api/coder/:slug/session/:id/release — release selected changes ─
@@ -682,10 +707,35 @@ function requireAppAdmin(app, user, action) {
   );
 }
 
+/**
+ * Sessions with a release in flight, in this process. Two releases of one
+ * session at once both saw "no release yet" and cut two branches (-1 and -2),
+ * so the later releases stacked on -2 and -1's change was left on a pull
+ * request nobody would update. A second release waits for the first to answer.
+ */
+const releasesInFlight = new Set();
+
 router.post('/:slug/session/:id/release', auditMiddleware('coder.release'), async (req, res) => {
   const app = getApp(req.params.slug, req.user);
   requireAppAdmin(app, req.user, 'releasing changes');
-  if (!usesLocalRepo(app)) {
+  const lockKey = `${app.id}:${req.params.id}`;
+  if (releasesInFlight.has(lockKey)) {
+    throw new AppError('A release of this session is already in progress. Wait for it to finish, then release again.', 409, 'RELEASE_IN_PROGRESS');
+  }
+  releasesInFlight.add(lockKey);
+  try {
+    await releaseSession(app, req, res);
+  } finally {
+    releasesInFlight.delete(lockKey);
+  }
+});
+
+async function releaseSession(app, req, res) {
+  const viaPullRequest = isGitHubCoderApp(app);
+  if (viaPullRequest) {
+    const refusal = githubCoderRefusal(app);
+    if (refusal) throw new AppError(refusal.message, 400, refusal.code);
+  } else if (!usesLocalRepo(app)) {
     throw new AppError(
       `'${app.slug}' is not a Crane-hosted app: its source lives on GitHub, so there is no managed repository to release into. Use /ship.`,
       400,
@@ -713,7 +763,7 @@ router.post('/:slug/session/:id/release', auditMiddleware('coder.release'), asyn
   // The change set is authority for what MAY be released. A path outside it is
   // a caller working from a stale listing (or naming a file the agent never
   // touched), and committing it would ship something nobody chose.
-  const changes = listWorkspaceChanges(session.workspace_dir);
+  const changes = listWorkspaceChanges(session.workspace_dir, { symlinks: viaPullRequest });
   const byPath = new Map(changes.map((c) => [c.path, c]));
   const unknown = paths.filter((p) => !byPath.has(p));
   if (unknown.length) {
@@ -732,9 +782,18 @@ router.post('/:slug/session/:id/release', auditMiddleware('coder.release'), asyn
   let files;
   try {
     // One container round trip for every selected file (gitOps.js).
-    files = toRead.length ? readWorkspaceFilesForRelease(session.workspace_dir, toRead) : [];
+    files = toRead.length ? readWorkspaceFilesForRelease(session.workspace_dir, toRead, { withModes: viaPullRequest }) : [];
   } catch (err) {
     throw new AppError(`${err.message} Nothing was released.`, 400, 'UNREADABLE_CHANGE');
+  }
+
+  if (viaPullRequest) {
+    const pr = await releaseToPullRequest({ app, session, user: req.user, files, deletions, message: commitMsg });
+    markReleasedInWorkspace(session.workspace_dir, paths, commitMsg);
+    if (pr.deployment_id) {
+      void watchReleaseDeploy({ sessionId: session.id, deploymentId: pr.deployment_id, commit: pr.commit_sha, userId: req.user.id });
+    }
+    return res.json(pr);
   }
 
   let result;
@@ -773,7 +832,7 @@ router.post('/:slug/session/:id/release', auditMiddleware('coder.release'), asyn
     deleted: [...deletions],
     deploy: result.auto_deploy ?? null,
   });
-});
+}
 
 // ── POST /api/coder/:slug/evict — manual app-container teardown ──────────
 //

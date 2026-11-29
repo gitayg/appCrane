@@ -39,6 +39,7 @@ import { ItSetupLinksCard } from '../components/itSetup/ItSetupLinksCard'
 import { SsoDomainsCard } from '../components/itSetup/SsoDomainsCard'
 import { LlmGatewaySettingsCard } from '../components/llm/LlmGatewaySettingsCard'
 import { CryptographyCard } from '../components/crypto/CryptographyCard'
+import { MongoFipsCard } from '../components/crypto/MongoFipsCard'
 import { SecretsManagerCard } from '../components/SecretsManagerCard'
 import { PlatformAnthropicKeyCard } from '../components/PlatformAnthropicKeyCard'
 import { ClassificationPolicyCard } from '../components/intake/ClassificationPolicyCard'
@@ -48,6 +49,7 @@ import { RuntimePatchCard } from '../components/autoPatch/RuntimePatchCard'
 import { AppIsolationCard } from '../components/AppIsolationCard'
 import { AppDisksCard } from '../components/AppDisksCard'
 import { ContainerRuntimeCard } from '../components/containerRuntime/ContainerRuntimeCard'
+import { CoderEgressCard } from '../components/egress/CoderEgressCard'
 import { SignupRequestsCard } from '../components/sso/SignupRequestsCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { ImageTrustPolicyCard } from '../components/imageTrust/ImageTrustPolicyCard'
@@ -493,6 +495,7 @@ function SecurityTab() {
 
       <AppIsolationCard />
       <ContainerRuntimeCard />
+      <CoderEgressCard />
 
       <div className="setting-card">
         <h3>Brotli-compressed uploads</h3>
@@ -1526,7 +1529,7 @@ export function Settings() {
       {panel('account', <AccountTab />)}
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
-      {panel('security', <><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><CryptographyCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
+      {panel('security', <><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}

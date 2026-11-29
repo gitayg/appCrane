@@ -110,7 +110,18 @@ router.get('/', requireAuth, requirePlatformAdmin, (req, res) => {
 // and rejects the body with "value required" (the matrix payload has no
 // `value` field).
 
-router.get('/crypto', requireAuth, requirePlatformAdmin, (req, res) => res.json(cryptoStatus(getDb())));
+router.get('/crypto', requireAuth, requirePlatformAdmin, async (req, res) => {
+  const db = getDb();
+  const { runscUnderFips } = await import('../services/containerRuntime.js');
+  const { scannerImageStatus } = await import('../services/imageScan.js');
+  const { mongoFipsStatus, withMongoStatus } = await import('../services/fipsMongo.js');
+  const { caddyFipsStatus } = await import('../services/fipsGoBinaries.js');
+  const { fipsImageReport } = await import('../services/fipsImages.js');
+  let servers = [];
+  try { servers = db.prepare('SELECT engine, container_name AS name, image FROM managed_db_servers').all(); } catch (_) { servers = []; }
+  const caddy = await caddyFipsStatus();
+  res.json(withMongoStatus(cryptoStatus(db, { gvisor: runscUnderFips(db), scanner: scannerImageStatus(), caddy, images: fipsImageReport(servers) }), mongoFipsStatus(db)));
+});
 
 router.get('/role-permissions/catalog', requireAuth, requirePlatformAdmin, (req, res) => {
   res.json({

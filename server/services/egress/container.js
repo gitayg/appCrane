@@ -31,6 +31,7 @@ import log from '../../utils/logger.js';
 import { HELPER_IMAGE } from '../volumeHelper.js';
 import { isEnforced, egressToken } from './policy.js';
 import { ensureEgressProxy } from './proxy.js';
+import { coderEgressMode } from './helperPolicy.js';
 import { CPU_APP_FLAG } from '../cpuPriority.js';
 import { OOM_APP_FLAG } from '../oomPriority.js';
 
@@ -38,12 +39,12 @@ export const EGRESS_NETWORK = 'appcrane-apps-egress';
 export const EGRESS_BRIDGE = 'appcrane-egr0';
 export const RELAY_NAME = 'crane-egress-relay';
 export const ANCHOR_LABEL = 'appcrane.egress-anchor=1';
-const UNROUTABLE_DNS = '192.0.2.1';
+export const UNROUTABLE_DNS = '192.0.2.1';
 const ICC = 'com.docker.network.bridge.enable_icc';
 const MASQ = 'com.docker.network.bridge.enable_ip_masquerade';
 const READY = 'EGRESS_ANCHOR_READY';
 // Fixed scripts: every variable part arrives through the environment.
-const ANCHOR_SCRIPT = 'ip route del default 2>/dev/null; ip -6 route del default 2>/dev/null; '
+export const ANCHOR_SCRIPT = 'ip route del default 2>/dev/null; ip -6 route del default 2>/dev/null; '
   + 'if ip route | grep -q "^default" || ip -6 route 2>/dev/null | grep -q "^default"; then echo EGRESS_ANCHOR_FAILED; exit 1; fi; '
   + `echo ${READY}; exec sleep 2147483647`;
 const RELAY_SCRIPT = 'for p in $RELAY_PORTS; do nc -lk -s "$RELAY_GW" -p "$p" -e nc host.docker.internal "$p" & done; echo EGRESS_RELAY_READY; wait';
@@ -170,20 +171,25 @@ export async function startAnchor(plan, publish, { slug, env }) {
     '--restart', 'unless-stopped', '--network', plan.network, '--cap-drop', 'ALL', '--cap-add', 'NET_ADMIN',
     '--security-opt', 'no-new-privileges', '--dns', UNROUTABLE_DNS, '--add-host', `host.docker.internal:${plan.gateway}`,
     '--memory', '16m', '--pids-limit', '16', CPU_APP_FLAG, OOM_APP_FLAG, ...publish, HELPER_IMAGE, 'sh', '-c', ANCHOR_SCRIPT], 120_000);
+  await awaitAnchor(plan.anchor, 'the app');
+}
+
+/** Wait until the anchor reports no default route, and check it; removes it and throws otherwise. */
+export async function awaitAnchor(anchor, what) {
   const deadline = Date.now() + 15_000;
   for (;;) {
-    const logs = await docker(['logs', plan.anchor], 10_000).catch(() => '');
+    const logs = await docker(['logs', anchor], 10_000).catch(() => '');
     if (logs.includes(READY)) break;
     if (logs.includes('EGRESS_ANCHOR_FAILED') || Date.now() > deadline) {
-      await docker(['rm', '-f', plan.anchor], 20_000).catch(() => {});
-      throw new Error(`egress anchor ${plan.anchor} could not remove its default route; the app was not started`);
+      await docker(['rm', '-f', anchor], 20_000).catch(() => {});
+      throw new Error(`egress anchor ${anchor} could not remove its default route; ${what} was not started`);
     }
     await new Promise((r) => setTimeout(r, 200));
   }
-  const routes = await docker(['exec', plan.anchor, 'ip', 'route'], 10_000);
+  const routes = await docker(['exec', anchor, 'ip', 'route'], 10_000);
   if (/^default/m.test(routes)) {
-    await docker(['rm', '-f', plan.anchor], 20_000).catch(() => {});
-    throw new Error(`egress anchor ${plan.anchor} still has a default route; the app was not started`);
+    await docker(['rm', '-f', anchor], 20_000).catch(() => {});
+    throw new Error(`egress anchor ${anchor} still has a default route; ${what} was not started`);
   }
 }
 
@@ -195,10 +201,12 @@ export async function removeAnchor(slug, env, db = getDb()) {
   await docker(['rm', '-f', anchorName(slug, env)], 20_000).catch(() => {});
 }
 
-/** At boot: when anything is enforced, bring the network, relay and proxy back for the containers already running. */
+/** At boot: when anything is enforced, or helper containers use the proxy (helperPolicy.js), bring the network, relay and proxy back for the containers already running. */
 export async function resumeEgress(db = getDb()) {
-  const any = db.prepare("SELECT 1 FROM settings WHERE key = 'egress_mode' AND value = 'enforced' UNION ALL SELECT 1 FROM app_egress WHERE enforced = 1 LIMIT 1").get();
+  const any = db.prepare("SELECT 1 FROM settings WHERE key = 'egress_mode' AND value = 'enforced' UNION ALL SELECT 1 FROM app_egress WHERE enforced = 1 LIMIT 1").get()
+    || (coderEgressMode(db) !== 'off' && db.prepare('SELECT 1 FROM helper_egress_tokens LIMIT 1').get());
   if (!any) return false;
+  (await import('./helperContainer.js')).startSweep();
   const net = await ensureEgressNetwork();
   const relay = await relayNeeded();
   if (relay) await ensureRelay(net.gateway, [cranePort(), proxyPort()]);

@@ -37,7 +37,7 @@ case "$1" in
     done
     echo shimcontainer ;;
   inspect) echo running ;;
-  image) echo 6 ;;
+  image) echo 7 ;;
 esac
 exit 0
 `, { mode: 0o755 });

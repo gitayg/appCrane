@@ -1,8 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'https';
-import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
+import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -13,9 +13,8 @@ import { join } from 'path';
 // events in it, to another host.
 
 const dir = mkdtempSync(join(tmpdir(), 'crane-s3-guard-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-  '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem')], { stdio: 'ignore' });
-const tls = { key: readFileSync(join(dir, 'k.pem')), cert: readFileSync(join(dir, 'c.pem')) };
+const LOOPBACK_CERT = selfSignedCert({ cn: '127.0.0.1', ips: ['127.0.0.1'] });
+const tls = { key: LOOPBACK_CERT.keyPem, cert: LOOPBACK_CERT.certPem };
 // The pre-fix client was plain fetch with no CA option; trusting the test
 // certificate process-wide lets both clients reach the endpoint.
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';

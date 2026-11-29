@@ -31,7 +31,7 @@ writeFileSync(DOCKER_LOG, '');
 writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 { for a in "$@"; do printf '%s\\037' "$a"; done; printf '\\n'; } >> "${DOCKER_LOG}"
 case "$1" in
-  image)   echo 6 ;;
+  image)   echo 7 ;;
   inspect) echo true ;;
   run)     echo 0123456789abcdef0123456789abcdef ;;
   exec)
@@ -168,8 +168,8 @@ test('when the coder is not available for the app, the refusal carries the gap',
   const r = await call(OWNER, 'reqgh', { request_ids: [GH_REQ] });
   assert.equal(r.status, 409, JSON.stringify(r.body));
   assert.equal(r.body.error?.code, 'CODER_UNAVAILABLE');
-  assert.match(r.body.error.message, /code lives in your GitHub repository/);
-  assert.equal(r.body.error.gaps?.[0]?.code, 'NOT_CRANE_HOSTED');
+  assert.match(r.body.error.message, /no GitHub token the coder can push with/);
+  assert.equal(r.body.error.gaps?.[0]?.code, 'NO_GITHUB_TOKEN');
   assert.deepEqual(snapshot(), before);
 });
 

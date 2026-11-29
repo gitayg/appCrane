@@ -26,6 +26,8 @@ interface DbResp {
   can_change_separate_sandbox_db: boolean
   can_drop_database: boolean
   by_env: { production: string[]; sandbox: string[] }
+  // Present when this app has a MongoDB database (server/services/fipsMongo.js).
+  mongo_fips?: { mode: string | null; server_edition: 'community' | 'enterprise-fips' | null; ok: boolean; settings_path: string } | null
 }
 
 interface Props {
@@ -102,6 +104,13 @@ export function ManagedDatabaseCard({ slug, reload, onMsg }: Props) {
   return (
     <div className="am-card">
       <h3 style={{ marginBottom: 10 }}>Managed databases</h3>
+      {data.mongo_fips && data.mongo_fips.mode && data.mongo_fips.mode !== 'off' && data.mongo_fips.server_edition === 'community' && (
+        <div role="status" style={{ border: '1px solid rgba(249,115,22,.4)', background: 'rgba(249,115,22,.08)', borderRadius: 6, padding: 10, marginBottom: 10, fontSize: '.85rem', lineHeight: 1.5 }}>
+          This app's MongoDB database is on the Community server, which cannot run in FIPS mode (APPCRANE_FIPS={data.mongo_fips.mode}).
+          It keeps working and its data is untouched. A platform admin can move the server to MongoDB Enterprise in FIPS mode under{' '}
+          <a href={data.mongo_fips.settings_path}>Settings, Security, MongoDB under FIPS</a>.
+        </div>
+      )}
       {/* Seven columns do not fit a phone, or even the app page beside the
           sidebar on a laptop: the table widened the whole page (measured
           997px in a 788px window). It scrolls inside the card instead. */}

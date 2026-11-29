@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { randomBytes } from 'crypto';
 import { isAbsolute } from 'path';
 import { assertSafeWorkspaceGit, HARDENED_GIT_ARGS } from './workspaceGitGuard.js';
@@ -131,12 +131,16 @@ function assertMountable(p, what) {
 
 /**
  * argv for a throwaway helper. `network` is 'none' unless a caller names
- * another (only the AppStudio npm install does, and says why). `mounts` are
- * extra host dirs AppCrane owns — never another part of the workspace's parent.
+ * another. `sandbox` replaces `--network <network>` with placement flags that
+ * carry their own --network: helperSandboxArgs() (the isolated app network and
+ * the app's runtime) for the AppStudio npm install, which runs the agent's
+ * install scripts and has to reach the registry. `mounts` are extra host dirs
+ * AppCrane owns — never another part of the workspace's parent.
  */
-export function helperRunArgs({ workspaceDir, name, argv, env = {}, network = 'none', mounts = [], memory, image = STUDIO_IMAGE }) {
+export function helperRunArgs({ workspaceDir, name, argv, env = {}, network = 'none', sandbox = null, mounts = [], memory, image = STUDIO_IMAGE }) {
   assertMountable(workspaceDir, 'the workspace');
   if (!Array.isArray(argv) || !argv.length) throw new Error('helperRunArgs needs a command');
+  if (sandbox && (!Array.isArray(sandbox) || !sandbox.includes('--network'))) throw new Error('a helper sandbox must name its --network');
   const args = [
     'run', '--rm', '-i',
     OOM_APP_FLAG,
@@ -145,7 +149,7 @@ export function helperRunArgs({ workspaceDir, name, argv, env = {}, network = 'n
     '--pull', 'never',
     '--label', HELPER_LABEL,
     '--user', RUNNER_USER,
-    '--network', network,
+    ...(sandbox || ['--network', network]),
     ...helperConfinement({ memory }),
     '-w', WORKSPACE_MOUNT,
     ...envFlags(workspaceGitEnv(env)),
@@ -183,7 +187,7 @@ const CONTAINER_GONE_RE = /No such container|is not running|is paused|is restart
  * rescue bundle uses it, so a large bundle never has to fit in memory.
  */
 export function runInWorkspace(workspaceDir, argv, {
-  container = null, env = {}, network = 'none', mounts = [], memory, timeout = 60000,
+  container = null, env = {}, network = 'none', sandbox = null, mounts = [], memory, timeout = 60000,
   maxBuffer = 64 * 1024 * 1024, stdout = 'pipe', input = '',
 } = {}) {
   const stdio = [input === null ? 'ignore' : 'pipe', stdout, 'pipe'];
@@ -197,7 +201,7 @@ export function runInWorkspace(workspaceDir, argv, {
   }
   const name = `appcrane-wshelper-${randomBytes(6).toString('hex')}`;
   try {
-    return execFileSync('docker', helperRunArgs({ workspaceDir, name, argv, env, network, mounts, memory }), opts);
+    return execFileSync('docker', helperRunArgs({ workspaceDir, name, argv, env, network, sandbox, mounts, memory }), opts);
   } catch (err) {
     // A timeout kills the docker CLI, not the container it started.
     if (err.code === 'ETIMEDOUT' || err.signal) {
@@ -205,6 +209,29 @@ export function runInWorkspace(workspaceDir, argv, {
     }
     throw err;
   }
+}
+
+/**
+ * runInWorkspace in a throwaway helper, without blocking the event loop:
+ * resolves stdout (Buffer), rejects with err.status/err.stdout/err.stderr.
+ * For a helper that reaches the network through the egress proxy, which
+ * answers on this process's event loop (services/egress/helperPolicy.js).
+ */
+export function runInWorkspaceAsync(workspaceDir, argv, {
+  env = {}, network = 'none', sandbox = null, mounts = [], memory, timeout = 60000, maxBuffer = 64 * 1024 * 1024,
+} = {}) {
+  const name = `appcrane-wshelper-${randomBytes(6).toString('hex')}`;
+  const args = helperRunArgs({ workspaceDir, name, argv, env, network, sandbox, mounts, memory });
+  return new Promise((resolveP, reject) => {
+    const child = execFile('docker', args, { timeout, maxBuffer, encoding: 'buffer' }, (err, stdout, stderr) => {
+      if (!err) return resolveP(stdout);
+      err.stdout = stdout; err.stderr = stderr;
+      if (typeof err.code === 'number') err.status = err.code;
+      if (err.killed || err.signal) execFile('docker', ['rm', '-f', name], { timeout: 10000 }, () => {});
+      reject(err);
+    });
+    child.stdin?.end();
+  });
 }
 
 /** git in the workspace: config allowlist first, then the hardened git, in a container. */

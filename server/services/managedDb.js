@@ -122,6 +122,10 @@ import * as tlsCfg from './managedDbTls.js';
 import * as tlsCheck from './managedDbTlsCheck.js';
 import { getManagedDbSettings } from './managedDbSettings.js';
 import * as tde from './managedDbEncryption.js';
+import * as fipsImages from './fipsImages.js';
+import * as fipsMongo from './fipsMongo.js';
+import { AppError } from '../utils/errors.js';
+import { logAudit } from '../middleware/audit.js';
 import * as appLogin from './managedDbAppLogin.js';
 import * as pgStats from './managedDbStats.js';
 import { passwordOnlyLogins } from './managedDbPasswordOnly.js';
@@ -180,7 +184,7 @@ function dbCpus(engine) {
 
 const ENGINES = {
   postgres: {
-    image: process.env.MANAGED_DB_POSTGRES_IMAGE || 'postgres:16-alpine',
+    get image() { return fipsImages.describeImage('postgres').image; },
     container: `${CONTAINER_PREFIX}-postgres`,
     defaultPort: Number(process.env.MANAGED_DB_POSTGRES_PORT) || 45432,
     containerPort: 5432,
@@ -204,7 +208,7 @@ const ENGINES = {
     scheme: 'postgresql',
   },
   mariadb: {
-    image: process.env.MANAGED_DB_MARIADB_IMAGE || 'mariadb:11.4',
+    get image() { return fipsImages.describeImage('mariadb').image; },
     container: `${CONTAINER_PREFIX}-mariadb`,
     defaultPort: Number(process.env.MANAGED_DB_MARIADB_PORT) || 43306,
     containerPort: 3306,
@@ -262,7 +266,7 @@ const ENGINES = {
   // entry exists so ENGINES[engine] stays the one place that answers "is this a
   // real engine, and what is its URL scheme".
   redis: {
-    image: redis.REDIS_IMAGE,
+    get image() { return redis.redisImage(); },
     container: null,
     defaultPort: null,
     containerPort: redis.REDIS_CONTAINER_PORT,
@@ -512,13 +516,13 @@ async function containerState(name) {
 async function containerFacts(name) {
   try {
     const out = await dockerExec(
-      ['inspect', '-f', '{{.State.Status}}|{{index .Config.Labels "appcrane-db"}}|{{index .Config.Labels "appcrane-db-config"}}', name],
+      ['inspect', '-f', '{{.State.Status}}|{{index .Config.Labels "appcrane-db"}}|{{index .Config.Labels "appcrane-db-config"}}|{{.Config.Image}}', name],
       { timeout: 10000 },
     );
-    const [state, owner, config] = out.split('|');
-    return { state: state || null, owner: owner || '', config: config || '' };
+    const [state, owner, config, image] = out.split('|');
+    return { state: state || null, owner: owner || '', config: config || '', image: (image || '').trim() };
   } catch (_) {
-    return { state: null, owner: '', config: '' };
+    return { state: null, owner: '', config: '', image: '' };
   }
 }
 
@@ -1077,7 +1081,13 @@ export async function ensureServer(engine) {
       `Use provision(scope, '${engine}') instead of ensureServer('${engine}').`
     );
   }
-  if (engine === 'mongo') await assertMongoKernelCompatible(cfg.image);
+  if (engine === 'mongo') {
+    // A server with no row holds no data yet: creating it is creating Community
+    // or Enterprise from scratch, which APPCRANE_FIPS=require decides
+    // (services/fipsMongo.js). An existing server is started as it is.
+    if (!serverRow('mongo')) fipsMongo.assertNewMongoDatabase('start a new managed MongoDB server');
+    await assertMongoKernelCompatible(cfg.image);
+  } else fipsImages.resolveImage(engine);
   return withLock(`server:${engine}`, () => ensureServerLocked(engine, cfg));
 }
 
@@ -1148,6 +1158,7 @@ async function ensureServerLocked(engine, cfg) {
     }
     await createServerContainer(engine, cfg, port, adminPassword, tls.dir);
   }
+  if (engine === 'mongo' && fipsMongo.serverEdition() === mongo.MONGO_EDITION_COMMUNITY) fipsMongo.noteCommunityStart();
 
   await waitReady(engine, port, { secrets: engine === 'mongo' ? [adminPassword, mongo.keyfileFor(adminPassword)] : [adminPassword] });
   await ensureAdminCredentialFile(engine, adminPassword);
@@ -1283,6 +1294,9 @@ async function createServerContainer(engine, cfg, port, adminPassword, tlsDir) {
     ...(tdeMode === 'none' ? [] : tde.runArgs(tde.keyDir())),
     ...(engine === 'mongo' ? mongo.extraRunArgs(DB_HOST_FOR_CONTAINERS) : []),
   ];
+  // Community or Enterprise in FIPS mode, and which image (services/fipsMongo.js).
+  const mongoRun = engine === 'mongo' ? fipsMongo.mongoPlan() : null;
+  if (mongoRun) args.push('--label', `appcrane-mongo-edition=${mongoRun.edition}`);
   // NOT `--network appcrane-apps`: see the header. On that bridge the
   // app -> gateway -> database hop is a same-bridge hairpin, which
   // enable_icc=false drops. The default bridge makes it a cross-bridge hop,
@@ -1294,8 +1308,13 @@ async function createServerContainer(engine, cfg, port, adminPassword, tlsDir) {
   for (const addr of await bindAddresses()) {
     args.push('-p', `${addr}:${port}:${containerPort}`);
   }
-  args.push(cfg.image);
-  args.push(...serverCommandFor(engine, port));
+  if (mongoRun) {
+    args.push(...mongo.editionRunArgs(mongoRun.edition), mongoRun.image);
+    args.push(...mongo.serverCommand(port, { tls: true, edition: mongoRun.edition }));
+  } else {
+    args.push(fipsImages.serverImageFor(engine, serverRow(engine)?.image || null).image);
+    args.push(...serverCommandFor(engine, port));
+  }
 
   try {
     await dockerExec(args, { timeout: 180000 });
@@ -1327,7 +1346,11 @@ async function createServerContainer(engine, cfg, port, adminPassword, tlsDir) {
     // needs it. Best-effort: a leftover file is a finding, not a crash.
     try { rmSync(envFile, { force: true }); } catch (_) {}
   }
-  log.info(`managedDb: started shared ${engine} server on 127.0.0.1:${port}`);
+  if (mongoRun?.edition === mongo.MONGO_EDITION_ENTERPRISE_FIPS) {
+    fipsMongo.recordServerEdition(mongoRun.edition, mongoRun.image, null);
+    getDb().prepare("UPDATE managed_db_servers SET image = ? WHERE engine = 'mongo'").run(mongoRun.image);
+  }
+  log.info(`managedDb: started shared ${engine} server on 127.0.0.1:${port}${mongoRun ? ` (${mongoRun.edition}, ${mongoRun.image})` : ''}`);
 }
 
 /**
@@ -1454,6 +1477,66 @@ export async function stopServer(engine) {
   await dockerExec(['rm', '-f', cfg.container], { timeout: 60000 }).catch(() => {});
 }
 
+/**
+ * Move the shared MongoDB server from Community to Enterprise in FIPS mode on
+ * its existing data (services/fipsMongo.js). Measured on mongo:8.0 data opened
+ * by mongodb-enterprise-server 8.0.38-ubi9 with --tlsFIPSMode: the documents
+ * and users are there, SCRAM-SHA-256 logins work and SCRAM-SHA-1 is refused
+ * ("Received authentication for mechanism SCRAM-SHA-1 which is not enabled").
+ * Every app's Mongo connection drops while the server restarts. If the
+ * Enterprise server does not come up in FIPS mode, the server is started again
+ * on Community on the same data (measured to open it) and the error is thrown.
+ */
+export async function convertMongoServer(user, { confirm = false } = {}) {
+  const cfg = ENGINES.mongo;
+  const setup = fipsMongo.enterpriseConfig();
+  if (!setup.ready) {
+    throw new AppError(`MongoDB Enterprise is not set up yet (missing: ${setup.missing.join(', ')}). Set the pinned image and confirm the subscription first.`, 409, 'FIPS_MONGO_NOT_READY');
+  }
+  const edition = fipsMongo.serverEdition();
+  if (edition !== mongo.MONGO_EDITION_COMMUNITY) {
+    throw new AppError(edition ? 'The managed MongoDB server already runs MongoDB Enterprise in FIPS mode.' : 'There is no managed MongoDB server to convert; the first database will be created on Enterprise.', 409, 'FIPS_MONGO_NOTHING_TO_CONVERT');
+  }
+  if (confirm !== true) {
+    throw new AppError(
+      'Converting restarts the shared MongoDB server on MongoDB Enterprise in FIPS mode: every app\'s MongoDB connection drops while it restarts,'
+      + ' and logins that ask for SCRAM-SHA-1 stop working (SCRAM-SHA-256 keeps working). Pass confirm=true to proceed.',
+      400, 'CONFIRM_REQUIRED',
+    );
+  }
+  return withLock('server:mongo', async () => {
+    const from = (await containerFacts(cfg.container)).image || serverRow('mongo')?.image || cfg.image;
+    logAudit(user.id, null, 'mongo-enterprise-convert', { phase: 'start', from, to: setup.image });
+    await dockerExec(['stop', '-t', '60', cfg.container], { timeout: 120000 }).catch(() => {});
+    await dockerExec(['rm', '-f', cfg.container], { timeout: 60000 }).catch(() => {});
+    fipsMongo.recordServerEdition(mongo.MONGO_EDITION_ENTERPRISE_FIPS, setup.image, user);
+    try {
+      await ensureServerLocked('mongo', cfg);
+      const logs = await execFileAsync('docker', ['logs', cfg.container], { timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
+      if (!`${logs.stdout}${logs.stderr}`.includes(mongo.MONGO_FIPS_ACTIVATED)) {
+        throw new Error(`the Enterprise server started without logging "${mongo.MONGO_FIPS_ACTIVATED}"`);
+      }
+    } catch (e) {
+      const why = String(e.message || e).slice(0, 600);
+      log.error(`managedDb: MongoDB Enterprise conversion failed, starting Community again: ${why}`);
+      fipsMongo.recordServerEdition(mongo.MONGO_EDITION_COMMUNITY, null, user);
+      getDb().prepare("UPDATE managed_db_servers SET image = ? WHERE engine = 'mongo'").run(cfg.image);
+      await dockerExec(['rm', '-f', cfg.container], { timeout: 60000 }).catch(() => {});
+      let restored = true;
+      let restoreError = null;
+      try { await ensureServerLocked('mongo', cfg); } catch (e2) { restored = false; restoreError = String(e2.message || e2).slice(0, 300); }
+      logAudit(user.id, null, 'mongo-enterprise-convert', { phase: 'rolled-back', error: why, restored, restore_error: restoreError });
+      throw new AppError(
+        `MongoDB Enterprise did not start in FIPS mode on the existing data: ${why}. `
+        + (restored ? 'The server was started again on Community with the same data.' : `Starting it again on Community also failed: ${restoreError}.`),
+        502, 'FIPS_MONGO_CONVERT_FAILED',
+      );
+    }
+    logAudit(user.id, null, 'mongo-enterprise-convert', { phase: 'done', from, to: setup.image });
+    return { edition: mongo.MONGO_EDITION_ENTERPRISE_FIPS, image: setup.image };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Redis: one container per scope
 // ---------------------------------------------------------------------------
@@ -1525,8 +1608,10 @@ async function ensureRedisInstance({ container, dbName, username, password, port
   // catalogue instance stays plain — see managedRedis.tlsServerFlags.
   const tlsFiles = tls ? await prepareRedisInstanceTls(dbName, await bindAddresses()) : null;
   const wantConfig = tls ? redis.REDIS_TLS_CONFIG_VERSION : '';
+  fipsImages.resolveImage('redis');
   const facts = await containerFacts(container);
   let state = facts.state;
+  const image = fipsImages.serverImageFor('redis', facts.owner === 'redis' ? facts.image || null : null).image;
   // Converting an existing instance is a recreate: the port mode and the CA
   // file are start-time flags. Same volume (the RDB is untouched), same port,
   // same password. Two conversions take this branch: plain -> TLS, and a TLS
@@ -1548,13 +1633,13 @@ async function ensureRedisInstance({ container, dbName, username, password, port
       if (!ADDR_UNAVAILABLE.test(e.message)) throw e;
       log.info(`managedDb: ${container} cannot start on its recorded bindings; recreating`);
       await dockerExec(['rm', '-f', container], { timeout: 60000 }).catch(() => {});
-      await createRedisContainer({ container, dbName, password, port, tlsDir: tlsFiles?.dir || null });
+      await createRedisContainer({ container, dbName, password, port, tlsDir: tlsFiles?.dir || null, image });
     }
   } else if (!state) {
     if (!facts.state) {
       await admitContainer({ name: container, memoryMb: ENGINES.redis.memoryMb, cpus: ENGINES.redis.cpus, kind: 'db', what: 'database start', subject: `the managed Redis instance ${dbName}` });
     }
-    await createRedisContainer({ container, dbName, password, port, tlsDir: tlsFiles?.dir || null });
+    await createRedisContainer({ container, dbName, password, port, tlsDir: tlsFiles?.dir || null, image });
   }
 
   await waitRedisReady(container, { tls, secrets: [password] });
@@ -1571,7 +1656,7 @@ async function ensureRedisInstance({ container, dbName, username, password, port
   return { engine: 'redis', host: DB_HOST_FOR_CONTAINERS, port, container };
 }
 
-async function createRedisContainer({ container, dbName, password, port, tlsDir = null }) {
+async function createRedisContainer({ container, dbName, password, port, tlsDir = null, image = ENGINES.redis.image }) {
   const dir = redisDataDir(dbName);
   mkdirSync(dir, { recursive: true });
 
@@ -1608,7 +1693,7 @@ async function createRedisContainer({ container, dbName, password, port, tlsDir 
   for (const addr of await bindAddresses()) {
     args.push('-p', `${addr}:${port}:${redis.REDIS_CONTAINER_PORT}`);
   }
-  args.push(ENGINES.redis.image, ...redis.serverCommand(redis.maxmemoryMbFor(memoryMb), { tls: Boolean(tlsDir) }));
+  args.push(image, ...redis.serverCommand(redis.maxmemoryMbFor(memoryMb), { tls: Boolean(tlsDir) }));
 
   try {
     await dockerExec(args, { timeout: 180000 });
@@ -1869,6 +1954,7 @@ export async function serverStatus() {
       error: null,
     };
     if (engine === 'mongo') {
+      out.edition = fipsMongo.serverEdition();
       const { kernel, status, message } = await dockerHostMongoCompat();
       out.kernel_compat = { kernel, status, message };
     }
@@ -2231,6 +2317,9 @@ export async function provision(scope, engine, { ops = null } = {}) {
   const { appId, tenant } = normalizeScope(scope);
   // Test seam (the engine calls and the pg_hba sync); production never passes it.
   const o = { ensureServer, createInEngine, dropInEngine, syncPgHba, ...(ops || {}) };
+  // A NEW Mongo database under APPCRANE_FIPS (services/fipsMongo.js); an
+  // existing one is returned below on whatever server holds it.
+  if (engine === 'mongo' && !rowFor(scope, engine)) fipsMongo.assertNewMongoDatabase();
 
   const server = await o.ensureServer(engine);
 
@@ -2338,6 +2427,7 @@ async function provisionPerScope(scope, engine) {
     return connectionFor(existing, existing.host_port);
   }
 
+  fipsImages.resolveImage('redis');
   const password = generatePassword();
   const container = redis.containerNameFor(CONTAINER_PREFIX, database);
   const port = redis.pickPort(usedRedisPorts());

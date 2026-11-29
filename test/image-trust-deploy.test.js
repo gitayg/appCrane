@@ -31,6 +31,13 @@ const { appendFileSync, readFileSync, existsSync } = require('fs');
 const argv = process.argv.slice(2);
 let code = 0, out = '';
 const idFor = () => 'sha256:' + (existsSync(${JSON.stringify(MOVED)}) ? 'c' : 'b').repeat(64);
+if (argv[0] === 'save') {
+  const o = argv[argv.indexOf('-o') + 1];
+  const d = require('fs').mkdtempSync(o + '.m-');
+  require('fs').writeFileSync(d + '/manifest.json', JSON.stringify([{ Config: 'blobs/sha256/' + argv[argv.length - 1].slice(7), Layers: [] }]));
+  require('child_process').execFileSync('tar', ['-cf', o, '-C', d, 'manifest.json']);
+  process.exit(0);
+}
 if (argv[0] === 'build') {
   appendFileSync(${JSON.stringify(BUILT)}, argv[argv.indexOf('-t') + 1] + '\\n');
   out = 'Successfully built deadbeef\\n';
@@ -43,15 +50,19 @@ if (argv[0] === 'build') {
   if (ref.startsWith('aquasec/trivy')) out = 'sha256:' + 'a'.repeat(64);
   else if (!built) code = 1;
   else if (fmt.includes('Labels')) out = 'null';
+  else if (fmt.includes('RepoTags')) out = '[]|[]|amd64';
   else if (fmt.includes('RepoDigests')) out = idFor() + '|[]';
+  else if (fmt.includes('Size')) out = idFor() + '|1000';
   else out = idFor();
 } else if (argv[0] === 'inspect') {
   code = 1;
+} else if (argv[0] === 'info') {
+  out = '[["Backing Filesystem","extfs"]]';
 } else if (argv[0] === 'network' && argv[1] === 'inspect') {
   out = 'false|172.20.0.0/16\\n';
 } else if (argv[0] === 'run' && argv.some((a) => a.startsWith('aquasec/trivy'))) {
   const sbom = JSON.parse(readFileSync(${JSON.stringify(join(ROOT, 'sbom.json'))}, 'utf8'));
-  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: argv[argv.length - 1] }];
+  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: 'sha256:' + JSON.parse(require('child_process').execFileSync('tar', ['-xOf', argv.find((a) => a.endsWith(':/scan/image.tar:ro')).split(':')[0], 'manifest.json']))[0].Config.split('/').pop() }];
   out = JSON.stringify(sbom);
 } else if (argv[0] === 'run' || argv[0] === 'create') {
   code = 1; out = 'shim: no containers here';
@@ -72,6 +83,9 @@ const { callTool } = await import('../server/services/mcpTools.js');
 const { deployApp } = await import('../server/services/deployer.js');
 const { getPortsForSlot } = await import('../server/services/portAllocator.js');
 const { setTrustPolicy } = await import('../server/services/imageTrust/policy.js');
+// The free-space rule before a tar export is tested in trivy-sbom-tar.test.js;
+// here the disk is a roomy fake, since the machine running this may be over 90% full.
+(await import('../server/services/trivyImageTar.js'))._setStatfsForTests(async () => ({ bsize: 4096, blocks: 2 ** 30, bavail: 2 ** 29 }));
 
 after(async () => {
   const { stopHealthChecker } = await import('../server/services/healthChecker.js');

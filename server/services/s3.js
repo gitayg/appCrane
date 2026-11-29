@@ -21,6 +21,7 @@ import { createWriteStream } from 'fs';
 import { rm } from 'fs/promises';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
+import { isFipsKeyLengthError, shortKeyForFipsError } from './hmacKeys.js';
 
 export const MIN_PART_SIZE = 5 * 1024 * 1024;
 export const DEFAULT_PART_SIZE = 16 * 1024 * 1024;
@@ -83,8 +84,13 @@ export function signRequest({ conn, method, key = null, query = {}, headers = {}
   const canonicalRequest = [method, canonicalUri, qs, canonicalHeaders, signedHeaders, payloadHash].join('\n');
   const scope = `${dateStamp}/${conn.region}/s3/aws4_request`;
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256hex(Buffer.from(canonicalRequest))].join('\n');
-  const signature = crypto.createHmac('sha256', signingKey(conn.secretAccessKey, dateStamp, conn.region, 's3'))
-    .update(stringToSign, 'utf8').digest('hex');
+  let sigKey;
+  try { sigKey = signingKey(conn.secretAccessKey, dateStamp, conn.region, 's3'); } catch (e) {
+    if (!isFipsKeyLengthError(e)) throw e;
+    throw shortKeyForFipsError('S3 secret access key ("AWS4" + the secret is the SigV4 HMAC key)',
+      'create an access key with a secret of at least 10 characters at the storage provider and save it in place of this one.', 'S3_SECRET_TOO_SHORT_FOR_FIPS');
+  }
+  const signature = crypto.createHmac('sha256', sigKey).update(stringToSign, 'utf8').digest('hex');
   const out = { ...h };
   delete out.host;
   out.authorization = `AWS4-HMAC-SHA256 Credential=${conn.accessKeyId}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;

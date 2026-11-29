@@ -56,6 +56,6 @@ test('a tag of the right length but wrong bytes is still refused', () => {
   const flipped = Buffer.from(tag, 'hex');
   flipped[0] ^= 0xff;
   assert.throws(() => decrypt([iv, flipped.toString('hex'), ct].join(':')),
-    /Unsupported state|unable to authenticate/i,
+    /Unsupported state|unable to authenticate|bad decrypt/i,
     'the ordinary GCM guarantee must survive the length check being added');
 });

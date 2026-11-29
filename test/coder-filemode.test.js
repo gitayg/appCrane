@@ -49,7 +49,7 @@ writeFileSync(join(BIN, 'docker'), `#!/bin/sh
 ${WORKSPACE_DOCKER_PRELUDE}
 case "$1" in
   run)     echo c0ffee000000c0ffee000000c0ffee000000c0ffee000000c0ffee000000c0ff ;;
-  image)   echo 6 ;;
+  image)   echo 7 ;;
   inspect) echo true ;;
 esac
 exit 0

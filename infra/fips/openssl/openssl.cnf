@@ -1,0 +1,25 @@
+# OPENSSLDIR/openssl.cnf of the OpenSSL 3.5.9 that infra/fips images install
+# under /opt/appcrane-openssl. Only the FIPS provider (certificate #5586) and
+# the base provider (encoders and decoders, no algorithms) are loaded, and
+# fips=yes is the default property, so an algorithm outside the provider
+# (MD5, for one) is not there to fetch. config_diagnostics makes an error in
+# this file fail the process instead of running without it.
+config_diagnostics = 1
+openssl_conf = openssl_init
+nodejs_conf = openssl_init
+
+.include /opt/appcrane-openssl/ssl/fipsmodule.cnf
+
+[openssl_init]
+providers = provider_sect
+alg_section = algorithm_sect
+
+[provider_sect]
+fips = fips_sect
+base = base_sect
+
+[base_sect]
+activate = 1
+
+[algorithm_sect]
+default_properties = fips=yes

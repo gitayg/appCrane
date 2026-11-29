@@ -94,10 +94,45 @@ export interface DeployInfo {
 }
 
 export interface ReleaseResult {
+  kind?:    undefined
   commit:   { sha: string }
   released: string[]
   deleted:  string[]
   deploy:   DeployInfo | null
+}
+
+/** A step that failed after the branch was already pushed (githubRelease.js). */
+export interface PullRequestReleaseError {
+  step:    'pull_request' | 'sandbox_deploy' | 'record'
+  code:    string
+  message: string
+}
+
+/**
+ * A GitHub-connected app's release (server/services/builder/githubRelease.js
+ * releaseToPullRequest): a pushed branch, a pull request into the app's
+ * branch, and a sandbox deploy of that branch. `pr_*` and `deployment_id` are
+ * null when that step failed; `errors` then says what happened.
+ */
+export interface PullRequestReleaseResult {
+  kind:          'pull_request'
+  branch:        string
+  base_sha:      string
+  commit_sha:    string
+  pr_number:     number | null
+  pr_url:        string | null
+  deployment_id: number | null
+  released:      string[]
+  deleted:       string[]
+  pr_reused?:    boolean
+  errors?:       PullRequestReleaseError[]
+}
+
+export type AnyReleaseResult = ReleaseResult | PullRequestReleaseResult
+
+/** Mirrors githubRelease.js isGitHubCoderApp: such an app releases through a pull request. */
+export function releasesViaPullRequest(app: { source_type?: string | null; github_url?: string | null } | null | undefined): boolean {
+  return app?.source_type === 'github' && !!app?.github_url
 }
 
 // GET /:slug/queue is deliberately NOT wired. The only thing the chat needs
@@ -252,8 +287,13 @@ export const coderApi = {
   changes: (slug: string, id: string) =>
     adminApi.get<{ files: ChangedFile[] }>(`${base(slug)}/session/${enc(id)}/changes`),
 
+  /** Whether this app's release opens a pull request, read off GET /api/apps/:slug. */
+  releaseMode: (slug: string) =>
+    adminApi.get<{ app: { source_type?: string | null; github_url?: string | null } }>(`/api/apps/${enc(slug)}`)
+      .then(r => (releasesViaPullRequest(r.app) ? 'pull_request' : 'sandbox') as 'pull_request' | 'sandbox'),
+
   release: (slug: string, id: string, paths: string[], message?: string) =>
-    adminApi.post<ReleaseResult>(`${base(slug)}/session/${enc(id)}/release`,
+    adminApi.post<AnyReleaseResult>(`${base(slug)}/session/${enc(id)}/release`,
       message ? { paths, message } : { paths }),
 
   /**

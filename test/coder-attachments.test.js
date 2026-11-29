@@ -9,7 +9,10 @@ import { join } from 'path';
 // under an opaque id, copied into the container when the turn runs, and named
 // to the agent by path (Claude Code's Read tool reads text, images and PDFs).
 // docker is a shim that records `cp` and `exec`, so this asserts what would
-// reach the container.
+// reach the container. The copy is a `docker exec -i ... cat > "$1"` with the
+// file on stdin, not `docker cp`: /tmp is a tmpfs under the coder's read-only
+// root and docker cp cannot write into one (measured: "Could not find the
+// file /tmp/appcrane-attachments in container").
 const ROOT = mkdtempSync(join(tmpdir(), 'crane-coderattach-'));
 process.env.DATA_DIR = ROOT;
 process.env.ENCRYPTION_KEY = 'e'.repeat(64);
@@ -24,12 +27,17 @@ mkdirSync(SHIM, { recursive: true });
 writeFileSync(LOG, '');
 writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 case "$1" in
-  image)   echo 6 ;;
+  image)   echo 7 ;;
   inspect) echo true ;;
   run)     echo 0123456789abcdef0123456789abcdef ;;
   cp)      printf 'CP %s %s\\n' "$2" "$3" >> "${LOG}" ;;
   exec)
     for a in "$@"; do last="$a"; done
+    case " $* " in
+      *" appcrane-attach "*)
+        n=$(cat | wc -c | tr -d ' ')
+        printf 'PUT %s %s %s\n' "$3" "$last" "$n" >> "${LOG}"; exit 0 ;;
+    esac
     case "$last" in
       *claude\\ -p*)
         printf 'TURN %s\\n' "$last" | tr '\\n' ' ' >> "${LOG}"; printf '\\n' >> "${LOG}"
@@ -151,9 +159,10 @@ test('the files reach the container and the prompt names their paths', async () 
   assert.match(f.body.followup.attachments, /notes\.txt/);
 
   await waitFor(() => (log().match(/^TURN /gm) || []).length >= 2, 'both turns');
-  const cps = log().split('\n').filter(l => l.startsWith('CP '));
-  assert.ok(cps.some(l => l.includes(`${imgId}__shot.png`) && l.includes(`:/tmp/appcrane-attachments/${imgId}__shot.png`)), cps.join('\n'));
-  assert.ok(cps.some(l => l.includes(`:/tmp/appcrane-attachments/${txtId}__notes.txt`)), 'the follow-up ran without its file');
+  assert.doesNotMatch(log(), /^CP /m, 'docker cp cannot write into the tmpfs /tmp');
+  const puts = log().split('\n').filter(l => l.startsWith('PUT '));
+  assert.ok(puts.includes(`PUT 0123456789abcdef0123456789abcdef /tmp/appcrane-attachments/${imgId}__shot.png ${PNG.length}`), puts.join('\n'));
+  assert.ok(puts.includes(`PUT 0123456789abcdef0123456789abcdef /tmp/appcrane-attachments/${txtId}__notes.txt 5`), `the follow-up ran without its file: ${puts.join('\n')}`);
   const turns = log().split('\n').filter(l => l.startsWith('TURN '));
   assert.match(turns[0], new RegExp(`/tmp/appcrane-attachments/${imgId}__shot\\.png \\(image\\)`), turns[0]);
   assert.match(turns[1], new RegExp(`/tmp/appcrane-attachments/${txtId}__notes\\.txt`), 'the follow-up prompt does not name its file');

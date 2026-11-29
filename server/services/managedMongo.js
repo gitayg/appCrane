@@ -379,11 +379,13 @@ export function extraRunArgs(host) {
  * on an empty data directory. Running mongod directly would start a server with
  * no root user and no way to provision anything.
  */
-export function serverCommand(port, { tls = false } = {}) {
+export function serverCommand(port, { tls = false, edition = MONGO_EDITION_COMMUNITY } = {}) {
   const p = Number(port);
   if (!Number.isInteger(p) || p <= 0 || p > 65535) {
     throw new Error(`managedMongo: port must be a valid TCP port, got ${JSON.stringify(port)}`);
   }
+  if (edition === MONGO_EDITION_ENTERPRISE_FIPS) return enterpriseServerCommand(p, { tls });
+  if (edition !== MONGO_EDITION_COMMUNITY) throw new Error(`managedMongo: unknown edition ${JSON.stringify(edition)}`);
   return [
     'sh', '-c',
     `printf '%s' "$${MONGO_KEYFILE_ENV}" > ${MONGO_KEYFILE_PATH}`
@@ -397,6 +399,49 @@ export function serverCommand(port, { tls = false } = {}) {
     + ' --bind_ip_all'
     + (tls ? ` ${tlsServerFlags().join(' ')}` : ''),
   ];
+}
+
+// MongoDB Enterprise in FIPS mode (services/fipsMongo.js, docs/FIPS.md).
+// The official mongodb/mongodb-enterprise-server ubi9 image differs from
+// mongo:8.0 in three ways that matter here, measured on 8.0.38-ubi9:
+//   - it runs as `mongod` (uid 1000), not root, and has no `mongodb` user, so
+//     the container is started with --user 0 (editionRunArgs) to write the
+//     key file and certificates and to take ownership of a data directory a
+//     Community server (uid 999) wrote; then setpriv drops to mongod;
+//   - its entrypoint is python3 /usr/local/bin/docker-entrypoint.py (same
+//     MONGO_INITDB_ROOT_* variables), not docker-entrypoint.sh;
+//   - it has no `hostname` binary (CONTAINER_ADDR).
+// --tlsFIPSMode makes mongod load the OpenSSL FIPS provider at start and stop
+// when it cannot: "FIPS 140 mode activated" in the log, or a fatal
+// "Failed to load OpenSSL 3 FIPS provider".
+export const MONGO_EDITION_COMMUNITY = 'community';
+export const MONGO_EDITION_ENTERPRISE_FIPS = 'enterprise-fips';
+export const MONGO_ENTERPRISE_USER = 'mongod';
+export const MONGO_ENTERPRISE_ENTRYPOINT = '/usr/local/bin/docker-entrypoint.py';
+export const MONGO_FIPS_ACTIVATED = 'FIPS 140 mode activated';
+
+function enterpriseServerCommand(p, { tls }) {
+  const u = MONGO_ENTERPRISE_USER;
+  return [
+    'sh', '-c',
+    `printf '%s' "$${MONGO_KEYFILE_ENV}" > ${MONGO_KEYFILE_PATH}`
+    + ` && chmod 400 ${MONGO_KEYFILE_PATH}`
+    + ` && chown ${u} ${MONGO_KEYFILE_PATH}`
+    + (tls ? ` && ${installSnippet('mongo', { user: u })}` : '')
+    + ` && find ${MONGO_DATA_PATH} ! -user ${u} -exec chown ${u}:${u} {} +`
+    + ` && exec setpriv --reuid=${u} --regid=${u} --init-groups python3 ${MONGO_ENTERPRISE_ENTRYPOINT} mongod`
+    + ` --keyFile ${MONGO_KEYFILE_PATH}`
+    + ` --replSet ${MONGO_REPLICA_SET}`
+    + ` --port ${p}`
+    + ' --bind_ip_all'
+    + (tls ? ` ${tlsServerFlags().join(' ')}` : '')
+    + ' --tlsFIPSMode',
+  ];
+}
+
+/** `docker run` flags an edition needs before the image name. */
+export function editionRunArgs(edition) {
+  return edition === MONGO_EDITION_ENTERPRISE_FIPS ? ['--user', '0'] : [];
 }
 
 /**
@@ -429,16 +474,24 @@ export function tlsServerFlags() {
 }
 
 /**
+ * The container's own address, expanded inside it: `hostname -i`, or the
+ * /etc/hosts line Docker writes for the container's hostname on an image with
+ * no `hostname` (the Enterprise ubi9 image). Not `getent hosts`, which
+ * answered ::1 there (measured).
+ */
+export const CONTAINER_ADDR = `$(hostname -i 2>/dev/null || awk -v h="$(cat /etc/hostname)" '$2==h{print $1; exit}' /etc/hosts)`;
+
+/**
  * `docker exec` argv for the readiness probe. Carries no credential.
  *
- * `$(hostname -i)` is expanded INSIDE the container and is the container's
+ * CONTAINER_ADDR is expanded INSIDE the container and is the container's
  * routable address — deliberately not 127.0.0.1, which the image's temporary
  * init server also binds. See the header's polling transcript.
  */
 export function readyProbeArgs(container, port) {
   return [
     'exec', container, 'sh', '-c',
-    `exec mongosh --host "$(hostname -i)" --port ${Number(port)} --quiet --eval 'print("MONGO_READY " + db.hello().ok)'`,
+    `exec mongosh --host "${CONTAINER_ADDR}" --port ${Number(port)} --quiet --eval 'print("MONGO_READY " + db.hello().ok)'`,
   ];
 }
 
@@ -448,7 +501,7 @@ export function adminShellArgs(container, port) {
     'exec', '-i', container, 'sh', '-c',
     // --file /dev/stdin, NOT a piped REPL: the REPL exits 0 on a thrown error
     // and would report a failed createUser as a successful provision.
-    `exec mongosh --host "$(hostname -i)" --port ${Number(port)} --quiet --file /dev/stdin`,
+    `exec mongosh --host "${CONTAINER_ADDR}" --port ${Number(port)} --quiet --file /dev/stdin`,
   ];
 }
 

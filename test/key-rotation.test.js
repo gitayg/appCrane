@@ -69,6 +69,7 @@ db.prepare("INSERT INTO secret_connections (name, provider, app_id, settings_jso
 db.prepare("INSERT INTO api_connections (name, provider, base_url, auth_type, credentials_enc, identity_secret_enc) VALUES ('c', 'generic', 'https://x.test', 'bearer', ?, ?)")
   .run(put('api_connections.credentials_enc', '{"token":"upstream"}'), put('api_connections.identity_secret_enc', 'acting-secret'));
 db.prepare("INSERT INTO app_egress_tokens (app_id, env, token_hash, token_encrypted) VALUES (?, 'production', 'eh1', ?)").run(appId, put('app_egress_tokens.token_encrypted', 'aceg_x'));
+db.prepare("INSERT INTO helper_egress_tokens (app_id, kind, token_hash, token_encrypted) VALUES (?, 'coder', 'hh1', ?)").run(appId, put('helper_egress_tokens.token_encrypted', 'acgh_x'));
 const itLink = Number(db.prepare("INSERT INTO it_setup_links (token_hash, label, scopes, expires_at) VALUES ('ith1', 'it', '[\"oidc\"]', datetime('now', '+1 day'))").run().lastInsertRowid);
 db.prepare("INSERT INTO it_setup_changes (link_id, scope, after_enc, before_enc) VALUES (?, 'oidc', ?, ?)")
   .run(itLink, put('it_setup_changes.after_enc', '{"client_secret":"cs-new"}'), put('it_setup_changes.before_enc', '{"rows":[]}'));

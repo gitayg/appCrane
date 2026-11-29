@@ -1,12 +1,15 @@
 import { Router } from 'express';
-import { userHasAppPermission } from '../services/permissions.js';
+import { userHasAppPermission, isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
 import crypto from 'crypto';
 import { getDb } from '../db.js';
 import { decrypt } from '../services/encryption.js';
 import { requireAuth, requireAppUser, requireAppAccess } from '../middleware/auth.js';
-import { auditMiddleware } from '../middleware/audit.js';
+import { auditMiddleware, logAudit } from '../middleware/audit.js';
+import { requireStepUp } from '../services/stepUp.js';
+import { rotateAppWebhookSecret } from '../services/webhookSecretRotation.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
+import { isFipsKeyLengthError, shortKeyForFipsError } from '../services/hmacKeys.js';
 import { evaluatePush, recordDelivery, triggerAutoDeploys } from '../services/deployTrigger.js';
 import { usesLocalRepo, localBranchHeadSha } from '../services/managedRepo.js';
 import { resolveGitHubCredential, getInstallation } from '../services/githubCredential.js';
@@ -82,7 +85,17 @@ router.post('/:token', async (req, res) => {
     logDelivery({ sigValid: false, actionTaken: 'sig_invalid' });
     return res.status(401).json({ error: 'Missing X-Hub-Signature-256 header' });
   }
-  const expected = 'sha256=' + crypto.createHmac('sha256', config.secret).update(body).digest('hex');
+  let expected;
+  try {
+    expected = 'sha256=' + crypto.createHmac('sha256', config.secret).update(body).digest('hex');
+  } catch (e) {
+    if (!isFipsKeyLengthError(e)) throw e;
+    const err = shortKeyForFipsError(`webhook secret of app ${config.slug}`,
+      'rotate it: open the app\'s GitHub settings (or Settings -> Cryptography, which lists every short key) and press "Rotate secret"; it stores a new 32-byte secret and updates the repository webhook on GitHub, or shows the new secret to set there.');
+    log.warn(`[webhook] ${config.slug}: ${err.code}: delivery refused, the stored webhook secret is too short for the FIPS provider`);
+    logDelivery({ sigValid: false, actionTaken: 'secret_too_short_for_fips' });
+    return res.status(err.status).json({ error: err.message, code: err.code, fix: err.fix });
+  }
   const sigBuf = Buffer.from(signature);
   const expBuf = Buffer.from(expected);
   // timingSafeEqual throws on length mismatch — guard first
@@ -183,6 +196,41 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
     branch_filter: config.branch_filter,
     message: 'Webhook config updated',
   });
+});
+
+/**
+ * POST /api/apps/:slug/webhook/rotate-secret - Replace the webhook secret
+ *
+ * The app's owner, an app admin or a platform admin, from a dashboard session
+ * with a recent sign-in. GitHub's copy is updated first when AppCrane manages
+ * the hook; otherwise the new secret is returned once to set there by hand.
+ */
+function requireWebhookAdmin(req, res, next) {
+  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) {
+    return next(new AppError('Rotating the webhook secret needs the owner or an admin of this app', 403, 'FORBIDDEN'));
+  }
+  next();
+}
+
+function requireDashboardSession(req, res, next) {
+  if (req.auth_kind !== 'session') {
+    return next(new AppError('The webhook secret is rotated only from a signed-in dashboard session, not with an API key, MCP key or agent.', 403, 'SESSION_REQUIRED'));
+  }
+  next();
+}
+
+router.post('/:slug/webhook/rotate-secret', requireAuth, requireAppAccess, requireWebhookAdmin, requireDashboardSession, requireStepUp('rotate_webhook_secret'), async (req, res, next) => {
+  const manual = req.body?.manual === true;
+  let result;
+  try {
+    result = await rotateAppWebhookSecret(req.app, { manual });
+  } catch (e) {
+    if (e.code === 'GITHUB_HOOK_UPDATE_FAILED') logAudit(req.user.id, req.app.id, 'webhook-secret-rotate-failed', { slug: req.app.slug, error: e.code });
+    return next(e);
+  }
+  logAudit(req.user.id, req.app.id, 'webhook-secret-rotate', { slug: req.app.slug, github: result.github, ...(result.hook_id && { hook_id: result.hook_id }), manual });
+  log.info(`[webhook] ${req.app.slug}: webhook secret rotated by user ${req.user.id} (github: ${result.github})`);
+  res.json({ rotated: true, ...result });
 });
 
 /**

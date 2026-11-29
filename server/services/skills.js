@@ -1,12 +1,12 @@
 // Skills service: storage, CRUD, and per-dispatch mount preparation.
 //
 // On disk: DATA_DIR/skills/<slug>/  → the skill's bundle (SKILL.md + assets)
-// At dispatch time: prepareSkillsMount() builds a temp dir of symlinks to
+// At dispatch time: prepareSkillsMount() builds a temp dir holding copies of
 // the currently enabled skills, returns its path. That path gets bind-mounted
 // into the container as ~/.claude/skills/ so Claude Code's native loader
 // picks them up. No prompt injection.
 
-import { mkdirSync, existsSync, rmSync, symlinkSync, readdirSync, statSync, writeFileSync, readFileSync } from 'fs';
+import { mkdirSync, existsSync, rmSync, cpSync, lstatSync, readdirSync, statSync, writeFileSync, readFileSync } from 'fs';
 import { join, resolve } from 'path';
 import { randomUUID } from 'crypto';
 import { getDb } from '../db.js';
@@ -349,7 +349,9 @@ export function setAppsForSkill(skillSlug, appSlugs) {
 
 // ── Mount preparation ────────────────────────────────────────────
 
-// Build a fresh dir of symlinks pointing to all currently enabled skills.
+// Build a fresh dir holding a copy of every currently enabled skill. Copies, not
+// symlinks: a link to the host's DATA_DIR/skills path dangles inside the
+// container, so no skill ever loaded. Links inside a bundle are not copied.
 // Returns { dir, cleanup } or null if no skills apply to this app.
 //
 // Caller bind-mounts `dir` into the container as ~/.claude/skills/ and is
@@ -379,10 +381,10 @@ export function prepareSkillsMount(appSlug) {
     const src = skillDir(slug);
     if (!existsSync(src)) continue; // orphan DB row; skip
     try {
-      symlinkSync(src, join(dir, slug));
+      cpSync(src, join(dir, slug), { recursive: true, filter: (p) => !lstatSync(p).isSymbolicLink() });
       linked++;
     } catch (err) {
-      log.warn(`Skills: symlink failed for ${slug}: ${err.message}`);
+      log.warn(`Skills: copy failed for ${slug}: ${err.message}`);
     }
   }
 

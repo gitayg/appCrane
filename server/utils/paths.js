@@ -21,7 +21,7 @@ export function resolveSafe(base, ...parts) {
 // the public icon URL, and a dangling `Dockerfile -> /etc/cron.d/x` made the
 // generated Dockerfile land in /etc. These two helpers are that rule.
 
-function isInside(realRoot, realPath) {
+export function isInside(realRoot, realPath) {
   return realPath === realRoot || realPath.startsWith(realRoot + sep);
 }
 

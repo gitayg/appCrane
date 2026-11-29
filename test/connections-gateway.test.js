@@ -1,7 +1,6 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'child_process';
-import { readFileSync, writeFileSync } from 'fs';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
 import { join } from 'path';
 import https from 'https';
 import http from 'http';
@@ -19,13 +18,9 @@ const { db, mkUser, mkApp, assign, ROOT } = H;
 
 process.env.APPCRANE_CONNECTIONS_PRIVATE_HOSTS = 'api.upstream.t.test,www.googleapis.com';
 
-const certDir = join(ROOT, 'tls');
-execFileSync('mkdir', ['-p', certDir]);
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=api.upstream.t.test',
-  '-addext', 'subjectAltName=DNS:api.upstream.t.test,DNS:evil.t.test,DNS:www.googleapis.com',
-  '-keyout', join(certDir, 'key.pem'), '-out', join(certDir, 'cert.pem')], { stdio: 'pipe' });
-const CERT = readFileSync(join(certDir, 'cert.pem'));
-const KEY = readFileSync(join(certDir, 'key.pem'));
+const UPSTREAM_CERT = selfSignedCert({ cn: 'api.upstream.t.test', dnsNames: ['api.upstream.t.test', 'evil.t.test', 'www.googleapis.com'] });
+const CERT = Buffer.from(UPSTREAM_CERT.certPem);
+const KEY = Buffer.from(UPSTREAM_CERT.keyPem);
 
 const { _setUpstreamForTests } = await import('../server/services/connections/upstream.js');
 const { _setGoogleTokenUriForTests } = await import('../server/services/connections/credentials.js');

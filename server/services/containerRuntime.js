@@ -27,10 +27,14 @@
 // would land in gVisor's own network stack and the app would keep its route.
 
 import { execFile } from 'child_process';
+import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync } from 'fs';
+import { join, resolve as resolvePath } from 'path';
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { logAudit } from '../middleware/audit.js';
 import { planRuntimeFloor } from './plans/runtimeFloor.js';
+import { fipsSetting } from './fipsMode.js';
+import log from '../utils/logger.js';
 
 export const RUNTIMES = ['runc', 'runsc'];
 const RANK = { runc: 0, runsc: 1 };
@@ -114,18 +118,118 @@ function unavailable(what, host) {
   );
 }
 
+// gVisor under FIPS. runsc has no FIPS 140-3 validated build, and inside its
+// sandbox /proc/sys/crypto/fips_enabled does not exist, so a distribution
+// OpenSSL in the image cannot see the host's FIPS mode and does not enter
+// approved mode. APPCRANE_FIPS=require refuses every runsc start and every
+// policy change to runsc; prefer starts it with a warning. `env` is a test seam.
+export function assertRunscFipsAllowed(what, env = process.env) {
+  const mode = fipsSetting(env);
+  if (mode === 'off') return;
+  const why = 'gVisor (runsc) has no FIPS 140-3 validated cryptographic module, and its sandbox hides the host\'s'
+    + ' kernel FIPS flag (/proc/sys/crypto/fips_enabled), so OpenSSL inside the container does not enter approved mode';
+  if (mode === 'require') {
+    throw new AppError(
+      `${what} requires the gVisor runtime (runsc), and APPCRANE_FIPS=require refuses it: ${why}.`
+      + ' AppCrane does not fall back to runc. Keep it on runc (a platform admin sets the app or platform runtime,'
+      + ' and a plan floor of runsc has to be lifted), or run AppCrane with APPCRANE_FIPS=prefer.',
+      409, 'FIPS_RUNTIME_REFUSED',
+    );
+  }
+  log.warn(`[fips] APPCRANE_FIPS=prefer: ${what} runs under gVisor (runsc), outside FIPS mode: ${why}.`);
+}
+
+/** The platform default and the apps whose effective runtime is runsc, for Settings -> Cryptography. Never throws. */
+export function runscUnderFips(db = getDb()) {
+  try {
+    const apps = db.prepare('SELECT * FROM apps ORDER BY slug').all()
+      .map((app) => ({ slug: app.slug, eff: effectiveRuntime(app, db) }))
+      .filter((a) => a.eff.runtime === 'runsc')
+      .map((a) => ({ slug: a.slug, source: a.eff.source }));
+    return { platformDefault: platformDefault(db), apps, error: null };
+  } catch (e) {
+    return { platformDefault: null, apps: [], error: String(e?.message || e).slice(0, 200) };
+  }
+}
+
+// DNS under runsc. On a user-defined network Docker writes `nameserver
+// 127.0.0.11` (its embedded resolver) into the container and reaches it through
+// a NAT rule in the container's namespace; gVisor's own network stack does not
+// apply that rule, so every lookup fails (EAI_AGAIN), and `--dns` does not
+// change the file. Measured on the production host: a read-only bind of a
+// resolv.conf holding the host's upstream nameservers at /etc/resolv.conf
+// resolves and connects. Loopback and link-local servers are dropped, as a
+// container cannot reach them.
+const RESOLV_SOURCES = ['/run/systemd/resolve/resolv.conf', '/etc/resolv.conf'];
+let resolvSources = RESOLV_SOURCES;
+/** Test seam: the files read for the upstream nameservers, first existing wins. */
+export function _setResolvSourcesForTests(list) { resolvSources = list || RESOLV_SOURCES; }
+
+function unreachableNameserver(ip) {
+  const a = ip.toLowerCase().replace(/%.*$/, '');
+  return /^127\./.test(a) || a === '::1' || a === '0.0.0.0' || a === '::' || /^::ffff:127\./.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+}
+
+/** The container resolv.conf for upstream text: nameserver, search and options lines, unreachable servers dropped. */
+export function upstreamResolvConf(text) {
+  const lines = [];
+  let servers = 0;
+  for (const raw of String(text || '').split('\n')) {
+    const [key, ...rest] = raw.trim().split(/\s+/);
+    if (key === 'nameserver' && rest[0] && !unreachableNameserver(rest[0])) {
+      lines.push(`nameserver ${rest[0]}`);
+      servers++;
+    } else if ((key === 'search' || key === 'options') && rest.length) {
+      lines.push(`${key} ${rest.join(' ')}`);
+    }
+  }
+  return { content: servers ? `${lines.join('\n')}\n` : '', servers };
+}
+
+export const runtimeResolvPath = () => join(resolvePath(process.env.DATA_DIR || './data'), 'runtime', 'resolv.conf');
+
+/**
+ * Write DATA_DIR/runtime/resolv.conf from the host's upstream nameservers
+ * (rewritten atomically, and only when the content changed) and return its
+ * path, or throw a 409 when the host has no nameserver a container can reach.
+ */
+export function ensureRuntimeResolvConf() {
+  const source = resolvSources.find((f) => existsSync(f));
+  const { content } = upstreamResolvConf(source ? readFileSync(source, 'utf8') : '');
+  if (!content) {
+    throw new AppError(
+      `A gVisor (runsc) container needs a DNS server it can reach, and ${source || 'no resolv.conf'} lists none` +
+      ' (loopback and link-local servers are unreachable from a container). AppCrane does not start it without DNS' +
+      ' and does not fall back to runc. Give the host an upstream nameserver, or have a platform admin change the runtime policy.',
+      409, 'RUNTIME_UNAVAILABLE',
+    );
+  }
+  const path = runtimeResolvPath();
+  if (existsSync(path) && readFileSync(path, 'utf8') === content) return path;
+  mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, content, { mode: 0o644 });
+  chmodSync(tmp, 0o644);
+  renameSync(tmp, path);
+  return path;
+}
+
 /**
  * The `docker run` flags for an app container start, or a thrown 409. An app
  * row that cannot be found (a caller starting a container by slug for an app
- * not in the database) gets the platform default.
+ * not in the database) gets the platform default. A runsc start also gets the
+ * upstream resolv.conf bound read-only, unless `dns` is false (an egress-
+ * enforced app, which takes the anchor's deliberately unroutable resolver).
  */
-export async function runtimeRunArgs(slug, db = getDb()) {
+export async function runtimeRunArgs(slug, db = getDb(), { dns = true } = {}) {
   const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
   const eff = app ? effectiveRuntime(app, db) : resolve(platformDefault(db), null);
   if (eff.runtime === 'runc') return [];
+  assertRunscFipsAllowed(`App '${slug}'`);
   const host = await hostRuntimes({ fresh: true });
   if (!host.runsc) throw unavailable(`App '${slug}'`, host);
-  return ['--runtime=runsc'];
+  if (!dns) return ['--runtime=runsc'];
+  return ['--runtime=runsc', '-v', `${ensureRuntimeResolvConf()}:/etc/resolv.conf:ro`];
 }
 
 /** HostConfig.Runtime of a running container, or null when it cannot be read. */
@@ -156,6 +260,7 @@ export async function runtimeStatus(app, containerName, db = getDb()) {
 export async function setPlatformDefault(runtime, user, db = getDb()) {
   if (!RUNTIMES.includes(runtime)) throw new AppError(`runtime must be one of ${RUNTIMES.join(', ')}`, 400, 'VALIDATION');
   if (runtime === 'runsc') {
+    assertRunscFipsAllowed('A platform default of runsc');
     const host = await hostRuntimes({ fresh: true });
     if (!host.runsc) throw unavailable('A platform default of runsc', host);
   }
@@ -196,6 +301,7 @@ export async function setAppOverride(app, runtime, user, { isPlatformAdmin, reas
     throw new AppError(`A runc override needs a reason of at least ${MIN_REASON} characters; it is recorded in the audit log.`, 400, 'VALIDATION');
   }
   if (runtime === 'runsc') {
+    assertRunscFipsAllowed(`App '${app.slug}'`);
     const host = await hostRuntimes({ fresh: true });
     if (!host.runsc) throw unavailable(`App '${app.slug}'`, host);
   }

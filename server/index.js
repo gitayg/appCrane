@@ -111,7 +111,8 @@ import { loadPlatformSecrets } from './services/secretsProvider/index.js';
 import { migratePlatformAnthropicKey } from './services/platformAnthropicKeyBoot.js';
 import { scrubLegacyAuditSecrets } from './services/auditLegacyScrub.js';
 import { getPlatformAnthropicKey } from './services/platformAnthropicKey.js';
-import { enforceFipsAtStartup } from './services/fipsMode.js';
+import { enforceFipsAtStartup, fipsSetting } from './services/fipsMode.js';
+import { warnShortHmacKeysAtStartup } from './services/fipsShortKeys.js';
 import appMcpRoutes, { appMcpWellKnownRouter } from './routes/appMcp.js';
 
 const PORT = process.env.PORT || 5001;
@@ -127,6 +128,7 @@ initDb();
   const { startBackgroundCheckpoints } = await import('./services/dbCheckpoint.js');
   startBackgroundCheckpoints();
 }
+try { warnShortHmacKeysAtStartup(getDb(), { mode: fipsSetting(), log }); } catch (e) { log.warn(`[fips] short HMAC key check failed: ${e.message}`); }
 // ANTHROPIC_API_KEY moves from .env / the environment into the database, and
 // process.env stops carrying it (services/platformAnthropicKeyBoot.js).
 migratePlatformAnthropicKey({ envPath });
@@ -602,7 +604,7 @@ app.get('/api/caddy/config', requireAuth, requireAdmin, (req, res) => {
 
 // The lowest Node major AppCrane supports. Kept in step with package.json's
 // `engines` field and install.sh's NODE_MAJOR — all three say the same number.
-const NODE_FLOOR = 22;
+const NODE_FLOOR = 24;
 
 function selfUpdateDataDir() {
   return resolve(process.env.DATA_DIR || join(__dirname, '..', 'data'));

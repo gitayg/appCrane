@@ -71,7 +71,7 @@ export function backoffMs(failures) {
 export function liveTargets(db) {
   return db.prepare(`
     SELECT d.app_id, d.env, d.id AS live_id, d.version, d.commit_hash, d.commit_sha,
-           d.release_path, d.tree_sha256, d.image_ref, a.slug, a.source_type
+           d.release_path, d.tree_sha256, d.image_ref, d.git_ref, a.slug, a.source_type
     FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.status = 'live'
       AND d.id = (SELECT MAX(id) FROM deployments WHERE app_id = d.app_id AND env = d.env AND status = 'live')
@@ -122,7 +122,9 @@ export function restorePlan(t, { fileExists = existsSync } = {}) {
   // The release directory went with the disk. A rebuild pinned to the live
   // commit is still the live release; a build of whatever the branch holds now
   // would be a new release nobody asked for, so that is refused.
-  if (liveCommit) return { mode: 'rebuild', opts: { targetCommit: liveCommit, releaseCheck: 'skip' } };
+  if (liveCommit) {
+    return { mode: 'rebuild', opts: { targetCommit: liveCommit, releaseCheck: 'skip', ...(t.git_ref ? { ref: t.git_ref } : {}) } };
+  }
   return { error: `the release directory of deployment #${t.live_id} is gone and no commit is recorded to rebuild it from` };
 }
 
@@ -207,9 +209,9 @@ export async function recoverOne(t, deps) {
     // version, commit and artifact identity as the one it stands in for.
     const ins = db.prepare(`
       INSERT INTO deployments (app_id, env, version, status, commit_hash, commit_sha, release_path, image_ref,
-                               artifact_sha256, artifact_bytes, artifact_filename, declared_commit_sha, log)
+                               artifact_sha256, artifact_bytes, artifact_filename, declared_commit_sha, git_ref, log)
       SELECT app_id, env, version, 'pending', commit_hash, commit_sha, release_path, image_ref,
-             artifact_sha256, artifact_bytes, artifact_filename, declared_commit_sha, ?
+             artifact_sha256, artifact_bytes, artifact_filename, declared_commit_sha, git_ref, ?
       FROM deployments WHERE id = ?
     `).run(`${DEPLOY_LOG_PREFIX} container ${t.state}; re-running live deployment #${t.live_id}`, t.live_id);
     deploymentId = Number(ins.lastInsertRowid);

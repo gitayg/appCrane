@@ -71,6 +71,7 @@ import crypto from 'crypto';
 import { join, resolve, relative, isAbsolute } from 'path';
 import { mkdirSync, chmodSync, writeFileSync, renameSync, rmSync, existsSync } from 'fs';
 import { encrypt, decrypt, deriveSecret } from './encryption.js';
+import { describeImage } from './fipsImages.js';
 
 export const SETTING_KEYS = {
   enabled: 'managed_db_mariadb_encryption',
@@ -228,7 +229,7 @@ export function keyFileKdf(env = process.env) {
 }
 
 /** null when the image can load a key file wrapped with `kdf`, else why not. */
-export function kdfImageRefusal(kdf, image = process.env.MANAGED_DB_MARIADB_IMAGE || 'mariadb:11.4') {
+export function kdfImageRefusal(kdf, image = describeImage('mariadb').image) {
   if (kdf.name === 'legacy') return null;
   const m = /:(\d+)(?:\.|$|-)/.exec(String(image).split('@')[0]);
   if (m && Number(m[1]) < PBKDF2_MIN_MARIADB_MAJOR) {

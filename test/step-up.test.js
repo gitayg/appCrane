@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'child_process';
+import { spawn } from 'child_process';
 import { mkdtempSync, rmSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -10,6 +10,7 @@ import http from 'http';
 import net from 'net';
 import crypto from 'crypto';
 import { SignedXml } from 'xml-crypto';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
 
 // Step-up authentication (services/stepUp.js), driven against the real server:
 // every gated action refused to a stale dashboard session and allowed after a
@@ -112,10 +113,7 @@ before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'crane-step-up-'));
   process.env.DATA_DIR = dataDir;
   process.env.LOG_LEVEL = 'error';
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=idp.example.test',
-    '-keyout', join(dataDir, 'idp.key'), '-out', join(dataDir, 'idp.crt')], { stdio: 'ignore' });
-  keyPem = readFileSync(join(dataDir, 'idp.key'), 'utf8');
-  certPem = readFileSync(join(dataDir, 'idp.crt'), 'utf8');
+  ({ keyPem, certPem } = selfSignedCert({ cn: 'idp.example.test' }));
   idp = await startIdp();
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;

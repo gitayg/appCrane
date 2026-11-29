@@ -5,9 +5,10 @@ import { GithubSyncStatus } from '../GithubSyncStatus'
 import { GithubExportButton } from '../GithubExportButton'
 import { Modal } from './Modal'
 import { errText } from './format'
+import { WebhookSecretRotate } from './WebhookSecretRotate'
 import type { ManageCtx } from './types'
 
-type HookCfg = { token?: string; auto_deploy_sandbox?: boolean; auto_deploy_prod?: boolean; branch_filter?: string }
+type HookCfg = { token?: string; webhook_url?: string; auto_deploy_sandbox?: boolean; auto_deploy_prod?: boolean; branch_filter?: string }
 type UpdatesRes = {
   latest_sha?: string
   production?: { update_available?: boolean }
@@ -121,9 +122,9 @@ export function GithubSettingsModal({ ctx, onClose }: { ctx: ManageCtx; onClose:
               <div>
                 <div className="am2-dim am2-small" style={{ marginBottom: 4 }}>Webhook URL (GitHub payload URL)</div>
                 <input className="am2-input" readOnly style={{ width: '100%', fontFamily: 'monospace', fontSize: '.75rem' }}
-                  value={hook.token ? `${window.location.origin}/api/webhooks/${hook.token}` : 'register to generate…'} onFocus={e => e.currentTarget.select()} />
+                  value={hook.webhook_url || (hook.token ? `${window.location.origin}/api/webhooks/${hook.token}` : 'register to generate…')} onFocus={e => e.currentTarget.select()} />
               </div>
-              <div><button className="btn btn-xs" onClick={register}>Register on GitHub</button></div>
+              <div className="am2-row" style={{ alignItems: 'flex-start' }}><button className="btn btn-xs" onClick={register}>Register on GitHub</button>{ctx.canAdmin && <WebhookSecretRotate slug={slug} />}</div>
             </div>
           )}
         </section>

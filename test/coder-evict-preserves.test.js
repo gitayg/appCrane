@@ -45,8 +45,8 @@ ${WORKSPACE_DOCKER_PRELUDE}
 printf '%s\\n' "$*" >> ${JSON.stringify(DOCKER_LOG)}
 case "$1" in
   run)     echo c0ffee000000c0ffee000000c0ffee000000c0ffee000000c0ffee000000c0ff ;;
-  image)   echo 6 ;;
-  inspect) echo true ;;
+  image)   echo 7 ;;
+  inspect) [ -f ${JSON.stringify(join(ROOT, 'container-vanished'))} ] && exit 1; echo true ;;
 esac
 exit 0
 `);
@@ -252,14 +252,14 @@ test('an evict whose auto-commit fails still evicts and does not throw', async (
   assert.equal(appContainer.getContainer('ev-broken'), null, 'the container was not dropped from the registry');
 });
 
-test('a GitHub-backed app gets no container, so an evict has nothing to push', async () => {
-  // Since v2.92.1 the container code refuses a GitHub-backed app outright
-  // (the routes already did, since v2.83.0). The property this test guarded,
-  // that an evict never pushes to a GitHub remote, now holds because there is
-  // no workspace to evict.
+test('a GitHub-backed app with no token gets no container, so an evict has nothing to push', async () => {
+  // The container code refuses a GitHub app it could not release (no token
+  // to push a pull request branch with). An evict never pushes to a GitHub
+  // remote either way: test/coder-gh-release.test.js shows a GitHub app's
+  // work being saved as a bundle on this host instead.
   const { app, remote } = githubApp('ev-github');
   const refsBefore = refsIn(remote);
-  await assert.rejects(appContainer.getOrCreate(app), /Crane-hosted apps only/);
+  await assert.rejects(appContainer.getOrCreate(app), /personal access token/);
   assert.equal(appContainer.evict('ev-github', 'idle'), false, 'an evict found a container that should not exist');
   assert.deepEqual(refsIn(remote), refsBefore, 'something was pushed to the GitHub-backed app');
 });
@@ -423,4 +423,33 @@ test('an AppCrane restart clears workspaces but keeps every app transcript', asy
     assert.match(readFileSync(t.file, 'utf8'), new RegExp(`transcript-${t.slug}`));
   }
   assert.equal(existsSync(stray), false, 'the restart sweep stopped clearing non-transcript state');
+});
+
+test('a Crane-hosted coder container that vanished: unreleased work is saved before the fresh clone', async () => {
+  const app = await craneApp('ev-vanish');
+  const c = await appContainer.getOrCreate(app);
+  const uid = userRow();
+  const sid = session(app, c, uid);
+  writeFileSync(join(c.workspaceDir, 'VANISHED.js'), 'export const kept = 1;\n');
+  const heard = [];
+  appContainer.onEvict((slug, reason, preserved) => { if (slug === 'ev-vanish') heard.push({ reason, preserved }); });
+
+  const flag = join(ROOT, 'container-vanished');
+  writeFileSync(flag, '');
+  let c2;
+  try {
+    c2 = await appContainer.getOrCreate(app);
+  } finally {
+    rmSync(flag, { force: true });
+  }
+
+  const bare = lg.repoPath('ev-vanish');
+  const branch = `refs/heads/agent/${uid}/${sid}`;
+  assert.ok(refsIn(bare).includes(branch), `the vanished container's work was not saved; refs are ${refsIn(bare).join(', ')}`);
+  assert.equal(blobIn(bare, branch, 'VANISHED.js'), 'export const kept = 1;');
+  const v = heard.find((h) => h.reason === 'container-vanished');
+  assert.equal(v?.preserved?.preserved, true, JSON.stringify(heard));
+  assert.equal(v.preserved.branch, `agent/${uid}/${sid}`);
+  assert.equal(existsSync(join(c2.workspaceDir, 'VANISHED.js')), false, 'the fresh clone kept the old workspace');
+  appContainer.evict('ev-vanish', 'test');
 });

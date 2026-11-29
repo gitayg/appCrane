@@ -33,7 +33,7 @@ writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 case "$1" in
   info)    echo 'Ubuntu 24.04.1 LTS' ;;
   network) [ "$2" = inspect ] && [ "$3" = bridge ] && echo '172.17.0.1 ' ;;
-  image)   echo 6 ;;
+  image)   echo 7 ;;
   inspect) echo true ;;
   run)     echo 0123456789abcdef0123456789abcdef ;;
   exec)

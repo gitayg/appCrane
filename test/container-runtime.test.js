@@ -77,6 +77,10 @@ const CR = await import('../server/services/containerRuntime.js');
 const { startApp } = await import('../server/services/docker.js');
 const { applyEgressPlan } = await import('../server/services/egress/container.js');
 const runtimeRoutes = await import('../server/routes/containerRuntime.js');
+const UPSTREAM = join(process.env.DATA_DIR, 'upstream-resolv.conf');
+writeFileSync(UPSTREAM, 'nameserver 127.0.0.53\nnameserver 192.0.2.53\n');
+CR._setResolvSourcesForTests([UPSTREAM]);
+const RESOLV_MOUNT = `${CR.runtimeResolvPath()}:/etc/resolv.conf:ro`;
 const healthRoutes = (await import('../server/routes/health.js')).default;
 setHost(RUNC_ONLY);
 
@@ -235,6 +239,7 @@ test('runc (the default): the argv carries no --runtime and no docker info is ma
   const runs = appRuns();
   assert.equal(runs.length, 1);
   assert.ok(!runs[0].some((t) => t.startsWith('--runtime')), JSON.stringify(runs[0]));
+  assert.ok(!runs[0].some((t) => t.includes('/etc/resolv.conf')), 'runc keeps Docker\'s own resolv.conf');
   assert.ok(!dockerCalls().some((c) => c[0] === 'info'));
 });
 
@@ -248,6 +253,9 @@ test('runsc on a host that has it: --runtime=runsc before the image', async () =
   const at = run.indexOf('--runtime=runsc');
   assert.ok(at > 0, JSON.stringify(run));
   assert.ok(at < run.indexOf('node:20'));
+  const m = run.indexOf(RESOLV_MOUNT);
+  assert.ok(m > 0 && run[m - 1] === '-v' && m < run.indexOf('node:20'), 'runsc binds the upstream resolv.conf read-only');
+  assert.equal(readFileSync(CR.runtimeResolvPath(), 'utf8'), 'nameserver 192.0.2.53\n');
   const { appArgs } = applyEgressPlan(run, { anchor: 'crane-egress-anchor.x.production' });
   assert.ok(appArgs.includes('--runtime=runsc'), 'the egress argv rewrite keeps the runtime');
 });
@@ -273,4 +281,28 @@ test('plan floor runsc with a runc platform default and no override: a runc-only
   clearDockerCalls();
   await startApp({ ...START, slug: a.slug });
   assert.ok(appRuns()[0].includes('--runtime=runsc'));
+});
+
+test('runsc with no reachable nameserver on the host refuses the start before the running container is touched', async () => {
+  setHost(WITH_RUNSC);
+  const a = mkApp('rt-nodns');
+  await CR.setAppOverride(a, 'runsc', { id: OWNER.id }, { isPlatformAdmin: false });
+  writeFileSync(UPSTREAM, 'nameserver 127.0.0.53\n');
+  clearDockerCalls();
+  try {
+    await assert.rejects(startApp({ ...START, slug: a.slug }), (e) => e.status === 409 && e.code === 'RUNTIME_UNAVAILABLE' && /without DNS/.test(e.message));
+  } finally {
+    writeFileSync(UPSTREAM, 'nameserver 127.0.0.53\nnameserver 192.0.2.53\n');
+  }
+  const calls = dockerCalls();
+  assert.ok(!calls.some((c) => ['run', 'stop', 'rm'].includes(c[0])), JSON.stringify(calls.map((c) => c[0])));
+});
+
+test('runtimeRunArgs: dns false (an egress-enforced app) gets --runtime=runsc without the resolv.conf mount', async () => {
+  setHost(WITH_RUNSC);
+  const a = mkApp('rt-egress-dns');
+  await CR.setAppOverride(a, 'runsc', { id: OWNER.id }, { isPlatformAdmin: false });
+  assert.deepEqual(await CR.runtimeRunArgs(a.slug, db, { dns: false }), ['--runtime=runsc']);
+  assert.deepEqual(await CR.runtimeRunArgs(a.slug), ['--runtime=runsc', '-v', RESOLV_MOUNT]);
+  assert.deepEqual(await CR.runtimeRunArgs('rt-plain'), []);
 });

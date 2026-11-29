@@ -89,7 +89,13 @@ export function copyAttachmentsIntoContainer(containerId, slug, sessionId, attac
   const dir = attachmentsDirFor(slug, sessionId);
   return attachments.map((a) => {
     const target = `${CONTAINER_ATTACHMENTS_DIR}/${a.file}`;
-    execFileSync('docker', ['cp', join(dir, a.file), `${containerId}:${target}`], { stdio: 'pipe', timeout: 30000 });
+    // Streamed through `docker exec`, not `docker cp`: /tmp is a tmpfs under the
+    // coder's read-only root, and docker cp cannot write into one. The target
+    // is "$1", never part of the script text.
+    execFileSync('docker', ['exec', '-i', containerId, 'sh', '-c', 'cat > "$1"', 'appcrane-attach', target], {
+      input: readFileSync(join(dir, a.file)), // host-read-ok: AppCrane's attachments dir (appDir/attachments), streamed INTO the container, never mounted
+      stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1024 * 1024,
+    });
     return { ...a, path: target };
   });
 }

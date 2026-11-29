@@ -58,4 +58,16 @@ Run `git fetch origin && npm run version:next` (add `--minor` for a feature rele
 `-- --write` to set package.json and package-lock.json once release-notes.json has the
 key). Parallel branches kept claiming the same next patch; `version-guard.yml` now fails a
 PR whose number is not above the current main, and fails main if a merge reuses one. Tests
-need Node 22 (`.nvmrc`); `npm test` stops with one line on any other version.
+need Node 24 (`.nvmrc`); `npm test` stops with one line on any other version.
+
+## Releasing: FIPS artifacts have their own tags
+The FIPS pieces are built by their own workflows on their own tags, not on `v*`:
+`fips-provider-3.5.9` (OpenSSL FIPS provider, `.github/workflows/fips-provider.yml`),
+`fips-go-v1` (Caddy and Trivy with the Go Cryptographic Module, `fips-go.yml`) and
+`fips-images-v*` (Postgres, MariaDB, Redis and coder images, `fips-images.yml`).
+`scripts/fips-enable.sh`, `scripts/fips-caddy.sh` and `server/services/fipsImages.js`
+download from those tags, so a FIPS install fails until they are pushed. After a
+tag's first run, pin what it printed: the x64 provider hash in
+`scripts/fips/provider.sha256`, the Caddy hashes in `scripts/fips-caddy.sh`, the
+image digests in `FIPS_IMAGE_TAGS`. See docs/FIPS.md, docs/FIPS-GO.md and
+docs/FIPS-IMAGES.md.

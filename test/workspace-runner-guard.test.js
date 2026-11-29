@@ -75,7 +75,8 @@ const SCANNED = [
  * comment on the call — not by accident.
  */
 const ALLOWED_HOST_GIT = {
-  'server/services/builder/appContainer.js': 3,     // pre-mount: config user.* + checkout -B on a fresh clone
+  'server/services/builder/appContainer.js': 4,     // pre-mount: config user.* + checkout -B on a fresh clone, and hostGitSync (base sha, saved-work import)
+  'server/services/builder/githubRelease.js': 1,    // githubHostGit: the release's scratch bare repo, or the pre-mount GitHub clone
   'server/services/builder/workspaceGitGuard.js': 1, // `git config --file` of the config file, no repository
   'server/services/appstudio/generator.js': 6,       // ls-remote, pre-mount clone/config/checkout, the build clone
   'server/services/appstudio/contextBuilder.js': 1,  // production/current only; coder workspaces go through the runner
@@ -147,9 +148,9 @@ const READ_SCANNED = [
 const HOST_READ_RE = /\b(readFileSync|readFile|createReadStream|openSync|readlinkSync|readlink)\s*\(/;
 
 const ALLOWED_HOST_READS = {
-  'server/services/builder/appContainer.js': 1,     // write fd for the rescue bundle, AppCrane's mkdtemp
+  'server/services/builder/appContainer.js': 4,     // write fd for the rescue bundle, AppCrane's mkdtemp; workspace-base.json; a saved bundle's header and its write fd
   'server/services/builder/builderSession.js': 1,   // DATA_DIR/apps/<slug>/agent-context.md
-  'server/services/builder/coderAttachments.js': 1, // AppCrane's attachments dir, copied into the container
+  'server/services/builder/coderAttachments.js': 2, // AppCrane's attachments dir: the image sniff, and the bytes streamed into the container
   'server/services/appstudio/contextBuilder.js': 1, // release dirs only; coder workspaces go through workspaceReader
   'server/services/appstudio/codebaseCache.js': 3,  // no caller passes a coder workspace
   'server/services/appstudio/generator.js': 1,      // infra/studio.Dockerfile

@@ -38,7 +38,7 @@ updates:
     # release has zero assets), so `npm install` compiles it from source with
     # node-gyp on the server, and a box without a C++ toolchain cannot
     # self-update at all (v2.107.2: apphub's update failed exactly there).
-    # 12.11.1 ships linux-x64 binaries for Node 22. Stay on 12.x until a
+    # 12.11.1 ships linux-x64 binaries for Node 22 and 24. Stay on 12.x until a
     # 13.x release publishes prebuilds; test/better-sqlite3-prebuilt.test.js
     # states the same rule. Security fixes still arrive as alerts.
     ignore:

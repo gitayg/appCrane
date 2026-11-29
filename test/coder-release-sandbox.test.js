@@ -56,6 +56,7 @@ case "$1" in
   inspect) echo true; exit 0 ;;
   run)     echo 0123456789abcdef0123456789abcdef; exit 0 ;;
   rm)      exit 0 ;;
+  network) echo 'false|10.99.0.0/24'; exit 0 ;;
 esac
 echo "docker shim: refusing '$1'" >&2
 exit 1
@@ -390,14 +391,14 @@ test('release: the sandbox deploy comes from the push, not from a direct deployA
   assert.equal(s.status, 'idle');
 });
 
-test('a GitHub-backed app gets no coder session at all, and its remote is untouched', async () => {
+test('a GitHub-backed app with no token gets no coder session at all, and its remote is untouched', async () => {
   const gh = 'ghrel';
 
-  // The gate, before anything is built. NOT_CRANE_HOSTED rather than NO_REPO:
-  // this app has source, it is simply not somewhere the coder works.
+  // The gate, before anything is built. This app has no token to push a pull
+  // request branch with (test/coder-gh-release.test.js covers one that does).
   const { status, body } = await json(await call('POST', `/api/coder/${gh}/session`));
   assert.equal(status, 400, `a GitHub-backed app was served a coder session: ${JSON.stringify(body)}`);
-  assert.equal(body.error.code, 'NOT_CRANE_HOSTED', JSON.stringify(body.error));
+  assert.equal(body.error.code, 'NO_GITHUB_TOKEN', JSON.stringify(body.error));
 
   // Nothing downstream ran: no session row, no workspace, no deploy.
   assert.equal(db.prepare('SELECT COUNT(*) n FROM coder_sessions WHERE app_slug = ?').get(gh).n, 0);

@@ -15,6 +15,8 @@
  *
  * GitHub-backed managed apps are not affected: their pushes were never merged
  * with stored files, and changing what they accept is a separate decision.
+ * The coder's release on a GitHub-connected app refuses them too (`github`),
+ * with a message about that app's GitHub repository rather than AppCrane's.
  *
  * Errors carry paths only, never content.
  */
@@ -28,11 +30,16 @@ export function isEnvFilePath(path) {
 }
 
 /** Throw ENV_FILE_IN_PUSH (status 422) when any of `paths` is a .env* file. */
-export function refuseEnvFilePaths(slug, paths) {
+export function refuseEnvFilePaths(slug, paths, { github = false } = {}) {
   const offending = [...new Set(paths.filter(isEnvFilePath))];
   if (offending.length === 0) return;
-  const err = new Error(
-    `${ENV_FILE_IN_PUSH}: refusing to commit .env file(s) to '${slug}': ${offending.map((p) => JSON.stringify(p)).join(', ')}. ` +
+  const named = `${ENV_FILE_IN_PUSH}: refusing to commit .env file(s) to '${slug}': ${offending.map((p) => JSON.stringify(p)).join(', ')}. `;
+  const err = new Error(github
+    ? named +
+      'This app\'s code lives in its GitHub repository, and the coder never commits .env files to it, so their secrets stay out of the repository and its history. ' +
+      'Nothing was committed and no pull request was opened. Set each value as an environment variable instead (appcrane_set_secret). ' +
+      'Remove the .env file(s) from this release and retry.'
+    : named +
     'This app\'s repository is hosted on AppCrane, which keeps .env files out of git so their secrets never enter the repository or its backups. ' +
     'Nothing was committed. Set each value as an environment variable instead (appcrane_set_secret), ' +
     'or have an app owner replace the stored .env file in the AppCrane dashboard (app page, "Stored .env files", or PUT /api/apps/<slug>/env-files). ' +

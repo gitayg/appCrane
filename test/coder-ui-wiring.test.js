@@ -273,3 +273,57 @@ test('the panel offers no promote-to-production control', () => {
     assert.doesNotMatch(src, /promote/i, `${name} must not offer promotion to production`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// GitHub-connected apps release through a pull request
+// ---------------------------------------------------------------------------
+
+const ghRelease = srv('services/builder/githubRelease.js');
+
+test('a GitHub app release is rendered as a pull request, by the field the server sets', () => {
+  assert.match(ghRelease, /kind: 'pull_request',/,
+    'releaseToPullRequest stopped tagging its result; the UI would render it as a Crane-hosted commit');
+  assert.match(coderRoute, /const pr = await releaseToPullRequest\([\s\S]{0,500}?return res\.json\(pr\)/,
+    'the release route no longer returns the pull-request result as is');
+  assert.match(changes, /result\?\.kind === 'pull_request' && <PullRequestResult r=\{result\}/,
+    'CoderChanges must branch on kind, or a PR release reads result.commit.sha and crashes');
+  for (const field of ['branch', 'base_sha', 'commit_sha', 'pr_number', 'pr_url', 'deployment_id', 'released', 'deleted']) {
+    assert.match(ghRelease, new RegExp(`\\n    ${field}[:,]`), `the server result lost ${field}`);
+    assert.match(api, new RegExp(`\\n  ${field}:\\s+`), `PullRequestReleaseResult lost ${field}`);
+  }
+  assert.match(ghRelease, /if \(pr\?\.reused\) out\.pr_reused = true/);
+  assert.match(ghRelease, /if \(errors\.length\) out\.errors = errors/);
+  assert.match(changes, /\(r\.errors \|\| \[\]\)\.map\(e =>/,
+    'a step that failed after the push (PR not opened, deploy not started) must be shown, not dropped');
+  assert.match(changes, /r\.pr_url\s*\?\s*<a href=\{r\.pr_url\}/, 'the PR link is not shown');
+  assert.match(changes, /Branch <code>\{r\.branch\}<\/code>/, 'the branch is not shown');
+});
+
+test('the PR preview deploy status follows the deployment the route watches', () => {
+  assert.match(coderRoute, /watchReleaseDeploy\(\{ sessionId: session\.id, deploymentId: pr\.deployment_id/,
+    'the route no longer watches the preview deploy, so the status would say Deploying forever');
+  assert.match(changes, /const done = deploys\[id\]/,
+    'the preview status must be keyed on the result deployment_id');
+});
+
+test('a GitHub app gets the pull request button, decided the way the server decides it', () => {
+  assert.match(ghRelease, /return app\?\.source_type === 'github' && !!app\?\.github_url;/,
+    'isGitHubCoderApp changed; releasesViaPullRequest below must follow it');
+  assert.match(api, /return app\?\.source_type === 'github' && !!app\?\.github_url\n/,
+    'the client test for a pull-request release drifted from isGitHubCoderApp');
+  assert.match(api, /releaseMode:[\s\S]{0,200}?`\/api\/apps\/\$\{enc\(slug\)\}`[\s\S]{0,120}?releasesViaPullRequest\(r\.app\)/);
+  assert.match(changes, /coderApi\.releaseMode\(slug\)/, 'CoderChanges never asks how this app releases');
+  assert.match(changes, /mode === 'pull_request'\) \{\s*return busy \? 'Opening pull request…' : `Open pull request \(\$\{n\} file/,
+    'a GitHub app must read "Open pull request (N files)"');
+  assert.match(changes, /\{mode === 'pull_request' && \([\s\S]{0,300}?Production changes only when the pull request is merged/,
+    'the button must say production changes only on merge');
+});
+
+test('the GitHub refusals have UI copy and are still emitted', () => {
+  const refusal = web('components/coder/CoderRefusal.tsx');
+  const headings = /const HEADINGS[^=]*= \{([\s\S]*?)\n\}/.exec(refusal)?.[1] || '';
+  for (const code of ['GITHUB_APP_READ_ONLY', 'NO_GITHUB_TOKEN']) {
+    assert.match(headings, new RegExp(`\\n  ${code}: +'`), `${code} has no heading`);
+    assert.match(ghRelease, new RegExp(`code: '${code}'`), `${code} is no longer emitted`);
+  }
+});

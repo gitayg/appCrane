@@ -34,7 +34,7 @@ writeFileSync(join(SHIM, 'docker'), '#!/bin/sh\necho "docker disabled in this te
 process.env.PATH = `${SHIM}:${process.env.PATH}`;
 
 const { initDb, getDb } = await import('../server/db.js');
-const { hashApiKey } = await import('../server/services/encryption.js');
+const { hashApiKey, encrypt } = await import('../server/services/encryption.js');
 initDb();
 const db = getDb();
 const lg = await import('../server/services/localGit.js');
@@ -61,11 +61,20 @@ const SHAPES = [
   // repo_backend NULL is how a GitHub-backed managed app is stored; 'github' is
   // not a value the platform recognises and repoBackendOf refuses to guess.
   ['ghmanaged',{ source_type: 'managed', github_url: 'https://github.com/o/r' },                   'REPO_NOT_MIGRATED'],
-  ['plaingh',  { source_type: 'github',  github_url: 'https://github.com/o/r2' },                  'NOT_CRANE_HOSTED'],
+  // A GitHub-connected app works through a pull request, so it needs a token
+  // the coder can push with: a stored PAT, never the read-only GitHub App.
+  ['plaingh',  { source_type: 'github',  github_url: 'https://github.com/o/r2' },                  'NO_GITHUB_TOKEN'],
+  ['ghpat',    { source_type: 'github',  github_url: 'https://127.0.0.1:1/o/r3', github_token_encrypted: encrypt('ghp_availtesttoken') }, null],
+  ['ghapp',    { source_type: 'github',  github_url: 'https://github.com/o/r4', github_token_encrypted: encrypt('ghp_availtesttoken') }, 'GITHUB_APP_READ_ONLY'],
+  ['legacygh', { source_type: 'upload',  github_url: 'https://github.com/o/r5' },                  'NOT_CONVERTED'],
   ['uploaded', { source_type: 'upload' },                                                          'NOT_CONVERTED'],
   ['fromimg',  { source_type: 'image', image_ref: 'nginx:alpine' },                                'NO_SOURCE'],
 ];
 for (const [slug, fields] of SHAPES) await mkApp(slug, fields);
+{
+  const id = db.prepare("SELECT id FROM apps WHERE slug = 'ghapp'").get().id;
+  db.prepare("INSERT INTO app_github_installations (app_id, slug, installation_id, repo_full_name) VALUES (?, 'ghapp', 77, 'o/r4')").run(id);
+}
 
 const coderRoutes = (await import('../server/routes/coder.js')).default;
 const { errorHandler } = await import('../server/utils/errors.js');
@@ -106,7 +115,7 @@ test('every source shape reports its own gap, and a Crane-hosted app reports non
           assert.ok(g.title && g.detail && g.fix, `${slug}: a gap with no explanation or no fix is just a refusal`);
         }
       } else {
-        assert.deepEqual(codes, [], `${slug}: a Crane-hosted app with a key reports a gap`);
+        assert.deepEqual(codes, [], `${slug}: a codable app with a key reports a gap`);
         assert.equal(body.available, true);
       }
     }
@@ -119,7 +128,7 @@ test('with no credential anywhere, the credential gap is reported TOO, not inste
   // Fixing one gap and meeting the next is exactly what this endpoint exists
   // to prevent, so a GitHub app with no credential must name both.
   const { body } = await get(KEY_USER, '/api/coder/plaingh/availability');
-  assert.deepEqual(body.gaps.map((g) => g.code), ['NOT_CRANE_HOSTED', 'NO_CREDENTIAL']);
+  assert.deepEqual(body.gaps.map((g) => g.code), ['NO_GITHUB_TOKEN', 'NO_CREDENTIAL']);
   const cred = body.gaps.find((g) => g.code === 'NO_CREDENTIAL');
   assert.equal(cred.href, '/settings#account', 'the credential gap does not link to where it is fixed');
 });

@@ -1,9 +1,10 @@
 import { lstatSync } from 'fs';
-import { join, resolve } from 'path';
+import { join, posix, resolve } from 'path';
 import log from '../../utils/logger.js';
 import { runWorkspaceGit, runWorkspaceScript } from './workspaceRunner.js';
 import { readWorkspaceFiles } from './workspaceReader.js';
 import { liveContainerNameFor } from './appContainer.js';
+import { symlinkTargetRefusal } from './githubRelease.js';
 
 // ---------------------------------------------------------------------------
 // Releasing selected workspace changes (Phase 4a)
@@ -56,8 +57,9 @@ const EXCLUDED_PREFIXES = ['.appcrane/'];
 // flips the executable bit on EVERY tracked file. With the default fileMode
 // git then reports the whole tree as modified, and the change list — the thing
 // the caller picks from — would be every file in the repo. The managed push
-// writes mode 100644 unconditionally (services/localGit.js), so a mode is not
-// releasable information in the first place. It is part of WORKSPACE_GIT_ARGS.
+// writes mode 100644 unconditionally (services/localGit.js); a GitHub release
+// takes a file's mode from the index instead (workspaceModes), never from the
+// 777 on disk. It is part of WORKSPACE_GIT_ARGS.
 //
 // The workspace is also the agent's to rewrite, .git/ included, and its
 // container is running while these are called: a check-then-run on the host
@@ -155,7 +157,7 @@ function batchDiffs(git, wanted) {
  * this listing, the in-container reader reports it as one and the release is
  * refused there (readWorkspaceFilesForRelease).
  */
-export function listWorkspaceChanges(workspaceDir) {
+export function listWorkspaceChanges(workspaceDir, { symlinks = false } = {}) {
   const git = workspaceGit(workspaceDir);
 
   const { lsTree, status: statusOut } = splitListing(git.script(LISTING_SCRIPT, []));
@@ -175,7 +177,7 @@ export function listWorkspaceChanges(workspaceDir) {
     // container, which reports the link instead of following it.
     let st = null;
     try { st = lstatSync(abs); } catch (_) { st = null; }
-    if (st && !st.isFile()) continue;
+    if (st && !st.isFile() && !(symlinks && st.isSymbolicLink())) continue;
 
     const tracked = inHead.has(path);
     let status;
@@ -217,13 +219,14 @@ export function listWorkspaceChanges(workspaceDir) {
  * replace every invalid byte with U+FFFD and commit a corrupted file that still
  * looks like a successful release.
  */
-export function readWorkspaceFilesForRelease(workspaceDir, paths) {
+export function readWorkspaceFilesForRelease(workspaceDir, paths, { withModes = false } = {}) {
   const recs = readWorkspaceFiles(workspaceDir, paths, {
     source: 'worktree',
     maxFileBytes: MAX_RELEASE_FILE_BYTES,
     maxBatchBytes: MAX_RELEASE_BATCH_BYTES,
     container: liveContainerNameFor(workspaceDir),
   });
+  const modes = withModes ? workspaceModes(workspaceDir, paths) : null;
   return paths.map((path) => {
     const r = recs.get(path);
     switch (r.kind) {
@@ -231,11 +234,14 @@ export function readWorkspaceFilesForRelease(workspaceDir, paths) {
         const buf = r.body;
         const asText = buf.toString('utf8');
         const utf8Clean = !buf.includes(0) && Buffer.compare(Buffer.from(asText, 'utf8'), buf) === 0;
-        return utf8Clean
+        const out = utf8Clean
           ? { path, content: asText, encoding: 'utf-8' }
           : { path, content: buf.toString('base64'), encoding: 'base64' };
+        if (modes) out.mode = fileModeOf(modes.get(path));
+        return out;
       }
       case 'L':
+        if (modes) return symlinkRecord(workspaceDir, path, r.target);
         throw new Error(`'${path}' is a symlink (to ${JSON.stringify(r.target)}), not a regular file, so it cannot be released.`);
       case 'B':
         throw new Error(
@@ -251,6 +257,79 @@ export function readWorkspaceFilesForRelease(workspaceDir, paths) {
         throw new Error(`'${path}' is not a regular file, so it cannot be released.`);
     }
   });
+}
+
+/**
+ * Per path, the workspace's git index mode and whether the file is executable
+ * on disk, read INSIDE the container like everything else here. The index is
+ * the authority for a tracked file: cloneWorkspace's `chmod -R 777` made every
+ * file on disk executable, and core.fileMode=false keeps git from seeing it.
+ * For a file the index does not have, the disk's bit is the agent's own
+ * (`chmod +x`), so it is used.
+ */
+const MODE_SCRIPT = [
+  'for p; do',
+  '  m=$(git --literal-pathspecs ls-files -s -- "$p" 2>/dev/null | head -n 1 | cut -d " " -f 1)',
+  '  if [ -f "$p" ] && [ ! -L "$p" ] && [ -x "$p" ]; then x=x; else x=-; fi',
+  "  printf '%s\\0%s\\0%s\\0' \"$p\" \"$m\" \"$x\"",
+  'done',
+].join('\n');
+
+function workspaceModes(workspaceDir, paths) {
+  const out = workspaceGit(workspaceDir).script(MODE_SCRIPT, paths).toString('utf8').split('\0');
+  const modes = new Map();
+  for (let i = 0; i + 2 < out.length; i += 3) modes.set(out[i], { index: out[i + 1], exec: out[i + 2] === 'x' });
+  return modes;
+}
+
+function fileModeOf(m) {
+  if (m?.index === '100755' || m?.index === '100644') return m.index;
+  return m?.exec ? '100755' : '100644';
+}
+
+/**
+ * A symlink is released as a symlink (mode 120000, its target as the blob),
+ * never as the bytes it points at. Its target must name a path inside the
+ * repository, read lexically (symlinkTargetRefusal) and then against the
+ * workspace (symlinkChainRefusal).
+ */
+function symlinkRecord(workspaceDir, path, target) {
+  const t = String(target);
+  const why = symlinkTargetRefusal(path, t) || symlinkChainRefusal(workspaceDir, path, t);
+  if (why) throw new Error(`'${path}' is a symlink to ${JSON.stringify(t)}, which ${why}, so it cannot be released.`);
+  return { path, content: Buffer.from(t, 'utf8').toString('base64'), encoding: 'base64', mode: '120000' };
+}
+
+/**
+ * Why a released symlink is refused because of what is in the workspace, or
+ * null: the link's own directories or the path its target names pass through
+ * a component that is itself a symlink, so following the released link would
+ * take a second hop the first check never read. Each component is lstat'd from
+ * the workspace root down and the walk stops at the first link, so nothing is
+ * ever followed. A component that does not exist ends the walk: a link to a
+ * path that is not there yet points at nothing outside either.
+ */
+export function symlinkChainRefusal(workspaceDir, path, target) {
+  const root = resolve(workspaceDir);
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+  const walk = (rel) => {
+    let at = root;
+    for (const seg of rel.split('/').filter((x) => x && x !== '.')) {
+      at = join(at, seg);
+      let st;
+      // host-read-ok: metadata only, a component at a time, never following one
+      try { st = lstatSync(at); } catch (_) { return null; }
+      if (st.isSymbolicLink()) return at.slice(root.length + 1);
+      if (!st.isDirectory()) return null;
+    }
+    return null;
+  };
+  const linkDirHop = dir ? walk(dir) : null;
+  if (linkDirHop) return `sits under ${JSON.stringify(linkDirHop)}, itself a symlink`;
+  const resolved = posix.normalize(posix.join(dir || '.', String(target)));
+  const hop = walk(resolved);
+  if (hop) return `goes through ${JSON.stringify(hop)}, itself a symlink`;
+  return null;
 }
 
 /**

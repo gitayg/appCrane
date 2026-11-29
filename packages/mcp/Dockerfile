@@ -1,7 +1,7 @@
-# node:22, matching the platform's own runtime floor (v2.51.0 raised AppCrane to
-# Node 22; this image was left on 20, which is the shape of a dependency that
+# node:24, matching the platform's own runtime floor (v2.51.0 raised AppCrane to
+# Node 22, v2.150.0 to Node 24; this image was once left on 20, which is the shape of a dependency that
 # quietly outlives its support window).
-FROM node:22-alpine
+FROM node:24-alpine
 WORKDIR /app
 COPY package.json index.js ./
 # No dependencies — the bridge uses only Node built-ins (readline, fetch).

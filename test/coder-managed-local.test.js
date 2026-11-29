@@ -47,7 +47,7 @@ writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 ${WORKSPACE_DOCKER_PRELUDE}
 { for a in "$@"; do printf '%s\\037' "$a"; done; printf '\\n'; } >> "${DOCKER_LOG}"
 case "$1" in
-  image)   echo 6 ;;
+  image)   echo 7 ;;
   inspect) echo true ;;
   run)     echo 0123456789abcdef0123456789abcdef ;;
 esac
@@ -305,19 +305,19 @@ test('an app with neither a GitHub repo nor a Crane-hosted one is still refused'
   assert.equal(rel.status, 400, 'the releases feed stopped refusing a source-less app');
 });
 
-// The coder is Crane-hosted-only. A GitHub-backed app has a clonable source, so
-// the old gate let it through and it got a session whose only release path was
-// a `git push` — which is not what this tool is for any more. It must be told
-// so by a code the UI can branch on, not quietly served.
-test('a GitHub-backed app is refused a coder session with NOT_CRANE_HOSTED', async () => {
+// A GitHub-connected app releases through a pull request, which needs a token
+// that can push. One without a stored token must be told so by a code the UI
+// can branch on, before anything is built (test/coder-gh-release.test.js is
+// the app that has one).
+test('a GitHub-backed app with no token is refused a coder session with NO_GITHUB_TOKEN', async () => {
   assert.ok(ghApp.github_url, 'fixture is wrong: this app must have a GitHub URL');
   const sessionsBefore = db.prepare('SELECT COUNT(*) n FROM coder_sessions WHERE app_slug = ?').get(ghApp.slug).n;
 
   const r = await call('POST', `/api/coder/${ghApp.slug}/session`);
   const body = await r.json();
   assert.equal(r.status, 400, `a GitHub-backed app was served a coder session: ${r.status} ${JSON.stringify(body)}`);
-  assert.equal(body.error.code, 'NOT_CRANE_HOSTED', `wrong code: ${JSON.stringify(body.error)}`);
-  assert.match(body.error.message, /Crane-hosted/, `the refusal does not say why: ${body.error.message}`);
+  assert.equal(body.error.code, 'NO_GITHUB_TOKEN', `wrong code: ${JSON.stringify(body.error)}`);
+  assert.match(body.error.message, /personal access token/, `the refusal does not say why: ${body.error.message}`);
 
   // Refused before anything was built: no session row, no container, no clone.
   assert.equal(db.prepare('SELECT COUNT(*) n FROM coder_sessions WHERE app_slug = ?').get(ghApp.slug).n,
@@ -327,15 +327,13 @@ test('a GitHub-backed app is refused a coder session with NOT_CRANE_HOSTED', asy
     'a refused GitHub-backed app still got a workspace clone');
 });
 
-test('GitHub-backed apps, with or without a stored token, are refused before any clone', async () => {
-  // The GitHub clone branch was removed in v2.92.1: both routes into it had
-  // required a Crane-hosted app since v2.83.0. The container code now refuses
-  // one outright, so no clone runs and no credential env is ever built.
-  for (const app of [ghApp, ghTokenApp]) {
-    await assert.rejects(appContainer.getOrCreate(app, () => {}), /Crane-hosted apps only/, app.slug);
-    const dir = join(ROOT, 'app-containers', app.slug, 'workspace');
-    assert.equal(clonesInto(dir).length, 0, `${app.slug}: a clone ran anyway`);
-  }
+test('the container code refuses a GitHub app with no token before any clone, and never puts a token in argv', async () => {
+  // The routes gate first; this is the second check. A token-less app gets no
+  // clone at all. One with a token gets as far as its (unreachable) remote,
+  // and the token travels in git's environment, never in argv.
+  await assert.rejects(appContainer.getOrCreate(ghApp, () => {}), /personal access token/, ghApp.slug);
+  assert.equal(clonesInto(join(ROOT, 'app-containers', ghApp.slug, 'workspace')).length, 0, `${ghApp.slug}: a clone ran anyway`);
+  await assert.rejects(appContainer.getOrCreate(ghTokenApp, () => {}), ghTokenApp.slug);
   assert.ok(!readFileSync(GIT_LOG, 'utf8').includes(TOKEN), 'token in git argv');
 });
 
@@ -358,6 +356,6 @@ test('resume refuses a GitHub-backed app, not just session start', async () => {
   const text = await res.text();
   assert.equal(res.status, 400, `a paused GitHub-backed session resumed: ${res.status} ${text}`);
   let body = null; try { body = JSON.parse(text); } catch (_) { /* not json */ }
-  assert.equal(body?.error?.code, 'NOT_CRANE_HOSTED', `unexpected refusal: ${text}`);
+  assert.equal(body?.error?.code, 'NO_GITHUB_TOKEN', `unexpected refusal: ${text}`);
 });
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { coderApi, type ChangedFile, type ReleaseResult } from './api'
+import { coderApi, type AnyReleaseResult, type ChangedFile, type PullRequestReleaseResult, type ReleaseResult } from './api'
 import { CoderRefusal } from './CoderRefusal'
 
 interface Props {
@@ -29,7 +29,14 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
   const [message,  setMessage]  = useState('')
   const [busy,     setBusy]     = useState(false)
   const [error,    setError]    = useState<unknown>(null)
-  const [result,   setResult]   = useState<ReleaseResult | null>(null)
+  const [result,   setResult]   = useState<AnyReleaseResult | null>(null)
+  const [mode,     setMode]     = useState<'pull_request' | 'sandbox' | null>(null)
+
+  useEffect(() => {
+    let live = true
+    coderApi.releaseMode(slug).then(m => { if (live) setMode(m) }).catch(() => {})
+    return () => { live = false }
+  }, [slug])
 
   const load = useCallback(() => {
     setError(null)
@@ -63,6 +70,7 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
     try {
       const r = await coderApi.release(slug, sessionId, paths, message.trim() || undefined)
       setResult(r)
+      if (r.kind === 'pull_request') setMode('pull_request')
       setMessage('')
       setSelected(new Set())
       load()
@@ -111,7 +119,9 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
         </div>
       ))}
 
-      {result && (
+      {result?.kind === 'pull_request' && <PullRequestResult r={result} deploys={deploys} />}
+
+      {result && result.kind !== 'pull_request' && (
         <div className="coder-release-result">
           <div className="coder-release-sha">
             Released <code>{result.commit.sha.slice(0, 12)}</code>
@@ -143,7 +153,13 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
               className="coder-btn coder-btn-primary"
               disabled={busy || selected.size === 0}
               onClick={release}
-            >{busy ? 'Releasing…' : `Release ${selected.size} to sandbox`}</button>
+            >{releaseLabel(mode, busy, selected.size)}</button>
+            {mode === 'pull_request' && (
+              <div className="coder-note">
+                This app’s source is on GitHub. The files go to a new branch with a pull request,
+                and sandbox runs that branch. Production changes only when the pull request is merged.
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -179,4 +195,63 @@ function describeDeploy(r: ReleaseResult, deploys: Record<number, { status: stri
     return 'Committed, but the branch moved on — no deploy was started.'
   }
   return `Committed. Deploy: ${d.action ?? 'none'}.`
+}
+
+function releaseLabel(mode: 'pull_request' | 'sandbox' | null, busy: boolean, n: number): string {
+  if (mode === 'pull_request') {
+    return busy ? 'Opening pull request…' : `Open pull request (${n} file${n === 1 ? '' : 's'})`
+  }
+  if (busy) return 'Releasing…'
+  return mode === 'sandbox' ? `Release ${n} to sandbox` : `Release ${n}`
+}
+
+/** A GitHub app's release: the pull request, its branch, and the sandbox deploy of that branch. */
+function PullRequestResult({ r, deploys }: { r: PullRequestReleaseResult; deploys: Record<number, { status: string; version?: string | null }> }) {
+  const failed = (step: string) => r.errors?.find(e => e.step === step)
+  return (
+    <div className="coder-release-result">
+      <div className="coder-release-sha">
+        {r.pr_url
+          ? <a href={r.pr_url} target="_blank" rel="noreferrer">Pull request #{r.pr_number}</a>
+          : 'Branch pushed, no pull request'}
+        {r.pr_reused ? ' (already open, updated)' : ''}
+      </div>
+      <div className="coder-release-line">
+        Branch <code>{r.branch}</code> at <code>{r.commit_sha.slice(0, 12)}</code>, cut from <code>{r.base_sha.slice(0, 12)}</code>
+      </div>
+      {!!r.released.length && (
+        <div className="coder-release-line">{r.released.length} file(s) committed</div>
+      )}
+      {!!r.deleted.length && (
+        <div className="coder-release-line">{r.deleted.length} file(s) deleted</div>
+      )}
+      <div className="coder-release-line">{describePreview(r, deploys)}</div>
+      <div className="coder-release-line">Production changes only when the pull request is merged on GitHub.</div>
+      {(r.errors || []).map(e => (
+        <div key={e.step} className="coder-refusal">
+          <div className="coder-refusal-title">{STEP_LABEL[e.step] || 'A step failed'}</div>
+          <p className="coder-refusal-body">{e.message}</p>
+        </div>
+      ))}
+      {failed('pull_request') && (
+        <div className="coder-release-line">Open the pull request for <code>{r.branch}</code> on GitHub yourself.</div>
+      )}
+    </div>
+  )
+}
+
+const STEP_LABEL: Record<string, string> = {
+  pull_request:   'The pull request was not opened',
+  sandbox_deploy: 'The sandbox deploy did not start',
+  record:         'The release was not recorded',
+}
+
+function describePreview(r: PullRequestReleaseResult, deploys: Record<number, { status: string; version?: string | null }>): string {
+  const id = r.deployment_id
+  if (id == null) return 'Sandbox was not redeployed.'
+  const done = deploys[id]
+  if (!done) return `Deploying ${r.branch} to sandbox (#${id})…`
+  if (done.status === 'live') return `Sandbox runs ${r.branch}${done.version ? ` as v${done.version}` : ''} (#${id})`
+  if (done.status === 'failed') return `Sandbox deploy #${id} failed. The log went to the coder to fix; see Chat.`
+  return `Sandbox deploy #${id} was rolled back.`
 }

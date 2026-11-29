@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { existsSync, lstatSync, readFileSync } from 'fs';
+import { join, resolve, sep } from 'path';
+import { regularFileInside } from '../utils/paths.js';
 
 /**
  * Validate that a committed `dist/index.html` references files that actually
@@ -32,6 +33,12 @@ export function validateDistConsistency(releaseDir, { frontendDirs = ['client', 
     if (!existsSync(indexPath)) continue;
 
     foundDistAt = dir === '.' ? 'dist' : `${dir}/dist`;
+    // The release tree comes from the app's repository, which can commit
+    // links: never read or probe through one onto the host.
+    if (!regularFileInside(releaseDir, indexPath)) {
+      warnings.push(`${foundDistAt}/index.html is not a regular file inside the release (a symbolic link?); not checked`);
+      break;
+    }
 
     let html;
     try {
@@ -54,8 +61,12 @@ export function validateDistConsistency(releaseDir, { frontendDirs = ['client', 
     for (const ref of refs) {
       const clean = ref.replace(/^\/+/, '').split('?')[0].split('#')[0];
       if (!clean) continue;
-      const filePath = join(distDir, clean);
-      if (!existsSync(filePath)) {
+      const filePath = resolve(distDir, clean);
+      if (filePath !== resolve(distDir) && !filePath.startsWith(resolve(distDir) + sep)) {
+        errors.push(`${foundDistAt}/index.html references "${ref}", which is outside ${foundDistAt}/`);
+        continue;
+      }
+      if (!presentInside(releaseDir, filePath)) {
         errors.push(`${foundDistAt}/index.html references "${ref}" but ${foundDistAt}/${clean} does not exist on disk`);
       }
     }
@@ -72,4 +83,12 @@ export function validateDistConsistency(releaseDir, { frontendDirs = ['client', 
   }
 
   return { valid: errors.length === 0, errors, warnings, foundDistAt };
+}
+
+function presentInside(root, path) {
+  try {
+    return lstatSync(path).isDirectory() ? false : regularFileInside(root, path);
+  } catch (_) {
+    return false;
+  }
 }

@@ -43,6 +43,7 @@
  */
 
 import { pgDumpExcludeArgs } from './managedDbStats.js';
+import { CONTAINER_ADDR } from './managedMongo.js';
 import { OOM_DB_FLAG } from './oomPriority.js';
 import { CPU_DB_FLAG } from './cpuPriority.js';
 
@@ -111,7 +112,7 @@ export function dumpArgs(engine, { container, database, port: p, configPath, pgK
   }
   if (engine === 'mongo') {
     return ['exec', container, 'sh', '-c',
-      'exec mongodump --host "$(hostname -i)" --port "$1" --username root --authenticationDatabase admin'
+      `exec mongodump --host "${CONTAINER_ADDR}" --port "$1" --username root --authenticationDatabase admin`
       + ' --config "$2" --db "$3" --archive --gzip',
       'sh', port(p), confPath(configPath), database];
   }

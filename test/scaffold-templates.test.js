@@ -281,8 +281,8 @@ test('the static-site scaffold\'s own test suite passes when run with npm', () =
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync('npm', ['test'], { cwd: dir, encoding: 'utf8', env });
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
-  assert.match(r.stdout, /# fail 0/);
-  assert.match(r.stdout, /# pass [1-9]/);
+  assert.match(r.stdout, /^(?:#|ℹ) fail 0$/m);
+  assert.match(r.stdout, /^(?:#|ℹ) pass [1-9]/m);
 });
 
 // ---- creation path ------------------------------------------------------------

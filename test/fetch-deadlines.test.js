@@ -1,8 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'https';
-import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'fs';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
+import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -15,10 +15,7 @@ const dir = mkdtempSync(join(tmpdir(), 'crane-deadline-'));
 process.env.DATA_DIR = dir;
 process.env.ENCRYPTION_KEY = 'b'.repeat(64);
 process.env.LOG_LEVEL = 'error';
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=localhost',
-  '-addext', 'subjectAltName=DNS:localhost', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem')], { stdio: 'ignore' });
-const key = readFileSync(join(dir, 'k.pem'));
-const cert = readFileSync(join(dir, 'c.pem'));
+const { keyPem: key, certPem: cert } = selfSignedCert({ cn: 'localhost', dnsNames: ['localhost'] });
 
 const { fetchClientMetadata, configureCimdFetch } = await import('../server/services/oauthCimd.js');
 const { testOidc, configureConnectionTestFetch } = await import('../server/services/itSetup/connectionTest.js');

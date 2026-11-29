@@ -39,6 +39,8 @@ if (argv[0] === 'image' && argv[1] === 'inspect') {
   if (trivy) { if (!existsSync(${JSON.stringify(PRESENT)})) fail('Error response from daemon: No such image: ' + ref); process.stdout.write('sha256:' + 'f'.repeat(64)); process.exit(0); }
   const id = /^sha256:[a-f0-9]{64}$/.test(ref) ? ref : idOf(ref);
   const fmt = argv[argv.indexOf('--format') + 1] || '';
+  if (fmt.includes('RepoTags')) { process.stdout.write('[]|[]|amd64'); process.exit(0); }
+  if (fmt.includes('Size')) { process.stdout.write(id + '|1000'); process.exit(0); }
   process.stdout.write(fmt.includes('RepoDigests') ? id + '|[]' : id);
   process.exit(0);
 }
@@ -53,12 +55,25 @@ if (argv[0] === 'inspect') {
   process.stdout.write(c.id + '|' + c.ref + '|' + c.ref);
   process.exit(0);
 }
+if (argv[0] === 'network' && argv[1] === 'inspect') { process.stdout.write('false|172.30.0.0/16'); process.exit(0); }
+// docker save: a tar whose manifest names the saved image id as its config,
+// which is what the classic image store writes.
+if (argv[0] === 'save') {
+  const out = argv[argv.indexOf('-o') + 1];
+  const d = require('fs').mkdtempSync(require('path').join(require('path').dirname(out), 'm-'));
+  writeFileSync(require('path').join(d, 'manifest.json'), JSON.stringify([{ Config: 'blobs/sha256/' + (/^sha256:[a-f0-9]{64}$/.test(argv[argv.length - 1]) ? argv[argv.length - 1] : idOf(argv[argv.length - 1])).slice(7), Layers: [] }]));
+  require('child_process').execFileSync('tar', ['-cf', out, '-C', d, 'manifest.json']);
+  process.exit(0);
+}
 if (argv[0] === 'run' && trivy) {
   const sbom = JSON.parse(readFileSync(${JSON.stringify(join(ROOT, 'sbom.json'))}, 'utf8'));
-  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: argv[argv.length - 1] }];
+  const tar = argv.find((a) => a.endsWith(':/scan/image.tar:ro')).split(':')[0];
+  const config = JSON.parse(require('child_process').execFileSync('tar', ['-xOf', tar, 'manifest.json']))[0].Config.split('/').pop();
+  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: 'sha256:' + config }];
   process.stdout.write(JSON.stringify(sbom));
   process.exit(0);
 }
+if (argv[0] === 'info') { process.stdout.write('[["Backing Filesystem","extfs"]]'); process.exit(0); }
 if (argv[0] === 'images') process.exit(0);
 fail('shim: unexpected docker ' + argv.join(' '));
 `, { mode: 0o755 });
@@ -77,6 +92,9 @@ const { signCurrentImages } = await import('../server/services/imageTrust/backfi
 const { setTrustPolicy } = await import('../server/services/imageTrust/policy.js');
 const { readDoc } = await import('../server/services/imageTrust/store.js');
 const { _setScannerDockerForTests } = await import('../server/services/imageScan.js');
+// The free-space rule before a tar export is tested in trivy-sbom-tar.test.js;
+// here the disk is a roomy fake, since the machine running this may be over 90% full.
+(await import('../server/services/trivyImageTar.js'))._setStatfsForTests(async () => ({ bsize: 4096, blocks: 2 ** 30, bavail: 2 ** 29 }));
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { getTrustMode } = await import('../server/services/imageTrust/policy.js');
 const adminKey = generateApiKey('dhk_user');

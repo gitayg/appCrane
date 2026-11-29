@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import log from '../../utils/logger.js';
 import { getSigningKey } from './signingKey.js';
 import { signStatement, simpleSigningPayload, signBytes } from './envelope.js';
-import { runSbomTool, enrichSbom, sbomCoverage, describedImageId } from './sbom.js';
+import { runSbomTool, enrichSbom, sbomCoverage } from './sbom.js';
 import { provenanceStatement, sbomStatement, repositoryOf } from './provenance.js';
 import { licensePolicyCheck, licenseLogLine } from './licensePolicy.js';
 import { getLicensePolicy, getTrustMode } from './policy.js';
@@ -86,8 +86,6 @@ export async function attestImage(ctx) {
     let licenseCheck = null;
     if (!tool.ok) {
       sbomError = tool.error;
-    } else if (describedImageId(tool.bom) && describedImageId(tool.bom) !== info.id) {
-      sbomError = `the SBOM tool described ${describedImageId(tool.bom)}, not ${info.id}`;
     } else {
       sbom = enrichSbom(tool.bom, {
         author: `AppCrane (${instanceOrigin().replace(/^https?:\/\//, '')})`,

@@ -35,7 +35,7 @@ writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 case "$1" in
   run) echo shimcontainer ;;
   inspect) echo running ;;
-  image) echo 6 ;;
+  image) echo 7 ;;
   rm) ;;
   exec)
     shift

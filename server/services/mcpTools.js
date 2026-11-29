@@ -5314,6 +5314,9 @@ const TOOLS = [
         // the plaintext password and a URL containing it.
         await svc.provision(scope, engine);
       } catch (err) {
+        // The FIPS refusal (services/fipsMongo.js) is fixed text with no
+        // credential in it, and the caller needs it to know what to do.
+        if (err?.code === 'FIPS_MONGO_COMMUNITY') throw err;
         // Fixed text. See the note above the tool: err.message can carry the
         // CREATE ROLE statement, password included.
         throw new Error(

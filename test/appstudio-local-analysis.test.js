@@ -28,6 +28,7 @@ mkdirSync(CAPTURE, { recursive: true });
 writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 case "$1" in
   ps) exit 0 ;;
+  network) echo 'false|172.20.0.0/16'; exit 0 ;;
   image) echo 0; exit 0 ;;
   build) exit 0 ;;
   run)

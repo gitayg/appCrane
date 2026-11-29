@@ -15,11 +15,15 @@ process.env.LOG_LEVEL = 'error';
 const BIN = join(ROOT, 'bin');
 mkdirSync(BIN, { recursive: true });
 writeFileSync(join(BIN, 'docker'), `#!/bin/sh
+if [ "$1" = network ]; then echo 'false|172.20.0.0/16'; exit 0; fi
 printf '%s\\n' '{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"error_status":401,"error":"authentication_failed"}'
 exec sleep 30
 `, { mode: 0o755 });
 process.env.PATH = `${BIN}:${process.env.PATH}`;
 
+// The helper placement reads egress_coder_mode from the database.
+const { initDb } = await import('../server/db.js');
+initDb();
 const { runAgentOneShot } = await import('../server/services/llm/runAgent.js');
 
 test('a one-shot agent rejects at the first 401 retry instead of waiting out the loop', async () => {

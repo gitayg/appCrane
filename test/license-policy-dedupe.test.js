@@ -40,12 +40,23 @@ if (argv[0] === 'image' && argv[1] === 'inspect') {
   const ref = argv[2];
   const id = trivy ? 'sha256:' + 'a'.repeat(64) : (/^sha256:[a-f0-9]{64}$/.test(ref) ? ref : idOf(ref));
   const fmt = argv[argv.indexOf('--format') + 1] || '';
+  if (fmt.includes('RepoTags')) { process.stdout.write('[]|[]|amd64'); process.exit(0); }
+  if (fmt.includes('Size')) { process.stdout.write(id + '|1000'); process.exit(0); }
   process.stdout.write(fmt.includes('RepoDigests') ? id + '|[]' : id);
+  process.exit(0);
+}
+if (argv[0] === 'network' && argv[1] === 'inspect') { process.stdout.write('false|172.30.0.0/16'); process.exit(0); }
+if (argv[0] === 'info') { process.stdout.write('[["Backing Filesystem","extfs"]]'); process.exit(0); }
+if (argv[0] === 'save') {
+  const o = argv[argv.indexOf('-o') + 1];
+  const d = require('fs').mkdtempSync(o + '.m-');
+  require('fs').writeFileSync(d + '/manifest.json', JSON.stringify([{ Config: 'blobs/sha256/' + argv[argv.length - 1].slice(7), Layers: [] }]));
+  require('child_process').execFileSync('tar', ['-cf', o, '-C', d, 'manifest.json']);
   process.exit(0);
 }
 if (argv[0] === 'run' && trivy) {
   const sbom = JSON.parse(readFileSync(${JSON.stringify(join(ROOT, 'sbom.json'))}, 'utf8'));
-  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: argv[argv.length - 1] }];
+  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: 'sha256:' + JSON.parse(require('child_process').execFileSync('tar', ['-xOf', argv.find((a) => a.endsWith(':/scan/image.tar:ro')).split(':')[0], 'manifest.json']))[0].Config.split('/').pop() }];
   process.stdout.write(JSON.stringify(sbom));
   process.exit(0);
 }
@@ -58,6 +69,9 @@ initDb();
 const db = getDb();
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { attestImage } = await import('../server/services/imageTrust/attest.js');
+// The free-space rule before a tar export is tested in trivy-sbom-tar.test.js;
+// here the disk is a roomy fake, since the machine running this may be over 90% full.
+(await import('../server/services/trivyImageTar.js'))._setStatfsForTests(async () => ({ bsize: 4096, blocks: 2 ** 30, bavail: 2 ** 29 }));
 const { findingsOfCheck } = await import('../server/services/imageTrust/licenseFindings.js');
 
 function mkUser(name, role) {

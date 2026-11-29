@@ -172,6 +172,7 @@
 
 import { installSnippet } from './managedDbTls.js';
 import { SERVER_RUNTIME_PATH } from './dbCerts.js';
+import { describeImage } from './fipsImages.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -195,7 +196,12 @@ import { SERVER_RUNTIME_PATH } from './dbCerts.js';
  * ships no LICENSE file (checked) — so it is a reason to prefer 8.x, not a
  * finding.
  */
-export const REDIS_IMAGE = process.env.MANAGED_DB_REDIS_IMAGE || 'redis:8.10-alpine';
+export const REDIS_IMAGE = describeImage('redis').image;
+
+/** The image a new instance runs: REDIS_IMAGE at load, re-read so a test or a FIPS setting read later sees the same answer. */
+export function redisImage() {
+  return describeImage('redis').image;
+}
 
 export const REDIS_CONTAINER_PORT = 6379;
 

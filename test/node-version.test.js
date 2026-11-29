@@ -137,9 +137,12 @@ test('the adopt scaffolder uses the same picker for every FROM line', () => {
   assert.deepEqual(fromLines(filesOf({ 'index.html': '<p>' }), { kind: 'static' }), ['FROM node:22-alpine']);
 });
 
-test('the studio fallback recipe takes its Node line from the picker, not a literal', () => {
+test('the studio fallback recipe uses the same Node line as infra/studio.Dockerfile, which is AppCrane\'s own', () => {
   const src = readFileSync(new URL('../server/services/appstudio/generator.js', import.meta.url), 'utf8');
-  assert.match(src, /`FROM node:\$\{pickNodeVersion\(\)\.version\}-alpine`/);
-  assert.doesNotMatch(src, /node:20-alpine/);
-  assert.equal(pickNodeVersion().version, '22');
+  const dockerfile = readFileSync(new URL('../infra/studio.Dockerfile', import.meta.url), 'utf8');
+  const nvmrc = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();
+  const checkedIn = /^FROM (node:\d+-alpine)$/m.exec(dockerfile)?.[1];
+  assert.equal(checkedIn, `node:${nvmrc}-alpine`);
+  assert.match(src, new RegExp(`'FROM ${checkedIn}',`));
+  assert.doesNotMatch(src, /node:(20|22)-alpine/);
 });

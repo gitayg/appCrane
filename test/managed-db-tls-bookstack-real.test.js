@@ -1,10 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, chmodSync } from 'fs';
+import { mkdtempSync, rmSync, chmodSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import crypto from 'crypto';
 import { execFileSync, spawnSync } from 'child_process';
+import { selfSignedCert } from './fixtures/selfSignedCert.js';
 
 // "Prepare TLS" -> "Require TLS" -> "Revert to password" with the REAL
 // linuxserver/bookstack image against a REAL mariadb:11.4 that AppCrane's own
@@ -173,8 +174,9 @@ test('BookStack (real image): prepared CA -> connections measured as TLS -> REQU
   // the CA it is given? A second BookStack handed an unrelated CA.
   const bogusDir = mkdtempSync(join(tmpdir(), 'crane-tlsbook-bogus-'));
   try {
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=unrelated-ca',
-      '-keyout', join(bogusDir, 'k.pem'), '-out', join(bogusDir, 'ca.crt')], { stdio: 'pipe' });
+    const unrelated = selfSignedCert({ cn: 'unrelated-ca' });
+    writeFileSync(join(bogusDir, 'k.pem'), unrelated.keyPem);
+    writeFileSync(join(bogusDir, 'ca.crt'), unrelated.certPem);
     chmodSync(join(bogusDir, 'ca.crt'), 0o444);
     const bogusArgs = runArgs.map((a) => (a === BOOK_CONTAINER ? `${BOOK_CONTAINER}-bogus` : a))
       .map((a) => (a === `${out.mounts[0].host}:${out.mounts[0].container}:ro` ? `${bogusDir}:${out.mounts[0].container}:ro` : a));

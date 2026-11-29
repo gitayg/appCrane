@@ -42,7 +42,7 @@ const argv = process.argv.slice(2);
 if (argv.some((a) => String(a).startsWith('aquasec/trivy'))) {
   if (argv[0] === 'image') { process.stdout.write('sha256:' + 'a'.repeat(64)); process.exit(0); }
   const sbom = JSON.parse(readFileSync(${JSON.stringify(join(ROOT, 'sbom.json'))}, 'utf8'));
-  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: argv[argv.length - 1] }];
+  sbom.metadata.component.properties = [{ name: 'aquasecurity:trivy:ImageID', value: 'sha256:' + JSON.parse(require('child_process').execFileSync('tar', ['-xOf', argv.find((a) => a.endsWith(':/scan/image.tar:ro')).split(':')[0], 'manifest.json']))[0].Config.split('/').pop() }];
   process.stdout.write(JSON.stringify(sbom));
   process.exit(0);
 }
@@ -61,6 +61,9 @@ const { generateApiKey, hashApiKey } = await import('../server/services/encrypti
 initDb();
 const db = getDb();
 const { setTrustPolicy, getTrustMode } = await import('../server/services/imageTrust/policy.js');
+// The free-space rule before a tar export is tested in trivy-sbom-tar.test.js;
+// here the disk is a roomy fake, since the machine running this may be over 90% full.
+(await import('../server/services/trivyImageTar.js'))._setStatfsForTests(async () => ({ bsize: 4096, blocks: 2 ** 30, bavail: 2 ** 29 }));
 const docker = await import('../server/services/docker.js');
 
 const SLUG = `itg-${randomBytes(4).toString('hex')}`;

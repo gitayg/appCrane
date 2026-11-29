@@ -27,6 +27,7 @@ import { appOpenUrl } from '../lib/appLinks'
 import { limitsAppliedText, type LimitApply } from '../utils/limitsApplied'
 import { guaranteedHint } from '../utils/guaranteedMemory'
 import { setVisibleInterval } from '../utils/visibleInterval'
+import { WebhookSecretRotate } from '../components/appManage/WebhookSecretRotate'
 
 defineCraneAppTopbar()
 
@@ -332,7 +333,7 @@ export function Applications() {
   // AppCrane's tier are set, Access is where the app's own vocabulary lives.
   const [accessModalApp, setAccessModalApp] = useState<App | null>(null)
   // v2.21.7: auto-deploy (webhook) config modal.
-  type HookCfg = { token?: string; auto_deploy_sandbox?: boolean; auto_deploy_prod?: boolean; branch_filter?: string }
+  type HookCfg = { token?: string; webhook_url?: string; auto_deploy_sandbox?: boolean; auto_deploy_prod?: boolean; branch_filter?: string }
   const [hookApp, setHookApp] = useState<App | null>(null)
   const [ghAppFor, setGhAppFor] = useState<App | null>(null)
   const [hookCfg, setHookCfg] = useState<HookCfg | null>(null)
@@ -2329,7 +2330,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
               <div>
                 <div style={{ color: 'var(--dim)', fontSize: '.75rem', marginBottom: 4 }}>Webhook URL (GitHub payload URL):</div>
                 <input className="editable" readOnly style={{ width: '100%', fontFamily: 'monospace', fontSize: '.75rem' }}
-                  value={hookCfg?.token ? `${window.location.origin}/api/webhooks/${hookCfg.token}` : 'register to generate…'}
+                  value={hookCfg?.webhook_url || (hookCfg?.token ? `${window.location.origin}/api/webhooks/${hookCfg.token}` : 'register to generate…')}
                   onFocus={e => e.currentTarget.select()} />
               </div>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
@@ -2338,6 +2339,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                   const c = await adminApi.get<HookCfg>(`/api/apps/${hookApp.slug}/webhook`).catch(() => null)
                   if (c) setHookCfg(c)
                 }}>Register on GitHub</button>
+                {(isPlatformAdmin || hookApp.app_role === 'owner' || hookApp.app_role === 'admin') && <WebhookSecretRotate slug={hookApp.slug} />}
                 <button className="btn btn-xs" onClick={() => setHookApp(null)}>Close</button>
               </div>
             </div>

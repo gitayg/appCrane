@@ -1,0 +1,163 @@
+name: FIPS provider (OpenSSL)
+
+# The OpenSSL FIPS provider AppCrane's own Node process uses (docs/FIPS.md),
+# built per scripts/fips/build-provider.sh from the source tarball the CMVP
+# security policy names (scripts/fips/provider.env), for linux x64 and arm64.
+#
+#   tag fips-provider-<version>  build both, run them with Node 22 and 24, and
+#                                attach the tarballs + SHA256SUMS to the release
+#                                of that tag, which is where scripts/fips-enable.sh
+#                                downloads them from
+#   pull_request                 build and test, publish nothing
+#   workflow_dispatch            same as pull_request
+#
+# The build runs in a debian:12 image pinned by digest (gcc 12.2.0, the
+# compiler the security policy lists for Debian 12) with a fixed
+# SOURCE_DATE_EPOCH, so the tarball hashes must equal the ones pinned in
+# scripts/fips/provider.sha256; the job fails if they do not.
+#
+# Images that need the same provider (infra/fips) can download the release
+# asset appcrane-fips-provider-<version>-linux-<x64|arm64>.tar.gz and check it
+# against scripts/fips/provider.sha256, or call build-provider.sh themselves.
+
+on:
+  push:
+    tags: ['fips-provider-*']
+  pull_request:
+    paths: ['scripts/fips/**', 'scripts/fips-enable.sh', '.github/workflows/fips-provider.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUILD_IMAGE: debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75
+
+jobs:
+  build:
+    name: Provider linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          docker run --rm -v "$PWD/scripts/fips:/fips:ro" -v "$PWD/out:/out" "$BUILD_IMAGE" bash -c \
+            'apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential perl curl ca-certificates >/dev/null && /fips/build-provider.sh /out'
+          ls -l out
+
+      - name: Compare with the SHA-256 pinned in scripts/fips/provider.sha256
+        env:
+          ARCH: ${{ matrix.arch }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          set -euo pipefail
+          . scripts/fips/provider.env
+          name="appcrane-fips-provider-${FIPS_PROVIDER_VERSION}-linux-${ARCH}.tar.gz"
+          got=$(awk '{print $1}' "out/$name.sha256")
+          want=$(awk -v n="$name" '$2 == n { print $1 }' scripts/fips/provider.sha256)
+          echo "built  $got"
+          echo "pinned ${want:-none}"
+          if [ -z "$want" ]; then
+            if [ "$IS_TAG" = true ]; then
+              echo "::error::scripts/fips/provider.sha256 has no line for $name; a release needs one. Add: $got  $name"
+              exit 1
+            fi
+            echo "::warning::scripts/fips/provider.sha256 has no line for $name. Add: $got  $name"
+            exit 0
+          fi
+          [ "$got" = "$want" ] || { echo "::error::$name does not match the SHA-256 pinned in scripts/fips/provider.sha256"; exit 1; }
+
+      - name: Run it with Node 22 and 24
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          . scripts/fips/provider.env
+          name="appcrane-fips-provider-${FIPS_PROVIDER_VERSION}-linux-${ARCH}.tar.gz"
+          sha=$(awk '{print $1}' "out/$name.sha256")
+          for major in 22 24; do
+            docker run --rm -v "$PWD:/repo:ro" -e NAME="$name" -e SHA="$sha" -e MAJOR="$major" -e ARCH="$ARCH" "$BUILD_IMAGE" bash -c '
+              set -euo pipefail
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates xz-utils >/dev/null
+              v=$(curl -fsSL https://nodejs.org/dist/index.json | grep -o "\"version\":\"v${MAJOR}\.[0-9.]*\"" | head -1 | cut -d\" -f4)
+              f="node-${v}-linux-${ARCH}.tar.xz"
+              curl -fsSLO "https://nodejs.org/dist/${v}/${f}"
+              curl -fsSL "https://nodejs.org/dist/${v}/SHASUMS256.txt" | grep " ${f}$" | sha256sum -c -
+              mkdir -p /node && tar -xJf "$f" -C /node --strip-components=1
+              /repo/scripts/fips-enable.sh --tarball "/repo/out/$NAME" --sha256 "$SHA" --no-systemd --node /node/bin/node
+              OPENSSL_CONF=/opt/appcrane/fips/'"${FIPS_PROVIDER_VERSION}"'/openssl.cnf /node/bin/node -e "
+                const c = require(\"crypto\");
+                if (c.getFips() !== 1) throw new Error(\"getFips \" + c.getFips());
+                let md5 = true; try { c.createHash(\"md5\"); } catch { md5 = false; }
+                if (md5) throw new Error(\"md5 available\");
+                console.log(process.version, process.versions.openssl, \"getFips=1 md5=refused\");
+              "'
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fips-provider-${{ matrix.arch }}
+          path: out/appcrane-fips-provider-*
+          if-no-files-found: error
+
+  release:
+    name: Attach to the release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/fips-provider-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fips-provider-*
+          merge-multiple: true
+          path: out
+
+      - name: SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd out
+          sha256sum appcrane-fips-provider-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/appcrane-fips-provider-*.tar.gz
+
+      # SECURITY: the tag reaches the shell through env, and must be exactly
+      # fips-provider-<the version in provider.env>, the path fips-enable.sh
+      # downloads from.
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          . scripts/fips/provider.env
+          [ "$TAG" = "fips-provider-${FIPS_PROVIDER_VERSION}" ] || { echo "Refusing tag $TAG: expected fips-provider-${FIPS_PROVIDER_VERSION}" >&2; exit 1; }
+          if ! gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" -R "$REPO" --title "OpenSSL FIPS provider ${FIPS_PROVIDER_VERSION}" \
+              --notes "OpenSSL FIPS Provider ${FIPS_PROVIDER_VERSION} (CMVP #${FIPS_CMVP_CERT}) built from ${FIPS_SOURCE_URL} (SHA-256 ${FIPS_SOURCE_SHA256}) with ./Configure enable-fips. Install with scripts/fips-enable.sh, which runs openssl fipsinstall on the target machine (docs/FIPS.md)."
+          fi
+          gh release upload "$TAG" -R "$REPO" --clobber out/appcrane-fips-provider-*.tar.gz out/appcrane-fips-provider-*.tar.gz.sha256 out/SHA256SUMS

@@ -92,6 +92,7 @@ writeFileSync(join(SHIM, 'docker'), `#!/bin/sh
 ${WORKSPACE_DOCKER_PRELUDE}
 case "$1" in
   ps|rm|stop|inspect) exit 0 ;;
+  network) echo 'false|172.20.0.0/16'; exit 0 ;;
   image) echo 5; exit 0 ;;
   build) exit 0 ;;
   run)
@@ -254,23 +255,28 @@ test('AppStudio code phase: clone, container view, and push all without a tokeni
   assertNoTokenAnywhere('AppStudio code phase');
 });
 
-// The builder container's GitHub clone branch was removed in v2.92.1: both
-// routes that create a container require a Crane-hosted app (v2.83.0), so it
-// was unreachable. What is left to prove is that a GitHub-backed app handed to
-// the container code anyway is refused before git or the token is touched.
-test('builder container: a GitHub-backed app is refused before any clone or token use', async () => {
+// The builder container clones a GitHub-connected app on the host with the
+// app's PAT (the coder releases it as a pull request). The token goes in the
+// child's environment only, and what the container mounts is clean.
+test('builder container: a GitHub app clones via the header; argv, .git/config and the container view are clean', async () => {
+  process.env.APPCRANE_GITHUB_WEB_BASE = `http://127.0.0.1:${GIT_PORT}`;
   const app = mkApp('tu-builder');
   writeFileSync(AUTH_LOG, '');
   const before = argvLines().length;
-  const err = await appContainer.getOrCreate(app, () => {}).then(() => null, (e) => e);
   try {
-    assert.ok(err, 'a GitHub-backed app got a coder container');
-    assert.match(err.message, /Crane-hosted apps only/);
-    assert.equal(argvLines().slice(before).filter((a) => a[1] === 'clone').length, 0, 'a clone ran anyway');
-    assert.equal(authSeen().length, 0, 'the token was sent to the git server');
-    assertNoTokenAnywhere('builder refusal');
+    const c = await appContainer.getOrCreate(app, () => {});
+    assert.ok(existsSync(join(c.workspaceDir, 'package.json')), 'the workspace was not cloned');
+    assert.equal(originOf(c.workspaceDir), REPO_URL);
+    const clone = argvLines().slice(before).filter((a) => a.includes('clone'));
+    assert.equal(clone.length, 1);
+    assert.equal(clone[0][0], 'CFG=1', 'the clone ran without the credential env');
+    assert.ok(authSeen().some((x) => x.auth === EXPECTED_AUTH), 'server never saw the header');
+    const container = readFileSync(join(CAPTURE, 'app-container-gitconfig'), 'utf8');
+    assert.ok(container.includes(REPO_URL) && !container.includes(TOKEN) && !container.includes(B64), 'coder container could read the token');
+    assertNoTokenAnywhere('builder clone');
   } finally {
     appContainer.evict(app.slug, 'test');
+    delete process.env.APPCRANE_GITHUB_WEB_BASE;
   }
 });
 

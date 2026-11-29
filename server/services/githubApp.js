@@ -44,6 +44,7 @@
 import crypto from 'crypto';
 import { getDb } from '../db.js';
 import { encrypt, decrypt, hashApiKey } from './encryption.js';
+import { generateHmacSecret, hmacSecretLongEnough } from './hmacKeys.js';
 
 const DEFAULT_API_BASE = 'https://api.github.com';
 const DEFAULT_WEB_BASE = 'https://github.com';
@@ -370,15 +371,17 @@ export function webhookReceiverUrl() {
  * url, content_type, secret and insecure_ssl only -- it cannot tick "Active" or
  * subscribe to events; those stay clicks on GitHub.
  *
- * The stored secret is reused; one is generated only when none is stored, and it
- * is saved (encrypted) only after GitHub accepted it.
+ * The stored secret is reused; one is generated when none is stored or the stored
+ * one is shorter than 16 characters (hmacKeys.js), and it is saved (encrypted)
+ * only after GitHub accepted it.
  */
 export async function syncWebhookConfig() {
   if (!getAppConfig()) throw new Error('No GitHub App is configured on this AppCrane instance.');
   const url = webhookReceiverUrl();
   if (!url) throw new Error('CRANE_DOMAIN is not set, so this instance has no public URL GitHub could deliver webhooks to.');
-  const existing = getWebhookSecret();
-  const secret = existing || crypto.randomBytes(32).toString('hex');
+  const stored = getWebhookSecret();
+  const existing = hmacSecretLongEnough(stored) ? stored : null;
+  const secret = existing || generateHmacSecret();
   const data = await githubJson('/app/hook/config', {
     method: 'PATCH',
     auth: `Bearer ${createAppJwt()}`,

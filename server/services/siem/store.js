@@ -4,6 +4,7 @@ import { getDb } from '../../db.js';
 import { encrypt, decrypt } from '../encryption.js';
 import { secretPreview } from '../secretMask.js';
 import { HTTPS_PRESETS } from './https.js';
+import { assertS3SecretUsable } from '../hmacKeys.js';
 
 // SIEM sink rows: validation, encrypted credentials, and the masked view the
 // API returns. A credential is written once and never read back out: GET shows
@@ -225,6 +226,7 @@ export function validateSink(body, current = null) {
   if (type === 'https' && preset === 'datadog' && !secrets.api_key) throw bad('secrets.api_key is required for Datadog');
   if (type === 'https' && preset === 'sentinel' && !secrets.client_secret) throw bad('secrets.client_secret is required for Sentinel');
   if (type === 's3' && !secrets.secret_access_key) throw bad('secrets.secret_access_key is required');
+  if (type === 's3') assertS3SecretUsable(secrets.secret_access_key);
   return {
     name, type, preset, format,
     enabled: body.enabled !== undefined ? (body.enabled ? 1 : 0) : (cur ? (cur.enabled ? 1 : 0) : 1),
