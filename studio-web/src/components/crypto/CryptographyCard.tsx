@@ -27,7 +27,7 @@ export type CryptoStatus = {
   nodeFipsHint: string
   hostSetting: string
   kernelFips: { state: 'enabled' | 'disabled' | 'unknown'; detail: string }
-  gvisor: { platformDefault: string | null; apps: { slug: string; source: string }[]; error: string | null } | null
+  gvisor: { platformDefault: string | null; apps: { slug: string; source: string }[]; error: string | null; note?: string } | null
   scanner: { image: string | null; isDefault: boolean; error: string | null } | null
   warnings: Note[]
   shortHmacKeys?: { count: number; unreadable: number; items: { kind: string; app?: string; env?: string; sink?: string; fix: string }[] }
@@ -100,7 +100,7 @@ export function CryptographyCard() {
           {row('MD5 refused', s.selfCheck.md5Available ? 'no' : 'yes', !s.selfCheck.md5Available)}
           {row('MariaDB key file KDF', s.mariadbKeyFileKdf || 'n/a')}
           {s.scanner && row('Image scanner', s.scanner.error ? 'invalid APPCRANE_TRIVY_IMAGE' : `${s.scanner.image}${s.scanner.isDefault ? ' (upstream, no FIPS build)' : ''}`, s.scanner.error || s.scanner.isDefault ? false : undefined)}
-          {s.gvisor && row('gVisor (runsc) apps', s.gvisor.error ? 'unreadable' : `${s.gvisor.apps.length}${s.gvisor.platformDefault === 'runsc' ? ' (platform default is runsc)' : ''}`, s.gvisor.apps.length || s.gvisor.platformDefault === 'runsc' || s.gvisor.error ? false : true)}
+          {s.gvisor && row('Apps under gVisor (runsc)', s.gvisor.error ? `unreadable: ${s.gvisor.error}` : `${s.gvisor.apps.length}${s.gvisor.platformDefault === 'runsc' ? ' (platform default is runsc)' : ''}`)}
           {s.mongo && row('Managed MongoDB', s.mongo.error ? `unreadable: ${s.mongo.error}`
             : `server: ${s.mongo.server_edition === 'enterprise-fips' ? 'Enterprise, FIPS mode' : s.mongo.server_edition === 'community' ? 'Community (no FIPS mode)' : 'none yet'}; new databases: ${s.mongo.refused ? 'refused' : s.mongo.new_databases === 'enterprise-fips' ? 'Enterprise, FIPS mode' : 'Community'}`,
           s.mode === 'off' && !s.mongo.error ? undefined : s.mongo.ok)}
@@ -116,7 +116,10 @@ export function CryptographyCard() {
         <ul style={dim}>{s.selfCheck.checks.filter(c => !c.ok).map(c => <li key={c.name}>{c.name}: {c.detail}</li>)}</ul>
       )}
       {s.gvisor && s.gvisor.apps.length > 0 && (
-        <p style={dim}>Under gVisor: {s.gvisor.apps.map(a => `${a.slug} (${a.source})`).join(', ')}</p>
+        <>
+          <h4 style={{ margin: '8px 0 4px' }}>Apps under gVisor: they manage their own cryptography, outside AppCrane's FIPS claim</h4>
+          <ul style={{ ...dim, margin: 0 }} data-testid="gvisor-apps">{s.gvisor.apps.map(a => <li key={a.slug}>{a.slug} ({a.source})</li>)}</ul>
+        </>
       )}
       <h4 style={{ margin: '8px 0 4px' }}>Warnings</h4>
       {s.warnings.length === 0
@@ -152,7 +155,7 @@ export function CryptographyCard() {
       )}
       <p style={{ ...dim, marginTop: 10 }}>
         {s.claimable
-          ? 'This process runs with a FIPS provider, its self-check passed, nothing is on a legacy algorithm, no app runs under gVisor and the scanner is not the upstream image. Whether the provider and the scanner are CMVP-validated modules, and whether Caddy, the database images and the rest of the host are in FIPS mode, is not visible from here.'
+          ? 'This process runs with a FIPS provider, its self-check passed, nothing is on a legacy algorithm and the scanner is not the upstream image (apps, including those under gVisor, manage their own cryptography and are outside the claim). Whether the provider and the scanner are CMVP-validated modules, and whether Caddy, the database images and the rest of the host are in FIPS mode, is not visible from here.'
           : 'Do not claim FIPS 140-3 mode for this deployment yet.'}
       </p>
     </div>

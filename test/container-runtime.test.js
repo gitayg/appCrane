@@ -66,7 +66,9 @@ function clearDockerCalls() { if (existsSync(ARGV_LOG)) rmSync(ARGV_LOG); }
 const appRuns = () => dockerCalls().filter((c) => c[0] === 'run' && !c.includes('appcrane-roothelper=true'));
 
 const logger = (await import('../server/utils/logger.js')).default;
-for (const lvl of ['warn', 'info', 'debug']) logger[lvl] = () => {};
+const warned = [];
+for (const lvl of ['info', 'debug']) logger[lvl] = () => {};
+logger.warn = (m) => warned.push(String(m));
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
@@ -137,9 +139,12 @@ beforeEach(() => {
   setHost(RUNC_ONLY);
   applied = 'runc';
   CR._setPlanFloorForTests(null);
+  CR._resetFallbackWarningsForTests();
+  warned.length = 0;
   db.prepare("DELETE FROM settings WHERE key = 'container_runtime_default'").run();
   db.prepare('DELETE FROM app_container_runtime').run();
 });
+const setDefaultRow = (v) => db.prepare("INSERT INTO settings (key, value) VALUES ('container_runtime_default', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(v);
 
 // ---- platform default ----
 
@@ -148,26 +153,53 @@ test('settings: platform admin only; runsc refused on a runc-only host, accepted
   assert.equal((await call('GET', '/api/container-runtime/settings')).status, 401);
   const g = await call('GET', '/api/container-runtime/settings', null, ADMIN);
   assert.equal(g.status, 200);
-  assert.equal(g.body.default, 'runc');
+  assert.equal(g.body.default, 'runsc');
+  assert.equal(g.body.default_source, 'builtin');
+  assert.equal(g.body.default_fallback_runc, true, 'built-in runsc on a runc-only host runs apps under runc');
   assert.deepEqual(g.body.host, { runtimes: ['io.containerd.runc.v2', 'runc'], runsc: false, error: null });
+  assert.deepEqual(g.body.exceptions, []);
+  assert.equal(typeof g.body.takes_effect, 'string');
 
   const refused = await call('PUT', '/api/container-runtime/settings', { default: 'runsc' }, ADMIN);
   assert.equal(refused.status, 409);
   assert.equal(code(refused), 'RUNTIME_UNAVAILABLE');
-  assert.equal(CR.platformDefault(), 'runc');
+  assert.match(refused.body.error?.message || refused.body.message || JSON.stringify(refused.body), /sudo bash scripts\/host-hardening\.sh/);
+  assert.doesNotMatch(JSON.stringify(refused.body), /install-gvisor/);
+  assert.equal(CR.platformDefaultSource(), 'builtin');
+
+  const runc = await call('PUT', '/api/container-runtime/settings', { default: 'runc' }, ADMIN);
+  assert.equal(runc.status, 200);
+  assert.equal(runc.body.default, 'runc');
+  assert.equal(runc.body.default_source, 'setting');
+  assert.equal(runc.body.default_fallback_runc, false);
 
   setHost(WITH_RUNSC);
   const ok = await call('PUT', '/api/container-runtime/settings', { default: 'runsc' }, ADMIN);
   assert.equal(ok.status, 200);
   assert.equal(ok.body.default, 'runsc');
+  assert.equal(ok.body.default_source, 'setting');
+  assert.equal(ok.body.default_fallback_runc, false);
   assert.equal((await call('PUT', '/api/container-runtime/settings', { default: 'kata' }, ADMIN)).status, 400);
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'container-runtime-default'").get());
 });
 
 // ---- per-app override ----
 
+test('platform default: unset is runsc (built-in), an explicit runc setting wins', () => {
+  assert.equal(CR.platformDefault(), 'runsc');
+  assert.equal(CR.platformDefaultSource(), 'builtin');
+  assert.equal(CR.effectiveRuntime(APP).runtime, 'runsc');
+  setDefaultRow('runc');
+  assert.equal(CR.platformDefault(), 'runc');
+  assert.equal(CR.platformDefaultSource(), 'setting');
+  assert.equal(CR.effectiveRuntime(APP).runtime, 'runc');
+  setDefaultRow('runsc');
+  assert.equal(CR.platformDefaultSource(), 'setting');
+});
+
 test('app override: owner may raise to runsc but not set runc or clear a raise; members and outsiders cannot change it', async () => {
   setHost(WITH_RUNSC);
+  setDefaultRow('runc');
   assert.equal((await call('PUT', '/api/apps/rt-app/runtime', { runtime: 'runsc' }, MEMBER)).status, 403);
   assert.ok([403, 404].includes((await call('PUT', '/api/apps/rt-app/runtime', { runtime: 'runsc' }, OUTSIDER)).status));
   assert.ok([403, 404].includes((await call('GET', '/api/apps/rt-app/runtime', null, OUTSIDER)).status));
@@ -232,8 +264,9 @@ test('health shows desired and applied runtime, with drift when the container pr
 
 const START = { env: 'production', image: 'node:20', hostPort: 4400, memoryMb: 256, cpus: 0.5, admission: false };
 
-test('runc (the default): the argv carries no --runtime and no docker info is made', async () => {
+test('an explicit runc platform default: the argv carries no --runtime and no docker info is made', async () => {
   const a = mkApp('rt-plain');
+  setDefaultRow('runc');
   clearDockerCalls();
   await startApp({ ...START, slug: a.slug });
   const runs = appRuns();
@@ -271,8 +304,56 @@ test('fail closed: runsc required on a runc-only host refuses the start and leav
   assert.ok(!calls.some((c) => ['run', 'stop', 'rm'].includes(c[0])), JSON.stringify(calls.map((c) => c[0])));
 });
 
+test('built-in runsc default on a host without runsc: the start runs under runc and warns once per slug per hour', async () => {
+  const a = mkApp('rt-fallback');
+  clearDockerCalls();
+  await startApp({ ...START, slug: a.slug });
+  const runs = appRuns();
+  assert.equal(runs.length, 1);
+  assert.ok(!runs[0].some((t) => t.startsWith('--runtime')), JSON.stringify(runs[0]));
+  assert.ok(!runs[0].some((t) => t.includes('/etc/resolv.conf')));
+  assert.ok(dockerCalls().some((c) => c[0] === 'info'), 'the host is read before falling back');
+  const w = warned.filter((m) => /\[runtime\] App 'rt-fallback'/.test(m));
+  assert.equal(w.length, 1, JSON.stringify(warned));
+  assert.match(w[0], /gVisor \(runsc\) is AppCrane's default runtime/);
+  assert.match(w[0], /sudo bash scripts\/host-hardening\.sh/);
+  assert.deepEqual(await CR.runtimeRunArgs(a.slug), []);
+  assert.equal(warned.filter((m) => /\[runtime\] App 'rt-fallback'/.test(m)).length, 1, 'rate-limited per slug');
+  assert.deepEqual(await CR.runtimeRunArgs('rt-not-in-db'), [], 'a slug with no app row takes the built-in default too');
+  setHost(WITH_RUNSC);
+  assert.deepEqual(await CR.runtimeRunArgs(a.slug), ['--runtime=runsc', '-v', RESOLV_MOUNT], 'once runsc is registered the default applies');
+});
+
+test('runsc required explicitly on a host without runsc is refused, never run on runc: setting, app override, plan floor', async () => {
+  const a = mkApp('rt-strict');
+  const unavailable = (e) => e.status === 409 && e.code === 'RUNTIME_UNAVAILABLE' && /does not fall back to runc/.test(e.message)
+    && /sudo bash scripts\/host-hardening\.sh/.test(e.message);
+  setDefaultRow('runsc');
+  await assert.rejects(CR.runtimeRunArgs(a.slug), unavailable);
+  db.prepare("DELETE FROM settings WHERE key = 'container_runtime_default'").run();
+  db.prepare("INSERT INTO app_container_runtime (app_id, runtime) VALUES (?, 'runsc')").run(a.id);
+  await assert.rejects(CR.runtimeRunArgs(a.slug), unavailable);
+  db.prepare('DELETE FROM app_container_runtime').run();
+  CR._setPlanFloorForTests((_db, app) => (app.slug === 'rt-strict' ? 'runsc' : null));
+  await assert.rejects(CR.runtimeRunArgs(a.slug), unavailable);
+  clearDockerCalls();
+  await assert.rejects(startApp({ ...START, slug: a.slug }), unavailable);
+  assert.ok(!dockerCalls().some((c) => ['run', 'stop', 'rm'].includes(c[0])));
+  assert.equal(warned.filter((m) => /\[runtime\] App 'rt-strict'/.test(m)).length, 0);
+});
+
+test('health on a host without runsc: a built-in-default app reports runc with the host-hardening notice, not drift', async () => {
+  const h = await call('GET', '/api/apps/rt-app/health/production', null, MEMBER);
+  assert.equal(h.status, 200);
+  assert.equal(h.body.runtime.desired, 'runc');
+  assert.equal(h.body.runtime.fallback_runc, true);
+  assert.equal(h.body.runtime.drift, false);
+  assert.match(h.body.runtime.notice, /host-hardening\.sh/);
+});
+
 test('plan floor runsc with a runc platform default and no override: a runc-only host refuses to start the app', async () => {
   const a = mkApp('rt-plan');
+  setDefaultRow('runc');
   CR._setPlanFloorForTests((_db, app) => (app.slug === 'rt-plan' ? 'runsc' : null));
   clearDockerCalls();
   await assert.rejects(startApp({ ...START, slug: a.slug }), (e) => e.code === 'RUNTIME_UNAVAILABLE');
@@ -304,5 +385,16 @@ test('runtimeRunArgs: dns false (an egress-enforced app) gets --runtime=runsc wi
   await CR.setAppOverride(a, 'runsc', { id: OWNER.id }, { isPlatformAdmin: false });
   assert.deepEqual(await CR.runtimeRunArgs(a.slug, db, { dns: false }), ['--runtime=runsc']);
   assert.deepEqual(await CR.runtimeRunArgs(a.slug), ['--runtime=runsc', '-v', RESOLV_MOUNT]);
+  assert.deepEqual(await CR.runtimeRunArgs('rt-plain'), ['--runtime=runsc', '-v', RESOLV_MOUNT], 'the built-in default is runsc');
+  setDefaultRow('runc');
   assert.deepEqual(await CR.runtimeRunArgs('rt-plain'), []);
+});
+
+test('the Container runtime card reads default_source and default_fallback_runc from the GET it calls', () => {
+  const card = readFileSync(new URL('../studio-web/src/components/containerRuntime/ContainerRuntimeCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /adminApi\.get<Settings>\('\/api\/container-runtime\/settings'\)/);
+  assert.match(card, /default_source: 'builtin' \| 'setting'/);
+  assert.match(card, /s\.default_source === 'builtin'/);
+  assert.match(card, /\{s\?\.default_fallback_runc && \(/);
+  assert.match(card, /sudo bash scripts\/host-hardening\.sh/);
 });

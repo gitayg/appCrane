@@ -142,7 +142,7 @@ never for a secret.
 |---|---|
 | `off` (default) | Nothing is checked. |
 | `prefer` | AppCrane starts either way and logs a warning when the FIPS provider is not active or the self-check fails. |
-| `require` | AppCrane refuses to start unless `crypto.getFips()` returns 1 and the self-check passes. A container start whose runtime policy needs gVisor is refused (see below). |
+| `require` | AppCrane refuses to start unless `crypto.getFips()` returns 1 and the self-check passes. App containers under gVisor are not refused (see below). |
 
 When `crypto.getFips()` is not 1, the message says what to change for the
 kind of Node that is running (see "What the deployer must provide"): a Node
@@ -165,25 +165,34 @@ on a deployment that makes it.
 
 ### gVisor (runsc) under FIPS
 
-gVisor has no FIPS 140-3 validated build. Inside its sandbox,
-`/proc/sys/crypto/fips_enabled` does not exist (gVisor's `/proc/sys` does not
-provide it), so a distribution OpenSSL in the image, which reads that file to
-decide whether to enter FIPS mode, stays in its default mode even on a FIPS
-host. This was read from gVisor's source (`pkg/sentry/fsimpl/proc/tasks_sys.go`),
-not run.
+AppCrane's FIPS claim covers AppCrane's own components: the AppCrane process,
+Caddy, Trivy and the managed database images. It does not cover the apps
+people deploy on it. An app manages its own cryptography, whichever runtime it
+runs under, so gVisor is allowed under every `APPCRANE_FIPS` value: a start
+under runsc, a platform default of runsc, an app override of runsc and a plan
+floor of runsc all go ahead under `require` and `prefer`. Under either value
+AppCrane logs one info line per process saying that apps under gVisor manage
+their own cryptography and are outside AppCrane's FIPS claim.
 
-- `APPCRANE_FIPS=require`: every start that needs runsc is refused with
-  `FIPS_RUNTIME_REFUSED` (409), before the running container is touched and
-  without falling back to runc. That covers app containers and the AI helper
-  containers (coder, Ask, planner, AppStudio generator and npm install, Crew
-  app-coder), whether runsc came from the platform default, an app override or
-  the app's plan floor. Setting the platform default or an app override to runsc
-  is refused the same way.
-- `APPCRANE_FIPS=prefer`: those containers start under runsc and each start
-  logs a warning.
+gVisor is the built-in platform default runtime (see the container runtime
+setting), so most apps run under it. The managed database containers do not
+take the app runtime policy: they start without a `--runtime` flag, so
+AppCrane's FIPS database images keep running under runc. The only container
+starts that read the policy are app containers (`services/docker.js`) and the
+AI helper containers built for an app (`services/builder/helperSandbox.js`,
+`services/appstudio/worker.js`).
 
-Settings -> Cryptography lists the platform default and every app whose
-effective runtime is runsc.
+One fact matters to an app that wants FIPS mode of its own: inside gVisor's
+sandbox `/proc/sys/crypto/fips_enabled` does not exist (gVisor's `/proc/sys`
+does not provide it). A distribution OpenSSL that reads that file to decide
+whether to enter FIPS mode stays in its default mode even on a FIPS host. An
+app image that relies on the kernel flag must instead configure its OpenSSL
+FIPS provider explicitly (an `openssl.cnf` that activates the `fips` provider
+and sets `default_properties = fips=yes`). This was read from gVisor's source
+(`pkg/sentry/fsimpl/proc/tasks_sys.go`), not run.
+
+Settings -> Cryptography lists the apps under gVisor for information. They are
+not a warning and do not withhold the claim.
 
 ### APPCRANE_TRIVY_IMAGE
 
@@ -208,7 +217,7 @@ to start.
 
 Settings -> Cryptography shows the mode, whether the FIPS provider is active,
 the OpenSSL version and whether Node uses the system OpenSSL, the host kernel
-FIPS flag, the self-check, the gVisor apps, the scanner image, what is still on
+FIPS flag, the self-check, the scanner image, the apps under gVisor (for information), what is still on
 a non-approved algorithm (users with scrypt passwords, and a MariaDB key file
 wrapped with SHA-1), and the components outside this process that it cannot
 check.
@@ -391,7 +400,8 @@ no longer supported upstream and AppCrane has not measured it.
    (slower retention pruning, same result).
 6. **A FIPS build of Trivy**, set with `APPCRANE_TRIVY_IMAGE` (see above), or
    accept that image scanning and SBOMs run outside the claim.
-7. **runc, not gVisor**, for every app and helper container. See above.
+7. **Nothing for gVisor.** Apps under gVisor manage their own cryptography and
+   are outside the claim; the managed database containers stay on runc. See above.
 
 ### Outside the claim: no FIPS mode available
 
@@ -400,7 +410,7 @@ claim names them as outside it, or replaces them.
 
 | Component | Why |
 |---|---|
-| gVisor (`runsc`) | No FIPS build, and the sandbox hides `/proc/sys/crypto/fips_enabled` from the image's OpenSSL. Refused under `APPCRANE_FIPS=require`. |
+| Apps under gVisor (`runsc`) | Not part of AppCrane: an app manages its own cryptography. gVisor hides `/proc/sys/crypto/fips_enabled`, so an app that wants FIPS mode configures its OpenSSL FIPS provider explicitly. Allowed under every `APPCRANE_FIPS` value. |
 | Trivy (upstream `aquasec/trivy`) | No upstream FIPS build. Use `APPCRANE_TRIVY_IMAGE`. |
 | Claude Code CLI (in the coder image) | Since 2.1.113 it is a native binary (`bin/claude.exe` in the npm package), and Anthropic's documentation says it "doesn't use your Node.js at runtime". A FIPS Node in the coder image therefore does not put the CLI's TLS through a FIPS provider. Which TLS library it uses is not documented. |
 | Docker CE and containerd | No FIPS build. Image pulls (registry TLS) and the daemon API go through them. A vendor's FIPS container engine is the replacement. |
@@ -439,8 +449,8 @@ APPCRANE_FIPS=require APPCRANE_FIPS_HOST=require node server/index.js   # starts
 ```
 
 Then open Settings -> Cryptography. It should show: provider active, host
-kernel FIPS enabled, self-check passed, MD5 refused, no warnings (no gVisor
-apps, a FIPS scanner image), and nothing under "Still on a non-approved
+kernel FIPS enabled, self-check passed, MD5 refused, no warnings (a FIPS
+scanner image), and nothing under "Still on a non-approved
 algorithm".
 Check Caddy, the images and the host with their own tools: AppCrane cannot see
 them.
@@ -457,4 +467,4 @@ AppCrane as a product, for a deployment where only Node is in FIPS mode, or for
 a deployment where the Cryptography card lists anything still on a legacy
 algorithm. Name the components in "Outside the claim" that the deployment
 still runs (for example Docker CE, or the Claude Code CLI in the coder image)
-as outside it; do not make the claim while any app runs under gVisor. AppCrane itself is not "FIPS validated" or "FIPS certified".
+as outside it. The claim is about AppCrane's components, not the apps deployed on it, so apps under gVisor do not block it. AppCrane itself is not "FIPS validated" or "FIPS certified".

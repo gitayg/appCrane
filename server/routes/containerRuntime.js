@@ -3,7 +3,7 @@ import { requireAuth, requireAppAccess, requirePlatformAdmin } from '../middlewa
 import { AppError } from '../utils/errors.js';
 import { roleForUserOnApp } from '../services/permissions.js';
 import {
-  platformDefault, setPlatformDefault, hostRuntimes, exceptions, effectiveRuntime, setAppOverride, runtimeStatus,
+  platformDefault, platformDefaultSource, setPlatformDefault, hostRuntimes, exceptions, effectiveRuntime, setAppOverride, runtimeStatus,
 } from '../services/containerRuntime.js';
 
 // Container runtime policy (services/containerRuntime.js).
@@ -21,7 +21,17 @@ const TAKES_EFFECT = 'at the next deploy or restart (container recreate) of each
 export const adminRouter = Router();
 
 async function settingsView() {
-  return { default: platformDefault(), host: await hostRuntimes(), exceptions: exceptions(), takes_effect: TAKES_EFFECT };
+  const def = platformDefault();
+  const source = platformDefaultSource();
+  const host = await hostRuntimes();
+  return {
+    default: def,
+    default_source: source,
+    default_fallback_runc: source === 'builtin' && def === 'runsc' && !host.runsc,
+    host,
+    exceptions: exceptions(),
+    takes_effect: TAKES_EFFECT,
+  };
 }
 
 adminRouter.get('/settings', requireAuth, requirePlatformAdmin, async (req, res) => {

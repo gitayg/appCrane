@@ -1,4 +1,9 @@
 {
+  "2.151.0": [
+    "Apps run under gVisor by default, on new and existing servers: each app moves the next time its container is recreated (a deploy or restart), and a platform admin can keep one on runc with a reason.",
+    "A server without gVisor keeps running apps under runc and says so in Settings, with the command that installs it (host hardening); a runtime an admin or plan requires explicitly is still refused without it.",
+    "Under FIPS mode gVisor is no longer refused: AppCrane's FIPS claim covers AppCrane itself, and apps under gVisor manage their own cryptography."
+  ],
   "2.150.1": [
     "`crane update` brings Node up to the release's version before it updates, and rebuilds the database module when Node changed, instead of restarting into a crash.",
     "It no longer restarts AppCrane when installing dependencies fails or the database module does not load; the running version stays up.",

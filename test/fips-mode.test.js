@@ -169,9 +169,10 @@ test('cryptoStatus shows the kernel flag, the Node hint, the scanner and the com
   const bad = fips.cryptoStatus(db, { ...base, kernel: kOn, scanner: { error: 'APPCRANE_TRIVY_IMAGE is not a valid image reference: x' } });
   assert.match(bad.warnings.find((w) => w.id === 'scanner-image').detail, /not a valid image reference/);
   assert.equal(bad.claimable, false);
-  const runscDefault = fips.cryptoStatus(db, { ...base, kernel: kOn, gvisor: { platformDefault: 'runsc', apps: [] }, scanner: { image: 'x/y:1', isDefault: false } });
-  assert.match(runscDefault.warnings.find((w) => w.id === 'gvisor').detail, /platform default runtime is gVisor/);
-  assert.equal(runscDefault.claimable, false);
+  const runscDefault = fips.cryptoStatus(db, { ...base, kernel: kOn, gvisor: { platformDefault: 'runsc', apps: [{ slug: 'a1', source: 'platform' }] }, scanner: { image: 'x/y:1', isDefault: false } });
+  assert.deepEqual(runscDefault.warnings, [], 'apps under gVisor are outside the claim, not a warning');
+  assert.equal(runscDefault.claimable, true);
+  assert.deepEqual(runscDefault.gvisor.apps, [{ slug: 'a1', source: 'platform' }]);
 });
 
 test('cryptoStatus marks Caddy as a FIPS build only when its status says so, and passes the DB image report through', () => {

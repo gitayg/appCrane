@@ -1,7 +1,8 @@
 // Which OCI runtime an app container runs under: runc (Docker's default, the
 // host kernel) or runsc (gVisor, a user-space kernel between the app and the
 // host). Migration 250 holds the per-app overrides; settings key
-// container_runtime_default holds the platform default.
+// container_runtime_default holds the platform default. With the key unset,
+// the built-in default is runsc.
 //
 // Who may change what:
 //   - the platform default: platform admin only;
@@ -17,8 +18,11 @@
 //
 // Fail closed: a start that needs runsc on a host whose dockerd has no runsc
 // runtime is refused before the running container is touched. It is never
-// started on runc instead. A runc start adds no flag, so the argv of every app
-// that stays on runc is unchanged to the byte.
+// started on runc instead. The one exception is runsc reached only through the
+// built-in default (no platform setting, no app override, no plan floor): on a
+// host without runsc that start runs under runc and logs a warning, so a server
+// that has not run host hardening keeps working. A runc start adds no flag, so
+// the argv of every app that stays on runc is unchanged to the byte.
 //
 // AppCrane's own helper containers (egress anchor and relay, builders,
 // scanners, root helpers, managed databases) are not covered: the egress
@@ -39,7 +43,9 @@ import log from '../utils/logger.js';
 export const RUNTIMES = ['runc', 'runsc'];
 const RANK = { runc: 0, runsc: 1 };
 const SETTING = 'container_runtime_default';
+const BUILTIN_DEFAULT = 'runsc';
 const MIN_REASON = 8;
+const FALLBACK_WARN_MS = 60 * 60 * 1000;
 
 const defaultDocker = (args, timeout = 15_000) => new Promise((res, rej) => {
   execFile('docker', args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => (err
@@ -58,9 +64,39 @@ function planFloor(app, db) {
   return f === 'runsc' ? 'runsc' : null;
 }
 
-export function platformDefault(db = getDb()) {
+function platformSetting(db) {
   const v = db.prepare('SELECT value FROM settings WHERE key = ?').get(SETTING)?.value;
-  return RUNTIMES.includes(v) ? v : 'runc';
+  return RUNTIMES.includes(v) ? v : null;
+}
+
+export function platformDefault(db = getDb()) {
+  return platformSetting(db) || BUILTIN_DEFAULT;
+}
+
+/** 'setting' when a platform admin set the default, 'builtin' when it is the built-in runsc. */
+export function platformDefaultSource(db = getDb()) {
+  return platformSetting(db) ? 'setting' : 'builtin';
+}
+
+/** True when the effective runtime is runsc only because of the built-in default. */
+export function onlyBuiltinRunsc(eff, db = getDb()) {
+  return eff.runtime === 'runsc' && eff.source === 'platform' && eff.plan_floor !== 'runsc'
+    && platformDefaultSource(db) === 'builtin';
+}
+
+export const FALLBACK_HINT = "gVisor (runsc) is AppCrane's default runtime, but this host's Docker daemon has no runsc"
+  + ' registered, so apps that take the default run under runc until host hardening installs gVisor'
+  + ' (sudo bash scripts/host-hardening.sh).';
+
+const fallbackWarned = new Map();
+/** Test seam: forget when each slug was last warned about. */
+export function _resetFallbackWarningsForTests() { fallbackWarned.clear(); }
+
+function warnFallback(slug) {
+  const last = fallbackWarned.get(slug);
+  if (last && Date.now() - last < FALLBACK_WARN_MS) return;
+  fallbackWarned.set(slug, Date.now());
+  log.warn(`[runtime] App '${slug}' starts under runc: ${FALLBACK_HINT}`);
 }
 
 export function appOverride(appId, db = getDb()) {
@@ -112,31 +148,23 @@ function unavailable(what, host) {
   return new AppError(
     `${what} requires the gVisor runtime (runsc), and this host's Docker daemon does not have it registered` +
     ` (runtimes: ${host.runtimes.join(', ') || 'none readable'}${host.error ? `; ${host.error}` : ''}).` +
-    ' AppCrane does not fall back to runc. Install runsc on the host (scripts/install-gvisor.sh) or have a platform' +
+    ' AppCrane does not fall back to runc. Install runsc on the host (sudo bash scripts/host-hardening.sh) or have a platform' +
     ' admin change the runtime policy.',
     409, 'RUNTIME_UNAVAILABLE',
   );
 }
 
-// gVisor under FIPS. runsc has no FIPS 140-3 validated build, and inside its
-// sandbox /proc/sys/crypto/fips_enabled does not exist, so a distribution
-// OpenSSL in the image cannot see the host's FIPS mode and does not enter
-// approved mode. APPCRANE_FIPS=require refuses every runsc start and every
-// policy change to runsc; prefer starts it with a warning. `env` is a test seam.
-export function assertRunscFipsAllowed(what, env = process.env) {
-  const mode = fipsSetting(env);
-  if (mode === 'off') return;
-  const why = 'gVisor (runsc) has no FIPS 140-3 validated cryptographic module, and its sandbox hides the host\'s'
-    + ' kernel FIPS flag (/proc/sys/crypto/fips_enabled), so OpenSSL inside the container does not enter approved mode';
-  if (mode === 'require') {
-    throw new AppError(
-      `${what} requires the gVisor runtime (runsc), and APPCRANE_FIPS=require refuses it: ${why}.`
-      + ' AppCrane does not fall back to runc. Keep it on runc (a platform admin sets the app or platform runtime,'
-      + ' and a plan floor of runsc has to be lifted), or run AppCrane with APPCRANE_FIPS=prefer.',
-      409, 'FIPS_RUNTIME_REFUSED',
-    );
-  }
-  log.warn(`[fips] APPCRANE_FIPS=prefer: ${what} runs under gVisor (runsc), outside FIPS mode: ${why}.`);
+// gVisor under FIPS. AppCrane's FIPS claim covers AppCrane's own components
+// (its process, Caddy, Trivy, the managed database images), not the apps
+// deployed on it, so runsc is allowed under every APPCRANE_FIPS value. Under
+// prefer or require one info line per process says so. `env` is a test seam.
+let fipsNoted = false;
+/** Test seam: let the next runsc start under FIPS log its info line again. */
+export function _resetFipsNoteForTests() { fipsNoted = false; }
+export function noteRunscUnderFips(env = process.env) {
+  if (fipsNoted || fipsSetting(env) === 'off') return;
+  fipsNoted = true;
+  log.info('[fips] Apps under gVisor (runsc) manage their own cryptography and are outside AppCrane\'s FIPS claim.');
 }
 
 /** The platform default and the apps whose effective runtime is runsc, for Settings -> Cryptography. Never throws. */
@@ -225,9 +253,12 @@ export async function runtimeRunArgs(slug, db = getDb(), { dns = true } = {}) {
   const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
   const eff = app ? effectiveRuntime(app, db) : resolve(platformDefault(db), null);
   if (eff.runtime === 'runc') return [];
-  assertRunscFipsAllowed(`App '${slug}'`);
   const host = await hostRuntimes({ fresh: true });
-  if (!host.runsc) throw unavailable(`App '${slug}'`, host);
+  if (!host.runsc) {
+    if (onlyBuiltinRunsc(eff, db)) { warnFallback(slug); return []; }
+    throw unavailable(`App '${slug}'`, host);
+  }
+  noteRunscUnderFips();
   if (!dns) return ['--runtime=runsc'];
   return ['--runtime=runsc', '-v', `${ensureRuntimeResolvConf()}:/etc/resolv.conf:ro`];
 }
@@ -245,14 +276,17 @@ export async function appliedRuntime(containerName) {
 export async function runtimeStatus(app, containerName, db = getDb()) {
   const eff = effectiveRuntime(app, db);
   const applied = await appliedRuntime(containerName);
+  const fallback = onlyBuiltinRunsc(eff, db) && !(await hostRuntimes()).runsc;
+  const desired = fallback ? 'runc' : eff.runtime;
   const appliedRank = applied === 'runsc' ? 1 : applied ? 0 : null;
   return {
-    desired: eff.runtime,
+    desired,
     source: eff.source,
     applied,
-    drift: applied != null && appliedRank !== RANK[eff.runtime],
-    ...(applied != null && appliedRank < RANK[eff.runtime]
-      ? { notice: `This container runs under ${applied}; the policy now requires ${eff.runtime}. It applies when the container is recreated (deploy, or POST /api/apps/${app.slug}/restart/<env>).` }
+    drift: applied != null && appliedRank !== RANK[desired],
+    ...(fallback ? { fallback_runc: true, notice: FALLBACK_HINT } : {}),
+    ...(!fallback && applied != null && appliedRank < RANK[desired]
+      ? { notice: `This container runs under ${applied}; the policy now requires ${desired}. It applies when the container is recreated (deploy, or POST /api/apps/${app.slug}/restart/<env>).` }
       : {}),
   };
 }
@@ -260,7 +294,6 @@ export async function runtimeStatus(app, containerName, db = getDb()) {
 export async function setPlatformDefault(runtime, user, db = getDb()) {
   if (!RUNTIMES.includes(runtime)) throw new AppError(`runtime must be one of ${RUNTIMES.join(', ')}`, 400, 'VALIDATION');
   if (runtime === 'runsc') {
-    assertRunscFipsAllowed('A platform default of runsc');
     const host = await hostRuntimes({ fresh: true });
     if (!host.runsc) throw unavailable('A platform default of runsc', host);
   }
@@ -301,7 +334,6 @@ export async function setAppOverride(app, runtime, user, { isPlatformAdmin, reas
     throw new AppError(`A runc override needs a reason of at least ${MIN_REASON} characters; it is recorded in the audit log.`, 400, 'VALIDATION');
   }
   if (runtime === 'runsc') {
-    assertRunscFipsAllowed(`App '${app.slug}'`);
     const host = await hostRuntimes({ fresh: true });
     if (!host.runsc) throw unavailable(`App '${app.slug}'`, host);
   }

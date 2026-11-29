@@ -329,7 +329,8 @@ test('warn mode starts the container and notifies; off mode skips the measuremen
   adm._resetMemoryAdmissionForTests();
   await docker.startApp(startOpts('w2', 'sandbox', 99999));
   db.prepare("DELETE FROM settings WHERE key = 'cpu_admission_mode'").run();
-  assert.equal(calls().filter(c => c[0] === 'info' || c[0] === 'ps').length, 0, 'off: no measurement');
+  // The runtime check (docker info Runtimes, gVisor is the default) is not a measurement.
+  assert.equal(calls().filter(c => (c[0] === 'info' && !c.includes('{{json .Runtimes}}')) || c[0] === 'ps').length, 0, 'off: no measurement');
   assert.equal(calls().filter(c => c[0] === 'run').length, 1);
 });
 

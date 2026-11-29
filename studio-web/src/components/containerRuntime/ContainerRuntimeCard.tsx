@@ -5,6 +5,8 @@ import { useFlash } from '../formHelpers'
 type Runtime = 'runc' | 'runsc'
 type Settings = {
   default: Runtime
+  default_source: 'builtin' | 'setting'
+  default_fallback_runc: boolean
   host: { runtimes: string[]; runsc: boolean; error: string | null }
   exceptions: { slug: string; runtime: Runtime; reason: string | null; updated_at: string }[]
   takes_effect: string
@@ -12,9 +14,11 @@ type Settings = {
 
 /**
  * Platform setting container_runtime_default (/api/container-runtime/settings):
- * runc, or runsc (gVisor) for every app without an override. The server
- * refuses runsc while this host's Docker daemon has no runsc runtime, and a
- * start that needs it is refused rather than run on runc.
+ * runc, or runsc (gVisor) for every app without an override; unset, the
+ * built-in default is runsc. The server refuses a runsc setting while this
+ * host's Docker daemon has no runsc runtime. A start that needs runsc only
+ * through the built-in default runs under runc on such a host; one that needs
+ * it through a setting, an override or a plan is refused.
  */
 export function ContainerRuntimeCard() {
   const [s, setS] = useState<Settings | null>(null)
@@ -56,6 +60,19 @@ export function ContainerRuntimeCard() {
             ? 'gVisor is installed on this server.'
             : 'gVisor is not installed on this server. Install it from Settings > Job Health > Host limits, then come back.'}
           {s.host.error && <> ({s.host.error})</>}
+        </p>
+      )}
+      {s && (
+        <p style={{ fontSize: '.8rem', color: 'var(--dim)' }} data-testid="rt-default-source">
+          {s.default_source === 'builtin'
+            ? `The default is AppCrane's built-in ${s.default}; no platform admin has set it.`
+            : `The default ${s.default} was set by a platform admin.`}
+        </p>
+      )}
+      {s?.default_fallback_runc && (
+        <p style={{ fontSize: '.82rem', color: 'var(--yellow, #f59e0b)' }} data-testid="rt-fallback-warning">
+          gVisor is the default, but this server's Docker has no runsc: apps that take the default run under runc
+          until host hardening installs gVisor (<code>sudo bash scripts/host-hardening.sh</code>).
         </p>
       )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>

@@ -5,12 +5,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 // gVisor under APPCRANE_FIPS (services/containerRuntime.js
-// assertRunscFipsAllowed). runsc has no FIPS build and hides the kernel FIPS
-// flag, so require refuses every runsc start (app and AI helper containers,
-// whichever way the policy reached runsc) and every policy change to runsc;
-// prefer starts it and warns. Measured through docker.startApp() and
-// helperSandboxArgs() against a recording `docker` shim on PATH that reports
-// a host WITH runsc, so the refusal is the FIPS gate and not a missing runtime.
+// noteRunscUnderFips). AppCrane's FIPS claim covers AppCrane's own components,
+// not the apps deployed on it, so require and prefer start runsc containers
+// (app and AI helper containers, whichever way the policy reached runsc) and
+// accept every policy change to runsc, logging one info line per process.
+// Measured through docker.startApp() and helperSandboxArgs() against a
+// recording `docker` shim on PATH that reports a host WITH runsc.
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-fips-gvisor-'));
 process.env.ENCRYPTION_KEY = 'g'.repeat(64);
@@ -41,8 +41,9 @@ const appRuns = () => dockerCalls().filter((c) => c[0] === 'run' && !c.includes(
 
 const logger = (await import('../server/utils/logger.js')).default;
 const warned = [];
+const infos = [];
 logger.warn = (m) => warned.push(String(m));
-logger.info = () => {};
+logger.info = (m) => infos.push(String(m));
 logger.debug = () => {};
 
 const { initDb, getDb } = await import('../server/db.js');
@@ -69,9 +70,6 @@ function mkApp(slug) {
   return db.prepare('SELECT * FROM apps WHERE id = ?').get(id);
 }
 const START = { env: 'production', image: 'node:20', hostPort: 4500, memoryMb: 256, cpus: 0.5, admission: false };
-const refusedForFips = (e) => e.code === 'FIPS_RUNTIME_REFUSED' && e.status === 409
-  && /APPCRANE_FIPS=require/.test(e.message) && /no FIPS 140-3 validated/.test(e.message)
-  && /fips_enabled/.test(e.message) && /does not fall back to runc/.test(e.message);
 
 const GV = mkApp('fg-override');
 const PLAIN = mkApp('fg-plain');
@@ -84,66 +82,90 @@ beforeEach(async () => {
   db.prepare('DELETE FROM app_container_runtime').run();
   await CR.setAppOverride(GV, 'runsc', ADMIN, { isPlatformAdmin: true });
   warned.length = 0;
+  infos.length = 0;
+  CR._resetFipsNoteForTests();
   clearDockerCalls();
 });
 
-test('require: an app whose override is runsc is refused before docker info, stop or run', async () => {
+const fipsNotes = () => infos.filter((m) => /outside AppCrane's FIPS claim/.test(m));
+
+test('require: an app whose override is runsc starts under runsc', async () => {
   process.env.APPCRANE_FIPS = 'require';
-  await assert.rejects(startApp({ ...START, slug: GV.slug }), refusedForFips);
-  assert.deepEqual(dockerCalls().filter((c) => ['info', 'run', 'stop', 'rm'].includes(c[0])), []);
+  await startApp({ ...START, slug: GV.slug });
+  assert.equal(appRuns().length, 1);
+  assert.ok(appRuns()[0].includes('--runtime=runsc'));
 });
 
-test('require: a runsc platform default and a runsc plan floor are refused the same way; a runc app still starts', async () => {
+test('require: a runsc platform setting, the built-in runsc default and a runsc plan floor all start under runsc', async () => {
   process.env.APPCRANE_FIPS = 'require';
   db.prepare("INSERT INTO settings (key, value) VALUES ('container_runtime_default', 'runsc')").run();
-  await assert.rejects(startApp({ ...START, slug: PLAIN.slug }), refusedForFips);
-  db.prepare("DELETE FROM settings WHERE key = 'container_runtime_default'").run();
-  CR._setPlanFloorForTests((_db, app) => (app.slug === FLOORED.slug ? 'runsc' : null));
-  await assert.rejects(startApp({ ...START, slug: FLOORED.slug }), refusedForFips);
-  assert.equal(appRuns().length, 0);
   await startApp({ ...START, slug: PLAIN.slug });
-  assert.equal(appRuns().length, 1);
-  assert.ok(!appRuns()[0].some((t) => t.startsWith('--runtime')));
+  db.prepare("DELETE FROM settings WHERE key = 'container_runtime_default'").run();
+  await startApp({ ...START, slug: PLAIN.slug });
+  db.prepare("INSERT INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
+  CR._setPlanFloorForTests((_db, app) => (app.slug === FLOORED.slug ? 'runsc' : null));
+  await startApp({ ...START, slug: FLOORED.slug });
+  await startApp({ ...START, slug: PLAIN.slug });
+  const runs = appRuns();
+  assert.equal(runs.length, 4);
+  assert.deepEqual(runs.map((r) => r.includes('--runtime=runsc')), [true, true, true, false]);
 });
 
-test('require: an AI helper container (helperSandboxArgs) for a runsc app is refused too', async () => {
+test('require: an AI helper container (helperSandboxArgs) for a runsc app gets --runtime=runsc', async () => {
   process.env.APPCRANE_FIPS = 'require';
-  await assert.rejects(helperSandboxArgs({ slug: GV.slug, kind: 'ask', name: 'appcrane-ask-fg' }), refusedForFips);
-  delete process.env.APPCRANE_FIPS;
   assert.ok((await helperSandboxArgs({ slug: GV.slug, kind: 'ask', name: 'appcrane-ask-fg' })).includes('--runtime=runsc'));
 });
 
-test('require: setting runsc as the platform default or an app override is refused and nothing is written', async () => {
+test('require: setting runsc as the platform default or an app override is accepted', async () => {
   process.env.APPCRANE_FIPS = 'require';
-  await assert.rejects(CR.setPlatformDefault('runsc', ADMIN), refusedForFips);
-  assert.equal(CR.platformDefault(), 'runc');
-  await assert.rejects(CR.setAppOverride(PLAIN, 'runsc', ADMIN, { isPlatformAdmin: true }), refusedForFips);
-  assert.equal(CR.appOverride(PLAIN.id), null);
-  assert.equal((await CR.setAppOverride(GV, 'runc', ADMIN, { isPlatformAdmin: true, reason: 'FIPS deployment' })).runtime, 'runc');
+  assert.equal(await CR.setPlatformDefault('runsc', ADMIN), 'runsc');
+  assert.equal(CR.platformDefaultSource(), 'setting');
+  db.prepare("UPDATE settings SET value = 'runc' WHERE key = 'container_runtime_default'").run();
+  assert.equal((await CR.setAppOverride(PLAIN, 'runsc', ADMIN, { isPlatformAdmin: true })).runtime, 'runsc');
+  assert.equal(CR.appOverride(PLAIN.id).runtime, 'runsc');
 });
 
-test('prefer: the runsc start goes ahead and warns; off adds nothing', async () => {
+test('prefer and require log one info line per process, never a warning; off logs nothing', async () => {
   process.env.APPCRANE_FIPS = 'prefer';
   await startApp({ ...START, slug: GV.slug });
-  assert.ok(appRuns()[0].includes('--runtime=runsc'));
-  assert.equal(warned.filter((w) => /APPCRANE_FIPS=prefer: App 'fg-override' runs under gVisor/.test(w)).length, 1, JSON.stringify(warned));
-  warned.length = 0;
+  process.env.APPCRANE_FIPS = 'require';
+  await startApp({ ...START, slug: GV.slug });
+  assert.equal(fipsNotes().length, 1, JSON.stringify(infos));
+  assert.match(fipsNotes()[0], /manage their own cryptography/);
+  assert.deepEqual(warned.filter((w) => /gVisor/.test(w)), []);
+  CR._resetFipsNoteForTests();
+  infos.length = 0;
   delete process.env.APPCRANE_FIPS;
   await startApp({ ...START, slug: GV.slug });
-  assert.deepEqual(warned.filter((w) => /gVisor/.test(w)), []);
+  assert.deepEqual(fipsNotes(), []);
+  assert.ok(appRuns().every((r) => r.includes('--runtime=runsc')));
 });
 
-test('Settings -> Cryptography lists the runsc apps and their source, and the claim is withheld', () => {
+test('Settings -> Cryptography lists the gVisor apps for information; no warning, and the claim is not withheld', () => {
   CR._setPlanFloorForTests((_db, app) => (app.slug === FLOORED.slug ? 'runsc' : null));
+  db.prepare("INSERT INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
   const g = CR.runscUnderFips(db);
   assert.deepEqual(g, { platformDefault: 'runc', apps: [{ slug: 'fg-floor', source: 'plan' }, { slug: 'fg-override', source: 'app' }], error: null });
   const s = cryptoStatus(db, {
     env: { APPCRANE_FIPS: 'require' }, getFips: () => 1, check: () => ({ ok: true, md5Available: false, checks: [] }),
     kernel: () => ({ state: 'enabled', detail: 'x' }), gvisor: g, scanner: { image: 'registry.example.test/trivy-fips:1', isDefault: false, error: null },
   });
-  const w = s.warnings.find((x) => x.id === 'gvisor');
-  assert.match(w.detail, /fg-floor, fg-override/);
-  assert.match(w.detail, /those starts are refused/);
-  assert.equal(s.claimable, false);
-  assert.ok(s.outsideThisProcess.some((x) => x.id === 'gvisor'));
+  assert.deepEqual(s.warnings.filter((x) => /gvisor/.test(x.id)), []);
+  assert.equal(s.claimable, true);
+  assert.deepEqual(s.gvisor.apps.map((a) => a.slug), ['fg-floor', 'fg-override']);
+  assert.match(s.gvisor.note, /manage their own cryptography, outside AppCrane's FIPS claim/);
+  const unreadable = cryptoStatus(db, {
+    env: { APPCRANE_FIPS: 'require' }, getFips: () => 1, check: () => ({ ok: true, md5Available: false, checks: [] }),
+    kernel: () => ({ state: 'enabled', detail: 'x' }), gvisor: { platformDefault: null, apps: [], error: 'boom' }, scanner: { image: 'registry.example.test/trivy-fips:1', isDefault: false, error: null },
+  });
+  assert.equal(unreadable.claimable, true);
+  assert.equal(unreadable.gvisor.error, 'boom');
+});
+
+test('the Cryptography card shows gVisor apps as information, not as a red row or a warning', () => {
+  const card = readFileSync(new URL('../studio-web/src/components/crypto/CryptographyCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /Apps under gVisor: they manage their own cryptography, outside AppCrane's FIPS claim/);
+  assert.match(card, /row\('Apps under gVisor \(runsc\)', [^\n]*\)\}\n/);
+  assert.doesNotMatch(card, /row\('Apps under gVisor \(runsc\)'[^\n]*, (false|true)\)\}/);
+  assert.doesNotMatch(card, /no app runs under gVisor/);
 });

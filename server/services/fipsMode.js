@@ -199,7 +199,7 @@ const OUTSIDE_THIS_PROCESS = Object.freeze([
   { id: 'caddy', detail: 'Caddy terminates TLS for every app. It needs a build with a validated Go cryptographic module (GOFIPS140, or a vendor FIPS build).' },
   { id: 'host', detail: 'The host OS, kernel and SSH. The kernel flag above is the only part visible from here.' },
   { id: 'docker', detail: 'Docker CE and containerd have no FIPS build, and image pulls (registry TLS) go through them.' },
-  { id: 'gvisor', detail: 'gVisor (runsc) has no FIPS build and hides the kernel FIPS flag from the sandbox. Under APPCRANE_FIPS=require, a start that needs runsc is refused.' },
+  { id: 'gvisor', detail: 'Apps under gVisor (runsc) manage their own cryptography, outside AppCrane\'s FIPS claim. gVisor hides /proc/sys/crypto/fips_enabled, so an app image that wants FIPS mode configures its OpenSSL FIPS provider explicitly.' },
   { id: 'trivy', detail: 'The image scanner (Trivy) has no upstream FIPS build. APPCRANE_TRIVY_IMAGE selects a FIPS build.' },
   { id: 'claude-code', detail: 'The Claude Code CLI in the coder image is a native binary that does not use the image\'s Node at runtime, so a FIPS Node there does not put its TLS through a FIPS provider. Its TLS library is not documented.' },
   { id: 'mongo', detail: 'MongoDB Community cannot run in FIPS mode; FIPS mode is a MongoDB Enterprise feature.' },
@@ -255,19 +255,8 @@ export function cryptoStatus(db, {
   if (k.state !== 'enabled') warnings.push({ id: 'host-kernel', detail: `Host kernel FIPS mode is ${k.state}: ${k.detail}.` });
   if (!fipsActive) warnings.push({ id: 'node-provider', detail: `The FIPS provider is not active: ${nodeFipsHint(sharedOpenssl)}.` });
   const gvisorApps = gvisor?.apps || [];
-  if (gvisor?.platformDefault === 'runsc' || gvisorApps.length) {
-    const names = gvisorApps.map((a) => a.slug).join(', ');
-    warnings.push({
-      id: 'gvisor',
-      detail: `${gvisor.platformDefault === 'runsc' ? 'The platform default runtime is gVisor (runsc)' : 'Some apps run under gVisor (runsc)'}`
-        + `${names ? `: ${names}` : ''}. gVisor has no FIPS 140-3 validated module, and its sandbox has no`
-        + ' /proc/sys/crypto/fips_enabled, so OpenSSL inside those containers does not enter approved mode.'
-        + ` ${mode === 'require' ? 'Under APPCRANE_FIPS=require those starts are refused.' : 'Under APPCRANE_FIPS=require those starts would be refused.'}`,
-    });
-  }
   const sk = shortKeys();
   if (sk.count) warnings.push({ id: 'short-hmac-keys', detail: `Rotate before enabling FIPS: ${sk.count} stored HMAC key(s) are shorter than 14 bytes, which the FIPS provider refuses (FIPS 140-3 requires at least 112 bits). They keep working outside FIPS.` });
-  if (gvisor?.error) warnings.push({ id: 'gvisor-unreadable', detail: `The runtime policy could not be read: ${gvisor.error}` });
   if (scanner?.error) warnings.push({ id: 'scanner-image', detail: scanner.error });
   else if (scanner?.isDefault) {
     warnings.push({
@@ -287,7 +276,12 @@ export function cryptoStatus(db, {
     node: process.version,
     sharedOpenssl,
     nodeFipsHint: nodeFipsHint(sharedOpenssl),
-    gvisor: gvisor ? { platformDefault: gvisor.platformDefault || null, apps: gvisorApps, error: gvisor.error || null } : null,
+    gvisor: gvisor ? {
+      platformDefault: gvisor.platformDefault || null,
+      apps: gvisorApps,
+      error: gvisor.error || null,
+      note: "Apps under gVisor: they manage their own cryptography, outside AppCrane's FIPS claim.",
+    } : null,
     scanner: scanner ? { image: scanner.image || null, isDefault: Boolean(scanner.isDefault), error: scanner.error || null } : null,
     warnings,
     shortHmacKeys: sk,
@@ -302,6 +296,6 @@ export function cryptoStatus(db, {
     images,
     outsideThisProcess: OUTSIDE_THIS_PROCESS.map((x) => (x.id === 'caddy' && caddy?.ok ? { ...x, satisfied: true, detail: caddy.detail } : x)),
     claimable: fipsActive && sc.ok && !sc.md5Available && legacy.length === 0
-      && k.state !== 'disabled' && !warnings.some((w) => ['gvisor', 'gvisor-unreadable', 'scanner-image', 'provider-modified'].includes(w.id)),
+      && k.state !== 'disabled' && !warnings.some((w) => ['scanner-image', 'provider-modified'].includes(w.id)),
   };
 }
