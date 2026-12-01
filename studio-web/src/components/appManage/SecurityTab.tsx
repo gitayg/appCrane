@@ -4,6 +4,7 @@ import { ReleaseCheckPanel } from '../intake/ReleaseCheckPanel'
 import { IntakeCard } from '../intake/IntakeCard'
 import { AppSupplyChainCard } from '../imageTrust/AppSupplyChainCard'
 import { CapabilitiesCard } from '../capabilities/CapabilitiesCard'
+import { AppEgressCard } from '../egress/AppEgressCard'
 import { AutoPatchAppCard } from '../autoPatch/AutoPatchAppCard'
 import { AppAuditCard } from '../appAudit/AppAuditCard'
 import { EnvTable, type EnvRow } from './EnvTable'
@@ -73,6 +74,7 @@ export function SecurityTab({ ctx }: { ctx: ManageCtx }) {
         <IntakeCard slug={slug} onMsg={ctx.onMsg} />
         <AppSupplyChainCard slug={slug} reload={ctx.reload} />
         <CapabilitiesCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
+        {(canAdmin || isPlatformAdmin) && <AppEgressCard slug={slug} isPlatformAdmin={isPlatformAdmin} reload={ctx.reload} onMsg={ctx.onMsg} />}
         <AutoPatchAppCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AppAuditCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
       </div>

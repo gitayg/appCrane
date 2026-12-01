@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 
-// The 24h CPU and memory chart from the apps list's activity dialog
-// (Applications.tsx ResourceChart), for the Resources tab.
+// The 24h CPU and memory chart, shared by the Resources tab and the apps
+// list's activity dialog (Applications.tsx).
 
 export interface Series { label: string; color: string; points: { x: number; v: number }[] }
 export function ResourceChart({ title, unit, series }: { title: string; unit: string; series: Series[] }) {
   const W = 520, H = 130, PL = 44, PR = 12, PT = 12, PB = 22
   const cw = W - PL - PR, ch = H - PT - PB
   const xs = series.flatMap(s => s.points.map(p => p.x))
-  const minX = Math.min(...xs, 0), maxX = Math.max(...xs, 1)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
   const maxV = Math.max(...series.flatMap(s => s.points.map(p => p.v)), 1)
   const xOf = (x: number) => PL + ((x - minX) / (maxX - minX || 1)) * cw
   const yOf = (v: number) => PT + ch - (v / maxV) * ch

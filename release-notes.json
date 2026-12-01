@@ -1,4 +1,9 @@
 {
+  "2.151.2": [
+    "The CPU and memory charts show the whole day again: a day of samples had been squeezed into the last pixel, and memory was recorded in bytes but labelled MB. Rows already recorded are converted.",
+    "Manage > Security has an Egress card: a platform admin can limit an app to the hosts it was approved for, and everyone with access sees those hosts and the recent allowed and refused connections.",
+    "The MCP tools that register or update an app accept only https GitHub URLs."
+  ],
   "2.151.1": [
     "The coder egress proxy works out of the box: host hardening now allows its port from the container networks and blocks it from outside, so observe mode records connections and enforce mode can start.",
     "If the server cannot list Docker's runtimes, an app that defaults to gVisor is refused instead of quietly starting under runc."

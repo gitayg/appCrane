@@ -2420,7 +2420,7 @@ const TOOLS = [
         if (github_url) throw new Error("source_type='image' takes no github_url — an image app has no repo to clone");
       } else {
         if (!github_url) throw new Error('github_url is required (or pass image_ref for an image app)');
-        if (!/^https?:\/\/(www\.)?github\.com\/[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+(\.git)?\/?$/.test(github_url)) {
+        if (!/^https:\/\/(www\.)?github\.com\/[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+(\.git)?\/?$/.test(github_url)) {
           throw new Error('github_url must be a valid github.com URL');
         }
       }
@@ -2593,7 +2593,7 @@ const TOOLS = [
         throw new Error("source_type='image' requires image_ref — pass it in this same call");
       }
       if (args.github_url  !== undefined) {
-        if (args.github_url && !/^https?:\/\/(www\.)?github\.com\/[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+(\.git)?\/?$/.test(args.github_url)) {
+        if (args.github_url && !/^https:\/\/(www\.)?github\.com\/[A-Za-z0-9_.\-]+\/[A-Za-z0-9_.\-]+(\.git)?\/?$/.test(args.github_url)) {
           throw new Error('github_url must be a valid github.com URL or empty string to clear');
         }
         updates.github_url = args.github_url || null;

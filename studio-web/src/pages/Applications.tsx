@@ -28,6 +28,7 @@ import { limitsAppliedText, type LimitApply } from '../utils/limitsApplied'
 import { guaranteedHint } from '../utils/guaranteedMemory'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { WebhookSecretRotate } from '../components/appManage/WebhookSecretRotate'
+import { ResourceChart, type Series } from '../components/appManage/MetricsChart'
 
 defineCraneAppTopbar()
 
@@ -237,41 +238,6 @@ const IconActivity = () => svgIcon(<path d="M22 12h-4l-3 9L9 3l-3 9H2" />)
 const IconPlug = () => svgIcon(<><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></>)
 const IconTrash = () => svgIcon(<><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></>)
 const IconChevron = ({ open }: { open: boolean }) => svgIcon(open ? <path d="m6 9 6 6 6-6" /> : <path d="m9 18 6-6-6-6" />)
-
-// v2.21.8: tiny multi-line SVG chart for the per-app resource modal.
-interface Series { label: string; color: string; points: { x: number; v: number }[] }
-function ResourceChart({ title, unit, series }: { title: string; unit: string; series: Series[] }) {
-  const W = 520, H = 130, PL = 44, PR = 12, PT = 12, PB = 22
-  const cw = W - PL - PR, ch = H - PT - PB
-  const xs = series.flatMap(s => s.points.map(p => p.x))
-  const minX = Math.min(...xs, 0), maxX = Math.max(...xs, 1)
-  const maxV = Math.max(...series.flatMap(s => s.points.map(p => p.v)), 1)
-  const xOf = (x: number) => PL + ((x - minX) / (maxX - minX || 1)) * cw
-  const yOf = (v: number) => PT + ch - (v / maxV) * ch
-  const has = series.some(s => s.points.length > 1)
-  return (
-    <div>
-      <div style={{ fontSize: '.8rem', fontWeight: 600, marginBottom: 4 }}>{title}</div>
-      {has ? (
-        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', display: 'block' }}>
-          <line x1={PL} y1={PT} x2={PL} y2={PT + ch} stroke="var(--border)" />
-          <line x1={PL} y1={PT + ch} x2={W - PR} y2={PT + ch} stroke="var(--border)" />
-          <text x={PL - 5} y={PT + 8} textAnchor="end" fontSize="9" fill="var(--dim)">{Math.round(maxV)}{unit}</text>
-          <text x={PL - 5} y={PT + ch} textAnchor="end" fontSize="9" fill="var(--dim)">0</text>
-          {series.map((s, i) => s.points.length > 1 && (
-            <polyline key={i} fill="none" stroke={s.color} strokeWidth="1.5"
-              points={s.points.map(p => `${xOf(p.x).toFixed(1)},${yOf(p.v).toFixed(1)}`).join(' ')} />
-          ))}
-        </svg>
-      ) : (
-        <div style={{ fontSize: '.78rem', color: 'var(--dim)', padding: '14px 0' }}>No samples yet — collected every 5 minutes while running.</div>
-      )}
-      <div style={{ display: 'flex', gap: 14, fontSize: '.72rem', color: 'var(--dim)', marginTop: 2 }}>
-        {series.map((s, i) => <span key={i}><span style={{ color: s.color }}>●</span> {s.label}</span>)}
-      </div>
-    </div>
-  )
-}
 
 export function Applications() {
   const me = useMe()

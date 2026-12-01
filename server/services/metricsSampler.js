@@ -40,7 +40,9 @@ async function tick() {
         const name = `appcrane-${app.slug}-${env}`;
         const s = running?.has(name) ? stats?.get(name) : null;
         if (!s) continue;
-        ins.run(app.id, env, parseFloat(s.cpuPerc.replace('%', '')) || 0, parseMemUsage(s.memUsage) ?? 0);
+        // mem_mb is MiB: docker stats gives bytes once parsed, and the charts label MB.
+        const memMb = Math.round(((parseMemUsage(s.memUsage) ?? 0) / 1048576) * 10) / 10;
+        ins.run(app.id, env, parseFloat(s.cpuPerc.replace('%', '')) || 0, memMb);
       }
     }
     db.prepare(`DELETE FROM metrics_history WHERE recorded_at < datetime('now', '-${RETAIN_DAYS} days')`).run();

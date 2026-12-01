@@ -86,9 +86,9 @@ test('one sampler tick is three docker processes for 20 apps, and stores what ge
   assert.ok(!rows.some((r) => r.slug === 'perf1' && r.env === 'sandbox'));
   const p3 = rows.find((r) => r.slug === 'perf3' && r.env === 'production');
   assert.equal(p3.cpu_percent, 3.5);
-  assert.equal(p3.mem_mb, 13 * MiB, 'same value and unit (bytes) as getProcessMetrics().memory');
+  assert.equal(p3.mem_mb, 13, 'mem_mb is megabytes (MiB), the unit the charts label it with');
   const s0 = rows.find((r) => r.slug === 'perf0' && r.env === 'sandbox');
-  assert.equal(s0.mem_mb, Math.round(1.5 * 1024 * MiB));
+  assert.equal(s0.mem_mb, 1536);
 });
 
 test('a sampler tick when Docker does not answer stores nothing and does not throw', async () => {
