@@ -1,4 +1,7 @@
 {
+  "2.151.3": [
+    "The dashboard changes from 2.151.2 (the CPU and memory charts and the Egress card) reach servers that update with crane update: the built dashboard ships with the release again."
+  ],
   "2.151.2": [
     "The CPU and memory charts show the whole day again: a day of samples had been squeezed into the last pixel, and memory was recorded in bytes but labelled MB. Rows already recorded are converted.",
     "Manage > Security has an Egress card: a platform admin can limit an app to the hosts it was approved for, and everyone with access sees those hosts and the recent allowed and refused connections.",
