@@ -93,3 +93,16 @@ docs/FIPS-IMAGES.md.
 `req.protocol` and the other request getters read settings through it, so
 overwriting it made them throw downstream. `test/app-row-shadowing.test.js` fails
 on any code line that reads or assigns `req.app`.
+
+## AppCrane Pro registry (server/pro/)
+Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
+about through `server/pro/index.js`: `has(feature)` (throws on an unknown name) and
+`requirePro(feature)` (402 `PRO_REQUIRED`). Step 1 reports only: `has()` is true for all
+four and `proStatus().enforced` is false; `_setProForTests` forces it in tests. The
+licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
+`appcrane-pro-1.<base64url payload>.<base64url Ed25519 signature>`, payload
+`{licensee, install_id, features, issued_at, expires_at}`, checked by
+`server/pro/licence.js` against `LICENCE_PUBLIC_KEYS` (base64 raw 32-byte keys) and
+`installId()`, with a 14-day grace. The signing key lives only with the owner (the
+private appcrane-pro repo's `bin/keygen.mjs` writes it outside any repo); never put a
+private key in this repo, a test fixture or a server. Tests generate throwaway pairs.

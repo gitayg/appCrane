@@ -27,6 +27,7 @@ const OWNED = [
   { key: 'classification_policy', route: 'PUT /api/data-classification/policy' },
   { key: 'access_review_policy', route: 'PUT /api/access-reviews/policy' },
   { key: 'graph_client_secret_encrypted', route: 'PUT /api/settings/mail/config' },
+  { key: 'pro_licence', route: 'PUT /api/pro/licence' },
 ];
 
 export function ownedSettingRoute(key) {

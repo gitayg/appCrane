@@ -1003,6 +1003,26 @@ path is the security boundary — the ingress isn't.
 
 Node.js 24, Express 5, SQLite, Docker, Caddy 2, SAML/OIDC/SCIM, AES-256-GCM, Commander.js, Ubuntu 22.04+
 
+## AppCrane Pro
+
+AppCrane Pro is the commercial part of AppCrane, unlocked with a licence key. It covers four
+features: **audit streams** (sending audit events to a SIEM), **gVisor** sandboxed containers,
+**egress** (outbound access control) and the **coder** (coder sessions, Ask and AI agent runs).
+
+**Nothing is gated yet**: every one of these features still ships in this repository and keeps
+working with or without a licence. A platform admin sees what a licence covers on Settings >
+Security > AppCrane Pro, where they can paste or remove one and copy the server's install ID
+(a licence is issued for one install ID). To request a key: https://appcrane.dev/contact.html
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/pro` | platform admin | licence status (licensee, features, expiry, grace), Pro package installed/version, the four features, the install ID. Never the licence text. |
+| `PUT /api/pro/licence` `{ licence }` | platform admin, step-up | checks the key before storing it; an invalid key is refused with the reason (400) and the current one is kept. Audited `pro-licence-set`. |
+| `DELETE /api/pro/licence` | platform admin, step-up | removes it. Audited `pro-licence-removed`. |
+
+Licences are verified offline (Ed25519), at boot and every hour; one keeps working for 14 days
+after it expires.
+
 ## License
 
 [Elastic License 2.0](LICENSE). Source-available, free to use: install it, modify it and run it for your own organisation, including inside a company. What the license does not allow is offering AppCrane to third parties as a hosted or managed service, or removing or getting around its license notices. Releases up to and including v2.148.1 were published under the GNU AGPL v3 and stay available under it.

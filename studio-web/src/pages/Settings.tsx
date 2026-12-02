@@ -50,6 +50,7 @@ import { AppIsolationCard } from '../components/AppIsolationCard'
 import { AppDisksCard } from '../components/AppDisksCard'
 import { ContainerRuntimeCard } from '../components/containerRuntime/ContainerRuntimeCard'
 import { CoderEgressCard } from '../components/egress/CoderEgressCard'
+import { ProCard } from '../components/pro/ProCard'
 import { SignupRequestsCard } from '../components/sso/SignupRequestsCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { ImageTrustPolicyCard } from '../components/imageTrust/ImageTrustPolicyCard'
@@ -1529,7 +1530,7 @@ export function Settings() {
       {panel('account', <AccountTab />)}
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
-      {panel('security', <><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
+      {panel('security', <><ProCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}

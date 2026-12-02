@@ -1,4 +1,9 @@
 {
+  "2.152.0": [
+    "AppCrane Pro groundwork: Settings > Security shows an AppCrane Pro card with this server's install ID and a place to paste a licence key.",
+    "A licence key is checked on the server itself, with no call home, and a 14-day grace period after it expires.",
+    "Nothing is restricted yet: every feature keeps working exactly as before."
+  ],
   "2.151.8": [
     "The automatic tests also check host hardening's firewall setup on Ubuntu 20.04 servers."
   ],

@@ -140,6 +140,12 @@ sweepLegacyAskSessions();
   const { startInstallCheckin } = await import('./services/installCheckin.js');
   startInstallCheckin({ version: VERSION });
 }
+// AppCrane Pro: licence and package status, re-checked hourly. Reports only;
+// nothing is gated yet (server/pro/index.js).
+{
+  const { startProChecks } = await import('./pro/index.js');
+  startProChecks();
+}
 
 const app = express();
 
@@ -1200,6 +1206,7 @@ app.use('/api/connections', (await import('./routes/connections.js')).adminRoute
 app.use('/api/apps', (await import('./routes/connections.js')).appRouter); // /api/apps/:slug/connections: grants + usage (owner, app admin)
 app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egress allow-list platform mode (platform admin)
 app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
+app.use('/api/pro', (await import('./routes/pro.js')).default); // AppCrane Pro licence + status (platform admin)
 app.use('/api/container-runtime', (await import('./routes/containerRuntime.js')).adminRouter); // gVisor runtime platform default (platform admin)
 app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); // /api/apps/:slug/runtime
 app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits

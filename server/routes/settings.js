@@ -48,6 +48,9 @@ const SENSITIVE_KEYS = new Set([
   // The image-signing private key of this instance (services/imageTrust/signingKey.js
   // PRIVATE_KEY_SETTING), encrypted. Only the public half is ever exported.
   'image_signing_key_enc',
+  // The AppCrane Pro licence text (server/pro/). Written through /api/pro/licence;
+  // GET /api/pro reports its status, never the text.
+  'pro_licence',
 ]);
 
 /**
