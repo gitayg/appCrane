@@ -12,8 +12,8 @@ import { AppError } from '../utils/errors.js';
 
 const router = Router();
 
-// requireAppAccess replaces req.app with the app row, which breaks Express's
-// req.query getter, so the query string is parsed here.
+// The query string is parsed from the URL (written when requireAppAccess still
+// shadowed Express's req.app and broke req.query; it puts the row on req.appRow now).
 const queryOf = (req) => Object.fromEntries(new URL(req.originalUrl || req.url, 'http://local').searchParams);
 
 /** GET /api/events - every event (platform admin). */
@@ -63,10 +63,10 @@ router.get('/events/:id/related', requireAuth, (req, res) => {
 
 /** GET /api/apps/:slug/events - the app's timeline (owner, admin of the app, platform admin). */
 router.get('/apps/:slug/events', requireAuth, requireAppAccess, (req, res) => {
-  if (!userHasAppPermission(req.user, req.app, 'app.audit.view')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'app.audit.view')) {
     throw new AppError("Viewing this app's events is not permitted by your role", 403, 'FORBIDDEN');
   }
-  res.json(listEvents(queryOf(req), { appId: req.app.id }));
+  res.json(listEvents(queryOf(req), { appId: req.appRow.id }));
 });
 
 /** GET /api/me/events - what I did, and what was done to my account. */

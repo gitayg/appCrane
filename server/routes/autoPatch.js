@@ -48,14 +48,14 @@ function appView(db, app, user) {
 
 /** GET /api/apps/:slug/auto-patch — the app's effective setting and recent runs. */
 router.get('/apps/:slug/auto-patch', requireAuth, requireAppAccess, (req, res) => {
-  res.json(appView(getDb(), req.app, req.user));
+  res.json(appView(getDb(), req.appRow, req.user));
 });
 
 /** PUT /api/apps/:slug/auto-patch — { opted_out: boolean, reason? } (owner or platform admin). */
 router.put('/apps/:slug/auto-patch', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
-  setAppOptOut(db, req.app, req.body || {}, req.user);
-  res.json(appView(db, req.app, req.user));
+  setAppOptOut(db, req.appRow, req.body || {}, req.user);
+  res.json(appView(db, req.appRow, req.user));
 });
 
 /** GET /api/runtime-patch — affected runtimes, setting, recent rebuilds (platform admin). */

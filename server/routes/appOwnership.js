@@ -12,22 +12,22 @@ const router = Router();
 
 /** GET /api/apps/:slug/ownership — active owners, orphan state and the pending nomination. Any member. */
 router.get('/apps/:slug/ownership', requireAuth, requireAppAccess, (req, res) => {
-  res.json(ownershipOf(getDb(), req.app, req.user));
+  res.json(ownershipOf(getDb(), req.appRow, req.user));
 });
 
 /** POST /api/apps/:slug/owner-transfers — nominate a new owner. Body: { user_id | email, step_down?, note? } */
 router.post('/apps/:slug/owner-transfers', requireAuth, requireAppAccess, (req, res) => {
-  res.status(201).json({ transfer: nominateOwner(getDb(), req.user, req.app, req.body || {}) });
+  res.status(201).json({ transfer: nominateOwner(getDb(), req.user, req.appRow, req.body || {}) });
 });
 
 /** POST /api/apps/:slug/owner-transfers/:id/cancel — withdraw a pending nomination. */
 router.post('/apps/:slug/owner-transfers/:id/cancel', requireAuth, requireAppAccess, (req, res) => {
-  res.json({ transfer: cancelTransfer(getDb(), req.user, req.app, req.params.id) });
+  res.json({ transfer: cancelTransfer(getDb(), req.user, req.appRow, req.params.id) });
 });
 
 /** POST /api/apps/:slug/owner — platform admin assigns an owner directly. Body: { user_id | email } */
 router.post('/apps/:slug/owner', requireAuth, requirePlatformAdmin, requireAppAccess, (req, res) => {
-  res.json(assignOwner(getDb(), req.user, req.app, req.body || {}));
+  res.json(assignOwner(getDb(), req.user, req.appRow, req.body || {}));
 });
 
 /** GET /api/owner-transfers/mine — nominations waiting for the caller's answer. */

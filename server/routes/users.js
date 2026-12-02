@@ -298,7 +298,7 @@ router.put('/:id/profile', requireAdmin, auditMiddleware('user-update-profile'),
  * owner so an app can't be left ownerless.
  */
 router.put('/:slug/roles', requireAppAccess, auditMiddleware('app-set-role'), async (req, res) => {
-  const app = req.app; // set by requireAppAccess
+  const app = req.appRow; // set by requireAppAccess
   const { user_id, app_role } = req.body;
   await setAppRole(getDb(), req.user, app, user_id, app_role);
   res.json({ message: `Role '${app_role}' set for user ${user_id} on app ${app.slug}` });
@@ -311,7 +311,7 @@ router.put('/:slug/roles', requireAppAccess, auditMiddleware('app-set-role'), as
  * (and then counts as one, e.g. for request e-mails) like anyone else.
  */
 router.get('/:slug/identity/users', requireAppAccess, (req, res) => {
-  const app = req.app; // set by requireAppAccess
+  const app = req.appRow; // set by requireAppAccess
   if (!isAdmin(req.user) && roleForUserOnApp(req.user, app) !== 'owner') {
     throw new AppError('Only the app owner can view users on this app.', 403, 'FORBIDDEN');
   }

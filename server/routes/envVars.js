@@ -71,11 +71,11 @@ function recordReveal(req, env, keys) {
     SELECT COUNT(*) AS n FROM audit_log
     WHERE user_id = ? AND app_id = ? AND action IN ('env-reveal', 'secret-reveal', 'env_file.reveal')
       AND created_at >= datetime('now', ?)
-  `).get(req.user.id, req.app.id, `-${minutes} minutes`).n;
+  `).get(req.user.id, req.appRow.id, `-${minutes} minutes`).n;
 
   if (countReveals(REVEAL_WINDOW_MIN) >= REVEAL_MAX_PER_WINDOW) {
     // Logged at error: hitting this ceiling is never routine use.
-    log.error(`SECRET REVEAL THROTTLED ${req.app.slug}/${env} — user ${req.user.id} exceeded ${REVEAL_MAX_PER_WINDOW} reveals in ${REVEAL_WINDOW_MIN}m`);
+    log.error(`SECRET REVEAL THROTTLED ${req.appRow.slug}/${env} — user ${req.user.id} exceeded ${REVEAL_MAX_PER_WINDOW} reveals in ${REVEAL_WINDOW_MIN}m`);
     throw new AppError(
       `Too many secret reveals for this app (${REVEAL_MAX_PER_WINDOW} per ${REVEAL_WINDOW_MIN} minutes). Wait and retry, or ask a platform admin.`,
       429, 'REVEAL_THROTTLED'
@@ -84,14 +84,14 @@ function recordReveal(req, env, keys) {
 
   const alreadyNotified = countReveals(REVEAL_NOTICE_COOLDOWN_MIN) > 0;
 
-  logAudit(req.user.id, req.app.id, 'env-reveal', { env, keys });
-  log.warn(`SECRET REVEAL ${req.app.slug}/${env} (${keys.length} key(s)) by user ${req.user.id}`);
+  logAudit(req.user.id, req.appRow.id, 'env-reveal', { env, keys });
+  log.warn(`SECRET REVEAL ${req.appRow.slug}/${env} (${keys.length} key(s)) by user ${req.user.id}`);
 
   if (!alreadyNotified) {
     // Fire-and-forget: the reveal must not block on SMTP, and a mail
     // transport that is down must not turn a valid read into a 500.
-    notifySecretReveal(req.app, env, req.user, keys)
-      .catch(e => log.error(`Secret-reveal notification failed for ${req.app.slug}/${env}: ${e.message}`));
+    notifySecretReveal(req.appRow, env, req.user, keys)
+      .catch(e => log.error(`Secret-reveal notification failed for ${req.appRow.slug}/${env}: ${e.message}`));
   }
 }
 
@@ -109,15 +109,15 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
   // Operator decision (v2.107.5): reading production secret VALUES is the app
   // owner's or a platform admin's call; everyone else with access still gets
   // the masked list.
-  if (showValues && env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (showValues && env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Revealing production secrets requires the app owner or a platform admin.', 403, 'FORBIDDEN');
   }
-  if (showValues && env === 'production') assertStepUp(req, 'reveal_production_secret', req.app);
+  if (showValues && env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
   const db = getDb();
 
   const vars = db.prepare(
     'SELECT id, key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key'
-  ).all(req.app.id, env);
+  ).all(req.appRow.id, env);
 
   // v2.42.1: a plaintext read is an event worth recording. Writes were audited
   // (env-set, env-delete) and reads were not, so the log could tell you who
@@ -129,7 +129,7 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
   // the Environment tab, and logging that would bury the reads that matter.
   if (showValues && vars.length) recordReveal(req, env, vars.map(v => v.key));
 
-  const canReveal = env !== 'production' || isAppOwnerOrPlatformAdmin(req.user, req.app);
+  const canReveal = env !== 'production' || isAppOwnerOrPlatformAdmin(req.user, req.appRow);
   const result = vars.map(v => {
     if (showValues) {
       const value = decrypt(v.value_encrypted);
@@ -156,10 +156,10 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
   // Check for matching values across envs (safety warning)
   const warnings = [];
   // Comparing against production tells the reader something about production values.
-  if (env === 'sandbox' && isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (env === 'sandbox' && isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     const prodVars = db.prepare(
       'SELECT key, value_encrypted FROM env_vars WHERE app_id = ? AND env = ?'
-    ).all(req.app.id, 'production');
+    ).all(req.appRow.id, 'production');
 
     const prodMap = new Map(prodVars.map(v => [v.key, v.value_encrypted]));
     for (const v of vars) {
@@ -184,13 +184,13 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
 router.post('/:slug/env/:env/:key/reveal', requireAppUser, (req, res) => {
   const { env, key } = req.params;
   if (!['production', 'sandbox'].includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
-  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Revealing production secrets requires the app owner or a platform admin.', 403, 'FORBIDDEN');
   }
-  if (env === 'production') assertStepUp(req, 'reveal_production_secret', req.app);
+  if (env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
   const row = getDb().prepare(
     'SELECT key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? AND key = ?'
-  ).get(req.app.id, env, key);
+  ).get(req.appRow.id, env, key);
   if (!row) throw new AppError(`Env var '${key}' not found in ${env}`, 404, 'NOT_FOUND');
 
   recordReveal(req, env, [row.key]);
@@ -214,7 +214,7 @@ router.put('/:slug/env/:env', requireAppUser, auditMiddleware('env-set'), async 
   }
 
   // Configurable RBAC: production env writes gated by env.write.production
-  if (env === 'production' && !userHasAppPermission(req.user, req.app, 'env.write.production')) {
+  if (env === 'production' && !userHasAppPermission(req.user, req.appRow, 'env.write.production')) {
     throw new AppError('Writing production env vars is not permitted by your role on this app', 403, 'FORBIDDEN');
   }
   if (store !== undefined && store !== REF_SOURCE) {
@@ -231,12 +231,12 @@ router.put('/:slug/env/:env', requireAppUser, auditMiddleware('env-set'), async 
   try {
     if (store) {
       assertStoreRequest(env, vars);
-      const outcome = await storeAppSecrets(req.app, env, vars);
+      const outcome = await storeAppSecrets(req.appRow, env, vars);
       stored = outcome.stored;
       storeFailure = outcome.failed;
       toWrite = Object.fromEntries(stored.map((s) => [s.key, s.reference]));
     } else {
-      for (const value of Object.values(vars)) assertStorableValue(String(value), { app: req.app });
+      for (const value of Object.values(vars)) assertStorableValue(String(value), { app: req.appRow });
     }
   } catch (e) {
     throw refused(e);
@@ -256,7 +256,7 @@ router.put('/:slug/env/:env', requireAppUser, auditMiddleware('env-set'), async 
   db.transaction(() => {
     for (const [key, value] of Object.entries(toWrite)) {
       const encrypted = encrypt(String(value));
-      upsert.run(req.app.id, env, key, encrypted, req.user.id);
+      upsert.run(req.appRow.id, env, key, encrypted, req.user.id);
       results.push(key);
     }
   })();
@@ -279,20 +279,20 @@ router.delete('/:slug/env/:env/:key', requireAppUser, auditMiddleware('env-delet
   if (!['production', 'sandbox'].includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
   // Security audit 2026-10-06, M2: deleting a production variable (a database
   // URL, a session secret) is the owner's or a platform admin's call.
-  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Only the app owner or a platform admin can delete production env vars', 403, 'FORBIDDEN');
   }
   const db = getDb();
 
-  const existing = db.prepare('SELECT value_encrypted FROM env_vars WHERE app_id = ? AND env = ? AND key = ?').get(req.app.id, env, key);
+  const existing = db.prepare('SELECT value_encrypted FROM env_vars WHERE app_id = ? AND env = ? AND key = ?').get(req.appRow.id, env, key);
   let retained = null;
   if (existing) {
-    try { retained = retainedSecretName(req.app, env, decrypt(existing.value_encrypted)); } catch (_) { /* an undecryptable row can still be deleted */ }
+    try { retained = retainedSecretName(req.appRow, env, decrypt(existing.value_encrypted)); } catch (_) { /* an undecryptable row can still be deleted */ }
   }
 
   const result = db.prepare(
     'DELETE FROM env_vars WHERE app_id = ? AND env = ? AND key = ?'
-  ).run(req.app.id, env, key);
+  ).run(req.appRow.id, env, key);
 
   if (result.changes === 0) {
     throw new AppError(`Env var '${key}' not found in ${env}`, 404, 'NOT_FOUND');

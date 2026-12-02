@@ -14,6 +14,7 @@ import { cleanDoneNote, writeDoneNote, NoteError } from '../services/requestDone
 import { notifyRequesterFulfilled } from '../services/requestNotify.js';
 import { insertRequest, announceRequest } from '../services/requestCreate.js';
 import { assertUserKeyIngress } from '../utils/ingress.js';
+import { resolveAppRole } from './identity.js';
 
 const router = Router();
 
@@ -82,9 +83,20 @@ router.post('/', (req, res) => {
   }
 
   const db = getDb();
+  const kindOf = ACCESS_REQUEST_RE.test(message.trim()) ? 'access' : null;
+  // A request about an app comes from someone who can open it. An access request
+  // is the exception (that is how a person without access asks), and so is a
+  // request about AppCrane itself (no app_slug, or '_platform').
+  if (app_slug && app_slug !== '_platform' && kindOf !== 'access') {
+    const app = db.prepare('SELECT id, visibility FROM apps WHERE slug = ?').get(app_slug);
+    if (!app) throw new AppError(`App '${app_slug}' not found`, 404, 'NOT_FOUND');
+    if (resolveAppRole(db, { user_id: userId, crane_role: userRole }, app) === 'none') {
+      throw new AppError('You can file requests only on apps you can open. Request access to the app first.', 403, 'FORBIDDEN');
+    }
+  }
   // One open access request per person per app. The pre-check gives the usual
   // answer; the unique index from migration 135 settles two requests racing.
-  const kind = ACCESS_REQUEST_RE.test(message.trim()) ? 'access' : null;
+  const kind = kindOf;
   const openAccessRequest = () => db.prepare(`
     SELECT id FROM enhancement_requests
     WHERE user_id = ? AND app_slug = ? AND kind = 'access' AND status != 'done'

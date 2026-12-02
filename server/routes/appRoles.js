@@ -57,7 +57,7 @@ const router = Router();
  * unless someone granted it explicitly.
  */
 function requireAppRoleAdmin(req, _res, next) {
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') {
     // Word it for what the caller actually attempted. The one read this gate
     // covers is the roster, and telling someone they may not "manage" roles
@@ -74,7 +74,7 @@ function requireAppRoleAdmin(req, _res, next) {
 
 /** GET /api/apps/:slug/app-roles — roles this app defines + how many hold each. */
 router.get('/:slug/app-roles', requireAuth, requireAppUser, (req, res) => {
-  res.json({ app: req.app.slug, roles: listRoles(req.app.id) });
+  res.json({ app: req.appRow.slug, roles: listRoles(req.appRow.id) });
 });
 
 /**
@@ -90,13 +90,13 @@ router.get('/:slug/app-roles', requireAuth, requireAppUser, (req, res) => {
  * exist is what a member needs to read their own; knowing who holds them is not.
  */
 router.get('/:slug/app-roles/members', requireAuth, requireAppUser, requireAppRoleAdmin, (req, res) => {
-  res.json({ app: req.app.slug, members: listMembersWithRoles(req.app.id) });
+  res.json({ app: req.appRow.slug, members: listMembersWithRoles(req.appRow.id) });
 });
 
 /** POST /api/apps/:slug/app-roles — create { key, label, description }. */
 router.post('/:slug/app-roles', requireAuth, requireAppUser, requireAppRoleAdmin, auditMiddleware('app-defined-role-create'), (req, res) => {
   const { key, label, description } = req.body || {};
-  const role = createRole(req.app.id, { key, label, description }, req.user.id);
+  const role = createRole(req.appRow.id, { key, label, description }, req.user.id);
   res.status(201).json({ role });
 });
 
@@ -109,13 +109,13 @@ router.patch('/:slug/app-roles/:id', requireAuth, requireAppUser, requireAppRole
       400, 'KEY_IMMUTABLE',
     );
   }
-  const role = updateRole(req.app.id, parseInt(req.params.id, 10), { label, description });
+  const role = updateRole(req.appRow.id, parseInt(req.params.id, 10), { label, description });
   res.json({ role });
 });
 
 /** DELETE /api/apps/:slug/app-roles/:id — deletes the role and cascades its grants. */
 router.delete('/:slug/app-roles/:id', requireAuth, requireAppUser, requireAppRoleAdmin, auditMiddleware('app-defined-role-delete'), (req, res) => {
-  const { role, grants_removed } = deleteRole(req.app.id, parseInt(req.params.id, 10));
+  const { role, grants_removed } = deleteRole(req.appRow.id, parseInt(req.params.id, 10));
   res.json({
     message: `Role '${role.key}' deleted`,
     key: role.key,
@@ -127,7 +127,7 @@ router.delete('/:slug/app-roles/:id', requireAuth, requireAppUser, requireAppRol
 router.put('/:slug/app-roles/members/:userId', requireAuth, requireAppUser, requireAppRoleAdmin, auditMiddleware('app-defined-role-grant'), (req, res) => {
   const { keys } = req.body || {};
   const userId = parseInt(req.params.userId, 10);
-  const app_roles = setUserRoleKeys(req.app.id, userId, keys, req.user.id);
+  const app_roles = setUserRoleKeys(req.appRow.id, userId, keys, req.user.id);
   res.json({ user_id: userId, app_roles });
 });
 

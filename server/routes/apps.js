@@ -864,7 +864,7 @@ router.put('/platform-policy', (req, res) => {
  */
 router.get('/:slug', requireAppAccess, async (req, res) => {
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   const ports = getPortsForSlot(app.slot);
 
   const users = db.prepare(`
@@ -925,7 +925,7 @@ router.get('/:slug', requireAppAccess, async (req, res) => {
  * v2.21.8. Query: env (production|sandbox, optional), hours (1-168, default 24).
  */
 router.get('/:slug/metrics', requireAppAccess, (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   const q = new URL(req.originalUrl, 'http://x').searchParams;
   const env = ['production', 'sandbox'].includes(q.get('env')) ? q.get('env') : null;
   const hours = Math.min(168, Math.max(1, parseInt(q.get('hours'), 10) || 24));
@@ -947,7 +947,7 @@ router.get('/:slug/metrics', requireAppAccess, (req, res) => {
  * redeploy (release checkouts under releases/ are ephemeral). v2.21.20.
  */
 router.get('/:slug/storage', requireAppAccess, async (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   const { dirSizeBytesAsync } = await import('../services/diskUsage.js');
   const dataDir = process.env.DATA_DIR || './data';
   const envs = {};
@@ -967,7 +967,7 @@ router.get('/:slug/storage', requireAppAccess, async (req, res) => {
  */
 router.put('/:slug', requireAppAccess, auditMiddleware('app-update'), async (req, res) => {
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   // The app page's Resource Limits card sent the limits nested, and this route
   // read only the top-level fields: the change was silently dropped while the
   // card said "saved". Accept the nested form as an alias for the top-level one.
@@ -1790,7 +1790,7 @@ router.put('/:slug', requireAppAccess, auditMiddleware('app-update'), async (req
  * Owner/admin only (aliases are public exposure, same gate as the custom domain).
  */
 async function requireDomainAdmin(req) {
-  const app = req.app;
+  const app = req.appRow;
   const globalAdmin = isAdmin(req.user);
   const isOwner = roleForUserOnApp(req.user, app) === 'owner';
   if (!globalAdmin && !isOwner) {
@@ -1829,7 +1829,7 @@ router.delete('/:slug/domain-aliases/:aliasId', requireAppAccess, auditMiddlewar
  * (default: Owner only). Requires ?confirm=true.
  */
 router.delete('/:slug', requireAppAccess, requireStepUp('delete_app'), auditMiddleware('app-delete'), async (req, res) => {
-  if (!userHasAppPermission(req.user, req.app, 'app.delete')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'app.delete')) {
     throw new AppError('Deleting this app is not permitted by your role', 403, 'FORBIDDEN');
   }
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -1838,7 +1838,7 @@ router.delete('/:slug', requireAppAccess, requireStepUp('delete_app'), auditMidd
   }
 
   const { deleteApp } = await import('../services/appDelete.js');
-  const { slug, managed_databases: dbDrop, aws_secrets_retained: awsRetained, moved_to_trash: trashed, leftovers_kept: kept, off_site_copies_retained: offSite, disk_lost: diskLost } = await deleteApp(req.app);
+  const { slug, managed_databases: dbDrop, aws_secrets_retained: awsRetained, moved_to_trash: trashed, leftovers_kept: kept, off_site_copies_retained: offSite, disk_lost: diskLost } = await deleteApp(req.appRow);
 
   // Update Caddy config (removes app routes) — after the 200 is on the wire.
   reloadCaddyAfterResponse(res, 'app delete');
@@ -1863,7 +1863,7 @@ router.post('/:slug/rename', requireAppAccess, auditMiddleware('app-rename'), as
   // same code — REST is unreachable for the dhk_mcp_* keys agents hold.
   const { renameApp } = await import('../services/appRename.js');
   const out = await renameApp({
-    app: req.app,
+    app: req.appRow,
     newSlug: req.body?.new_slug,
     redirect: req.body?.redirect !== false,
     user: req.user,
@@ -1877,12 +1877,12 @@ router.post('/:slug/rename', requireAppAccess, auditMiddleware('app-rename'), as
 router.put('/:slug/users', requireAppAccess, auditMiddleware('app-assign-users'), async (req, res) => {
   // Security audit 2026-10-06, H4: replacing the whole member list is the
   // owner's call, as on PUT /:slug/roles. Any member could evict the owners.
-  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.app) !== 'owner') {
+  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.appRow) !== 'owner') {
     throw new AppError('Only the app owner can replace the member list.', 403, 'FORBIDDEN');
   }
   const { user_ids, user_emails } = req.body;
   const db = getDb();
-  const appId = req.app.id;
+  const appId = req.appRow.id;
 
   let ids = user_ids || [];
 
@@ -1930,7 +1930,7 @@ router.put('/:slug/users', requireAppAccess, auditMiddleware('app-assign-users')
     JOIN app_users au ON u.id = au.user_id WHERE au.app_id = ?
   `).all(appId);
 
-  res.json({ app: req.app.slug, users });
+  res.json({ app: req.appRow.slug, users });
 });
 
 /*
@@ -1966,7 +1966,7 @@ router.post('/:slug/deployment-key/recycle', requireAuth, (_req, res) => {
  * POST /api/apps/:slug/icon - Upload app icon SVG (admin or assigned app user)
  */
 router.post('/:slug/icon', requireAuth, requireAppAccess, async (req, res) => {
-  const app = req.app;  // set by requireAppAccess
+  const app = req.appRow;  // set by requireAppAccess
 
   const multer = (await import('multer')).default;
   const dataDir = process.env.DATA_DIR || './data';

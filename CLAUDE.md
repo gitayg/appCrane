@@ -14,6 +14,10 @@ channel.
 fix to it applies from the update after the one that ships it. Since v2.150.1 it applies
 the Node floor before `git reset` and rebuilds better-sqlite3 when it does not load;
 older CLIs need `npm rebuild better-sqlite3` by hand after a Node major change.
+Since v2.151.4 it reads `appcrane.service` first: it refuses to update any checkout
+other than the one the unit runs (a retired copy with `crane` still on PATH was
+reset instead of the live one on 2026-12-01), and it uses the running server's own
+Node binary rather than the first `node` on the shell's PATH.
 
 ## Releasing: regenerate the MCP connector catalogue
 When an `appcrane_*` MCP tool is **added, renamed or removed**, or its **input schema
@@ -76,3 +80,10 @@ tag's first run, pin what it printed: the x64 provider hash in
 `scripts/fips/provider.sha256`, the Caddy hashes in `scripts/fips-caddy.sh`, the
 image digests in `FIPS_IMAGE_TAGS`. See docs/FIPS.md, docs/FIPS-GO.md and
 docs/FIPS-IMAGES.md.
+
+## The app row is `req.appRow`
+`requireAppAccess` and `requireAppUser` put the apps row on `req.appRow`. Never on
+`req.app`: that is Express's own application handle, and `req.query`, `req.ip`,
+`req.protocol` and the other request getters read settings through it, so
+overwriting it made them throw downstream. `test/app-row-shadowing.test.js` fails
+on any code line that reads or assigns `req.app`.

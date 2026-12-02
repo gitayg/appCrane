@@ -1,4 +1,10 @@
 {
+  "2.151.4": [
+    "1Password references by id and apps that reuse a deleted or renamed app's name are checked so they reach only their own secrets in an outside store.",
+    "Keys and people reach requests only on apps they can open: MCP keys keep to their apps when moving or listing requests, filing a request about an app needs access to it (asking for access still works), and who-else-is-here avatars are shared only with people who can open the app.",
+    "crane update updates only the copy of AppCrane the system service runs, with that service's Node, and refuses with the right path anywhere else.",
+    "Request details such as the query string work on every app route."
+  ],
   "2.151.3": [
     "The dashboard changes from 2.151.2 (the CPU and memory charts and the Egress card) reach servers that update with crane update: the built dashboard ships with the release again."
   ],

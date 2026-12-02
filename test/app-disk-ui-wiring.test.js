@@ -191,7 +191,7 @@ test('the routes serve the paths the cards call and read the fields they send', 
   assert.match(index, /app\.use\('\/api\/apps', \(await import\('\.\/routes\/appDisk\.js'\)\)\.appRouter\)/);
   assert.match(index, /app\.use\('\/api\/platform', \(await import\('\.\/routes\/appDisk\.js'\)\)\.platformRouter\)/);
   assert.match(route, /appRouter\.get\('\/:slug\/disk',/);
-  assert.match(route, /appRouter\.put\('\/:slug\/disk\/:env',[^\n]*\n[^\n]*\n\s*res\.json\(await setEnvLimits\(req\.app, req\.params\.env, req\.body/);
+  assert.match(route, /appRouter\.put\('\/:slug\/disk\/:env',[^\n]*\n[^\n]*\n\s*res\.json\(await setEnvLimits\(req\.appRow, req\.params\.env, req\.body/);
   assert.match(route, /appRouter\.post\('\/:slug\/disk\/:env\/convert',[^\n]*requireConfirm/);
   assert.match(route, /appRouter\.delete\('\/:slug\/disk\/:env\/old-copy',[^\n]*requireConfirm/);
   assert.match(route, /platformRouter\.get\('\/app-disks',/);

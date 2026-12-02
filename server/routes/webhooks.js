@@ -143,7 +143,7 @@ router.get('/:slug/webhook', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
   const config = db.prepare(
     'SELECT token, auto_deploy_sandbox, auto_deploy_prod, branch_filter FROM webhook_configs WHERE app_id = ?'
-  ).get(req.app.id);
+  ).get(req.appRow.id);
 
   if (!config) throw new AppError('Webhook not configured', 404, 'NOT_FOUND');
 
@@ -166,11 +166,11 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
   // they follow while they are on, needs deploy.production. Turning them off,
   // echoing the current value and the sandbox switch stay open to members.
   {
-    const cur = db.prepare('SELECT auto_deploy_prod, branch_filter FROM webhook_configs WHERE app_id = ?').get(req.app.id) || {};
+    const cur = db.prepare('SELECT auto_deploy_prod, branch_filter FROM webhook_configs WHERE app_id = ?').get(req.appRow.id) || {};
     const prodOnAfter = auto_deploy_prod !== undefined ? !!auto_deploy_prod : !!cur.auto_deploy_prod;
     const enablingProd = auto_deploy_prod !== undefined && !!auto_deploy_prod && !cur.auto_deploy_prod;
     const retargeting = branch_filter !== undefined && (branch_filter || null) !== (cur.branch_filter || null) && prodOnAfter;
-    if ((enablingProd || retargeting) && !userHasAppPermission(req.user, req.app, 'deploy.production')) {
+    if ((enablingProd || retargeting) && !userHasAppPermission(req.user, req.appRow, 'deploy.production')) {
       throw new AppError('Automatic production deploys (and which branch they follow) need the deploy.production permission on this app', 403, 'FORBIDDEN');
     }
   }
@@ -184,10 +184,10 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
 
   if (updates.length > 0) {
     db.prepare(`UPDATE webhook_configs SET ${updates.join(', ')} WHERE app_id = ?`)
-      .run(...values, req.app.id);
+      .run(...values, req.appRow.id);
   }
 
-  const config = db.prepare('SELECT * FROM webhook_configs WHERE app_id = ?').get(req.app.id);
+  const config = db.prepare('SELECT * FROM webhook_configs WHERE app_id = ?').get(req.appRow.id);
 
   res.json({
     webhook_url: `${getBaseUrl()}/api/webhooks/${config.token}`,
@@ -206,7 +206,7 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
  * the hook; otherwise the new secret is returned once to set there by hand.
  */
 function requireWebhookAdmin(req, res, next) {
-  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) {
     return next(new AppError('Rotating the webhook secret needs the owner or an admin of this app', 403, 'FORBIDDEN'));
   }
   next();
@@ -223,13 +223,13 @@ router.post('/:slug/webhook/rotate-secret', requireAuth, requireAppAccess, requi
   const manual = req.body?.manual === true;
   let result;
   try {
-    result = await rotateAppWebhookSecret(req.app, { manual });
+    result = await rotateAppWebhookSecret(req.appRow, { manual });
   } catch (e) {
-    if (e.code === 'GITHUB_HOOK_UPDATE_FAILED') logAudit(req.user.id, req.app.id, 'webhook-secret-rotate-failed', { slug: req.app.slug, error: e.code });
+    if (e.code === 'GITHUB_HOOK_UPDATE_FAILED') logAudit(req.user.id, req.appRow.id, 'webhook-secret-rotate-failed', { slug: req.appRow.slug, error: e.code });
     return next(e);
   }
-  logAudit(req.user.id, req.app.id, 'webhook-secret-rotate', { slug: req.app.slug, github: result.github, ...(result.hook_id && { hook_id: result.hook_id }), manual });
-  log.info(`[webhook] ${req.app.slug}: webhook secret rotated by user ${req.user.id} (github: ${result.github})`);
+  logAudit(req.user.id, req.appRow.id, 'webhook-secret-rotate', { slug: req.appRow.slug, github: result.github, ...(result.hook_id && { hook_id: result.hook_id }), manual });
+  log.info(`[webhook] ${req.appRow.slug}: webhook secret rotated by user ${req.user.id} (github: ${result.github})`);
   res.json({ rotated: true, ...result });
 });
 
@@ -242,7 +242,7 @@ router.get('/:slug/webhook/deliveries', requireAuth, requireAppAccess, (req, res
     SELECT id, received_at, event, delivery_id, branch, commit_hash,
            sig_valid, action_taken, deploy_id
     FROM webhook_deliveries WHERE app_id = ? ORDER BY id DESC LIMIT 100
-  `).all(req.app.id);
+  `).all(req.appRow.id);
   res.json({ deliveries: rows });
 });
 
@@ -250,7 +250,7 @@ router.get('/:slug/webhook/deliveries', requireAuth, requireAppAccess, (req, res
  * GET /api/apps/:slug/updates - Check GitHub for newer commits vs what's deployed
  */
 router.get('/:slug/updates', requireAuth, requireAppAccess, async (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
 
   // A managed app whose repository is on this host has no GitHub URL; its
   // "latest" is the branch tip of the local repo. Same response shape, so the
@@ -366,7 +366,7 @@ function compareDeployments(appId, latestSha) {
  * POST /api/apps/:slug/webhook/register-github - Register AppCrane webhook on the GitHub repo
  */
 router.post('/:slug/webhook/register-github', requireAuth, requireAppAccess, async (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
 
   if (!app.github_url) return res.status(400).json({ error: 'No GitHub URL configured for this app' });
 

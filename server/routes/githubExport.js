@@ -9,7 +9,7 @@ const router = Router();
 // Mounted at /api; auth is per route.
 
 function requireRepoSettings(req, _res, next) {
-  if (!userHasAppPermission(req.user, req.app, 'code.modify_repo_settings')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'code.modify_repo_settings')) {
     return next(new AppError('Exporting to GitHub is not permitted by your role on this app', 403, 'FORBIDDEN'));
   }
   next();
@@ -26,9 +26,9 @@ const STATUS = { pushed: 200, up_to_date: 200, refused: 409, failed: 502 };
  * (network, or GitHub's tip did not match after the push).
  */
 router.post('/apps/:slug/github-export', requireAuth, requireAppAccess, requireRepoSettings, async (req, res) => {
-  const why = exportIneligibleReason(req.app);
+  const why = exportIneligibleReason(req.appRow);
   if (why) throw new AppError(why, 404, 'NOT_EXPORTABLE');
-  const result = await exportToGithub(req.app, { userId: req.user.id, tags: req.body?.tags !== false });
+  const result = await exportToGithub(req.appRow, { userId: req.user.id, tags: req.body?.tags !== false });
   if (result.ok) return res.json(result);
   res.status(STATUS[result.state] || 502).json({
     error: { code: String(result.reason_code || 'EXPORT_FAILED').toUpperCase(), message: result.reason, ...result },

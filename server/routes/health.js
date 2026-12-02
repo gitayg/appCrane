@@ -19,15 +19,15 @@ router.get('/:slug/health/:env', requireAppAccess, async (req, res) => {
   const { env } = req.params;
   const db = getDb();
 
-  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.app.id, env);
-  const state = db.prepare('SELECT * FROM health_state WHERE app_id = ? AND env = ?').get(req.app.id, env);
+  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
+  const state = db.prepare('SELECT * FROM health_state WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
   const runtime = ['production', 'sandbox'].includes(env)
-    ? await (await import('../services/containerRuntime.js')).runtimeStatus(req.app, `appcrane-${req.app.slug}-${env}`, db)
+    ? await (await import('../services/containerRuntime.js')).runtimeStatus(req.appRow, `appcrane-${req.appRow.slug}-${env}`, db)
     : null;
 
   const incidents = ['production', 'sandbox'].includes(env) ? await import('../services/restartIncidents.js') : null;
-  const last_incident = incidents ? incidents.lastIncident({ appId: req.app.id, env, db }) : null;
-  const unstable = incidents ? incidents.getStability({ appId: req.app.id, env, db }).unstable : false;
+  const last_incident = incidents ? incidents.lastIncident({ appId: req.appRow.id, env, db }) : null;
+  const unstable = incidents ? incidents.getStability({ appId: req.appRow.id, env, db }).unstable : false;
 
   res.json({ env, config, state, runtime, last_incident, unstable });
 });
@@ -59,10 +59,10 @@ router.put('/:slug/health/:env', requireAppUser, auditMiddleware('health-config'
   }
 
   db.prepare(`UPDATE health_configs SET ${updates.join(', ')} WHERE app_id = ? AND env = ?`)
-    .run(...values, req.app.id, env);
+    .run(...values, req.appRow.id, env);
 
-  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.app.id, env);
-  refreshAppChecks(req.app.id);
+  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
+  refreshAppChecks(req.appRow.id);
   res.json({ env, config, message: 'Health config updated' });
 });
 
@@ -87,10 +87,10 @@ router.post('/:slug/health/:env/test', requireAppAccess, async (req, res) => {
   const { env } = req.params;
   const db = getDb();
 
-  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.app.id, env);
+  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
   if (!config) throw new AppError('Health config not found', 404, 'NOT_FOUND');
 
-  const ports = getPortsForSlot(req.app.slot);
+  const ports = getPortsForSlot(req.appRow.slot);
   const port = env === 'production' ? ports.prod_be : ports.sand_be;
   const url = `http://localhost:${port}${config.endpoint}`;
 
@@ -111,9 +111,9 @@ router.post('/:slug/health/:env/test', requireAppAccess, async (req, res) => {
       UPDATE health_state SET last_check_at = datetime('now'), last_status = ?, last_response_ms = ?,
         consecutive_fails = CASE WHEN ? = 200 THEN 0 ELSE consecutive_fails + 1 END
       WHERE app_id = ? AND env = ?
-    `).run(response.status, elapsed, response.status, req.app.id, env);
+    `).run(response.status, elapsed, response.status, req.appRow.id, env);
 
-    const publicUrl = buildPublicUrl(req.app, env, config.endpoint);
+    const publicUrl = buildPublicUrl(req.appRow, env, config.endpoint);
 
     res.json({
       endpoint: config.endpoint,
@@ -125,7 +125,7 @@ router.post('/:slug/health/:env/test', requireAppAccess, async (req, res) => {
     });
   } catch (err) {
     const elapsed = Date.now() - start;
-    const publicUrl = buildPublicUrl(req.app, env, config.endpoint);
+    const publicUrl = buildPublicUrl(req.appRow, env, config.endpoint);
     res.json({
       endpoint: config.endpoint,
       url: publicUrl,
@@ -144,10 +144,10 @@ router.get('/:slug/live-version/:env', requireAppAccess, async (req, res) => {
   const { env } = req.params;
   const db = getDb();
 
-  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.app.id, env);
+  const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
   const endpoint = config?.endpoint || '/api/health';
 
-  const ports = getPortsForSlot(req.app.slot);
+  const ports = getPortsForSlot(req.appRow.slot);
   const port = env === 'production' ? ports.prod_be : ports.sand_be;
   const url = `http://localhost:${port}${endpoint}`;
 

@@ -15,12 +15,12 @@ const router = Router();
 const view = (o) => ({ members: o.members, app_keys: o['app-keys'] });
 
 router.get('/:slug/widget-scopes', requireAuth, requireAppAccess, (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   res.json({ ...view(widgetOptIns(getDb(), app.id)), can_change: canManageAppRoles(req.user, app) });
 });
 
 router.put('/:slug/widget-scopes', requireAuth, requireAppAccess, auditMiddleware('app-widget-scopes-set'), (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   if (!canManageAppRoles(req.user, app)) {
     throw new AppError('Only an owner of the app or a platform admin can turn widgets on or off.', 403, 'FORBIDDEN');
   }

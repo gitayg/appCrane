@@ -303,6 +303,13 @@ program
         catch (_) { return 'unknown'; }
       };
 
+      // Only the checkout appcrane.service runs may be updated: a retired copy
+      // with the CLI still on PATH would otherwise be reset instead.
+      const { serviceInstall, wrongCheckout } = await import('../server/services/serviceInstall.js');
+      const svc = serviceInstall();
+      const wrong = wrongCheckout(projectDir, svc);
+      if (wrong) { out.err(wrong); process.exit(1); }
+
       const fromVersion = readVersion();
       out.info(`Current version: v${fromVersion}`);
 
@@ -313,7 +320,9 @@ program
       // the host exactly as it was. Same policy and commands as self-update.
       const { planNodeUpgrade, verifyUpgrade } = await import('../server/services/nodeUpgrade.js');
       const { serviceNode, pathFor, ensureNativeModules } = await import('../server/services/nativeModules.js');
-      const svcNode = serviceNode();
+      // The running server's own Node, so a second Node earlier on this shell's
+      // PATH (a unit that starts safe-boot.sh picks one itself) is not used.
+      const svcNode = svc?.node || serviceNode();
       const svcEnv = { ...process.env, PATH: pathFor(svcNode) };
       let floor = null;
       try {

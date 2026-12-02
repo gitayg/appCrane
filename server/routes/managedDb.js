@@ -191,11 +191,11 @@ function databasesByEnv(databases, separate) {
 }
 
 function sandboxDbFields(req, databases) {
-  const separate = getSeparateSandboxDb(getDb(), req.app.id);
+  const separate = getSeparateSandboxDb(getDb(), req.appRow.id);
   return {
     separate_sandbox_db: separate,
-    can_change_separate_sandbox_db: isAppOwnerAdminOrPlatformAdmin(req.user, req.app),
-    can_drop_database: isAppOwnerOrPlatformAdmin(req.user, req.app),
+    can_change_separate_sandbox_db: isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow),
+    can_drop_database: isAppOwnerOrPlatformAdmin(req.user, req.appRow),
     by_env: databasesByEnv(databases, separate),
     separate_sandbox_db_note: SEPARATE_SANDBOX_DB_NOTE,
   };
@@ -269,10 +269,10 @@ router.post('/:slug/database', requireAppUser, auditMiddleware('managed-db-provi
   const engine = String(body.engine || '').toLowerCase();
   assertKnownEngine(svc, engine);
 
-  const scope = scopeFor(req.app);
+  const scope = scopeFor(req.appRow);
   // Capability approvals: an engine the app does not have yet needs an
   // approved managed_database grant, or a platform admin (recorded as one).
-  const dbCheck = checkCapability(getDb(), { app: req.app, user: req.user, capability: 'managed_database', needed: neededEngine(getDb(), req.app, engine) });
+  const dbCheck = checkCapability(getDb(), { app: req.appRow, user: req.user, capability: 'managed_database', needed: neededEngine(getDb(), req.appRow, engine) });
   try {
     // The return value is DELIBERATELY DISCARDED. provision() resolves to the
     // full connection details including the plaintext password and a URL with
@@ -283,9 +283,9 @@ router.post('/:slug/database', requireAppUser, auditMiddleware('managed-db-provi
   } catch (err) {
     rethrowEngineError(err);
   }
-  recordImplicit(getDb(), { app: req.app, user: req.user, via: 'api', channel: req.auth_kind }, [dbCheck]);
+  recordImplicit(getDb(), { app: req.appRow, user: req.user, via: 'api', channel: req.auth_kind }, [dbCheck]);
 
-  const databases = listPublic(svc, req.app);
+  const databases = listPublic(svc, req.appRow);
   res.json({
     database: databases.find((d) => d.engine === engine) || null,
     databases,
@@ -313,7 +313,7 @@ router.get('/:slug/database', requireAppAccess, async (req, res) => {
 
   let databases;
   try {
-    databases = listPublic(svc, req.app);
+    databases = listPublic(svc, req.appRow);
   } catch (err) {
     rethrowEngineError(err);
   }
@@ -345,21 +345,20 @@ router.get('/:slug/database', requireAppAccess, async (req, res) => {
 router.delete('/:slug/database', requireAppUser, auditMiddleware('managed-db-deprovision'), async (req, res) => {
   // Security audit 2026-10-06, M2: the database is shared by sandbox and
   // production, so dropping it destroys production data.
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Only the app owner or a platform admin can drop the app database', 403, 'FORBIDDEN');
   }
   const svc = await engineModule();
 
-  // Express 5's req.query getter reads through `this.app` — and the app-access
-  // middleware has by then replaced req.app with the AppCrane app ROW, so the
-  // getter throws. envVars.js:60 hit the same trap and documents the same fix.
+  // Parsed from the URL (from when the app-access middleware shadowed Express's
+  // req.app and broke req.query; the row is on req.appRow now).
   const q = queryOf(req);
   const engine = String(q.get('engine') || '').toLowerCase();
   assertKnownEngine(svc, engine);
 
-  if (q.get('confirm') !== req.app.slug) {
+  if (q.get('confirm') !== req.appRow.slug) {
     throw new AppError(
-      `Deprovisioning destroys this database and its data. Pass confirm=${req.app.slug} to proceed.`,
+      `Deprovisioning destroys this database and its data. Pass confirm=${req.appRow.slug} to proceed.`,
       400, 'CONFIRM_REQUIRED'
     );
   }
@@ -369,7 +368,7 @@ router.delete('/:slug/database', requireAppUser, auditMiddleware('managed-db-dep
     throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
   }
   const sandboxTarget = envParam === 'sandbox';
-  const scope = sandboxTarget ? { appId: req.app.id, tenant: SANDBOX_TENANT } : scopeFor(req.app);
+  const scope = sandboxTarget ? { appId: req.appRow.id, tenant: SANDBOX_TENANT } : scopeFor(req.appRow);
   let removed;
   try {
     removed = await svc.deprovision(scope, engine);
@@ -379,7 +378,7 @@ router.delete('/:slug/database', requireAppUser, auditMiddleware('managed-db-dep
 
   res.json({
     removed: Boolean(removed),
-    databases: listPublic(svc, req.app),
+    databases: listPublic(svc, req.appRow),
     message: removed
       ? (sandboxTarget
         ? 'Sandbox database and user removed. If Separate sandbox database is still on, the next sandbox deploy or restart creates a new empty one.'

@@ -26,12 +26,10 @@ router.use(requireAuth);
  * boolean) and `POST /deploy/upload` arrives through multer as a multipart
  * field (always a string).
  *
- * NOT read from req.query, and that is not a style choice. requireAppAccess
- * assigns the app row to `req.app`, shadowing Express's own `req.app`; Express
- * 4 implements `req.query` as a getter that calls `this.app.get('query parser
- * fn')`, so touching req.query anywhere downstream of that middleware throws
- * `this.app.get is not a function`. Measured — the first version of this
- * function did exactly that and turned every refusal into a 500.
+ * Not read from req.query: requireAppAccess used to put the app row on
+ * Express's own application handle, and Express's req.query getter reads its
+ * parser through that handle, so it threw (a measured 500 on every refusal).
+ * The row is on req.appRow now (test/app-row-shadowing.test.js).
  *
  * ONLY the exact affirmatives count. Anything else — absent, '', 'no', 'false',
  * an object — is "not acknowledged". A guard written as `if (!ack)` would be
@@ -73,7 +71,7 @@ async function refuseUnacknowledgedDataLoss(req, app, env) {
  * No GitHub credentials required — CI builds the artifact and pushes it directly.
  */
 router.post('/:slug/deploy/upload', requireAppAccess, auditMiddleware('deploy-upload'), async (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   // Refused before the body is read: a converted app deploys from its repository.
   const { conversionRefusal } = await import('../services/uploadConversion.js');
   const refusal = conversionRefusal(getDb(), app);
@@ -169,12 +167,12 @@ router.post('/:slug/deploy/:env', requireAppAccess, auditMiddleware('deploy'), a
   const label = parseLabel(req.body?.label);
 
   // Configurable RBAC: production deploys gated by deploy.production permission
-  if (env === 'production' && !userHasAppPermission(req.user, req.app, 'deploy.production')) {
+  if (env === 'production' && !userHasAppPermission(req.user, req.appRow, 'deploy.production')) {
     throw new AppError('Production deploys are not permitted by your role on this app', 403, 'FORBIDDEN');
   }
 
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   const ports = getPortsForSlot(app.slot);
 
   // v2.7.31: refuse to pile a new deploy on top of one already in flight for
@@ -241,7 +239,7 @@ router.get('/:slug/deploy/:env/risk', requireAppAccess, async (req, res) => {
   if (!['production', 'sandbox'].includes(env)) {
     throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
   }
-  res.json({ risk: await assessRedeployRisk({ db: getDb(), app: req.app, env }) });
+  res.json({ risk: await assessRedeployRisk({ db: getDb(), app: req.appRow, env }) });
 });
 
 /**
@@ -258,7 +256,7 @@ router.get('/:slug/deployments/:env', requireAppAccess, (req, res) => {
     WHERE d.app_id = ? AND d.env = ?
     ORDER BY d.started_at DESC
     LIMIT 20
-  `).all(req.app.id, env);
+  `).all(req.appRow.id, env);
 
   res.json({ deployments });
 });
@@ -269,7 +267,7 @@ router.get('/:slug/deployments/:env', requireAppAccess, (req, res) => {
 router.get('/:slug/deployments/:env/:id/log', requireAppAccess, (req, res) => {
   const db = getDb();
   const deploy = db.prepare('SELECT * FROM deployments WHERE id = ? AND app_id = ?').get(
-    parseInt(req.params.id), req.app.id
+    parseInt(req.params.id), req.appRow.id
   );
   if (!deploy) throw new AppError('Deployment not found', 404, 'NOT_FOUND');
 
@@ -285,15 +283,15 @@ router.post('/:slug/rollback/:env', requireAppAccess, auditMiddleware('rollback'
     throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
   }
   // v2.7.13: rollback is owner-only (or global admin), same gate as promote.
-  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.app) !== 'owner') {
+  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.appRow) !== 'owner') {
     throw new AppError('Only the app owner can roll back this app.', 403, 'FORBIDDEN');
   }
-  assertNoRestoreInProgress(req.app.slug, env);
+  assertNoRestoreInProgress(req.appRow.slug, env);
   const { deployment_id } = req.body || {};
   const { rollbackApp } = await import('../services/deployer.js');
-  const r = await rollbackApp(req.app, env, deployment_id, req.user.id);
+  const r = await rollbackApp(req.appRow, env, deployment_id, req.user.id);
   res.json({
-    message: `Rolled back ${req.app.slug} ${env} to version ${r.version || 'deployment #' + r.rollback_to}`,
+    message: `Rolled back ${req.appRow.slug} ${env} to version ${r.version || 'deployment #' + r.rollback_to}`,
     deployment: { id: r.deployment_id, rollback_to: r.rollback_to },
   });
 });
@@ -311,12 +309,12 @@ router.post('/:slug/rollback/:env', requireAppAccess, auditMiddleware('rollback'
 router.post('/:slug/promote', requireAppAccess, requireStepUp('promote_production'), auditMiddleware('promote'), async (req, res) => {
   // v2.7.12: promotion is owner-only (or global admin). Per-app admins and
   // plain members cannot promote to production.
-  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.app) !== 'owner') {
+  if (!isAdmin(req.user) && roleForUserOnApp(req.user, req.appRow) !== 'owner') {
     throw new AppError('Only the app owner can promote to production.', 403, 'FORBIDDEN');
   }
-  assertNoRestoreInProgress(req.app.slug, 'production');
+  assertNoRestoreInProgress(req.appRow.slug, 'production');
   const { promoteApp } = await import('../services/deployer.js');
-  const r = await promoteApp(req.app, req.user.id).catch((e) => { if (e.releaseCheck) return e; throw e; });
+  const r = await promoteApp(req.appRow, req.user.id).catch((e) => { if (e.releaseCheck) return e; throw e; });
   if (r instanceof Error) return (await import('../services/releaseCheck.js')).sendReleaseRefusal(res, r);
   res.status(r.status === 'pending' ? 202 : 200).json({
     message: `Promoting sandbox v${r.version || '?'} to production${r.mode === 'rebuild' ? ' (fresh build)' : ''}`,
@@ -337,14 +335,14 @@ router.post('/:slug/restart/:env', requireAppAccess, auditMiddleware('restart'),
   // A restart re-reads the stored command, mounts and env, decrypts production
   // secrets and starts a container with them: for production that is a deploy
   // in everything but name, so it takes the deploy gate.
-  if (env === 'production' && !userHasAppPermission(req.user, req.app, 'deploy.production')) {
+  if (env === 'production' && !userHasAppPermission(req.user, req.appRow, 'deploy.production')) {
     throw new AppError('Restarting production requires the deploy.production permission for this app', 403, 'FORBIDDEN');
   }
-  assertNoRestoreInProgress(req.app.slug, env);
+  assertNoRestoreInProgress(req.appRow.slug, env);
 
   const { recreateEnvContainer, assertNoAutomaticRecreate } = await import('../services/containerRecreate.js');
-  assertNoAutomaticRecreate(req.app, env);
-  res.json(await recreateEnvContainer({ app: req.app, env, actor: req.user, reason: 'restart' }));
+  assertNoAutomaticRecreate(req.appRow, env);
+  res.json(await recreateEnvContainer({ app: req.appRow, env, actor: req.user, reason: 'restart' }));
 });
 
 export default router;

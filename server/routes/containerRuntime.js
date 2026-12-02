@@ -47,7 +47,7 @@ export const appRouter = Router();
 
 function requireRuntimeEditor(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') return next(new AppError('Only an owner or admin of this app can change its container runtime.', 403, 'FORBIDDEN'));
   next();
 }
@@ -60,12 +60,12 @@ async function appView(app) {
 }
 
 appRouter.get('/:slug/runtime', requireAuth, requireAppAccess, async (req, res) => {
-  res.json(await appView(req.app));
+  res.json(await appView(req.appRow));
 });
 
 appRouter.put('/:slug/runtime', requireAuth, requireAppAccess, requireRuntimeEditor, async (req, res) => {
   const body = req.body || {};
   if (!('runtime' in body)) throw new AppError('runtime is required: "runc", "runsc", or null for the platform default', 400, 'VALIDATION');
-  await setAppOverride(req.app, body.runtime, req.user, { isPlatformAdmin: req.user.role === 'platform_admin', reason: body.reason });
-  res.json({ ...(await appView(req.app)), redeploy_needed: true });
+  await setAppOverride(req.appRow, body.runtime, req.user, { isPlatformAdmin: req.user.role === 'platform_admin', reason: body.reason });
+  res.json({ ...(await appView(req.appRow)), redeploy_needed: true });
 });

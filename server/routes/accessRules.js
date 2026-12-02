@@ -21,7 +21,7 @@ const ENVS = ['production', 'sandbox'];
 
 function requireRulesEditor(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') {
     return next(new AppError('Only an owner or admin of this app can see or change its access rules.', 403, 'FORBIDDEN'));
   }
@@ -40,11 +40,11 @@ router.get('/:slug/access-rules', requireAuth, requireAppAccess, requireRulesEdi
   const out = {};
   for (const env of ENVS) {
     out[env] = {
-      manifest: getRules(db, req.app.id, env, 'manifest')?.rules || [],
-      dashboard: getRules(db, req.app.id, env, 'dashboard')?.rules || [],
+      manifest: getRules(db, req.appRow.id, env, 'manifest')?.rules || [],
+      dashboard: getRules(db, req.appRow.id, env, 'dashboard')?.rules || [],
     };
   }
-  res.json({ app: req.app.slug, rules: out });
+  res.json({ app: req.appRow.slug, rules: out });
 });
 
 /** PUT /api/apps/:slug/access-rules/:env — replace the dashboard rules. Body: { rules: [...] } */
@@ -57,8 +57,8 @@ router.put('/:slug/access-rules/:env', requireAuth, requireAppAccess, requireRul
     if (e instanceof AccessRulesError) throw new AppError(e.message, 400, 'VALIDATION');
     throw e;
   }
-  setRules(getDb(), req.app.id, env, 'dashboard', rules, req.user.id);
-  res.json({ app: req.app.slug, env, dashboard: rules });
+  setRules(getDb(), req.appRow.id, env, 'dashboard', rules, req.user.id);
+  res.json({ app: req.appRow.slug, env, dashboard: rules });
 });
 
 export default router;

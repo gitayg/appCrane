@@ -142,7 +142,7 @@ router.get('/audit', (req, res) => {
  * gated by the matrix on top (default: Admin and Owner).
  */
 router.get('/:slug/audit', requireAppAccess, (req, res) => {
-  if (!userHasAppPermission(req.user, req.app, 'app.audit.view')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'app.audit.view')) {
     throw new AppError('Viewing the audit trail for this app is not permitted by your role', 403, 'FORBIDDEN');
   }
   const db = getDb();
@@ -156,7 +156,7 @@ router.get('/:slug/audit', requireAppAccess, (req, res) => {
     WHERE al.app_id = ?
     ORDER BY al.created_at DESC
     LIMIT ?
-  `).all(req.app.id, limit);
+  `).all(req.appRow.id, limit);
 
   res.json({ entries });
 });
@@ -171,7 +171,7 @@ router.get('/:slug/audit', requireAppAccess, (req, res) => {
  */
 router.get('/:slug/logs/:env', requireAppAccess, async (req, res) => {
   // Security audit 2026-10-06, M5: the app owner or a platform admin only.
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Runtime logs are visible to the app owner or a platform admin only', 403, 'FORBIDDEN');
   }
   const { env } = req.params;
@@ -184,7 +184,7 @@ router.get('/:slug/logs/:env', requireAppAccess, async (req, res) => {
   const url3 = new URL(req.url, `http://${req.headers.host}`);
   const lines = Math.min(parseInt(url3.searchParams.get('lines')) || 100, 2000);
   const search = url3.searchParams.get('search') || '';
-  const app = req.app;
+  const app = req.appRow;
 
   try {
     const { getAppLogs } = await import('../services/docker.js');

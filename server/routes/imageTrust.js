@@ -68,14 +68,14 @@ export function summarize(db, row) {
 /** GET /api/apps/:slug/attestations — the newest attestations of this app, newest first. */
 router.get('/apps/:slug/attestations', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
-  const rows = db.prepare('SELECT * FROM deploy_attestations WHERE app_id = ? ORDER BY id DESC LIMIT 50').all(req.app.id);
-  res.json({ mode: getTrustMode(db), attestations: rows.map((r) => summarize(db, r)), trust_events: openTrustEvents(db, { appId: req.app.id }) });
+  const rows = db.prepare('SELECT * FROM deploy_attestations WHERE app_id = ? ORDER BY id DESC LIMIT 50').all(req.appRow.id);
+  res.json({ mode: getTrustMode(db), attestations: rows.map((r) => summarize(db, r)), trust_events: openTrustEvents(db, { appId: req.appRow.id }) });
 });
 
 /** GET /api/apps/:slug/deployments/:id/attestation — signature status of one deploy. */
 router.get('/apps/:slug/deployments/:id/attestation', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
-  const row = rowForDeployment(db, req.app.id, deploymentId(req));
+  const row = rowForDeployment(db, req.appRow.id, deploymentId(req));
   if (!row) throw new AppError('No attestation recorded for this deployment', 404, 'NOT_FOUND');
   res.json({ mode: getTrustMode(db), attestation: summarize(db, row) });
 });
@@ -85,11 +85,11 @@ router.get('/apps/:slug/deployments/:id/attestation/:doc', requireAuth, requireA
   const doc = DOCS[req.params.doc];
   if (!doc) throw new AppError(`doc must be one of ${Object.keys(DOCS).join(', ')}`, 400, 'VALIDATION');
   const db = getDb();
-  const row = rowForDeployment(db, req.app.id, deploymentId(req));
+  const row = rowForDeployment(db, req.appRow.id, deploymentId(req));
   const bytes = row ? readDoc(row, doc.key) : null;
   if (!bytes) throw new AppError('That document does not exist for this deployment', 404, 'NOT_FOUND');
   res.setHeader('Content-Type', doc.type);
-  res.setHeader('Content-Disposition', `attachment; filename="${req.app.slug}-${row.env}-${row.deployment_id}-${FILES[doc.key]}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${req.appRow.slug}-${row.env}-${row.deployment_id}-${FILES[doc.key]}"`);
   res.send(bytes);
 });
 

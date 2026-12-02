@@ -7,7 +7,7 @@ const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'ut
 
 test('the REST delete tells the caller which envs lost their disk image', () => {
   const route = read('../server/routes/apps.js');
-  assert.match(route, /disk_lost: diskLost \} = await deleteApp\(req\.app\)/);
+  assert.match(route, /disk_lost: diskLost \} = await deleteApp\(req\.appRow\)/);
   assert.match(route, /\.\.\.\(diskLost\?\.length && \{ disk_lost: diskLost \}\)/);
 });
 

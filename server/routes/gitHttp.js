@@ -78,12 +78,8 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
     try { slug = m ? assertSlug(m[1]) : null; } catch (_) { slug = null; }
     if (!slug) return notFound(res);
     req.params.slug = slug;
-    // requireAppAccess leaves the app row on req.app, which is Express's own
-    // handle (req.ip reads settings through it); put that back.
-    const expressApp = req.app;
     requireAppAccess(req, res, (err) => {
-      const app = req.app;
-      req.app = expressApp;
+      const app = req.appRow;
       if (err) return notFound(res);
       if (app.source_type !== 'managed' || app.repo_backend !== 'local' || !localRepoExists(slug)) return notFound(res);
       req.gitRepo = { slug, app };

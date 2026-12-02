@@ -1558,6 +1558,12 @@ const TOOLS = [
       ).get(args.id);
       if (!row) throw new Error(`Request ${args.id} not found`);
 
+      // The tool takes a request id, not a slug, so callTool's slug ceiling never
+      // saw it: run the request's app through the key's limits (MCP scope, and a
+      // personal key's owned-apps-only rule) before any role check.
+      if (row.app_slug) getAppForUser(user, row.app_slug);
+      else if (mcpScope(user) || (user._mcpUserKey && !isAdmin(user))) throw new Error('Forbidden: this key cannot move requests that belong to no app');
+
       // Authz: AppCrane admin OR per-app admin OR per-app owner.
       // The 'shipped' transition is gated by the configurable role_permissions
       // matrix (request.ship permission) so the matrix change applies to MCP
@@ -3606,6 +3612,12 @@ const TOOLS = [
           SELECT DISTINCT a.slug FROM apps a
           JOIN app_user_roles aur ON aur.app_id = a.id AND aur.user_id = ?
           WHERE aur.app_role IN ('owner', 'admin')
+        `).all(user.id).map(r => r.slug);
+        // A personal MCP key covers only the apps its holder owns (getAppForUser).
+        if (user._mcpUserKey) scopedSlugs = db.prepare(`
+          SELECT DISTINCT a.slug FROM apps a
+          JOIN app_user_roles aur ON aur.app_id = a.id AND aur.user_id = ?
+          WHERE aur.app_role = 'owner'
         `).all(user.id).map(r => r.slug);
         if (scopedSlugs.length === 0) return { requests: [], count: 0 };
       }

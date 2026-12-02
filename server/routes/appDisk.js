@@ -14,7 +14,7 @@ import { appView, setEnvLimits, convertEnv, dropOldCopy, platformOverview, asser
 //                                                      (both: platform admin, dashboard session, step-up)
 // platformRouter  /api/platform/app-disks              every app env + defaults (platform admin)
 
-// Read before requireAppAccess, which replaces req.app (Express reads req.ip through it).
+// Read before requireAppAccess (written when it shadowed Express's req.app, which req.ip reads through).
 function noteIp(req, _res, next) {
   req.disk_ip = req.ip || req.socket?.remoteAddress || 'unknown';
   next();
@@ -22,7 +22,7 @@ function noteIp(req, _res, next) {
 
 function requireDiskViewer(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') return next(new AppError('Only an owner or admin of this app can see its disk limits.', 403, 'FORBIDDEN'));
   next();
 }
@@ -49,20 +49,20 @@ function requireConfirm(req, _res, next) {
 export const appRouter = Router();
 
 appRouter.get('/:slug/disk', requireAuth, requireAppAccess, requireDiskViewer, async (req, res) => {
-  res.json(await appView(req.app, req.user));
+  res.json(await appView(req.appRow, req.user));
 });
 
 appRouter.put('/:slug/disk/:env', requireAuth, requirePlatformAdmin, requireAppAccess, async (req, res) => {
   assertEnv(req.params.env);
-  res.json(await setEnvLimits(req.app, req.params.env, req.body, req.real_user || req.user));
+  res.json(await setEnvLimits(req.appRow, req.params.env, req.body, req.real_user || req.user));
 });
 
 appRouter.post('/:slug/disk/:env/convert', requireAuth, requirePlatformAdmin, noteIp, requireAppAccess, requireDiskSession, requireConfirm, requireDiskStepUp, async (req, res) => {
-  res.json(await convertEnv(req.app, req.params.env, req.real_user || req.user, req.disk_ip));
+  res.json(await convertEnv(req.appRow, req.params.env, req.real_user || req.user, req.disk_ip));
 });
 
 appRouter.delete('/:slug/disk/:env/old-copy', requireAuth, requirePlatformAdmin, noteIp, requireAppAccess, requireDiskSession, requireConfirm, requireDiskStepUp, async (req, res) => {
-  res.json(await dropOldCopy(req.app, req.params.env, req.real_user || req.user, req.disk_ip));
+  res.json(await dropOldCopy(req.appRow, req.params.env, req.real_user || req.user, req.disk_ip));
 });
 
 export const platformRouter = Router();

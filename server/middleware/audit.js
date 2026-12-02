@@ -71,7 +71,7 @@ export function auditMiddleware(action) {
     res.json = (body) => {
       // Only log successful mutations
       if (res.statusCode < 400) {
-        const appId = req.app?.id || null;
+        const appId = req.appRow?.id || null;
         const userId = req.user?.id || null;
         const detail = {
           method: req.method,

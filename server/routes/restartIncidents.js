@@ -18,23 +18,23 @@ const ENVS = ['production', 'sandbox'];
 const DAY = 86_400_000;
 
 router.get('/apps/:slug/incidents', requireAuth, requireAppAccess, (req, res) => {
-  // Not req.query: requireAppAccess replaces req.app with the app row.
+  // Parsed from the URL (from when requireAppAccess shadowed Express's req.app).
   const params = new URL(req.originalUrl, 'http://x').searchParams;
   const env = params.get('env');
   if (env != null && !ENVS.includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
   const limit = Math.min(Math.max(parseInt(params.get('limit'), 10) || 50, 1), 200);
   const db = getDb();
-  const withLogs = isAppOwnerOrPlatformAdmin(req.user, req.app);
+  const withLogs = isAppOwnerOrPlatformAdmin(req.user, req.appRow);
   const envs = {};
   for (const e of env ? [env] : ENVS) {
     envs[e] = {
-      ...getStability({ appId: req.app.id, env: e, db }),
-      last_incident: lastIncident({ appId: req.app.id, env: e, db }),
-      last_7_days: incidentCounts({ appId: req.app.id, env: e, sinceMs: Date.now() - 7 * DAY, db }),
+      ...getStability({ appId: req.appRow.id, env: e, db }),
+      last_incident: lastIncident({ appId: req.appRow.id, env: e, db }),
+      last_7_days: incidentCounts({ appId: req.appRow.id, env: e, sinceMs: Date.now() - 7 * DAY, db }),
     };
   }
   res.json({
-    incidents: listIncidents({ appId: req.app.id, env, limit, withLogs, db }),
+    incidents: listIncidents({ appId: req.appRow.id, env, limit, withLogs, db }),
     envs,
     log_tail_visible: withLogs,
     rules: loopSettings(db),

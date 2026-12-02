@@ -33,7 +33,7 @@ service.use((req, res) => {
 });
 export default service;
 
-// req.query reads req.app, which requireAppAccess replaces with the apps row.
+// Parsed from the URL: written when requireAppAccess shadowed Express's req.app (now req.appRow).
 function daysParam(req) {
   return new URL(req.originalUrl, 'http://local').searchParams.get('days');
 }
@@ -71,7 +71,7 @@ export const appRouter = Router();
 
 function requireGatewayEditor(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') {
     return next(new AppError("Only an owner or admin of this app can see or change its LLM gateway setting.", 403, 'FORBIDDEN'));
   }
@@ -93,24 +93,24 @@ function appView(app) {
 }
 
 appRouter.get('/:slug/llm-gateway', requireAuth, requireAppAccess, requireGatewayEditor, (req, res) => {
-  res.json(appView(req.app));
+  res.json(appView(req.appRow));
 });
 
 appRouter.put('/:slug/llm-gateway', requireAuth, requireAppAccess, requireGatewayEditor, auditMiddleware('llm-gateway-app'), (req, res) => {
   if (typeof req.body?.enabled !== 'boolean') throw new AppError('enabled must be true or false', 400, 'VALIDATION');
-  const capCheck = req.body.enabled && !getAppSettings(req.app.id).enabled
-    ? checkCapability(getDb(), { app: req.app, user: req.user, capability: 'llm_gateway', needed: {} })
+  const capCheck = req.body.enabled && !getAppSettings(req.appRow.id).enabled
+    ? checkCapability(getDb(), { app: req.appRow, user: req.user, capability: 'llm_gateway', needed: {} })
     : null;
-  setAppEnabled(req.app.id, req.body.enabled, req.user.id);
-  recordImplicit(getDb(), { app: req.app, user: req.user, via: 'api', channel: req.auth_kind }, [capCheck]);
-  res.json({ ...appView(req.app), redeploy_needed: true });
+  setAppEnabled(req.appRow.id, req.body.enabled, req.user.id);
+  recordImplicit(getDb(), { app: req.appRow, user: req.user, via: 'api', channel: req.auth_kind }, [capCheck]);
+  res.json({ ...appView(req.appRow), redeploy_needed: true });
 });
 
 appRouter.put('/:slug/llm-gateway/overrides', requireAuth, requirePlatformAdmin, requireAppAccess, auditMiddleware('llm-gateway-app-overrides'), (req, res) => {
-  try { setAppOverrides(req.app.id, req.body?.overrides ?? {}, req.user.id); } catch (e) { configError(e); }
-  res.json(appView(req.app));
+  try { setAppOverrides(req.appRow.id, req.body?.overrides ?? {}, req.user.id); } catch (e) { configError(e); }
+  res.json(appView(req.appRow));
 });
 
 appRouter.get('/:slug/llm-gateway/usage', requireAuth, requireAppAccess, requireGatewayEditor, (req, res) => {
-  res.json(usageSummary({ appId: req.app.id, days: daysParam(req) }));
+  res.json(usageSummary({ appId: req.appRow.id, days: daysParam(req) }));
 });

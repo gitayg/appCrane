@@ -30,7 +30,7 @@ import {
 const router = Router();
 
 function requireRepoSettings(req, _res, next) {
-  if (!userHasAppPermission(req.user, req.app, 'code.modify_repo_settings')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'code.modify_repo_settings')) {
     return next(new AppError('Modifying repo settings is not permitted by your role on this app', 403, 'FORBIDDEN'));
   }
   next();
@@ -44,7 +44,7 @@ function requirePlatformAdmin(req, _res, next) {
 }
 
 router.get('/:slug/github-app', requireAuth, requireAppAccess, (req, res) => {
-  const app = req.app;
+  const app = req.appRow;
   const cfg = getAppConfig();
   const inst = getInstallation(app.id);
   const parsed = parseGithubRepo(app.github_url);
@@ -65,7 +65,7 @@ router.get('/:slug/github-app', requireAuth, requireAppAccess, (req, res) => {
 router.put('/:slug/github-app', requireAuth, requireAppAccess, requirePlatformAdmin,
   auditMiddleware('app-github-app-attach'), async (req, res) => {
     try {
-      const result = await attachInstallation(req.app, req.user.id);
+      const result = await attachInstallation(req.appRow, req.user.id);
       res.json({ attached: true, ...result });
     } catch (e) {
       const notInstalled = e.status === 404 || /returned 404/.test(e.message);
@@ -73,14 +73,14 @@ router.put('/:slug/github-app', requireAuth, requireAppAccess, requirePlatformAd
         return res.status(400).json({ error: { code: 'ATTACH_FAILED', message: e.message } });
       }
       let why = null;
-      try { why = await explainRepoNotCovered(req.app); } catch (_) { why = null; }
+      try { why = await explainRepoNotCovered(req.appRow); } catch (_) { why = null; }
       res.status(409).json({
         error: {
           code: 'NOT_INSTALLED',
           reason: why?.reason || 'unknown',
           fix_url: why?.fix_url || getAppConfig()?.install_url || null,
           message: why?.message ||
-            `This instance's GitHub App cannot reach ${parseGithubRepo(req.app.github_url)?.fullName || 'that repository'}. ` +
+            `This instance's GitHub App cannot reach ${parseGithubRepo(req.appRow.github_url)?.fullName || 'that repository'}. ` +
             'Whoever owns it on GitHub installs the App there (or adds the repository to it), then attach again.',
         },
       });
@@ -89,7 +89,7 @@ router.put('/:slug/github-app', requireAuth, requireAppAccess, requirePlatformAd
 
 router.delete('/:slug/github-app', requireAuth, requireAppAccess, requireRepoSettings,
   auditMiddleware('app-github-app-detach'), (req, res) => {
-    detachInstallation(req.app.id);
+    detachInstallation(req.appRow.id);
     res.json({ attached: false });
   });
 

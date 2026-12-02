@@ -47,16 +47,16 @@ const TAKES_EFFECT = 'Takes effect on the next deploy of this environment.';
 
 function requireOwner(req, _res, next) {
   const globalAdmin = req.user.role === 'platform_admin';
-  if (globalAdmin || roleForUserOnApp(req.user, req.app) === 'owner') return next();
+  if (globalAdmin || roleForUserOnApp(req.user, req.appRow) === 'owner') return next();
   return next(new AppError('Managing stored .env files requires the owner role on this app', 403, 'FORBIDDEN'));
 }
 
 function requireCraneHosted(req, _res, next) {
   let local = false;
-  try { local = usesLocalRepo(req.app); } catch (_) { local = false; }
+  try { local = usesLocalRepo(req.appRow); } catch (_) { local = false; }
   if (local) return next();
   return next(new AppError(
-    `'${req.app.slug}' is not Crane-hosted; stored .env files exist only for apps whose repository is hosted on AppCrane. Use environment variables.`,
+    `'${req.appRow.slug}' is not Crane-hosted; stored .env files exist only for apps whose repository is hosted on AppCrane. Use environment variables.`,
     409, 'NOT_CRANE_HOSTED'));
 }
 
@@ -78,10 +78,10 @@ function query(req) {
 }
 
 router.get('/:slug/env-files', requireAppUser, requireOwner, requireCraneHosted, (req, res) => {
-  const files = listStoredEnvFiles(getDb(), req.app.id).map((f) => ({
+  const files = listStoredEnvFiles(getDb(), req.appRow.id).map((f) => ({
     env: f.env, path: f.path, mode: `0${(f.mode & 0o777).toString(8)}`, bytes: f.bytes, source: f.source, updated_at: f.updated_at,
   }));
-  res.json({ app: req.app.slug, files });
+  res.json({ app: req.appRow.slug, files });
 });
 
 router.get('/:slug/env-files/content', requireAppUser, requireOwner, requireCraneHosted, (req, res) => {
@@ -91,24 +91,24 @@ router.get('/:slug/env-files/content', requireAppUser, requireOwner, requireCran
     SELECT COUNT(*) AS n FROM audit_log
     WHERE user_id = ? AND app_id = ? AND action IN ('env-reveal', 'secret-reveal', 'env_file.reveal')
       AND created_at >= datetime('now', ?)
-  `).get(req.user.id, req.app.id, `-${minutes} minutes`).n;
+  `).get(req.user.id, req.appRow.id, `-${minutes} minutes`).n;
 
   if (countReveals(REVEAL_WINDOW_MIN) >= REVEAL_MAX_PER_WINDOW) {
-    log.error(`SECRET REVEAL THROTTLED ${req.app.slug}/${env} (.env file) — user ${req.user.id} exceeded ${REVEAL_MAX_PER_WINDOW} reveals in ${REVEAL_WINDOW_MIN}m`);
+    log.error(`SECRET REVEAL THROTTLED ${req.appRow.slug}/${env} (.env file) — user ${req.user.id} exceeded ${REVEAL_MAX_PER_WINDOW} reveals in ${REVEAL_WINDOW_MIN}m`);
     throw new AppError(
       `Too many secret reveals for this app (${REVEAL_MAX_PER_WINDOW} per ${REVEAL_WINDOW_MIN} minutes). Wait and retry, or ask a platform admin.`,
       429, 'REVEAL_THROTTLED');
   }
 
-  const file = readStoredEnvFile(db, req.app.id, env, path);
+  const file = readStoredEnvFile(db, req.appRow.id, env, path);
   if (!file) throw new AppError(`No stored .env file ${JSON.stringify(path)} in ${env}`, 404, 'NOT_FOUND');
 
   const alreadyNotified = countReveals(REVEAL_NOTICE_COOLDOWN_MIN) > 0;
-  logAudit(req.user.id, req.app.id, 'env_file.reveal', { env, path });
-  log.warn(`SECRET REVEAL ${req.app.slug}/${env} stored .env file ${JSON.stringify(path)} by user ${req.user.id}`);
+  logAudit(req.user.id, req.appRow.id, 'env_file.reveal', { env, path });
+  log.warn(`SECRET REVEAL ${req.appRow.slug}/${env} stored .env file ${JSON.stringify(path)} by user ${req.user.id}`);
   if (!alreadyNotified) {
-    notifySecretReveal(req.app, env, req.user, [`stored .env file ${path}`])
-      .catch((e) => log.error(`Secret-reveal notification failed for ${req.app.slug}/${env}: ${e.message}`));
+    notifySecretReveal(req.appRow, env, req.user, [`stored .env file ${path}`])
+      .catch((e) => log.error(`Secret-reveal notification failed for ${req.appRow.slug}/${env}: ${e.message}`));
   }
 
   res.json({
@@ -129,13 +129,13 @@ router.put('/:slug/env-files', requireAppUser, requireOwner, requireCraneHosted,
   }
   let result;
   try {
-    result = putStoredEnvFile(getDb(), req.app.id, env, path, input);
+    result = putStoredEnvFile(getDb(), req.appRow.id, env, path, input);
   } catch (e) {
     if (e.code === 'ENV_FILE_CONTENT_REFUSED') throw new AppError(e.message, e.status || 400, e.code);
     throw e;
   }
-  logAudit(req.user.id, req.app.id, 'env_file.replace', { env, path, created: result.created });
-  log.info(`Stored .env file ${JSON.stringify(path)} ${result.created ? 'created' : 'replaced'} on ${req.app.slug}/${env} by user ${req.user.id}`);
+  logAudit(req.user.id, req.appRow.id, 'env_file.replace', { env, path, created: result.created });
+  log.info(`Stored .env file ${JSON.stringify(path)} ${result.created ? 'created' : 'replaced'} on ${req.appRow.slug}/${env} by user ${req.user.id}`);
   res.status(result.created ? 201 : 200).json({
     env, path, created: result.created, mode: `0${(result.mode & 0o777).toString(8)}`, bytes: result.bytes, updated_at: result.updated_at,
     message: `${result.created ? 'Created' : 'Replaced'} ${path} for ${env}. ${TAKES_EFFECT}`,
@@ -144,11 +144,11 @@ router.put('/:slug/env-files', requireAppUser, requireOwner, requireCraneHosted,
 
 router.delete('/:slug/env-files', requireAppUser, requireOwner, requireCraneHosted, (req, res) => {
   const { env, path } = envAndPath(query(req));
-  if (!deleteStoredEnvFile(getDb(), req.app.id, env, path)) {
+  if (!deleteStoredEnvFile(getDb(), req.appRow.id, env, path)) {
     throw new AppError(`No stored .env file ${JSON.stringify(path)} in ${env}`, 404, 'NOT_FOUND');
   }
-  logAudit(req.user.id, req.app.id, 'env_file.delete', { env, path });
-  log.info(`Stored .env file ${JSON.stringify(path)} deleted from ${req.app.slug}/${env} by user ${req.user.id}`);
+  logAudit(req.user.id, req.appRow.id, 'env_file.delete', { env, path });
+  log.info(`Stored .env file ${JSON.stringify(path)} deleted from ${req.appRow.slug}/${env} by user ${req.user.id}`);
   res.json({ env, path, deleted: true, message: `Deleted ${path} from ${env}. ${TAKES_EFFECT}` });
 });
 

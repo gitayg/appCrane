@@ -19,25 +19,25 @@ import { appUsage, leastUsedApps, parseUsageQuery, aggregatesOnly, setAggregates
 const router = Router();
 
 function requireUsageReader(req, _res, next) {
-  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) return next();
+  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) return next();
   next(new AppError('Only an owner or admin of this app can see its usage.', 403, 'FORBIDDEN'));
 }
 
 router.get('/apps/:slug/usage', requireAuth, requireAppAccess, requireUsageReader, (req, res) => {
   const db = getDb();
   const now = usageNow();
-  // Not req.query: the app-access guard replaces req.app with the app row, and
-  // Express 5's req.query getter reads its parser from req.app.
+  // Parsed from the URL (from when the app-access guard shadowed Express's req.app
+  // and broke req.query; the row is on req.appRow now).
   const q = parseUsageQuery(Object.fromEntries(new URL(req.originalUrl, 'http://x').searchParams), now);
-  const hidden = aggregatesOnly(db, req.app.id);
-  const out = appUsage(db, req.app, { ...q, perUser: !hidden, now });
+  const hidden = aggregatesOnly(db, req.appRow.id);
+  const out = appUsage(db, req.appRow, { ...q, perUser: !hidden, now });
   res.json({ ...out, aggregates_only: hidden });
 });
 
 router.put('/apps/:slug/usage/settings', requireAuth, requireAppAccess, requireUsageReader, auditMiddleware('usage-settings-update'), (req, res) => {
   const v = req.body?.aggregates_only;
   if (typeof v !== 'boolean') throw new AppError('aggregates_only must be true or false', 400, 'VALIDATION');
-  setAggregatesOnly(getDb(), req.app.id, v, req.user.id);
+  setAggregatesOnly(getDb(), req.appRow.id, v, req.user.id);
   res.json({ aggregates_only: v });
 });
 

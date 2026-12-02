@@ -17,7 +17,7 @@ import { aiInventory, aiInventoryCsv } from '../services/aiAct/inventory.js';
 const router = Router();
 
 function requireOwnerOrPlatformAdmin(req, _res, next) {
-  if (isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.app) === 'owner') return next();
+  if (isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.appRow) === 'owner') return next();
   next(new AppError('Only the app owner or a platform admin can change this', 403, 'FORBIDDEN'));
 }
 
@@ -66,14 +66,14 @@ router.put('/ai-act/retention', requireAuth, requirePlatformAdmin, (req, res) =>
 
 function appView(db, req) {
   return {
-    app: req.app.slug,
-    ai: getAiProfile(db, req.app.id),
+    app: req.appRow.slug,
+    ai: getAiProfile(db, req.appRow.id),
     options: { ai_uses: AI_USES, annex_iii_categories: ANNEX_III_CATEGORIES, guidance: AI_USE_GUIDANCE },
-    notice: { ...getNotice(db, req.app.id), default_text: DEFAULT_NOTICE_TEXT, max_length: MAX_NOTICE_LENGTH },
-    retention: appRetention(db, req.app.id),
-    gate: intakeGate(db, req.app),
+    notice: { ...getNotice(db, req.appRow.id), default_text: DEFAULT_NOTICE_TEXT, max_length: MAX_NOTICE_LENGTH },
+    retention: appRetention(db, req.appRow.id),
+    gate: intakeGate(db, req.appRow),
     literacy: literacyView(db, req.user),
-    can_edit: isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.app) === 'owner',
+    can_edit: isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.appRow) === 'owner',
   };
 }
 
@@ -86,14 +86,14 @@ router.get('/apps/:slug/ai-act', requireAuth, requireAppAccess, (req, res) => {
 router.put('/apps/:slug/ai-use', requireAuth, requireAppAccess, requireOwnerOrPlatformAdmin, (req, res) => {
   const db = getDb();
   let out;
-  try { out = setAiUse(db, req.app, req.body || {}, req.user); } catch (e) { return sendAckRequired(res, e); }
+  try { out = setAiUse(db, req.appRow, req.body || {}, req.user); } catch (e) { return sendAckRequired(res, e); }
   res.json({ ...appView(db, req), changed: out.changed, intake_back_to_review: !!out.intake_back_to_review });
 });
 
 /** PUT /api/apps/:slug/ai-notice — { enabled, text? }. Owner or platform admin. */
 router.put('/apps/:slug/ai-notice', requireAuth, requireAppAccess, requireOwnerOrPlatformAdmin, (req, res) => {
   const db = getDb();
-  setNotice(db, req.app, req.body || {}, req.user);
+  setNotice(db, req.appRow, req.body || {}, req.user);
   res.json({ ...appView(db, req), redeploy_needed_for_env: true });
 });
 

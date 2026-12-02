@@ -42,7 +42,7 @@ router.get('/notices', (req, res) => {
  * posture of every app on the box, one slug at a time.
  */
 router.get('/apps/:slug/notices', requireAuth, requireAppAccess, (req, res) => {
-  res.json({ slug: req.app.slug, notices: noticesForApp(req.app) });
+  res.json({ slug: req.appRow.slug, notices: noticesForApp(req.appRow) });
 });
 
 export default router;

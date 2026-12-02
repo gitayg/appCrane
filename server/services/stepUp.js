@@ -224,11 +224,11 @@ export function assertStepUp(req, action, app = null) {
   if (err) throw err;
 }
 
-/** Express middleware. A per-app action reads req.app, so mount it after requireAppAccess/requireAppUser. */
+/** Express middleware. A per-app action reads req.appRow, so mount it after requireAppAccess/requireAppUser. */
 export function requireStepUp(action) {
   return (req, res, next) => {
     try {
-      const err = stepUpRefusal(getDb(), ctxFromReq(req), action, ACTIONS[action]?.perApp ? req.app : null);
+      const err = stepUpRefusal(getDb(), ctxFromReq(req), action, ACTIONS[action]?.perApp ? req.appRow : null);
       return next(err || undefined);
     } catch (e) {
       return next(e);

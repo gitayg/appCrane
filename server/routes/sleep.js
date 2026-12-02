@@ -27,7 +27,7 @@ const ENVS = ['sandbox', 'production'];
 const LIMITS = { sandbox_idle_minutes: [IDLE_MIN, IDLE_MAX], inactive_days: [INACTIVE_MIN, INACTIVE_MAX], out_of_window_idle_minutes: OUT_OF_WINDOW_IDLE_MIN };
 
 function requireSleepEditor(req, _res, next) {
-  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) return next();
+  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) return next();
   next(new AppError('Only an owner or admin of this app can change when it sleeps.', 403, 'FORBIDDEN'));
 }
 
@@ -64,8 +64,8 @@ function view(db, app) {
 }
 
 router.get('/apps/:slug/sleep', requireAuth, requireAppAccess, (req, res) => {
-  const out = view(getDb(), req.app);
-  out.can_edit = isAppOwnerAdminOrPlatformAdmin(req.user, req.app);
+  const out = view(getDb(), req.appRow);
+  out.can_edit = isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow);
   res.json(out);
 });
 
@@ -73,9 +73,9 @@ router.put('/apps/:slug/sleep', requireAuth, requireAppAccess, requireSleepEdito
   const db = getDb();
   const values = parsePolicyBody(req.body || {}, { allowNull: true });
   const before = sleepEnabledAnywhere(db);
-  setAppPolicy(db, req.app.id, values, req.user.id);
+  setAppPolicy(db, req.appRow.id, values, req.user.id);
   await reloadIfGateChanged(before);
-  const out = view(db, req.app);
+  const out = view(db, req.appRow);
   out.can_edit = true;
   res.json(out);
 });
@@ -84,8 +84,8 @@ router.post('/apps/:slug/sleep/:env/wake', requireAuth, requireAppAccess, auditM
   const env = req.params.env;
   if (!ENVS.includes(env)) throw new AppError('env must be sandbox or production', 400, 'VALIDATION');
   const { wakeEnv } = await import('../services/envWake.js');
-  const r = await wakeEnv(req.app, env, { reason: 'manual', userId: req.user.id });
-  if (!r.ok) throw new AppError(`Could not wake ${req.app.slug} (${env}): ${r.error}`, r.code === 'INSUFFICIENT_MEMORY' ? 409 : 500, r.code || 'WAKE_FAILED');
+  const r = await wakeEnv(req.appRow, env, { reason: 'manual', userId: req.user.id });
+  if (!r.ok) throw new AppError(`Could not wake ${req.appRow.slug} (${env}): ${r.error}`, r.code === 'INSUFFICIENT_MEMORY' ? 409 : 500, r.code || 'WAKE_FAILED');
   res.json({ ok: true, already_awake: !!r.already, healthy: r.healthy ?? true, ms: r.ms ?? 0 });
 });
 

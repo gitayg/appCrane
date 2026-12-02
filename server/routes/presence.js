@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { hashApiKey } from '../services/encryption.js';
 import { getDb } from '../db.js';
+import { resolveAppRole } from './identity.js';
 
 const router = Router();
 
@@ -27,7 +28,7 @@ function resolveUser(req) {
     const tokenHash = hashApiKey(token);
     const db = getDb();
     const row = db.prepare(`
-      SELECT u.id, u.name FROM identity_sessions s
+      SELECT u.id, u.name, u.role FROM identity_sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.scope = 'platform' AND s.expires_at > datetime('now') AND u.active = 1
     `).get(tokenHash);
@@ -45,7 +46,12 @@ router.post('/ping', (req, res) => {
   if (!user) return res.json({ viewers: [] });
 
   const { slug } = req.body || {};
-  if (!slug) return res.json({ viewers: [] });
+  if (!slug || typeof slug !== 'string') return res.json({ viewers: [] });
+  // Only people who can open the app take part: anyone else would learn who is
+  // working on it, and appear in its owner's viewer list.
+  const db = getDb();
+  const app = db.prepare('SELECT id, visibility FROM apps WHERE slug = ?').get(slug);
+  if (!app || resolveAppRole(db, { user_id: user.id, crane_role: user.role }, app) === 'none') return res.json({ viewers: [] });
 
   pruneSlug(slug);
   if (!viewers[slug]) viewers[slug] = {};

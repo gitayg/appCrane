@@ -278,7 +278,7 @@ export function requireAppAccess(req, res, next) {
     return next(new AppError(`App '${slug}' not found`, 404, 'NOT_FOUND'));
   }
 
-  req.app = app;
+  req.appRow = app;
 
   const va = req.user.view_as;
   if (va && va.app_id === app.id) {
@@ -325,7 +325,7 @@ export function requireAppUser(req, res, next) {
     return next(new AppError(`App '${slug}' not found`, 404, 'NOT_FOUND'));
   }
 
-  req.app = app;
+  req.appRow = app;
 
   if (req.user.view_as?.app_id === app.id && req.user.view_as.role === 'none') {
     return next(new AppError('You are not assigned to this app', 403, 'FORBIDDEN'));

@@ -215,29 +215,29 @@ router.get('/server/app-metrics', requireAdmin, async (req, res) => {
  */
 router.get('/apps/:slug/metrics/:env', requireAppAccess, async (req, res) => {
   const { env } = req.params;
-  const ports = getPortsForSlot(req.app.slot);
+  const ports = getPortsForSlot(req.appRow.slot);
 
   let procMetrics = null;
   try {
     const { getProcessMetrics } = await import('../services/docker.js');
-    procMetrics = await getProcessMetrics(req.app.slug, env);
+    procMetrics = await getProcessMetrics(req.appRow.slug, env);
   } catch (e) {}
 
   const db = getDb();
   const healthState = db.prepare('SELECT * FROM health_state WHERE app_id = ? AND env = ?')
-    .get(req.app.id, env);
+    .get(req.appRow.id, env);
 
   const recentDeploys = db.prepare(
     'SELECT version, status, started_at, finished_at FROM deployments WHERE app_id = ? AND env = ? ORDER BY started_at DESC LIMIT 5'
-  ).all(req.app.id, env);
+  ).all(req.appRow.id, env);
 
   const craneDomain = process.env.CRANE_DOMAIN;
   const url = craneDomain || isolationEnabled(db)
-    ? appUrl(db, req.app.slug, env, { craneBase: `https://${craneDomain}` })
-    : (() => { const d = req.app.domain || `${req.app.slug}.example.com`; return env === 'production' ? `https://${d}` : `https://${d.replace(/^([^.]+)/, '$1-sandbox')}`; })();
+    ? appUrl(db, req.appRow.slug, env, { craneBase: `https://${craneDomain}` })
+    : (() => { const d = req.appRow.domain || `${req.appRow.slug}.example.com`; return env === 'production' ? `https://${d}` : `https://${d.replace(/^([^.]+)/, '$1-sandbox')}`; })();
 
   res.json({
-    app: req.app.slug,
+    app: req.appRow.slug,
     env,
     url,
     process: procMetrics || { status: 'unknown', cpu: 0, memory: 0 },

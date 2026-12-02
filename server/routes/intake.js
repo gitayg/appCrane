@@ -15,7 +15,7 @@ const router = Router();
 // unmatched /api traffic passes through to the other routers.
 
 function requireOwnerOrPlatformAdmin(req, _res, next) {
-  if (isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.app) === 'owner') return next();
+  if (isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.appRow) === 'owner') return next();
   next(new AppError('Only the app owner or a platform admin can change the intake', 403, 'FORBIDDEN'));
 }
 
@@ -54,11 +54,11 @@ router.get('/intake/queue', requireAuth, requirePlatformAdminHere, (req, res) =>
 router.get('/apps/:slug/intake', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
   res.json({
-    intake: getIntake(db, req.app.id),
-    classification: getClassification(db, req.app.id),
-    gate: intakeGate(db, req.app),
-    ai: getAiProfile(db, req.app.id),
-    can_edit: isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.app) === 'owner',
+    intake: getIntake(db, req.appRow.id),
+    classification: getClassification(db, req.appRow.id),
+    gate: intakeGate(db, req.appRow),
+    ai: getAiProfile(db, req.appRow.id),
+    can_edit: isPlatformAdmin(req.user) || roleForUserOnApp(req.user, req.appRow) === 'owner',
     can_review: isPlatformAdmin(req.user),
   });
 });
@@ -67,29 +67,29 @@ router.get('/apps/:slug/intake', requireAuth, requireAppAccess, (req, res) => {
 router.put('/apps/:slug/intake', requireAuth, requireAppAccess, requireOwnerOrPlatformAdmin, (req, res) => {
   const db = getDb();
   const body = req.body || {};
-  const current = getClassification(db, req.app.id);
+  const current = getClassification(db, req.appRow.id);
   if (current.locked && !isPlatformAdmin(req.user) && body.data_classification && body.data_classification !== current.level) {
     throw new AppError('A platform admin set this classification; ask a platform admin to change it', 403, 'CLASSIFICATION_LOCKED');
   }
   if (body.ai_use !== undefined) {
-    try { setAiUse(db, req.app, { ai_use: body.ai_use, annex_iii_category: body.annex_iii_category ?? null }, req.user); } catch (e) { return sendAckRequired(res, e); }
+    try { setAiUse(db, req.appRow, { ai_use: body.ai_use, annex_iii_category: body.annex_iii_category ?? null }, req.user); } catch (e) { return sendAckRequired(res, e); }
   }
-  const out = submitIntake(req.app, { ...body, data_classification: body.data_classification || current.level, owner: req.user.id, submitted_by: req.user.id, db });
-  res.json({ ...out, intake: getIntake(db, req.app.id), gate: intakeGate(db, req.app), ai: getAiProfile(db, req.app.id) });
+  const out = submitIntake(req.appRow, { ...body, data_classification: body.data_classification || current.level, owner: req.user.id, submitted_by: req.user.id, db });
+  res.json({ ...out, intake: getIntake(db, req.appRow.id), gate: intakeGate(db, req.appRow), ai: getAiProfile(db, req.appRow.id) });
 });
 
 /** POST /api/apps/:slug/intake/review — { decision: 'approve'|'reject', comment }. Platform admin. */
 router.post('/apps/:slug/intake/review', requireAuth, requireAppAccess, requirePlatformAdminHere, (req, res) => {
   const db = getDb();
-  const intake = reviewIntake(db, req.app, req.body || {}, req.user);
-  res.json({ intake, gate: intakeGate(db, req.app) });
+  const intake = reviewIntake(db, req.appRow, req.body || {}, req.user);
+  res.json({ intake, gate: intakeGate(db, req.appRow) });
 });
 
 /** PUT /api/apps/:slug/classification — { data_classification }. Owner (rules in dataClassification.js) or platform admin. */
 router.put('/apps/:slug/classification', requireAuth, requireAppAccess, requireOwnerOrPlatformAdmin, (req, res) => {
   const db = getDb();
-  const out = setClassification(db, req.app, req.body?.data_classification, req.user);
-  res.json({ classification: out, gate: intakeGate(db, req.app) });
+  const out = setClassification(db, req.appRow, req.body?.data_classification, req.user);
+  res.json({ classification: out, gate: intakeGate(db, req.appRow) });
 });
 
 export default router;

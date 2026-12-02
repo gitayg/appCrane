@@ -28,8 +28,8 @@ import { secretKeysFor } from '../services/siem/store.js';
 
 const router = Router();
 
-// requireAppAccess replaces req.app with the app row, which breaks Express 5's
-// req.query getter, so the query string is parsed from the URL.
+// The query string is parsed from the URL (from when requireAppAccess shadowed
+// Express's req.app and broke req.query; the row is on req.appRow now).
 const queryOf = (req) => Object.fromEntries(new URL(req.originalUrl || req.url, 'http://local').searchParams);
 
 function rethrow(e) {
@@ -39,7 +39,7 @@ function rethrow(e) {
 }
 
 function canRead(req) {
-  if (!userHasAppPermission(req.user, req.app, 'app.audit.view')) {
+  if (!userHasAppPermission(req.user, req.appRow, 'app.audit.view')) {
     throw new AppError('Viewing the audit trail for this app is not permitted by your role', 403, 'FORBIDDEN');
   }
 }
@@ -60,28 +60,28 @@ function sendExport(res, q, appId, name) {
 
 router.get('/apps/:slug/audit-events', requireAuth, requireAppAccess, (req, res) => {
   canRead(req);
-  try { res.json(listAppEvents(req.app.id, queryOf(req))); } catch (e) { throw rethrow(e); }
+  try { res.json(listAppEvents(req.appRow.id, queryOf(req))); } catch (e) { throw rethrow(e); }
 });
 
 router.get('/apps/:slug/audit-events/export', requireAuth, requireAppAccess, (req, res) => {
   canRead(req);
   const q = queryOf(req);
   let out;
-  try { out = sendExport(res, q, req.app.id, req.app.slug); } catch (e) { throw rethrow(e); }
-  logAudit(req.user.id, req.app.id, 'app-audit-events-export', { format: q.format === 'csv' ? 'csv' : 'json', count: out.count });
+  try { out = sendExport(res, q, req.appRow.id, req.appRow.slug); } catch (e) { throw rethrow(e); }
+  logAudit(req.user.id, req.appRow.id, 'app-audit-events-export', { format: q.format === 'csv' ? 'csv' : 'json', count: out.count });
   out.send();
 });
 
 router.get('/apps/:slug/audit-events/config', requireAuth, requireAppAccess, (req, res) => {
   canRead(req);
   res.json({
-    types: listEventTypes(req.app.id), settings: getAppAuditSettings(req.app.id), retention_days: getAppAuditRetentionDays(),
-    can_manage_types: isAppOwnerAdminOrPlatformAdmin(req.user, req.app), can_manage_streams: isAppOwnerOrPlatformAdmin(req.user, req.app),
+    types: listEventTypes(req.appRow.id), settings: getAppAuditSettings(req.appRow.id), retention_days: getAppAuditRetentionDays(),
+    can_manage_types: isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow), can_manage_streams: isAppOwnerOrPlatformAdmin(req.user, req.appRow),
   });
 });
 
 function canManageTypes(req) {
-  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Only the app owner, an app admin or a platform admin can change audit event types', 403, 'FORBIDDEN');
   }
 }
@@ -95,41 +95,41 @@ router.post('/apps/:slug/audit-events/types', requireAuth, requireAppAccess, (re
   }
   const db = getDb();
   const r = db.prepare('INSERT OR IGNORE INTO app_audit_event_types (app_id, action, description, created_by) VALUES (?, ?, ?, ?)')
-    .run(req.app.id, action, description || null, req.user.id);
+    .run(req.appRow.id, action, description || null, req.user.id);
   if (!r.changes) throw new AppError(`${action} is already registered`, 409, 'EXISTS');
-  logAudit(req.user.id, req.app.id, 'app-audit-type-create', { action });
-  res.status(201).json({ types: listEventTypes(req.app.id) });
+  logAudit(req.user.id, req.appRow.id, 'app-audit-type-create', { action });
+  res.status(201).json({ types: listEventTypes(req.appRow.id) });
 });
 
 router.delete('/apps/:slug/audit-events/types/:id', requireAuth, requireAppAccess, (req, res) => {
   canManageTypes(req);
   const db = getDb();
-  const row = db.prepare('SELECT * FROM app_audit_event_types WHERE id = ? AND app_id = ?').get(Number(req.params.id), req.app.id);
+  const row = db.prepare('SELECT * FROM app_audit_event_types WHERE id = ? AND app_id = ?').get(Number(req.params.id), req.appRow.id);
   if (!row) throw new AppError('Event type not found', 404, 'NOT_FOUND');
   db.prepare('DELETE FROM app_audit_event_types WHERE id = ?').run(row.id);
-  logAudit(req.user.id, req.app.id, 'app-audit-type-delete', { action: row.action });
-  res.json({ types: listEventTypes(req.app.id) });
+  logAudit(req.user.id, req.appRow.id, 'app-audit-type-delete', { action: row.action });
+  res.json({ types: listEventTypes(req.appRow.id) });
 });
 
 router.put('/apps/:slug/audit-events/settings', requireAuth, requireAppAccess, (req, res) => {
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.app)) throw new AppError('Only the app owner or a platform admin can change this', 403, 'FORBIDDEN');
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) throw new AppError('Only the app owner or a platform admin can change this', 403, 'FORBIDDEN');
   const v = req.body?.allow_unregistered;
   if (typeof v !== 'boolean') throw new AppError('allow_unregistered must be true or false', 400, 'VALIDATION');
-  const settings = setAppAuditSettings(req.app.id, { allow_unregistered: v }, req.user.id);
-  logAudit(req.user.id, req.app.id, 'app-audit-settings', settings);
+  const settings = setAppAuditSettings(req.appRow.id, { allow_unregistered: v }, req.user.id);
+  logAudit(req.user.id, req.appRow.id, 'app-audit-settings', settings);
   res.json({ settings });
 });
 
 // ── per app: owner streams ───────────────────────────────────────────────
 
 function canManageStreams(req) {
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Audit streams are managed by the app owner or a platform admin', 403, 'FORBIDDEN');
   }
 }
 
 function streamOr404(req) {
-  const row = getStreamRow(req.app.id, req.params.id);
+  const row = getStreamRow(req.appRow.id, req.params.id);
   if (!row) throw new AppError('Stream not found', 404, 'NOT_FOUND');
   return row;
 }
@@ -139,7 +139,7 @@ const streamDetail = (row, extra = {}) => ({ stream_id: row.id, name: row.name, 
 router.get('/apps/:slug/audit-streams', requireAuth, requireAppAccess, (req, res) => {
   canManageStreams(req);
   res.json({
-    streams: listStreamRows(req.app.id).map(maskStream), policy: platformPolicy(),
+    streams: listStreamRows(req.appRow.id).map(maskStream), policy: platformPolicy(),
     options: {
       presets: Object.fromEntries(Object.entries(HTTPS_PRESETS).map(([k, v]) => [k, { label: v.label, secrets: v.secrets }])),
       s3_secrets: secretKeysFor('s3'),
@@ -152,10 +152,10 @@ router.post('/apps/:slug/audit-streams', requireAuth, requireAppAccess, async (r
   let id;
   try {
     const values = await validateStream(req.body);
-    id = insertStream(req.app.id, values, { userId: req.user.id, startFrom: req.body?.start_from === 'all' ? 'all' : 'now' });
+    id = insertStream(req.appRow.id, values, { userId: req.user.id, startFrom: req.body?.start_from === 'all' ? 'all' : 'now' });
   } catch (e) { throw rethrow(e); }
-  const row = getStreamRow(req.app.id, id);
-  logAudit(req.user.id, req.app.id, 'app-audit-stream-create', streamDetail(row));
+  const row = getStreamRow(req.appRow.id, id);
+  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-create', streamDetail(row));
   res.status(201).json({ stream: maskStream(row) });
 });
 
@@ -163,8 +163,8 @@ router.put('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, async
   canManageStreams(req);
   const current = streamOr404(req);
   try { updateStream(current.id, await validateStream(req.body, current)); } catch (e) { throw rethrow(e); }
-  const row = getStreamRow(req.app.id, current.id);
-  logAudit(req.user.id, req.app.id, 'app-audit-stream-update', streamDetail(row, {
+  const row = getStreamRow(req.appRow.id, current.id);
+  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-update', streamDetail(row, {
     fields: Object.keys(req.body || {}).filter(k => k !== 'secrets'), secrets_changed: Object.keys(req.body?.secrets || {}),
   }));
   res.json({ stream: maskStream(row) });
@@ -174,7 +174,7 @@ router.delete('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, (r
   canManageStreams(req);
   const row = streamOr404(req);
   deleteStream(row.id);
-  logAudit(req.user.id, req.app.id, 'app-audit-stream-delete', streamDetail(row));
+  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-delete', streamDetail(row));
   res.json({ deleted: true });
 });
 
@@ -183,11 +183,11 @@ router.post('/apps/:slug/audit-streams/:id/test', requireAuth, requireAppAccess,
   const row = streamOr404(req);
   if (!platformPolicy().owner_streams_enabled) throw new AppError('A platform admin has turned off app audit streams', 403, 'OWNER_STREAMS_DISABLED');
   try {
-    const r = await sendStreamTest({ ...row, app_slug: req.app.slug });
-    logAudit(req.user.id, req.app.id, 'app-audit-stream-test', streamDetail(row, { ok: true }));
+    const r = await sendStreamTest({ ...row, app_slug: req.appRow.slug });
+    logAudit(req.user.id, req.appRow.id, 'app-audit-stream-test', streamDetail(row, { ok: true }));
     res.json({ ok: true, ...r });
   } catch (e) {
-    logAudit(req.user.id, req.app.id, 'app-audit-stream-test', streamDetail(row, { ok: false }));
+    logAudit(req.user.id, req.appRow.id, 'app-audit-stream-test', streamDetail(row, { ok: false }));
     res.json({ ok: false, error: sanitizeError(e) });
   }
 });
@@ -197,9 +197,9 @@ router.post('/apps/:slug/audit-streams/:id/flush', requireAuth, requireAppAccess
   const row = streamOr404(req);
   try {
     const r = await deliverStream(row.id, { force: true });
-    res.json({ ok: true, ...r, stream: maskStream(getStreamRow(req.app.id, row.id)) });
+    res.json({ ok: true, ...r, stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
   } catch (e) {
-    res.json({ ok: false, error: sanitizeError(e), stream: maskStream(getStreamRow(req.app.id, row.id)) });
+    res.json({ ok: false, error: sanitizeError(e), stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
   }
 });
 

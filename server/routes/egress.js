@@ -61,7 +61,7 @@ export const appRouter = Router();
 
 function requireEgressViewer(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') return next(new AppError('Only an owner or admin of this app can see its egress settings.', 403, 'FORBIDDEN'));
   next();
 }
@@ -73,10 +73,10 @@ function view(app) {
 }
 
 appRouter.get('/:slug/egress', requireAuth, requireAppAccess, requireEgressViewer, (req, res) => {
-  res.json(view(req.app));
+  res.json(view(req.appRow));
 });
 
 appRouter.put('/:slug/egress', requireAuth, requirePlatformAdmin, requireAppAccess, requireStepUp('security_settings'), (req, res) => {
-  setAppEnforced(req.app, req.body?.enforced, req.user);
-  res.json({ ...view(req.app), redeploy_needed: true });
+  setAppEnforced(req.appRow, req.body?.enforced, req.user);
+  res.json({ ...view(req.appRow), redeploy_needed: true });
 });

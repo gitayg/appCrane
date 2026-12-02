@@ -20,7 +20,7 @@ test('the Security tab renders the app egress card for owners, app admins and pl
 test('the card reads and writes the route the server serves, with the body it validates', () => {
   assert.match(route, /appRouter\.get\('\/:slug\/egress'/);
   assert.match(route, /appRouter\.put\('\/:slug\/egress', requireAuth, requirePlatformAdmin/);
-  assert.match(route, /setAppEnforced\(req\.app, req\.body\?\.enforced, req\.user\)/);
+  assert.match(route, /setAppEnforced\(req\.appRow, req\.body\?\.enforced, req\.user\)/);
   assert.match(card, /adminApi\.get<View>\(`\/api\/apps\/\$\{slug\}\/egress`\)/);
   assert.match(card, /adminApi\.put<View>\(`\/api\/apps\/\$\{slug\}\/egress`, \{ enforced \}\)/);
 });

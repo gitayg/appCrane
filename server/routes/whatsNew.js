@@ -48,7 +48,7 @@ function latestLive(db, appId) {
 
 router.get('/:slug/whats-new', requireAppAccess, (req, res) => {
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   const live = latestLive(db, app.id);
   const currentVersion = live?.version || null;
 
@@ -105,7 +105,7 @@ router.get('/:slug/whats-new', requireAppAccess, (req, res) => {
 
 router.post('/:slug/whats-new/seen', requireAppAccess, (req, res) => {
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   const live = latestLive(db, app.id);
   const currentVersion = live?.version || null;
 

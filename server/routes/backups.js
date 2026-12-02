@@ -59,7 +59,7 @@ router.post('/:slug/backup/:env', requireAppUser, auditMiddleware('backup-create
     throw new AppError('env must be production or sandbox', 400, 'INVALID_ENV');
   }
   const db = getDb();
-  const app = req.app;
+  const app = req.appRow;
   const dataDir = process.env.DATA_DIR || './data';
 
   const sourceDir = join(dataDir, 'apps', app.slug, env, 'shared', 'data');
@@ -146,7 +146,7 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
     WHERE b.app_id = ?
     ORDER BY b.created_at DESC
     LIMIT 50
-  `).all(req.app.id);
+  `).all(req.appRow.id);
 
   res.json({
     // file_path is left out for the same reason databasesView drops each
@@ -166,19 +166,18 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
 router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restore'), async (req, res) => {
   const db = getDb();
   const backup = db.prepare('SELECT * FROM backups WHERE id = ? AND app_id = ?')
-    .get(parseInt(req.params.id), req.app.id);
+    .get(parseInt(req.params.id), req.appRow.id);
 
   if (!backup) throw new AppError('Backup not found', 404, 'NOT_FOUND');
 
   // include_database: opt-out, default on when the backup has a database.
   const databases = parseDatabases(backup.databases);
-  // Body only: requireAppUser replaces req.app with the app ROW, and Express 5's
-  // req.query getter reads its parser from req.app.get() — so req.query throws
-  // on every route behind that middleware.
+  // Body only (from when requireAppUser shadowed Express's own application handle
+  // and req.query threw; the row is on req.appRow now).
   const includeDb = databases.length > 0 && (req.body || {}).include_database !== false;
 
   // Security audit 2026-10-06, M2: restoring overwrites that environment's data.
-  if (backup.env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (backup.env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Only the app owner or a platform admin can restore production data', 403, 'FORBIDDEN');
   }
   // The same rule, applied to the DATABASE rather than the env label. A
@@ -186,7 +185,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
   // a dump of that shared database, and restoring it overwrites production's
   // data — so it is gated as production, whoever may restore sandbox /data.
   if (includeDb && databases.some((d) => (d.tenant || '') !== SANDBOX_TENANT)
-      && !isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+      && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError(
       'This backup\'s database is the one production uses (sandbox shares it), so only the app owner or a platform admin can restore it. Retry with include_database=false to restore only the sandbox files.',
       403, 'FORBIDDEN',
@@ -195,7 +194,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
   if (!existsSync(backup.file_path)) throw new AppError('Backup file missing from disk', 404, 'FILE_MISSING');
 
   const dataDir = process.env.DATA_DIR || './data';
-  const backupRoot = resolve(join(dataDir, 'backups', req.app.slug));
+  const backupRoot = resolve(join(dataDir, 'backups', req.appRow.slug));
   if (includeDb) {
     for (const d of databases) {
       // Server-written paths, still confined: a dump is only ever read from
@@ -206,7 +205,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
       }
       // Checked BEFORE anything is overwritten (restoreDatabase checks again
       // at the point of use): the dump must be of a database THIS app owns.
-      const own = rowsForScope(req.app.id, d.tenant || '').find((r) => r.engine === d.engine);
+      const own = rowsForScope(req.appRow.id, d.tenant || '').find((r) => r.engine === d.engine);
       if (!own || own.db_name !== d.db_name) {
         throw new AppError(`This backup's ${d.engine} dump is not of this app's database; refusing to restore across apps`, 403, 'CROSS_APP_RESTORE');
       }
@@ -219,23 +218,23 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
     throw new AppError('Only a platform admin can restore without stopping the app', 403, 'FORBIDDEN');
   }
 
-  const targetDir = join(dataDir, 'apps', req.app.slug, backup.env, 'shared', 'data');
-  await assertDataMounted(req.app, backup.env);
+  const targetDir = join(dataDir, 'apps', req.appRow.slug, backup.env, 'shared', 'data');
+  await assertDataMounted(req.appRow, backup.env);
   mkdirSync(targetDir, { recursive: true });
 
-  const envs = envsForRestore(req.app.id, { env: backup.env, tenants: includeDb ? databases.map((d) => d.tenant || '') : [] });
-  const audit = (outcome, steps) => logAudit(req.user.id, req.app.id, 'restore-run', {
+  const envs = envsForRestore(req.appRow.id, { env: backup.env, tenants: includeDb ? databases.map((d) => d.tenant || '') : [] });
+  const audit = (outcome, steps) => logAudit(req.user.id, req.appRow.id, 'restore-run', {
     backup_id: backup.id, env: backup.env, envs, keep_running: keepRunning, outcome, steps,
   });
   let run;
   try {
-    run = await runWithAppStopped({ app: req.app, envs, keepRunning }, async () => {
+    run = await runWithAppStopped({ app: req.appRow, envs, keepRunning }, async () => {
       try {
         await execFileAsync('tar', ['-xzf', backup.file_path, '-C', targetDir], { timeout: 120000 });
       } catch (e) {
         // Restored through the mounted shared/data, so a backup larger than
         // the env's hard limit stops here with ENOSPC.
-        if (isDiskFull(e)) throw await diskFullError({ slug: req.app.slug, env: backup.env, what: 'Restore' });
+        if (isDiskFull(e)) throw await diskFullError({ slug: req.appRow.slug, env: backup.env, what: 'Restore' });
         throw new AppError(`Restore failed: ${e.message}`, 500, 'RESTORE_FAILED');
       }
       const restored = [];
@@ -245,7 +244,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
             // appId is THIS app, always; restoreDatabase refuses a dump whose
             // database is not this app's (cross-app), on the server.
             restored.push(await restoreDatabase(
-              { appId: req.app.id, tenant: d.tenant || '', engine: d.engine, expectDbName: d.db_name },
+              { appId: req.appRow.id, tenant: d.tenant || '', engine: d.engine, expectDbName: d.db_name },
               resolve(d.file), { ops: dbOps },
             ));
           } catch (e) {
@@ -270,7 +269,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
   }
 
   const restored = run.result;
-  const message = `Restored backup #${backup.id} to ${req.app.slug} ${backup.env}`
+  const message = `Restored backup #${backup.id} to ${req.appRow.slug} ${backup.env}`
     + (restored.length ? `, including the ${restored.map((r) => r.engine).join(', ')} database` : '');
   if (run.startFailures.length) {
     audit('restored-app-not-started', run.steps);
@@ -295,7 +294,7 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
  * GET /api/apps/:slug/restore-status - What a running restore is doing, for the restore UI.
  */
 router.get('/:slug/restore-status', requireAppUser, (req, res) => {
-  res.json(restoreStatus(req.app.slug));
+  res.json(restoreStatus(req.appRow.slug));
 });
 
 /**
@@ -304,14 +303,14 @@ router.get('/:slug/restore-status', requireAppUser, (req, res) => {
 router.post('/:slug/copy-data', requireAppUser, auditMiddleware('copy-data'), async (req, res) => {
   // Security audit 2026-10-06, M2: this copies production data into sandbox,
   // which members can deploy code to and so read.
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.app)) {
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
     throw new AppError('Only the app owner or a platform admin can copy production data to sandbox', 403, 'FORBIDDEN');
   }
   const dataDir = process.env.DATA_DIR || './data';
-  const prodData = join(dataDir, 'apps', req.app.slug, 'production', 'shared', 'data');
-  const sandData = join(dataDir, 'apps', req.app.slug, 'sandbox', 'shared', 'data');
-  await assertDataMounted(req.app, 'production');
-  await assertDataMounted(req.app, 'sandbox');
+  const prodData = join(dataDir, 'apps', req.appRow.slug, 'production', 'shared', 'data');
+  const sandData = join(dataDir, 'apps', req.appRow.slug, 'sandbox', 'shared', 'data');
+  await assertDataMounted(req.appRow, 'production');
+  await assertDataMounted(req.appRow, 'sandbox');
 
   if (!existsSync(prodData)) {
     throw new AppError('No production data to copy', 404, 'NO_DATA');
@@ -322,17 +321,17 @@ router.post('/:slug/copy-data', requireAppUser, auditMiddleware('copy-data'), as
   try {
     await execFileAsync('rsync', ['-a', '--delete', prodData + '/', sandData + '/'], { timeout: 120000 });
   } catch (e) {
-    if (isDiskFull(e)) throw await diskFullError({ slug: req.app.slug, env: 'sandbox', what: 'Copy' });
+    if (isDiskFull(e)) throw await diskFullError({ slug: req.appRow.slug, env: 'sandbox', what: 'Copy' });
     // Fallback to cp if rsync not available
     try {
       await execFileAsync('cp', ['-r', prodData + '/.', sandData + '/'], { timeout: 120000 });
     } catch (e2) {
-      if (isDiskFull(e2)) throw await diskFullError({ slug: req.app.slug, env: 'sandbox', what: 'Copy' });
+      if (isDiskFull(e2)) throw await diskFullError({ slug: req.appRow.slug, env: 'sandbox', what: 'Copy' });
       throw new AppError(`Copy failed: ${e2.message}`, 500, 'COPY_FAILED');
     }
   }
 
-  res.json({ message: `Copied production data to sandbox for ${req.app.slug}` });
+  res.json({ message: `Copied production data to sandbox for ${req.appRow.slug}` });
 });
 
 export default router;

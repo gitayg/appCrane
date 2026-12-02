@@ -26,14 +26,14 @@ async function reloadIfNeeded(reload) {
 
 /** GET /api/apps/:slug/capabilities — policy, grants and open requests for this app. Any member. */
 router.get('/apps/:slug/capabilities', requireAuth, requireAppAccess, (req, res) => {
-  res.json(appCapabilities(getDb(), req.app, req.user));
+  res.json(appCapabilities(getDb(), req.appRow, req.user));
 });
 
 /** POST /api/apps/:slug/capability-requests — { capability, scope, reason }. Owner or app admin. */
 router.post('/apps/:slug/capability-requests', requireAuth, requireAppAccess, (req, res) => {
   const { capability, scope, reason } = req.body || {};
   const out = createRequest(getDb(), {
-    app: req.app, user: req.user, capability, scope, reason,
+    app: req.appRow, user: req.user, capability, scope, reason,
     via: channelOf(req) === 'session' ? 'dashboard' : 'api',
   });
   res.status(out.created ? 201 : 200).json(out);
@@ -41,7 +41,7 @@ router.post('/apps/:slug/capability-requests', requireAuth, requireAppAccess, (r
 
 /** POST /api/apps/:slug/capability-requests/:id/cancel — the requester or the owner. */
 router.post('/apps/:slug/capability-requests/:id/cancel', requireAuth, requireAppAccess, (req, res) => {
-  res.json({ request: cancelRequest(getDb(), { app: req.app, user: req.user, id: req.params.id }) });
+  res.json({ request: cancelRequest(getDb(), { app: req.appRow, user: req.user, id: req.params.id }) });
 });
 
 /** GET /api/capability-requests?status=pending|unreviewed|active|flagged|denied|all&capability= — platform admins. */

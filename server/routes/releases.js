@@ -17,18 +17,18 @@ import { listReleases, parseReleaseQuery, releasesCsv, setReleaseLabel } from '.
 const router = Router();
 
 function requireReleaseReader(req, _res, next) {
-  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.app)) return next();
+  if (isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) return next();
   next(new AppError('Only an owner or admin of this app can see its release log.', 403, 'FORBIDDEN'));
 }
 
 router.get('/apps/:slug/releases', requireAuth, requireAppAccess, requireReleaseReader, (req, res) => {
-  // Not req.query: requireAppAccess replaces req.app with the app row.
+  // Parsed from the URL (from when requireAppAccess shadowed Express's req.app).
   const params = Object.fromEntries(new URL(req.originalUrl, 'http://x').searchParams);
   const q = parseReleaseQuery(params);
-  const out = listReleases(getDb(), req.app, q);
+  const out = listReleases(getDb(), req.appRow, q);
   if (params.format === 'csv') {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${req.app.slug}-releases.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${req.appRow.slug}-releases.csv"`);
     return res.send(releasesCsv(out.releases));
   }
   res.json(out);
@@ -37,7 +37,7 @@ router.get('/apps/:slug/releases', requireAuth, requireAppAccess, requireRelease
 router.put('/apps/:slug/releases/:id/label', requireAuth, requireAppAccess, requireReleaseReader, auditMiddleware('release-label-update'), (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) throw new AppError('Release not found', 404, 'NOT_FOUND');
-  res.json(setReleaseLabel(getDb(), req.app, id, req.body?.label));
+  res.json(setReleaseLabel(getDb(), req.appRow, id, req.body?.label));
 });
 
 export default router;

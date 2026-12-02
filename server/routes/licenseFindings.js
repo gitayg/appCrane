@@ -12,7 +12,7 @@ const router = Router();
 /** GET /api/apps/:slug/license-findings — this app's unique findings (members). */
 router.get('/apps/:slug/license-findings', requireAuth, requireAppAccess, (req, res) => {
   const db = getDb();
-  res.json({ policy: getLicensePolicy(db), ...licenseFindings(db, { appId: req.app.id }) });
+  res.json({ policy: getLicensePolicy(db), ...licenseFindings(db, { appId: req.appRow.id }) });
 });
 
 /** GET /api/image-trust/license-findings — every app's unique findings (platform admin). */

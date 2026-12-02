@@ -66,6 +66,8 @@ test('a second open access request is refused with 409 and the existing id', asy
 test('another user, another app, and a feature request are not affected', async () => {
   assert.equal((await post('bob', access())).status, 200);
   assert.equal((await post('alice', access('dedup-other'))).status, 200);
+  // A feature request needs access to the app (v2.151.4), so alice gets it first.
+  db.prepare("INSERT INTO app_user_roles (app_id, user_id, app_role) SELECT id, ?, 'user' FROM apps WHERE slug = 'dedup-app'").run(alice);
   assert.equal((await post('alice', { message: 'Please add dark mode', app_slug: 'dedup-app' })).status, 200);
   assert.equal((await post('alice', { message: 'Please add dark mode', app_slug: 'dedup-app' })).status, 200);
 });

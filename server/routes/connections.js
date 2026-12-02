@@ -74,7 +74,7 @@ export const appRouter = Router();
 
 function requireConnectionViewer(req, _res, next) {
   if (req.user.role === 'platform_admin') return next();
-  const tier = roleForUserOnApp(req.user, req.app);
+  const tier = roleForUserOnApp(req.user, req.appRow);
   if (tier !== 'owner' && tier !== 'admin') return next(new AppError('Only an owner or admin of this app can see its connections.', 403, 'FORBIDDEN'));
   next();
 }
@@ -84,7 +84,7 @@ appRouter.get('/:slug/connections', requireAuth, requireAppAccess, requireConnec
   const connections = listConnections(db).filter((c) => c.enabled).map((c) => ({
     name: c.name, provider: c.provider, description: c.description, capability: c.capability, gateway_path: c.gateway_path,
     forward_identity: c.forward_identity, rate_per_minute: c.rate_per_minute,
-    grants: activeGrantRows(db, req.app.id, c.capability).map((g) => publicRow(db, g)),
+    grants: activeGrantRows(db, req.appRow.id, c.capability).map((g) => publicRow(db, g)),
   }));
-  res.json({ app: req.app.slug, connections, usage: usageSummary({ appId: req.app.id, days: queryParam(req, 'days') }, db) });
+  res.json({ app: req.appRow.slug, connections, usage: usageSummary({ appId: req.appRow.id, days: queryParam(req, 'days') }, db) });
 });

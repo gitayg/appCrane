@@ -16,7 +16,7 @@ const router = Router();
 router.get('/apps/:slug/github-sync', requireAuth, requireAppAccess, async (req, res) => {
   const flag = new URL(req.originalUrl, 'http://local').searchParams.get('refresh');
   const refresh = flag === '1' || flag === 'true';
-  res.json(await getGithubSyncStatus(req.app, { refresh }));
+  res.json(await getGithubSyncStatus(req.appRow, { refresh }));
 });
 
 export default router;

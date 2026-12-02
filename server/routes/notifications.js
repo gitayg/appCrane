@@ -14,7 +14,7 @@ router.get('/:slug/notifications', requireAppAccess, (req, res) => {
   const db = getDb();
   const config = db.prepare(
     'SELECT * FROM notification_configs WHERE user_id = ? AND app_id = ?'
-  ).get(req.user.id, req.app.id);
+  ).get(req.user.id, req.appRow.id);
 
   res.json({ config: config || null });
 });
@@ -38,7 +38,7 @@ router.put('/:slug/notifications', requireAppUser, (req, res) => {
       on_app_down = excluded.on_app_down,
       on_app_recovered = excluded.on_app_recovered
   `).run(
-    req.user.id, req.app.id, email,
+    req.user.id, req.appRow.id, email,
     on_deploy_success ? 1 : 0,
     on_deploy_fail ? 1 : 0,
     on_app_down ? 1 : 0,
@@ -47,7 +47,7 @@ router.put('/:slug/notifications', requireAppUser, (req, res) => {
 
   const config = db.prepare(
     'SELECT * FROM notification_configs WHERE user_id = ? AND app_id = ?'
-  ).get(req.user.id, req.app.id);
+  ).get(req.user.id, req.appRow.id);
 
   res.json({ config, message: 'Notification preferences updated' });
 });
@@ -59,7 +59,7 @@ router.post('/:slug/notifications/test', requireAppUser, async (req, res) => {
   const db = getDb();
   const config = db.prepare(
     'SELECT * FROM notification_configs WHERE user_id = ? AND app_id = ?'
-  ).get(req.user.id, req.app.id);
+  ).get(req.user.id, req.appRow.id);
 
   if (!config) throw new AppError('Configure notifications first', 400, 'NOT_CONFIGURED');
 
@@ -67,10 +67,10 @@ router.post('/:slug/notifications/test', requireAppUser, async (req, res) => {
     const { sendEmail } = await import('../services/emailService.js');
     await sendEmail({
       to: config.email,
-      subject: `[DeployHub] Test notification for ${req.app.name}`,
-      text: `This is a test notification from DeployHub for app "${req.app.name}" (${req.app.slug}).\n\nIf you received this, notifications are working correctly.`,
+      subject: `[DeployHub] Test notification for ${req.appRow.name}`,
+      text: `This is a test notification from DeployHub for app "${req.appRow.name}" (${req.appRow.slug}).\n\nIf you received this, notifications are working correctly.`,
       // v2.21.29: match the real notifications — send as the app's own name.
-      fromName: req.app.name,
+      fromName: req.appRow.name,
     });
     res.json({ message: `Test email sent to ${config.email}` });
   } catch (e) {
