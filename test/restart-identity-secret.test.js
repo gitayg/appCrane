@@ -33,6 +33,9 @@ process.env.PATH = `${SHIM}:${process.env.PATH}`;
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// stop at the built-in gVisor default.
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 const KEY = generateApiKey('dhk_user');
 const uid = db.prepare("INSERT INTO users (name,email,role,active,api_key_hash) VALUES ('o','o@t.test','user',1,?)").run(hashApiKey(KEY)).lastInsertRowid;

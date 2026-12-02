@@ -1,4 +1,7 @@
 {
+  "2.151.6": [
+    "Every change to AppCrane now runs the full test suite on a clean Linux machine before it ships."
+  ],
   "2.151.5": [
     "FIPS mode downloads a Caddy rebuilt with up-to-date dependencies, checked against its pinned hash.",
     "FIPS database images are pinned by digest, so a tag pushed again cannot change what a FIPS server runs."

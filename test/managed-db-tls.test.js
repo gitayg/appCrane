@@ -382,6 +382,9 @@ test('startApp: the certificate mount is read-only; ordinary mounts are unchange
   try {
     const { startApp } = await import('../server/services/docker.js');
     getDb().prepare("INSERT INTO apps (name, slug, slot) VALUES ('M', 'tls-mount', 9)").run();
+    // The docker shim answers `docker info` with no runtime list; pin runc so the start does
+    // not stop at the built-in gVisor default.
+    getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
     if (existsSync(ARGV_LOG)) rmSync(ARGV_LOG);
     await startApp({
       slug: 'tls-mount', env: 'production', image: 'img', hostPort: 4999,

@@ -1,0 +1,49 @@
+name: Tests
+
+# The full node:test suite (`npm test`), so a branch protection rule can require it.
+# Many tests drive the real Docker daemon (managed databases, container networking,
+# host-hardening scripts in privileged containers) and skip themselves when no daemon
+# answers; ubuntu-latest ships a running Docker, and the first step fails the job if it
+# does not, so a missing daemon cannot turn those tests into silent skips.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # jq: scripts/safe-boot.sh parses the pending self-update with it; rsync: the
+      # perf-reqpath-event-loop test checks for it. Both ship on ubuntu-latest.
+      - name: Docker daemon and host tools are present
+        run: |
+          docker version --format 'server {{.Server.Version}}'
+          for t in git jq rsync zip curl gpg; do command -v "$t"; done
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            studio-web/package-lock.json
+
+      - run: npm ci
+
+      # The *-ui-wiring tests load TypeScript from studio-web's own node_modules to parse
+      # the dashboard sources.
+      - run: npm ci --prefix studio-web
+
+      - run: npm test

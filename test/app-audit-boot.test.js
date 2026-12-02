@@ -96,9 +96,17 @@ test('read and settings routes answer behind their guards', async () => {
 });
 
 test('the delivery and retention workers are registered in Job Health', async () => {
-  const r = await get('/api/settings/job-health', adminKey);
-  assert.equal(r.status, 200);
-  const text = await r.text();
+  // The server answers /api/info before the rest of boot (Caddy reload, workers) has run, and
+  // on a host without Caddy that reload alone takes most of a second: wait for the job to be
+  // registered rather than racing boot.
+  let text = '';
+  for (const until = Date.now() + 30000; Date.now() < until;) {
+    const r = await get('/api/settings/job-health', adminKey);
+    assert.equal(r.status, 200);
+    text = await r.text();
+    if (text.includes('app-audit-streams') && text.includes('app-audit-retention')) break;
+    await new Promise((res) => setTimeout(res, 200));
+  }
   assert.ok(text.includes('app-audit-streams'), 'app-audit-streams job');
   assert.ok(text.includes('app-audit-retention'), 'app-audit-retention job');
 });

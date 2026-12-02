@@ -115,6 +115,9 @@ function runsFor(slug) {
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// stop at the built-in gVisor default.
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 
 const { deployApp } = await import('../server/services/deployer.js');

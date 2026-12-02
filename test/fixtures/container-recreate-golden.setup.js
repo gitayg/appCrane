@@ -25,6 +25,10 @@ export async function prepare(root) {
   process.env.PORT = '5001';
   delete process.env.CRANE_DOMAIN;
   delete process.env.HOST_GATEWAY_IP;
+  // The recording was made on a host with no swap; --memory-swap follows the host's
+  // /proc/swaps (services/hostSwap.js), so a Linux host with swap would change the argv.
+  process.env.APPCRANE_PROC_SWAPS = join(DATA, 'proc-swaps');
+  writeFileSync(process.env.APPCRANE_PROC_SWAPS, 'Filename\tType\tSize\tUsed\tPriority\n');
   const SHIM = join(DATA, 'bin');
   const LOG = join(DATA, 'docker-argv.log');
   mkdirSync(SHIM, { recursive: true });
@@ -58,6 +62,9 @@ process.stdout.write('0123456789abcdef\\n');
   initDb();
   const db = getDb();
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('memory_admission_mode', 'off')").run();
+  // The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+  // stop at the built-in gVisor default.
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
   const KEY = generateApiKey('dhk_user');
   const uid = db.prepare("INSERT INTO users (name,email,role,active,api_key_hash) VALUES ('o','o@t.test','user',1,?)").run(hashApiKey(KEY)).lastInsertRowid;
   for (const s of SHAPES) {

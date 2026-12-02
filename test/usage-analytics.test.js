@@ -85,7 +85,6 @@ db.prepare('INSERT INTO app_visits (user_id, app_id, day) VALUES (?, ?, ?)').run
 const q = (params) => usage.parseUsageQuery(params, NOW);
 const run = (params, perUser = true) => usage.appUsage(db, app, { ...q(params), perUser, now: NOW });
 
-after(() => { activity._resetActivityForTests(); usage._setUsageClockForTests(null); });
 
 // ── metrics ─────────────────────────────────────────────────────────────────
 
@@ -206,7 +205,13 @@ api.use('/api', usageRoutes);
 api.use(errorHandler);
 const server = await new Promise(r => { const s = api.listen(0, '127.0.0.1', () => r(s)); });
 const BASE = `http://127.0.0.1:${server.address().port}`;
-after(() => { server.closeAllConnections?.(); server.close(); });
+// One hook, registered after the last top-level await: node:test runs root after() hooks
+// once the tests queued so far finish, so a hook registered before the `await import` above
+// reset the injected clock before the HTTP tests ran (they then saw the real date).
+after(() => {
+  server.closeAllConnections?.(); server.close();
+  activity._resetActivityForTests(); usage._setUsageClockForTests(null);
+});
 
 async function call(as, method, path, body) {
   const res = await fetch(`${BASE}${path}`, {

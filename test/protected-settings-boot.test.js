@@ -92,9 +92,17 @@ test('the protected route answers through the real mount, ahead of /api/settings
 });
 
 test('the Docker version check is started at boot', async () => {
-  const r = await call('GET', '/api/settings/job-health', { 'x-api-key': adminKey });
-  assert.equal(r.status, 200);
-  const job = r.body.jobs.find((j) => j.id === 'docker-version');
+  // The server answers /api/info before the rest of boot (Caddy reload, workers) has run, and
+  // on a host without Caddy that reload alone takes most of a second: wait for the job to be
+  // registered rather than racing boot.
+  let job;
+  for (const until = Date.now() + 30000; Date.now() < until;) {
+    const r = await call('GET', '/api/settings/job-health', { 'x-api-key': adminKey });
+    assert.equal(r.status, 200);
+    job = r.body.jobs.find((j) => j.id === 'docker-version');
+    if (job?.started_in_process) break;
+    await new Promise((res) => setTimeout(res, 200));
+  }
   assert.equal(job.started_in_process, true, JSON.stringify(job));
   assert.notEqual(job.status, 'disabled');
 });

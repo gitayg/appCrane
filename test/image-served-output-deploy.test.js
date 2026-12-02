@@ -49,6 +49,9 @@ for (const lvl of ['warn', 'info', 'debug', 'error']) logger[lvl] = () => {};
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// stop at the built-in gVisor default.
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 db.prepare("INSERT INTO settings (key, value) VALUES ('memory_admission_mode', 'off')").run();
 

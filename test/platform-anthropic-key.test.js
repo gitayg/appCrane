@@ -61,6 +61,9 @@ const settingsRouter = (await import('../server/routes/settings.js')).default;
 const appstudioRouter = (await import('../server/routes/appstudio.js')).default;
 
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// stop at the built-in gVisor default.
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 
 const KEY = 'sk-ant-api03-PLATFORM-KEY-UNDER-TEST-0001';

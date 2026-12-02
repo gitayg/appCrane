@@ -40,6 +40,9 @@ const CONTAINERS = [];
 after(async () => {
   for (const n of CONTAINERS) { try { execFileSync('docker', ['rm', '-f', n], { stdio: 'pipe' }); } catch (_) {} }
   try { (await import('../server/services/healthChecker.js')).stopHealthChecker(); } catch (_) {}
+  // On Linux the real coder container start also starts the egress proxy on the egress
+  // bridge's gateway; left listening, it keeps this test process alive after the last test.
+  try { await (await import('../server/services/egress/proxy.js')).stopEgressProxy(); } catch (_) {}
   // The containers wrote here as uid 100 (new .git/objects dirs, mode 755): a
   // non-root host user cannot unlink inside them, so remove as root in a container.
   if (DOCKER) {

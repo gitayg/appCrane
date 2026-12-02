@@ -84,11 +84,19 @@ test('the router is mounted: admin-only overview, public not-me link', async () 
 });
 
 test('the stale sweep job is registered with Job Health', async () => {
-  const r = await fetch(`${base}/api/settings/job-health`, { headers: { 'X-API-Key': ADMIN_KEY } });
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  const jobs = Array.isArray(body) ? body : body.jobs;
-  const job = jobs.find((j) => j.id === 'signin-stale-sweep');
+  // The server answers /api/info before the rest of boot (Caddy reload, workers) has run, and
+  // on a host without Caddy that reload alone takes most of a second: wait for the job to be
+  // registered rather than racing boot.
+  let job;
+  for (const until = Date.now() + 30000; Date.now() < until;) {
+    const r = await fetch(`${base}/api/settings/job-health`, { headers: { 'X-API-Key': ADMIN_KEY } });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    const jobs = Array.isArray(body) ? body : body.jobs;
+    job = jobs.find((j) => j.id === 'signin-stale-sweep');
+    if (job?.started_in_process) break;
+    await new Promise((res) => setTimeout(res, 200));
+  }
   assert.ok(job, 'listed');
   assert.equal(job.started_in_process, true, 'started at boot');
 });

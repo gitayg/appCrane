@@ -101,7 +101,9 @@ if (dockerUp()) {
 }
 
 const dk = (...a) => execFileSync('docker', a, { encoding: 'utf8', timeout: 400000, stdio: ['ignore', 'pipe', 'pipe'] });
-const sh = (name, body) => dk('exec', name, 'bash', '-c', body);
+// umask pinned: the expected modes (755 for a directory made with mkdir -p) assume 022, and a
+// docker exec under nested Docker was measured running with 0000.
+const sh = (name, body) => dk('exec', name, 'bash', '-c', `umask 022\n${body}`);
 function waitBooted(name) {
   for (let i = 0; i < 120; i++) {
     try {

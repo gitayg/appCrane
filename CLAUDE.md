@@ -68,6 +68,10 @@ Run `git fetch origin && npm run version:next` (add `--minor` for a feature rele
 key). Parallel branches kept claiming the same next patch; `version-guard.yml` now fails a
 PR whose number is not above the current main, and fails main if a merge reuses one. Tests
 need Node 24 (`.nvmrc`); `npm test` stops with one line on any other version.
+`.github/workflows/test.yml` runs the full suite on every push to main and every
+pull request (ubuntu-latest, Docker). A test that starts containers pins
+`container_runtime_default=runc` after `initDb()`: the test docker shims answer
+`docker info` with no runtime list, and the built-in gVisor default refuses then.
 
 ## Releasing: FIPS artifacts have their own tags
 The FIPS pieces are built by their own workflows on their own tags, not on `v*`:

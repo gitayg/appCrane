@@ -99,6 +99,9 @@ process.env.GIT_SHIM_SHA = CLONE_SHA;
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// The docker shim answers `docker info` with no runtime list; pin runc so starts do not
+// stop at the built-in gVisor default.
+getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 const { setServiceConfig } = await import('../server/services/githubService.js');
 const { callTool } = await import('../server/services/mcpTools.js');
