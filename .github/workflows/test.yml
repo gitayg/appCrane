@@ -20,6 +20,14 @@ concurrency:
 
 jobs:
   test:
+    # One runner took about four hours for the whole suite (the first run passed 1,713
+    # tests with no failure before the 60-minute limit), so the files are split across
+    # parallel jobs with node:test's --test-shard. Each job gets its own Docker daemon.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    name: test (${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -46,4 +54,6 @@ jobs:
       # the dashboard sources.
       - run: npm ci --prefix studio-web
 
-      - run: npm test
+      - run: npm run test:shard
+        env:
+          TEST_SHARD: ${{ matrix.shard }}/8
