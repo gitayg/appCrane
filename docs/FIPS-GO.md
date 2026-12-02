@@ -116,7 +116,7 @@ the same way as Caddy.
 On a pull request touching `infra/fips` it builds both and publishes nothing.
 
 `scripts/fips-caddy.sh` downloads from the release tag named in its
-`RELEASE_TAG` (`fips-go-v1`). Tag that name for the first release.
+`RELEASE_TAG` (`fips-go-v2` since v2.151.5). A new tag per Caddy dependency change: the build is reproducible (a local `docker buildx build` of the same commit gives the same bytes), so the hashes can be pinned from one architecture's CI run plus a local build, then the tag is pointed at the commit that carries them.
 
 ## Installing on a host
 

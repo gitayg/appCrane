@@ -32,10 +32,12 @@ export const FIPS_IMAGE_ENGINES = Object.freeze(['postgres', 'mariadb', 'redis']
 export const DEFAULT_FIPS_IMAGE_REGISTRY = 'ghcr.io/gitayg';
 
 /** Tags pushed by fips-images.yml: the server version, then the OpenSSL build. */
+// Pinned by digest from the first fips-images.yml run of tag fips-images-v1, so a
+// re-pushed tag cannot change what a FIPS server pulls.
 export const FIPS_IMAGE_TAGS = Object.freeze({
-  postgres: '16.16-openssl3.5.9',
-  mariadb: '11.4.14-openssl3.5.9',
-  redis: '8.10.3-openssl3.5.9',
+  postgres: '16.16-openssl3.5.9@sha256:eeaaacfbead0b5c67e4743dec1af8b65a65b45000411e4574b35b6c696348f81',
+  mariadb: '11.4.14-openssl3.5.9@sha256:13f7ffcece248a9d9c7e71315b4fe95c268477e95251cfaa068159602f6a5e02',
+  redis: '8.10.3-openssl3.5.9@sha256:92962ac1781e4eb68f34923cf120a5194cf1df858e7f2c033f51e48667fc3015',
 });
 
 export const UPSTREAM_IMAGES = Object.freeze({

@@ -1,4 +1,8 @@
 {
+  "2.151.5": [
+    "FIPS mode downloads a Caddy rebuilt with up-to-date dependencies, checked against its pinned hash.",
+    "FIPS database images are pinned by digest, so a tag pushed again cannot change what a FIPS server runs."
+  ],
   "2.151.4": [
     "1Password references by id and apps that reuse a deleted or renamed app's name are checked so they reach only their own secrets in an outside store.",
     "Keys and people reach requests only on apps they can open: MCP keys keep to their apps when moving or listing requests, filing a request about an app needs access to it (asking for access still works), and who-else-is-here avatars are shared only with people who can open the app.",

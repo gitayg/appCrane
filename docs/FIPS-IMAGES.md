@@ -15,6 +15,8 @@ new managed databases.
 | MariaDB 11.4 | `mariadb:11.4.14-noble` | `ghcr.io/<owner>/appcrane-mariadb-fips` | `11.4.14-openssl3.5.9` |
 | MariaDB 12.3 | `mariadb:12.3.4-noble` | same | `12.3.4-openssl3.5.9` |
 | Redis 8.10 | `redis:8.10.3-trixie` | `ghcr.io/<owner>/appcrane-redis-fips` | `8.10.3-openssl3.5.9` |
+
+AppCrane's defaults (`FIPS_IMAGE_TAGS` in `server/services/fipsImages.js`) name each image by tag **and** the digest the first `fips-images-v1` build printed, so a re-pushed tag cannot change what a FIPS server pulls.
 | Studio | `node:24.22.3-bookworm-slim` | `ghcr.io/<owner>/appcrane-studio-fips` | `node24.22.3-openssl3.5.9` |
 
 Each image is the official image with these additions:

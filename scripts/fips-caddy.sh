@@ -24,12 +24,12 @@ set -euo pipefail
 # Change these together with infra/fips/caddy and docs/FIPS-GO.md.
 CADDY_VERSION="2.11.9"
 GOFIPS140="v1.0.0"
-RELEASE_TAG="fips-go-v1"
+RELEASE_TAG="fips-go-v2"
 RELEASE_BASE="https://github.com/gitayg/appCrane/releases/download/${RELEASE_TAG}"
 # shellcheck disable=SC2034 # read through ${!var} in cmd_install
-SHA256_amd64="b003f19cde0acc079569b689cef9534728884fccd1587918b12a5a1308e38fea"
+SHA256_amd64="c8e5130d74c1c35f16c1e250846f83db5ff04af0b64fece54eaa115e3bbe31ee"
 # shellcheck disable=SC2034
-SHA256_arm64="cb755d13390bfaab6a085a06157d38a85615e693f47c0919d2c20b8fe877bfe8"
+SHA256_arm64="6fedc36c5a80f94e981936addf7ee8bc4eb065adb1664acd8f20dc30852da44c"
 # -------------------------------------------------------------------------
 
 BIN="${FIPS_CADDY_BIN:-/usr/bin/caddy}"
