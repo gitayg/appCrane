@@ -1,4 +1,7 @@
 {
+  "2.151.8": [
+    "The automatic tests also check host hardening's firewall setup on Ubuntu 20.04 servers."
+  ],
   "2.151.7": [
     "AppCrane's automatic tests now run in parallel, so every change is checked in minutes instead of hours."
   ],

@@ -38,6 +38,13 @@ jobs:
           docker version --format 'server {{.Server.Version}}'
           for t in git jq rsync zip curl gpg; do command -v "$t"; done
 
+      # test/host-network.test.js runs host hardening in an ubuntu:20.04 container, whose
+      # iptables is the legacy backend. The runner's kernel does not load the legacy
+      # tables until asked (the 20.04 container reported "can't initialize iptables table
+      # `filter'"); a real 20.04 host loads them at boot.
+      - name: Load the legacy iptables modules
+        run: sudo modprobe -a ip_tables iptable_filter iptable_nat ip6_tables ip6table_filter ip6table_nat
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
