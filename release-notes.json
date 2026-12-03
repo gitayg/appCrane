@@ -1,4 +1,7 @@
 {
+  "2.152.1": [
+    "The dashboard uses React Router 7.18.7, which closes three security advisories. The dashboard does not render pages on the server, so none of them could be exploited in AppCrane."
+  ],
   "2.152.0": [
     "AppCrane Pro groundwork: Settings > Security shows an AppCrane Pro card with this server's install ID and a place to paste a licence key.",
     "A licence key is checked on the server itself, with no call home, and a 14-day grace period after it expires.",
