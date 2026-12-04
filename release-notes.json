@@ -1,4 +1,7 @@
 {
+  "2.152.2": [
+    "AppCrane Pro licence keys can now be checked: the public key they are verified against is built in. Nothing is restricted yet."
+  ],
   "2.152.1": [
     "The dashboard uses React Router 7.18.7, which closes three security advisories. The dashboard does not render pages on the server, so none of them could be exploited in AppCrane."
   ],

@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 // Public keys are base64 of the raw 32-byte Ed25519 key (not PEM). The owner
 // adds the line printed by appcrane-pro's bin/keygen.mjs; the private half
 // stays with the owner and never enters any repository or server.
-export const LICENCE_PUBLIC_KEYS = [];
+export const LICENCE_PUBLIC_KEYS = ['yWUJfLlsQMdSQ3QzaB42ZL33IvaHyiYsbBk8bx9cA8M='];
 
 export const GRACE_DAYS = 14;
 export const LICENCE_PREFIX = 'appcrane-pro-1';
