@@ -49,6 +49,11 @@ export async function deployArtifact({
     drop();
     throw new Error('env must be production or sandbox');
   }
+  if (env === 'production') {
+    // Dual approval: production takes a promotion request, never a bundle.
+    const { assertDirectProductionAllowed } = await import('./productionApproval.js');
+    try { assertDirectProductionAllowed(getDb(), app, 'an artifact deploy'); } catch (e) { drop(); throw e; }
+  }
   try {
     const { assertNoRestoreInProgress } = await import('./managedDbRestoreGuard.js');
     assertNoRestoreInProgress(app.slug, env);

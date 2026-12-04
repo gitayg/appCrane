@@ -1,4 +1,10 @@
 {
+  "2.154.0": [
+    "A platform admin can now require two approvals for an app's production releases: one from an app owner and one from a platform admin. Someone who is both can approve on their own.",
+    "With it on, Promote asks for approval instead of promoting. The request waits on the app's Overview tab, showing who has approved, and production changes only once both sides approve the exact sandbox release that was requested.",
+    "Direct deploys to production and automatic deploys on push are turned away for these apps, and auto-patch fixes wait in sandbox for the same two approvals. Rollbacks and restarts work as before.",
+    "Requests that are not approved within 7 days expire, and the people who still need to approve are e-mailed."
+  ],
   "2.153.0": [
     "RCE auto-patch now fixes apps whose vulnerable npm package is locked in a subfolder, such as a frontend in client/ with its own package-lock.json. Before, only the lockfile at the root of the repository was patched and such fixes always went to a person.",
     "When the same vulnerable version is locked in several folders, every one of them is bumped in a single commit. If any of those folders cannot be patched safely, none is, and the note and e-mail name the folder and the reason.",

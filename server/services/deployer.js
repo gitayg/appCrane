@@ -1153,6 +1153,10 @@ function releaseTimestamp() {
 
 export async function promoteApp(app, userId, opts = {}) {
   const db = getDb();
+  // Dual approval (productionApproval.js): with it on, only a promotion request
+  // both sides approved reaches this point; its id travels to deployApp.
+  (await import('./productionApproval.js')).assertPromotionApproved({ db, app, opts });
+  const approval = opts.approvedPromotionId != null ? { approvedPromotionId: opts.approvedPromotionId } : {};
 
   const sandboxDeploy = db.prepare(
     "SELECT * FROM deployments WHERE app_id = ? AND env = 'sandbox' AND status = 'live' ORDER BY started_at DESC LIMIT 1"
@@ -1214,6 +1218,7 @@ export async function promoteApp(app, userId, opts = {}) {
       imageRef: sandboxDeploy.image_ref,
       commitHash: sandboxDeploy.commit_hash,
       releaseCheckDelta: opts.releaseCheckDelta,
+      ...approval,
     }).catch(err => {
       log.error(`Promote (image) ${newDeployId} for ${app.slug} failed: ${err.message}`);
     });
@@ -1258,7 +1263,7 @@ export async function promoteApp(app, userId, opts = {}) {
     // sandbox. A fresh build (not the sandbox image) is still required so the
     // bundler bakes the prod base path /<slug>/. deployApp clones managed repos
     // with the service-account token, so this works for source_type='managed'.
-    deployApp(freshDeployId, app, 'production', prodPorts, { targetCommit: sandboxDeploy.commit_sha || sandboxDeploy.commit_hash, freshBase: opts.freshBase === true, releaseCheckDelta: opts.releaseCheckDelta }).catch(err => {
+    deployApp(freshDeployId, app, 'production', prodPorts, { targetCommit: sandboxDeploy.commit_sha || sandboxDeploy.commit_hash, freshBase: opts.freshBase === true, releaseCheckDelta: opts.releaseCheckDelta, ...approval }).catch(err => {
       log.error(`Promote build ${freshDeployId} for ${app.slug} failed: ${err.message}`);
     });
     return { deployment_id: freshDeployId, status: 'pending', mode: 'rebuild', version: sandboxDeploy.version, from_sandbox: sandboxDeploy.id };
@@ -1364,6 +1369,7 @@ export async function promoteApp(app, userId, opts = {}) {
       commitHash: sandboxDeploy.commit_hash,
       expectTreeSha: sandboxDeploy.tree_sha256 || null,
       releaseCheckDelta: opts.releaseCheckDelta,
+      ...approval,
     }).catch(e => {
       log.error(`Promote deploy failed for ${app.slug}-production (deployment #${newDeployId}): ${e.message}`);
     });
@@ -1378,6 +1384,19 @@ export async function promoteApp(app, userId, opts = {}) {
 
 export async function deployApp(deployId, app, env, ports, opts = {}) {
   const db = getDb();
+  // Dual approval: every production deploy is checked here, whichever path
+  // started it, before anything is pulled, built or stopped. A rollback, a
+  // redeploy of the live release and an approved promotion pass; any other new
+  // release is refused and its row marked failed.
+  if (env === 'production') {
+    try {
+      (await import('./productionApproval.js')).assertProductionDeployApproved({ db, app, deployId, opts });
+    } catch (e) {
+      db.prepare(`UPDATE deployments SET status = 'failed', finished_at = datetime('now'), failure_reason = ?, log = COALESCE(log, '') || ?
+        WHERE id = ? AND status IN ('pending', 'building', 'deploying')`).run(e.message, `\nRefused: ${e.message}`, deployId);
+      throw e;
+    }
+  }
   recordDeployEvent(deployId, 'started');
 
   // One read per deploy, before anything is pulled or built: an unresolved

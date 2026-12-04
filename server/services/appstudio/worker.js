@@ -744,6 +744,15 @@ async function handleOpenPr(job) {
     closeRequest(app, { id: enh.id, status: 'merged' }, { resolution: `Resolved by AppStudio.`, prUrl }).catch(() => {});
   } catch (_) {}
 
+  // Dual approval for production: the merge does not ship. Production waits
+  // for a promotion request that an app owner and a platform admin approve.
+  const { dualApprovalOn } = await import('../productionApproval.js');
+  if (dualApprovalOn(db, app.id)) {
+    log.info(`AppStudio: enh #${enh.id} merged; production not deployed (dual approval is on for ${app.slug})`);
+    onLog?.(`[studio] Merged. Production releases of this app need approval from an app owner and a platform admin: deploy to sandbox and request a promotion from the dashboard.`);
+    return;
+  }
+
   // Auto-deploy to production from the default branch after merge
   try {
     const { deployApp } = await import('../deployer.js');

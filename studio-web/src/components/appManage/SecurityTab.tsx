@@ -7,6 +7,7 @@ import { CapabilitiesCard } from '../capabilities/CapabilitiesCard'
 import { AppEgressCard } from '../egress/AppEgressCard'
 import { AutoPatchAppCard } from '../autoPatch/AutoPatchAppCard'
 import { AppAuditCard } from '../appAudit/AppAuditCard'
+import { ProductionApprovalSetting } from './productionApproval'
 import { EnvTable, type EnvRow } from './EnvTable'
 import { healthOf } from './OverviewTab'
 import { errText } from './format'
@@ -70,6 +71,7 @@ export function SecurityTab({ ctx }: { ctx: ManageCtx }) {
     <>
       <EnvTable caption="Security" rows={rows} dots={Object.fromEntries(ENVS.map(e => [e, healthOf(ctx, e).dot]))} />
       <div className="am2-cards">
+        <ProductionApprovalSetting slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <ReleaseCheckPanel slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <IntakeCard slug={slug} onMsg={ctx.onMsg} />
         <AppSupplyChainCard slug={slug} reload={ctx.reload} />

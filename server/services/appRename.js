@@ -317,11 +317,30 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
 
   for (const { env } of liveEnvs) {
     try {
+      // Dual approval for production: the rename redeploys the release already
+      // live there (same bytes or the same commit), never the branch tip, which
+      // would be a new release nobody approved.
+      let opts = {};
+      if (env === 'production') {
+        const { dualApprovalOn } = await import('./productionApproval.js');
+        if (dualApprovalOn(db, app.id)) {
+          const { restorePlan } = await import('./containerRecovery.js');
+          const live = db.prepare(`SELECT d.id AS live_id, d.commit_hash, d.commit_sha, d.release_path, d.tree_sha256, d.image_ref, d.git_ref, a.source_type
+            FROM deployments d JOIN apps a ON a.id = d.app_id
+            WHERE d.app_id = ? AND d.env = 'production' AND d.status = 'live' ORDER BY d.id DESC LIMIT 1`).get(app.id);
+          const plan = live ? restorePlan(live) : { error: 'no live production release is recorded' };
+          if (plan.error) {
+            log.warn(`Rename redeploy of production skipped (dual approval is on and ${plan.error})`);
+            continue;
+          }
+          opts = plan.opts;
+        }
+      }
       const result = db.prepare(
         "INSERT INTO deployments (app_id, env, status, deployed_by) VALUES (?, ?, 'pending', ?)"
       ).run(app.id, env, userId);
       const { deployApp } = await import('./deployer.js');
-      deployApp(result.lastInsertRowid, updatedApp, env, ports).catch((err) => {
+      deployApp(result.lastInsertRowid, updatedApp, env, ports, opts).catch((err) => {
         log.error(`Rename redeploy failed (${env}): ${err.message}`);
       });
     } catch (e) {

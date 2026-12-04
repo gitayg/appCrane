@@ -14,6 +14,7 @@ import {
   MAX_ROLES_PER_APP, RESERVED_KEYS,
 } from './appDefinedRoles.js';
 import { isAdmin } from '../utils/roles.js';
+import { assertDirectProductionAllowed, requestPromotion, viewRequest, describeRequest } from './productionApproval.js';
 import { applyAppRole } from './appRoleChange.js';
 import log from '../utils/logger.js';
 import { validateBypassPaths } from '../utils/authBypassPaths.js';
@@ -1275,6 +1276,7 @@ const TOOLS = [
         throw new Error('Forbidden: deploying to production requires the deploy.production permission for this app.');
       }
       const db = getDb();
+      if (env === 'production') assertDirectProductionAllowed(db, app, 'a direct deploy');
 
       // v2.7.31: deploy-storm guard — refuse a new deploy when one is already
       // in flight for this app+env, so an agent loop calling appcrane_deploy
@@ -1439,8 +1441,19 @@ const TOOLS = [
         throw new Error('Forbidden: only the app owner can promote to production.');
       }
       (await import('./managedDbRestoreGuard.js')).assertNoRestoreInProgress(app.slug, 'production');
-      const { promoteApp } = await import('./deployer.js');
-      const r = await promoteApp(app, user.id);
+      // Dual approval on: a promotion request is created instead (same service
+      // as POST /promote), and production changes when both sides approved.
+      const out = await requestPromotion({ app, user });
+      if (!out.promoted) {
+        const request = viewRequest(getDb(), out.request, user, app);
+        return {
+          app: app.slug,
+          status: 'awaiting_approval',
+          request,
+          message: `Approval requested. ${describeRequest(request)} Production changes when both sides have approved; they approve on the app's page in the dashboard.`,
+        };
+      }
+      const r = out.promoted;
       return {
         app: app.slug,
         deployment_id: r.deployment_id,
@@ -1984,6 +1997,7 @@ const TOOLS = [
       }
 
       const db = getDb();
+      if (env === 'production') assertDirectProductionAllowed(db, app, 'an artifact deploy');
       const row = db.prepare('SELECT * FROM staged_files WHERE token = ?').get(args.token);
       if (!row)                    throw new Error('staged file not found (token unknown or already swept)');
       if (row.user_id !== user.id) throw new Error('staged file is owned by a different user');

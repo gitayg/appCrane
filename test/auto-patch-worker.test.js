@@ -824,3 +824,104 @@ test('remote: an npm: alias of a registry range is not refused', async () => {
   const r = await run();
   assert.equal(r.action, 'applied', r.reason);
 });
+
+test('dual approval for production: the fix stops in sandbox, a promotion request is filed by the system, and the run reads "awaiting approval"', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    const r = await run();
+    assert.equal(r.action, 'awaiting_approval', r.reason);
+    assert.equal(calls.promote.length, 0, 'auto-patch never promotes while dual approval is on');
+    const row = runRow();
+    assert.equal(row.status, 'awaiting_approval');
+    assert.match(row.reason, /promotion request #\d+ is waiting/);
+    const req = db.prepare('SELECT * FROM promotion_requests WHERE id = ?').get(row.promotion_request_id);
+    assert.equal(req.status, 'pending');
+    assert.equal(req.source, 'auto-patch');
+    assert.equal(req.requested_by, null);
+    assert.equal(req.owner_approved_at, null, 'the system approves no side');
+    assert.equal(req.admin_approved_at, null, 'the system approves no side');
+    assert.equal(req.sandbox_deployment_id, row.sandbox_deployment_id);
+    assert.ok(JSON.parse(req.promote_opts_json).releaseCheckDelta, 'the request carries the release-check delta the promote would use');
+    assert.equal(audits('change.auto_patch_awaiting_approval').length, 1);
+    assert.equal(audits('change.auto_patch_fallback').length, 0, 'not recorded as a failure');
+    const mail = db.prepare("SELECT subject FROM email_queue WHERE source = 'auto-patch'").all();
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].subject, /awaiting approval for production/);
+
+    // Owner and platform admin approve: the promote runs pinned to that sandbox, and the run settles.
+    const adminId = Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES ('Ada','ada@acme.test','platform_admin',1,'h-ada','human')").run().lastInsertRowid);
+    const promoted = [];
+    PA._setPromoteForTests(async (a, userId, opts) => {
+      promoted.push(opts);
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, finished_at) VALUES (?, 'production', 'live', ?, datetime('now', '-1 minute'))`).run(a.id, BUMP.slice(0, 8)).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', ?, datetime('now', '+1 minute'))").run(a.id, S.prodDown ? 1 : 0);
+      return { deployment_id: id, status: 'pending', version: null, from_sandbox: opts.expectSandboxDeploymentId };
+    });
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    const o = await PA.approveRequest({ db, app: freshApp, user: owner, requestId: req.id });
+    assert.equal(o.promoted, undefined);
+    const a2 = await PA.approveRequest({ db, app: freshApp, user: db.prepare('SELECT * FROM users WHERE id = ?').get(adminId), requestId: req.id });
+    const prodId = Number(a2.promoted.deployment_id);
+    assert.equal(promoted[0].expectSandboxDeploymentId, row.sandbox_deployment_id);
+    assert.ok(promoted[0].releaseCheckDelta);
+    await PA._settlementsForTests();
+    const settled = runRow();
+    assert.equal(settled.status, 'applied', settled.reason);
+    assert.equal(settled.production_deployment_id, prodId);
+    assert.equal(audits('change.auto_approved').length, 1, 'recorded like a run the worker promoted itself');
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM email_queue WHERE source = 'auto-patch'").get().n, 2, 'awaiting approval, then applied');
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE email = 'ada@acme.test'").run();
+  }
+});
+
+test('dual approval for production: an approved-later promote that fails its health check is rolled back, as the worker\'s own promote is', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  const both = Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES ('Bo','bo@acme.test','platform_admin',1,'h-bo','human')").run().lastInsertRowid);
+  db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(app.id, both);
+  try {
+    const r = await run();
+    assert.equal(r.action, 'awaiting_approval', r.reason);
+    S.prodDown = true;
+    PA._setPromoteForTests(async (a) => {
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, finished_at) VALUES (?, 'production', 'live', ?, datetime('now', '-1 minute'))`).run(a.id, BUMP.slice(0, 8)).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', 1, datetime('now', '+1 minute'))").run(a.id);
+      return { deployment_id: id, status: 'pending' };
+    });
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    await PA.approveRequest({ db, app: freshApp, user: db.prepare('SELECT * FROM users WHERE id = ?').get(both), requestId: runRow().promotion_request_id });
+    await PA._settlementsForTests();
+    assert.equal(runRow().status, 'rolled_back', runRow().reason);
+    assert.equal(calls.rollback.length, 1);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare('DELETE FROM app_user_roles WHERE user_id = ?').run(both);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE id = ?").run(both);
+  }
+});
+
+test('dual approval for production: a rejected request puts the run back with a person', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    await run();
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    PA.rejectRequest({ db, app: freshApp, user: owner, requestId: runRow().promotion_request_id, note: 'not now' });
+    await PA._settlementsForTests();
+    assert.equal(runRow().status, 'fallback');
+    assert.match(runRow().reason, /ended rejected \(not now\)/);
+    assert.equal(audits('change.auto_patch_fallback').length, 1);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE email = 'ada@acme.test'").run();
+  }
+});

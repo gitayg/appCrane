@@ -18,6 +18,7 @@ const label = (run) => RUNTIMES[run.runtime]?.label || run.runtime;
 const HEADLINE = {
   applied: (r) => `Rebuilt on patched ${label(r)} ${r.to_version} in production`,
   rolled_back: (r) => `Rebuild on patched ${label(r)} rolled back: production failed its health check`,
+  awaiting_approval: (r) => `Rebuild on patched ${label(r)} is in sandbox, awaiting approval for production`,
   fallback: (r) => (r.production_deployment_id
     ? `Rebuild on patched ${label(r)} failed in production and was NOT rolled back: act now`
     : `${label(r)} ${r.from_version} needs a person: not rebuilt automatically`),
@@ -33,10 +34,12 @@ export function runtimePatchMail(app, run, { preExisting = [] } = {}) {
     run.commit_sha ? `Commit: ${run.commit_sha.slice(0, 12)} (unchanged; same code on a patched runtime)` : null,
     run.sandbox_deployment_id ? `Sandbox deployment: #${run.sandbox_deployment_id}` : null,
     run.production_deployment_id ? `Production deployment: #${run.production_deployment_id}` : null,
-    run.reason ? `${run.status === 'applied' ? 'Note' : 'Why'}: ${run.reason}` : null,
+    run.reason ? `${run.status === 'applied' ? 'Note' : run.status === 'awaiting_approval' ? 'Status' : 'Why'}: ${run.reason}` : null,
     preExisting.length ? `Already in production before this fix, unchanged by it (${preExisting.length}): ${preExisting.join('; ')}` : null,
   ].filter(Boolean);
-  const intro = run.status === 'applied'
+  const intro = run.status === 'awaiting_approval'
+    ? `The ${label(run)} runtime your app runs has a remote-code-execution flaw. AppCrane rebuilt the same code on the patched runtime and it is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app's page. Nothing has failed.`
+    : run.status === 'applied'
     ? `The ${label(run)} runtime your app ran had a remote-code-execution flaw. AppCrane rebuilt the same code on the patched runtime, checked it in sandbox, and shipped it to production without a person approving it.`
     : run.status === 'rolled_back'
       ? 'The rebuild reached production, failed its health check there, and production was rolled back to the previous release. A person must act: the app still runs the vulnerable runtime.'

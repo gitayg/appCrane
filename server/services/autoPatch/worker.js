@@ -61,6 +61,8 @@ const defaults = {
   },
   usesLocalRepo: async (app) => (await import('../managedRepo.js')).usesLocalRepo(app),
   resolveCommit: async (slug, hash) => (await import('./commits.js')).resolveCommitExact(slug, hash),
+  dualApprovalOn: async (db, appId) => (await import('../productionApproval.js')).dualApprovalOn(db, appId),
+  requestPromotion: async (a) => (await import('../productionApproval.js')).requestPromotion(a),
 };
 
 let testDeps = null;
@@ -185,6 +187,8 @@ function finish(db, app, run, outcome, now = Date.now()) {
 
   if (status === 'applied' || status === 'rolled_back') {
     logAudit(null, app.id, 'change.auto_approved', approvalDetail(db, run, status), 'system');
+  } else if (status === 'awaiting_approval') {
+    logAudit(null, app.id, 'change.auto_patch_awaiting_approval', { ...approvalDetail(db, run, status), promotion_request_id: run.promotion_request_id }, 'system');
   } else {
     logAudit(null, app.id, 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
   }
@@ -192,7 +196,9 @@ function finish(db, app, run, outcome, now = Date.now()) {
     ? `${ACTOR} applied ${run.package} ${run.from_version} → ${run.to_version}${runLockfiles(run).length ? ` in ${runLockfiles(run).join(', ')}` : ''} under "${POLICY_NAME}" (commit ${String(run.commit_sha).slice(0, 12)}, sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}). This request closes itself when the next scan no longer finds the advisory.`
     : status === 'rolled_back'
       ? `${ACTOR} promoted ${run.package} ${run.from_version} → ${run.to_version} to production (#${run.production_deployment_id}); it failed its health check and production was rolled back. ${run.reason || ''} Over to a person.`
-      : `${ACTOR} did not apply this fix: ${run.reason} The request is back on the human flow.`;
+      : status === 'awaiting_approval'
+        ? `${ACTOR} prepared ${run.package} ${run.from_version} → ${run.to_version} (commit ${String(run.commit_sha).slice(0, 12)}): ${run.reason} Production changes when both have approved on the app's page.`
+        : `${ACTOR} did not apply this fix: ${run.reason} The request is back on the human flow.`;
   addNote(db, run.request_id, head, status === 'applied');
   sendAutoPatchMail(db, app, run);
   return run;
@@ -426,13 +432,35 @@ async function execute(db, app, req, run, key, d) {
     throw fallback(`${why}; nothing was promoted (the fix is live in sandbox #${sandboxId}) and ${note}.`);
   }
 
+  // Dual approval for production: this policy approves for no one. The fix
+  // waits in sandbox for an app owner and a platform admin; the request
+  // carries the same pin and release-check delta the promote below would use.
+  if (await d.dualApprovalOn(db, app.id)) {
+    let filed;
+    try {
+      filed = await d.requestPromotion({ db, app: fresh, user: null, source: 'auto-patch', sourceRunId: run.id, promoteOpts: { releaseCheckDelta: delta }, expectSandboxDeploymentId: sandboxId });
+    } catch (e) {
+      throw fallback(`the promotion request could not be filed (${e.message}); the fix is live in sandbox #${sandboxId} and production was not touched.`);
+    }
+    update(db, run, { promotion_request_id: filed.request.id });
+    return new Outcome('awaiting_approval', `the fix is live and healthy in sandbox #${sandboxId}; production releases of this app need approval from an app owner and a platform admin, so promotion request #${filed.request.id} is waiting for them.`);
+  }
+
   let promoted;
   try {
     promoted = await d.promoteApp(fresh, null, { expectSandboxDeploymentId: sandboxId, releaseCheckDelta: delta });
   } catch (e) {
     throw fallback(`promote was refused: ${e.message}`);
   }
-  const prodId = Number(promoted.deployment_id);
+  return afterPromote(db, app, run, Number(promoted.deployment_id), d, fresh);
+}
+
+/**
+ * Everything after production was promoted: wait for the deploy, health-check
+ * it, and roll back when it fails. Shared by the worker's own promote and a
+ * promotion request approved later (settleApprovedRun), so both end the same.
+ */
+async function afterPromote(db, app, run, prodId, d, fresh = app) {
   update(db, run, { production_deployment_id: prodId });
   const prod = await waitForDeployment(db, prodId, d);
   if (prod.status !== 'live') {
@@ -448,6 +476,31 @@ async function execute(db, app, req, run, key, d) {
     throw new Outcome('rolled_back', `production deployment #${prodId} failed its health check after going live; ${how}.`);
   }
   return new Outcome('applied', null);
+}
+
+/**
+ * A run left 'awaiting_approval' whose promotion request ended. Promoted: the
+ * same post-promote steps as the worker's own promote (afterPromote). Anything
+ * else: back to the human flow. Recorded with finish(): audit, note, e-mail.
+ */
+export async function settleApprovedRun(db, runId, request) {
+  const d = dep();
+  const run = db.prepare('SELECT * FROM auto_patch_runs WHERE id = ?').get(runId);
+  if (!run || run.status !== 'awaiting_approval') return null;
+  const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(run.app_id);
+  if (!app) return null;
+  let outcome;
+  if (request.status !== 'promoted' || !request.result_deployment_id) {
+    outcome = fallback(`promotion request #${request.id} ended ${request.status}${request.decision_note ? ` (${request.decision_note})` : ''}; production was not changed.`);
+  } else {
+    try {
+      outcome = await afterPromote(db, app, run, Number(request.result_deployment_id), d);
+    } catch (e) {
+      outcome = e instanceof Outcome ? e : fallback(`unexpected error after the approved promote: ${e.message}`);
+    }
+  }
+  finish(db, app, run, outcome, d.now());
+  return outcome;
 }
 
 /** Look at one request. Returns { action, reason, run_id? }. Never throws. */

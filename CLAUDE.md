@@ -94,6 +94,18 @@ docs/FIPS-IMAGES.md.
 overwriting it made them throw downstream. `test/app-row-shadowing.test.js` fails
 on any code line that reads or assigns `req.app`.
 
+## Dual approval for production: every release path answers to it
+`app_production_approval` (migration 326, `services/productionApproval.js`; its own table, because
+`apps` changes only by a full rebuild, see `test/upload-source-type.test.js`). While it is
+on, production changes only through a promotion request an app owner and a platform admin both
+approved. `deployApp` refuses every production deploy that is not an approved promotion
+(`opts.approvedPromotionId`), a rollback (`opts.rollback`), a redeploy of the live release
+(`opts.releaseCheck: 'skip'`) or a container-recovery row (`auto-heal:` log), and `promoteApp`
+refuses without an approved request. So a new code path that starts a production deploy or a
+promote must either go through `requestPromotion` / refuse with `assertDirectProductionAllowed`,
+or be a redeploy of what is already live. `test/production-release-gate.test.js` fails until
+every `deployApp(` / `promoteApp(` caller is listed there with its gate or its exemption.
+
 ## AppCrane Pro registry (server/pro/)
 Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
 about through `server/pro/index.js`: `has(feature)` (throws on an unknown name) and
