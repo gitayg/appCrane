@@ -1,4 +1,10 @@
 {
+  "2.153.0": [
+    "RCE auto-patch now fixes apps whose vulnerable npm package is locked in a subfolder, such as a frontend in client/ with its own package-lock.json. Before, only the lockfile at the root of the repository was patched and such fixes always went to a person.",
+    "When the same vulnerable version is locked in several folders, every one of them is bumped in a single commit. If any of those folders cannot be patched safely, none is, and the note and e-mail name the folder and the reason.",
+    "Auto-patch notes and owner e-mails name the lockfile that was changed, and when nothing locks the vulnerable version they list the lockfiles that were checked.",
+    "A folder with a dependency npm cannot fetch from the public registry (another folder of the app, a git repository or a tarball URL) is handed to a person up front with the dependency named, and a folder under an npm workspace root is patched only when it is not one of the workspace's members."
+  ],
   "2.152.2": [
     "AppCrane Pro licence keys can now be checked: the public key they are verified against is built in. Nothing is restricted yet."
   ],

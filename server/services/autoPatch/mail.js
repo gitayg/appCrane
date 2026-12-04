@@ -19,11 +19,20 @@ const HEADLINE = {
     : `Auto-patch did not apply ${r.package}: back to you`),
 };
 
+/** The lockfiles a run patches (auto_patch_runs.lockfiles_json), [] when none were recorded. */
+export function runLockfiles(run) {
+  try {
+    const v = JSON.parse(run?.lockfiles_json || '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
 export function autoPatchMail(app, run, { preExisting = [] } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
   const lines = [
     `Advisory: ${run.advisory_id}`,
     `Package: ${run.package} ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''} (${run.ecosystem})`,
+    runLockfiles(run).length ? `Lockfile${runLockfiles(run).length > 1 ? 's' : ''}: ${runLockfiles(run).join(', ')}` : null,
     `Approved by: ${POLICY_NAME} (AppCrane auto-patch), not a person`,
     run.commit_sha ? `Commit: ${run.commit_sha.slice(0, 12)}` : null,
     run.sandbox_deployment_id ? `Sandbox deployment: #${run.sandbox_deployment_id}` : null,

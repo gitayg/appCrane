@@ -12,6 +12,7 @@
  *   createAppRepo(slug, { description, autoInit })
  *   pushFilesToManagedRepo(slug, files, { branch, message })
  *   readManagedRepoFile(slug, path, { branch })
+ *   listManagedRepoDir(slug, dir, { branch })   (auto-patch's lockfile walk)
  *   getBranchHeadSha(slug, branch)          (what supplyChain.js asks GitHub)
  *
  * Deliberate differences from the GitHub versions, each forced by there being
@@ -515,6 +516,42 @@ export async function readManagedRepoFile(slug, path, opts = {}) {
   }
   const buf = await gitAsync(gitDir, ['cat-file', 'blob', sha]);
   return { content: buf.toString('utf-8'), sha, encoding: 'base64', bytes: buf.length };
+}
+
+/**
+ * One folder of the branch tip, not recursive: [{ name, isFile, isDirectory }]
+ * in the shape manifestWalk.js takes from readdirSync. isFile is a regular
+ * blob (100644/100755); a symlink or a submodule is neither, as on disk.
+ * '' is the root. A missing repo, branch or folder is FILE_NOT_FOUND 404.
+ */
+export async function listManagedRepoDir(slug, dir, opts = {}) {
+  if (!slug || typeof slug !== 'string') throw new Error('slug is required');
+  if (dir) assertRepoFilePath(dir);
+  const gitDir = repoPath(slug);
+  const notFound = () => fail('FILE_NOT_FOUND', 404,
+    `'${dir || '/'}' does not exist in this app's managed repository${opts.branch ? ` on branch ${opts.branch}` : ''}.`);
+  if (!localRepoExists(slug)) throw notFound();
+  const branch = assertBranch(opts.branch || await defaultBranchOf(gitDir));
+  const commit = await resolveBranchCommit(gitDir, branch);
+  if (!commit) throw notFound();
+  const args = ['ls-tree', '-z', '--full-tree', commit];
+  if (dir) args.push('--', `${dir}/`);
+  const listing = (await gitAsync(gitDir, args)).toString('utf8');
+  const out = [];
+  for (const line of listing.split('\0')) {
+    if (!line) continue;
+    const tab = line.indexOf('\t');
+    const [mode, type] = line.slice(0, tab).split(' ');
+    const path = line.slice(tab + 1);
+    if (dir && !path.startsWith(`${dir}/`)) continue;
+    out.push({
+      name: dir ? path.slice(dir.length + 1) : path,
+      isFile: type === 'blob' && (mode === '100644' || mode === '100755'),
+      isDirectory: type === 'tree',
+    });
+  }
+  if (dir && out.length === 0) throw notFound();
+  return out;
 }
 
 /**

@@ -80,3 +80,24 @@ test('resolveCommitExact: full SHA only for exactly one matching commit; ambiguo
   assert.equal(await deploymentCommit('cas', { commit_sha: tip, commit_hash: 'zzzz' }), tip);
   assert.equal(await deploymentCommit('cas', { commit_sha: null, commit_hash: ambiguous.slice(0, 4) }), null);
 });
+
+test('listManagedRepoDir + the shared manifest walk find client/ in real git, and never node_modules, dist or a 4th level', async () => {
+  const { listManagedRepoDir } = await import('../server/services/managedRepo.js');
+  const { walkManifests } = await import('../server/services/manifestWalk.js');
+  await lg.createAppRepo('walk');
+  const wid = Number(db.prepare("INSERT INTO apps (name,slug,slot,source_type,repo_backend,branch) VALUES ('walk','walk',961,'managed','local','main')").run().lastInsertRowid);
+  const wapp = db.prepare('SELECT * FROM apps WHERE id = ?').get(wid);
+  const files = ['package-lock.json', 'client/package-lock.json', 'client/src/main.js', 'node_modules/jspdf/package-lock.json',
+    'dist/package-lock.json', '.cache/package-lock.json', 'a/b/c/package-lock.json', 'a/b/c/d/package-lock.json'];
+  await pushFilesToManagedRepo(wapp, files.map((path) => ({ path, content: '{}' })), { branch: 'main', deployOnPush: false });
+
+  const root = await listManagedRepoDir(wapp, '', { branch: 'main' });
+  assert.deepEqual(root.find((e) => e.name === 'client'), { name: 'client', isFile: false, isDirectory: true });
+  assert.deepEqual(root.find((e) => e.name === 'package-lock.json'), { name: 'package-lock.json', isFile: true, isDirectory: false });
+  assert.deepEqual((await listManagedRepoDir(wapp, 'client', { branch: 'main' })).map((e) => e.name).sort(), ['package-lock.json', 'src']);
+  await assert.rejects(listManagedRepoDir(wapp, 'nope', { branch: 'main' }), (e) => e.code === 'FILE_NOT_FOUND');
+
+  const list = async (dir) => { try { return await listManagedRepoDir(wapp, dir, { branch: 'main' }); } catch (e) { if (e.code === 'FILE_NOT_FOUND') return null; throw e; } };
+  const found = (await walkManifests(list, ['package-lock.json'])).map((f) => f.dir);
+  assert.deepEqual(found, ['', 'a/b/c', 'client']);
+});

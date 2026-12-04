@@ -17,8 +17,9 @@ import { logAudit } from '../../middleware/audit.js';
 import { trackJob, jobStarted, setJobDetail } from '../jobHealth.js';
 import { classifyAdvisory } from './classify.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
-import { dependencyMode, verifyNpmBump, NPM_REGISTRY, NPM_HELPER_MEMORY_MB } from './npmBump.js';
-import { sendAutoPatchMail } from './mail.js';
+import { verifyNpmBump, NPM_HELPER_MEMORY_MB } from './npmBump.js';
+import { lockingNpmProjects } from './npmProjects.js';
+import { sendAutoPatchMail, runLockfiles } from './mail.js';
 import { deploymentCommit, isFullSha } from './commits.js';
 import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
 
@@ -39,6 +40,7 @@ const defaults = {
   runBump: async (a) => (await import('./npmBump.js')).runNpmBump(a),
   branchHead: async (app, branch) => (await import('../managedRepo.js')).localBranchHeadSha(app, branch),
   readFile: async (app, path, branch) => (await import('../managedRepo.js')).readManagedRepoFile(app, path, { branch }),
+  listDir: async (app, dir, branch) => (await import('../managedRepo.js')).listManagedRepoDir(app, dir, { branch }),
   push: async (app, files, opts) => (await import('../managedRepo.js')).pushFilesToManagedRepo(app, files, opts),
   deployApp: async (...a) => (await import('../deployer.js')).deployApp(...a),
   promoteApp: async (...a) => (await import('../deployer.js')).promoteApp(...a),
@@ -126,7 +128,7 @@ function beginRun(db, app, req, key) {
   const existing = db.prepare('SELECT * FROM auto_patch_runs WHERE request_id = ?').get(req.id);
   try {
     if (existing) {
-      const r = db.prepare(`UPDATE auto_patch_runs SET status = 'running', started_at = datetime('now'), finished_at = NULL, retry_after = NULL
+      const r = db.prepare(`UPDATE auto_patch_runs SET status = 'running', started_at = datetime('now'), finished_at = NULL, retry_after = NULL, lockfiles_json = NULL
         WHERE id = ? AND status = 'deferred'`).run(existing.id);
       return r.changes ? db.prepare('SELECT * FROM auto_patch_runs WHERE id = ?').get(existing.id) : null;
     }
@@ -165,6 +167,7 @@ function approvalDetail(db, run, outcome) {
     from_version: run.from_version, to_version: run.to_version, commit: run.commit_sha,
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,
     release_check_id: run.release_check_id, request_id: run.request_id, run_id: run.id, reason: run.reason || null,
+    ...(runLockfiles(run).length ? { lockfiles: runLockfiles(run) } : {}),
     ...(preExisting.length ? { pre_existing_findings: preExisting } : {}),
   };
 }
@@ -186,7 +189,7 @@ function finish(db, app, run, outcome, now = Date.now()) {
     logAudit(null, app.id, 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
   }
   const head = status === 'applied'
-    ? `${ACTOR} applied ${run.package} ${run.from_version} → ${run.to_version} under "${POLICY_NAME}" (commit ${String(run.commit_sha).slice(0, 12)}, sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}). This request closes itself when the next scan no longer finds the advisory.`
+    ? `${ACTOR} applied ${run.package} ${run.from_version} → ${run.to_version}${runLockfiles(run).length ? ` in ${runLockfiles(run).join(', ')}` : ''} under "${POLICY_NAME}" (commit ${String(run.commit_sha).slice(0, 12)}, sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}). This request closes itself when the next scan no longer finds the advisory.`
     : status === 'rolled_back'
       ? `${ACTOR} promoted ${run.package} ${run.from_version} → ${run.to_version} to production (#${run.production_deployment_id}); it failed its health check and production was rolled back. ${run.reason || ''} Over to a person.`
       : `${ACTOR} did not apply this fix: ${run.reason} The request is back on the human flow.`;
@@ -326,35 +329,32 @@ async function execute(db, app, req, run, key, d) {
   if (!exactCommit(tip, prodSha)) {
     throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production deployment #${prodLive.id} runs ${prodSha.slice(0, 12)}); a person must promote them first.`);
   }
-  const pkgText = await readJson(d, app, 'package.json', branch);
-  const lockText = await readJson(d, app, 'package-lock.json', branch);
-  if (!pkgText || !lockText) throw fallback('the repository has no package.json and package-lock.json at its root (subdirectory lockfiles are not auto-patched).');
-  for (const other of ['yarn.lock', 'pnpm-lock.yaml', 'npm-shrinkwrap.json', '.npmrc']) {
-    if (await readJson(d, app, other, branch)) throw fallback(`the repository root has ${other}; only a plain package-lock.json against the public registry is auto-patched.`);
-  }
-  let pkg, lock;
-  try { pkg = JSON.parse(pkgText); lock = JSON.parse(lockText); } catch (e) { throw fallback(`package.json or package-lock.json is not valid JSON (${e.message}).`); }
-  if (pkg.workspaces) throw fallback('the app uses npm workspaces, which are not auto-patched.');
-  const entries = Object.entries(lock.packages || {}).filter(([k]) => k === `node_modules/${key.name}` || k.endsWith(`/node_modules/${key.name}`));
-  const vulnerable = entries.filter(([, v]) => v.version === finding.version);
-  if (!vulnerable.length) throw fallback(`${key.name}@${finding.version} is not in the root package-lock.json.`);
-  if (vulnerable.some(([, v]) => typeof v.resolved === 'string' && !v.resolved.startsWith(NPM_REGISTRY))) throw fallback(`${key.name} resolves from a registry other than the public npm registry.`);
-  const mode = dependencyMode(pkg, key.name);
-  if (!mode) throw fallback(`${key.name} is declared in more than one dependency section or only as a peer dependency.`);
+  const found = await lockingNpmProjects({
+    name: key.name, version: finding.version,
+    read: (path) => readJson(d, app, path, branch),
+    list: async (dir) => { try { return await d.listDir(app, dir, branch); } catch (e) { if (e.code === 'FILE_NOT_FOUND' || e.status === 404) return null; throw e; } },
+  });
+  if (!found.ok) throw fallback(found.reason);
+  const projects = found.projects;
+  update(db, run, { lockfiles_json: JSON.stringify(projects.map((p) => p.lockPath)) });
 
-  try {
-    await d.admitHelper({ name: 'appcrane-auto-patch', memoryMb: NPM_HELPER_MEMORY_MB, cpus: 1, kind: 'auto-patch', slug: app.slug, appId: app.id, automatic: true, what: 'auto-patch', onWarn: 'silent' });
-  } catch (e) {
-    throw defer(`the server has no room for the npm helper right now (${e.message}); will retry`, RETRY_SOON_MS);
+  const bumped = [];
+  for (const p of projects) {
+    try {
+      await d.admitHelper({ name: 'appcrane-auto-patch', memoryMb: NPM_HELPER_MEMORY_MB, cpus: 1, kind: 'auto-patch', slug: app.slug, appId: app.id, automatic: true, what: 'auto-patch', onWarn: 'silent' });
+    } catch (e) {
+      throw defer(`the server has no room for the npm helper right now (${e.message}); will retry`, RETRY_SOON_MS);
+    }
+    let after;
+    try {
+      after = await d.runBump({ packageJson: p.pkgText, packageLock: p.lockText, name: key.name, version: target, mode: p.mode });
+    } catch (e) {
+      throw fallback(`${e.message} (in ${p.lockPath})`);
+    }
+    const verdict = verifyNpmBump({ before: { packageJson: p.pkgText, packageLock: p.lockText }, after, name: key.name, fromVersion: finding.version, toVersion: target, mode: p.mode });
+    if (!verdict.ok) throw fallback(`the bump of ${p.lockPath} changed more than ${key.name}: ${verdict.problems.slice(0, 5).join('; ')}.`);
+    bumped.push({ ...p, after });
   }
-  let after;
-  try {
-    after = await d.runBump({ packageJson: pkgText, packageLock: lockText, name: key.name, version: target, mode });
-  } catch (e) {
-    throw fallback(e.message);
-  }
-  const verdict = verifyNpmBump({ before: { packageJson: pkgText, packageLock: lockText }, after, name: key.name, fromVersion: finding.version, toVersion: target, mode });
-  if (!verdict.ok) throw fallback(`the bump changed more than ${key.name}: ${verdict.problems.slice(0, 5).join('; ')}.`);
 
   const late = await transientBlock(db, app, d);
   if (late) throw defer(`${late}; will retry`, RETRY_SOON_MS);
@@ -363,15 +363,21 @@ async function execute(db, app, req, run, key, d) {
     if (risk?.at_risk) throw fallback(`a redeploy of ${env} would lose data (${risk.summary}); that needs a person to acknowledge it.`);
   }
 
-  const files = [{ path: 'package-lock.json', content: after.packageLock }];
-  if (mode === 'direct') files.push({ path: 'package.json', content: after.packageJson });
-  const original = [{ path: 'package-lock.json', content: lockText }];
-  if (mode === 'direct') original.push({ path: 'package.json', content: pkgText });
+  const files = [];
+  const original = [];
+  for (const p of bumped) {
+    files.push({ path: p.lockPath, content: p.after.packageLock });
+    original.push({ path: p.lockPath, content: p.lockText });
+    if (p.mode === 'direct') {
+      files.push({ path: p.pkgPath, content: p.after.packageJson });
+      original.push({ path: p.pkgPath, content: p.pkgText });
+    }
+  }
   let pushed;
   try {
     pushed = await d.push(app, files, {
       branch, expectParent: tip, deployOnPush: false, actorId: null,
-      message: `${ACTOR}: bump ${key.name} ${finding.version} -> ${target} (${key.advisoryId})\n\nApproved by ${POLICY_NAME}.`,
+      message: `${ACTOR}: bump ${key.name} ${finding.version} -> ${target} (${key.advisoryId})\n\nIn ${runLockfiles(run).join(', ')}.\nApproved by ${POLICY_NAME}.`,
     });
   } catch (e) {
     if (e.code === 'BRANCH_MOVED') throw defer(`the branch moved while the bump was prepared (${e.message}); will retry`, 10 * 60 * 1000);
