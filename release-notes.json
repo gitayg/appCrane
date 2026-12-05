@@ -1,4 +1,7 @@
 {
+  "2.155.1": [
+    "Apps can no longer be named governance or ownership, so an app cannot take over the new Governance and Ownership pages' addresses."
+  ],
   "2.155.0": [
     "New Governance page for platform admins: apps by risk class, open approvals with their age, patch status and who changed what in production over the last 30 days, with the audit integrity status, on one screen. Download it as JSON, or the production changes as CSV, for evidence.",
     "New Ownership page for platform admins: every app, its owners, when each last worked on it, the last production release, and whether it is owned, has inactive owners or has no owner, with a CSV download.",
