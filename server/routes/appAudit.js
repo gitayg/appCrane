@@ -14,6 +14,7 @@ import {
   platformPolicy, setPlatformPolicy,
 } from '../services/appAudit/streams.js';
 import { deliverStream, sendStreamTest } from '../services/appAudit/delivery.js';
+import { streamHealth } from '../services/appAudit/streamHealth.js';
 import { getAppAuditRetentionDays, setAppAuditRetentionDays, validDays, MIN_DAYS, MAX_DAYS } from '../services/appAudit/retention.js';
 import { getDb } from '../db.js';
 import { HTTPS_PRESETS } from '../services/siem/https.js';
@@ -134,12 +135,15 @@ function streamOr404(req) {
   return row;
 }
 
+// The masked stream plus its backlog, lag and stuck state (streamHealth).
+const streamView = (row) => ({ ...maskStream(row), health: streamHealth(row) });
+
 const streamDetail = (row, extra = {}) => ({ stream_id: row.id, name: row.name, type: row.type, preset: row.preset, ...extra });
 
 router.get('/apps/:slug/audit-streams', requireAuth, requireAppAccess, (req, res) => {
   canManageStreams(req);
   res.json({
-    streams: listStreamRows(req.appRow.id).map(maskStream), policy: platformPolicy(),
+    streams: listStreamRows(req.appRow.id).map(streamView), policy: platformPolicy(),
     options: {
       presets: Object.fromEntries(Object.entries(HTTPS_PRESETS).map(([k, v]) => [k, { label: v.label, secrets: v.secrets }])),
       s3_secrets: secretKeysFor('s3'),
@@ -156,7 +160,7 @@ router.post('/apps/:slug/audit-streams', requireAuth, requireAppAccess, async (r
   } catch (e) { throw rethrow(e); }
   const row = getStreamRow(req.appRow.id, id);
   logAudit(req.user.id, req.appRow.id, 'app-audit-stream-create', streamDetail(row));
-  res.status(201).json({ stream: maskStream(row) });
+  res.status(201).json({ stream: streamView(row) });
 });
 
 router.put('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, async (req, res) => {
@@ -167,7 +171,7 @@ router.put('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, async
   logAudit(req.user.id, req.appRow.id, 'app-audit-stream-update', streamDetail(row, {
     fields: Object.keys(req.body || {}).filter(k => k !== 'secrets'), secrets_changed: Object.keys(req.body?.secrets || {}),
   }));
-  res.json({ stream: maskStream(row) });
+  res.json({ stream: streamView(row) });
 });
 
 router.delete('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, (req, res) => {
@@ -197,9 +201,9 @@ router.post('/apps/:slug/audit-streams/:id/flush', requireAuth, requireAppAccess
   const row = streamOr404(req);
   try {
     const r = await deliverStream(row.id, { force: true });
-    res.json({ ok: true, ...r, stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
+    res.json({ ok: true, ...r, stream: streamView(getStreamRow(req.appRow.id, row.id)) });
   } catch (e) {
-    res.json({ ok: false, error: sanitizeError(e), stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
+    res.json({ ok: false, error: sanitizeError(e), stream: streamView(getStreamRow(req.appRow.id, row.id)) });
   }
 });
 

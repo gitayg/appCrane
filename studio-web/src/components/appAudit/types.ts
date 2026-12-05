@@ -33,4 +33,21 @@ export interface AppAuditStream {
   delivered_count: number
   last_success_at: string | null
   last_error: string | null
+  health?: AppAuditStreamHealth
+}
+export interface AppAuditStreamHealth {
+  events_behind: number
+  events_behind_capped: boolean
+  oldest_undelivered_at: string | null
+  lag_seconds: number
+  last_success_at: string | null
+  last_error: string | null
+  last_error_at: string | null
+  failing_since: string | null
+  consecutive_failures: number
+  alert_after_sec: number
+  max_lag_sec: number
+  stuck: boolean
+  stuck_since: string | null
+  problem: string | null
 }

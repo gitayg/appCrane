@@ -72,10 +72,22 @@ function sqliteNow() {
   return new Date().toISOString().replace('T', ' ').slice(0, 19);
 }
 
-function ageMs(ts) {
+export function ageMs(ts, now = Date.now()) {
   if (!ts) return 0;
   const t = Date.parse(/[zZ]$/.test(ts) ? ts : `${String(ts).replace(' ', 'T')}Z`);
-  return Number.isNaN(t) ? 0 : Date.now() - t;
+  return Number.isNaN(t) ? 0 : now - t;
+}
+
+/**
+ * The sustained-problem rule shared by platform sinks and owner audit streams:
+ * delivery failing for alert_after_sec or more, or the oldest undelivered
+ * event older than max_lag_sec. Returns the problem text, or null.
+ */
+export function lagProblem({ failingSince, lastError, lagSec, alertAfter, maxLag }, now = Date.now()) {
+  const failingSec = failingSince ? Math.round(ageMs(failingSince, now) / 1000) : 0;
+  if (failingSince && failingSec >= alertAfter) return `delivery failing for ${failingSec}s: ${lastError || 'error'}`;
+  if (lagSec > maxLag) return `oldest undelivered event is ${lagSec}s old (max ${maxLag}s)`;
+  return null;
 }
 
 export async function send(sink, docs) {
@@ -135,17 +147,14 @@ export function deliverSink(sinkId, { force = false } = {}) {
 }
 
 /** Lag and failure state for one sink. */
-export function sinkHealth(row, db = getDb()) {
+export function sinkHealth(row, db = getDb(), now = Date.now()) {
   const pending = db.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM events WHERE id > ? LIMIT 100001)').get(row.cursor_event_id).n;
   const oldest = db.prepare('SELECT ts FROM events WHERE id > ? ORDER BY id LIMIT 1').get(row.cursor_event_id)?.ts || null;
   const cfg = hydrate(row).config;
-  const lagSec = oldest ? Math.max(0, Math.round(ageMs(oldest) / 1000)) : 0;
-  const failingSec = row.failing_since ? Math.round(ageMs(row.failing_since) / 1000) : 0;
+  const lagSec = oldest ? Math.max(0, Math.round(ageMs(oldest, now) / 1000)) : 0;
   const alertAfter = cfg.alert_after_sec ?? 300;
   const maxLag = (cfg.max_lag_sec ?? 900) + (row.type === 's3' ? (cfg.flush_sec ?? 0) : 0);
-  let problem = null;
-  if (row.failing_since && failingSec >= alertAfter) problem = `delivery failing for ${failingSec}s: ${row.last_error || 'error'}`;
-  else if (lagSec > maxLag) problem = `oldest undelivered event is ${lagSec}s old (max ${maxLag}s)`;
+  const problem = lagProblem({ failingSince: row.failing_since, lastError: row.last_error, lagSec, alertAfter, maxLag }, now);
   return {
     lag_events: pending > 100000 ? '100000+' : pending, lag_seconds: lagSec, last_success_at: row.last_success_at,
     last_error: row.last_error, failing_since: row.failing_since, consecutive_failures: row.consecutive_failures,

@@ -8,6 +8,16 @@ import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import log from '../utils/logger.js';
 import { stripNoteControls, DONE_NOTE_MAX } from './requestDoneNote.js';
+import { requestUrl } from './vulnRequests.js';
+
+// Where a new-request mail sends its reader: the request's own page
+// (/requests/<id>), built like the dependency-scan mails. With no public
+// address configured (dashboardBaseUrl() would fall back to localhost) the
+// mail keeps the old sentence instead of a link nobody can open.
+function reviewLine(requestId) {
+  if (!process.env.CRANE_DOMAIN && !process.env.BASE_URL) return 'Review it in AppCrane -> Requests.';
+  return `Open the request: ${requestUrl(requestId)}`;
+}
 
 export function notifyRequesterFulfilled(enhancementId, actorUserId) {
   try {
@@ -144,7 +154,7 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
         : hi +
           `${who} submitted a new request for ${appName}:\n\n` +
           `  "${msg.slice(0, 500)}"\n\n` +
-          `Review it in AppCrane -> Requests.\n\n— AppCrane`;
+          `${reviewLine(row.id)}\n\n— AppCrane`;
       try { enqueueEmail({ to: a.email, subject, text, source: isAccess ? 'access-request' : 'new-request' }); } catch (_) { /* skip bad recipient */ }
     }
     log.info(`[request-notify] notified ${recipients.length} recipient(s) of ${isAccess ? 'access' : 'new'} request #${row.id} for ${appName}`);
@@ -170,7 +180,7 @@ export function notifyPlatformAdminsOfPlatformRequest(enhancementId) {
     for (const a of admins) {
       const text = `Hi${a.name ? ' ' + a.name : ''},\n\n` +
         `${who} submitted a request for the AppCrane platform itself:\n\n  "${msg}"\n\n` +
-        `Review it in AppCrane -> Requests.\n\n— AppCrane`;
+        `${reviewLine(row.id)}\n\n— AppCrane`;
       try { enqueueEmail({ to: a.email, subject: 'New AppCrane platform request', text, source: 'platform-request' }); } catch (_) { /* skip bad recipient */ }
     }
     log.info(`[request-notify] notified ${admins.length} platform admin(s) of platform request #${row.id}`);

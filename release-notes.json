@@ -1,4 +1,10 @@
 {
+  "2.158.0": [
+    "App audit streams now show how far behind they are: events waiting, how old the oldest one is, and when the last delivery succeeded.",
+    "When a stream stops delivering for 5 minutes, or falls more than 15 minutes behind, it is marked stuck: the app's owners and the platform admins get one e-mail, and another when it delivers again. Each stream can set its own limits.",
+    "A stuck stream now turns the App audit streams job red in Job Health, naming the stream, instead of staying green.",
+    "A rejected API key, MCP key, OAuth token or expired session now appears in the audit log as a failed sign-in with the reason (repeats from one network are folded into one entry a minute; the key is never recorded), and new-request e-mails link straight to the request."
+  ],
   "2.157.2": [
     "The public sign-in information an AI client reads before connecting to an app no longer shows the app's name, and answers the same whether or not the app exists, so app names can no longer be listed by someone who is not signed in.",
     "Behind the scenes: a second live test no longer removes the egress relay it did not create."

@@ -1,7 +1,7 @@
 import os from 'os';
 import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
-import { JOBS, jobStarted, trackJob, sanitizeError } from '../jobHealth.js';
+import { JOBS, jobStarted, trackJob, setJobDetail, sanitizeError } from '../jobHealth.js';
 import { installId } from '../installCheckin.js';
 import { hydrate } from '../siem/store.js';
 import { backoffMs } from '../siem/delivery.js';
@@ -11,11 +11,18 @@ import { sendS3 } from '../siem/s3Export.js';
 import { toAppAuditEcs } from './mapping.js';
 import { onAppAuditEvent } from './store.js';
 import { ownerAllowlist, platformPolicy, listStreamRows } from './streams.js';
+import { evaluateStreams } from './streamAlerts.js';
 
 // Delivery for owner audit streams, the SIEM delivery model (durable cursor,
 // at-least-once, exponential backoff) over app_audit_events. The batch query
 // is WHERE app_id = <the stream's app>: that one clause is what keeps a stream
 // to its own app's events.
+//
+// The one Job Health job 'app-audit-streams' covers every owner stream (there
+// can be many per app, so one job each would bury the platform's own jobs):
+// each run delivers, then judges every stream (streamAlerts.js) and fails
+// with the list of stuck streams, so a stream that cannot deliver turns the
+// job red instead of being swallowed.
 
 const TICK_MS = 10_000;
 const BATCH = 500;
@@ -89,16 +96,50 @@ export function deliverStream(streamId, { force = false } = {}) {
   return st.inFlight;
 }
 
-export async function tickAllStreams() {
-  if (!platformPolicy().owner_streams_enabled) return;
-  await Promise.all(listStreamRows().filter(r => r.enabled).map(r => deliverStream(r.id).catch(() => {})));
+/**
+ * Deliver every enabled stream, then judge them all. Resolves the summary the
+ * Job Health row shows; throws (after setting that detail) when a stream is
+ * stuck. A delivery error is recorded on its stream row and in the detail.
+ */
+export async function tickAllStreams({ now } = {}) {
+  if (!platformPolicy().owner_streams_enabled) {
+    const off = { enabled: false, streams: 0, stuck: [], errors: [] };
+    setJobDetail(JOB_ID, off);
+    return off;
+  }
+  const errors = [];
+  await Promise.all(listStreamRows().filter(r => r.enabled).map(r => deliverStream(r.id).catch((e) => {
+    errors.push({ stream_id: r.id, app_id: r.app_id, error: sanitizeError(e) });
+    log.debug?.(`[app-audit] stream ${r.id} delivery failed: ${e.message}`);
+  })));
+  const stuck = evaluateStreams(getDb(), { now: now ?? Date.now() });
+  const out = {
+    enabled: true, streams: listStreamRows().filter(r => r.enabled).length, errors,
+    stuck: stuck.map(({ row, health }) => ({ stream_id: row.id, app: row.app_slug || String(row.app_id), name: row.name,
+      problem: health.problem, events_behind: health.events_behind, lag_seconds: health.lag_seconds, stuck_since: health.stuck_since })),
+  };
+  setJobDetail(JOB_ID, out);
+  if (out.stuck.length) {
+    throw new Error(`${out.stuck.length} app audit stream(s) stuck: ${out.stuck.map(s => `${s.app}/${s.name} (#${s.stream_id}): ${s.problem}`).join('; ')}`);
+  }
+  return out;
+}
+
+function registerJob() {
+  JOBS[JOB_ID] ??= { label: 'App audit streams', cadenceMs: 60_000 };
+  jobStarted(JOB_ID, { cadenceMs: 60_000 });
+}
+
+/** One Job Health run of 'app-audit-streams'. */
+export function runAppAuditStreamsJob(opts = {}) {
+  if (!JOBS[JOB_ID]) registerJob();
+  return trackJob(JOB_ID, () => tickAllStreams(opts));
 }
 
 export function startAppAuditDelivery({ intervalMs = TICK_MS } = {}) {
   if (timer) return;
-  JOBS[JOB_ID] ??= { label: 'App audit streams', cadenceMs: 60_000 };
-  jobStarted(JOB_ID, { cadenceMs: 60_000 });
-  timer = setInterval(() => { trackJob(JOB_ID, () => tickAllStreams()).catch(e => log.debug?.(`[app-audit] tick failed: ${e.message}`)); }, intervalMs);
+  registerJob();
+  timer = setInterval(() => { runAppAuditStreamsJob().catch(e => log.debug?.(`[app-audit] tick failed: ${e.message}`)); }, intervalMs);
   timer.unref?.();
   unsubscribe = onAppAuditEvent((id, appId) => {
     woken.add(appId);
