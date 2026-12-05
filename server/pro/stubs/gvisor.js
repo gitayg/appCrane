@@ -19,7 +19,7 @@ export const FEATURE = 'gvisor';
 // What public code may use from this feature: the real module must export
 // every name here (the registry refuses to load it otherwise).
 export const PRO_INTERFACE = Object.freeze([
-  'available', 'assertStartAllowed', 'runtimeRunArgs', 'runtimeStatus', 'runscUnderFips', 'adminRouter', 'appRouter',
+  'available', 'assertStartAllowed', 'runtimeRunArgs', 'runtimeStatus', 'effectiveRuntime', 'runscUnderFips', 'adminRouter', 'appRouter',
 ]);
 export const available = false;
 const RUNTIMES = ['runc', 'runsc'];
@@ -77,6 +77,12 @@ export async function runtimeStatus(app, _containerName, db = getDb()) {
       ? `This app must run under gVisor (${source}), which needs AppCrane Pro: its next start is refused.`
       : 'gVisor needs AppCrane Pro; without it apps run under runc.',
   };
+}
+
+/** Without Pro every app that starts runs under runc; one resolving to runsc is refused instead. */
+export function effectiveRuntime(app, db = getDb()) {
+  const source = explicitRunsc(app, db);
+  return { runtime: 'runc', desired: source ? 'runsc' : 'runc', source: SOURCE[source] || 'platform', pro_required: FEATURE };
 }
 
 /** Settings -> Cryptography: no app runs under gVisor without Pro. */

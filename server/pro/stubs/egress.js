@@ -21,7 +21,7 @@ export const FEATURE = 'egress';
 // What public code may use from this feature: the real module must export
 // every name here (the registry refuses to load it otherwise).
 export const PRO_INTERFACE = Object.freeze([
-  'available', 'assertStartAllowed', 'egressPlan', 'applyEgressPlan', 'startAnchor', 'removeAnchor', 'resumeEgress',
+  'available', 'assertStartAllowed', 'egressMode', 'egressPlan', 'applyEgressPlan', 'startAnchor', 'removeAnchor', 'resumeEgress',
   'helperEgressPlan', 'startHelperAnchor', 'helperEgressFlags', 'fitHelperArgv', 'anchorOfArgv', 'releaseHelperAnchor', 'helperAnchorName',
   'adminRouter', 'appRouter',
 ]);
@@ -44,6 +44,12 @@ function setting(db, key) {
 export function enforced(app, db = getDb()) {
   if (setting(db, 'egress_mode') === 'enforced') return true;
   return Boolean(app) && db.prepare('SELECT enforced FROM app_egress WHERE app_id = ?').get(app.id)?.enforced === 1;
+}
+
+/** egress_mode as stored ('open' when unset, as with Pro); without Pro 'enforced' refuses starts, it proxies nothing. */
+export function egressMode(db = getDb()) {
+  const v = setting(db, 'egress_mode');
+  return v === 'enforced' ? v : 'open';
 }
 
 /** egress_coder_mode as stored ('observe' when unset, as with Pro). */

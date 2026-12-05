@@ -39,8 +39,12 @@ export function useEnvActions(slug: string, onMsg: (m: Msg) => void, refresh: ()
     setPending({ env, risk, label })
   }
 
-  async function promote() {
-    if (!confirm('Promote sandbox code to production? (env vars and data stay separate)')) return
+  /** `needsApproval`: dual approval is on, so this asks for approval instead of promoting. */
+  async function promote(needsApproval = false) {
+    const ask = needsApproval
+      ? 'Request approval to promote the live sandbox release to production? An app owner and a platform admin must both approve before production changes.'
+      : 'Promote sandbox code to production? (env vars and data stay separate)'
+    if (!confirm(ask)) return
     try {
       const d = await adminApi.post<{ message?: string }>(`/api/apps/${slug}/promote`)
       onMsg({ text: d.message || 'Promoted', ok: true })

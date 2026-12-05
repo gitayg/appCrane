@@ -14,24 +14,36 @@ export const AUTO_PATCH_MAIL_SOURCE = 'auto-patch';
 const HEADLINE = {
   applied: (r) => `Auto-patched ${r.package} ${r.from_version} → ${r.to_version} in production`,
   rolled_back: (r) => `Auto-patch of ${r.package} rolled back: production failed its health check`,
+  awaiting_approval: (r) => `Auto-patch of ${r.package} is in sandbox, awaiting approval for production`,
   fallback: (r) => (r.production_deployment_id
     ? `Auto-patch of ${r.package} failed in production and was NOT rolled back: act now`
     : `Auto-patch did not apply ${r.package}: back to you`),
 };
+
+/** The lockfiles a run patches (auto_patch_runs.lockfiles_json), [] when none were recorded. */
+export function runLockfiles(run) {
+  try {
+    const v = JSON.parse(run?.lockfiles_json || '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+  } catch { return []; }
+}
 
 export function autoPatchMail(app, run, { preExisting = [] } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
   const lines = [
     `Advisory: ${run.advisory_id}`,
     `Package: ${run.package} ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''} (${run.ecosystem})`,
+    runLockfiles(run).length ? `Lockfile${runLockfiles(run).length > 1 ? 's' : ''}: ${runLockfiles(run).join(', ')}` : null,
     `Approved by: ${POLICY_NAME} (AppCrane auto-patch), not a person`,
     run.commit_sha ? `Commit: ${run.commit_sha.slice(0, 12)}` : null,
     run.sandbox_deployment_id ? `Sandbox deployment: #${run.sandbox_deployment_id}` : null,
     run.production_deployment_id ? `Production deployment: #${run.production_deployment_id}` : null,
-    run.reason ? `${run.status === 'applied' ? 'Note' : 'Why'}: ${run.reason}` : null,
+    run.reason ? `${run.status === 'applied' ? 'Note' : run.status === 'awaiting_approval' ? 'Status' : 'Why'}: ${run.reason}` : null,
     preExisting.length ? `Already in production before this fix, unchanged by it (${preExisting.length}): ${preExisting.join('; ')}` : null,
   ].filter(Boolean);
-  const intro = run.status === 'applied'
+  const intro = run.status === 'awaiting_approval'
+    ? 'A dependency fix for a remote-code-execution advisory passed every guardrail and is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app\'s page. Nothing has failed.'
+    : run.status === 'applied'
     ? 'A dependency fix for a remote-code-execution advisory passed every guardrail and was shipped without a person approving it. The request closes itself after the next clean scan.'
     : run.status === 'rolled_back'
       ? 'The fix reached production, failed its health check there, and production was rolled back to the previous release. The request is back in your queue.'

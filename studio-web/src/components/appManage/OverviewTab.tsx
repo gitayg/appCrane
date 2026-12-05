@@ -8,6 +8,7 @@ import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
 import { DeployProgress } from './DeployProgress'
 import { useEnvActions } from './useEnvActions'
+import { PromotionRequestCard, useProductionApproval } from './productionApproval'
 import { useEnvStatus } from './useEnvStatus'
 import { IncidentLine, IncidentsCard, useIncidents } from './IncidentsCard'
 import { loadReleases, type Release } from './releaseApi'
@@ -29,6 +30,8 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
   const st = useEnvStatus(slug, ctx.reload)
   const act = useEnvActions(slug, ctx.onMsg, ctx.refresh)
   const incidents = useIncidents(slug, ctx.reload)
+  const approval = useProductionApproval(slug, ctx.reload)
+  const gated = !!approval.data?.enabled
   const [latestRel, setLatestRel] = useState<Partial<Record<EnvName, Release>>>({})
 
   useEffect(() => {
@@ -149,7 +152,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         <button className="btn btn-xs" onClick={() => act.restart('production')}>Restart</button>
         {logs('production')}
         {mayPromote && <button className="btn btn-xs" onClick={() => act.rollback('production')}>Roll back</button>}
-        <button className="btn btn-xs" onClick={() => act.deploy('production')} title="Build and deploy production from its branch">Deploy</button>
+        {!gated && <button className="btn btn-xs" onClick={() => act.deploy('production')} title="Build and deploy production from its branch">Deploy</button>}
       </span>
     ) : (
       <span className="am2-row">
@@ -179,9 +182,12 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         caption="Environments"
         rows={rows}
         dots={Object.fromEntries(ENVS.map(e => [e, healthOf(ctx, e).dot]))}
-        onPromote={mayPromote && !sandHidden ? act.promote : undefined}
+        onPromote={mayPromote && !sandHidden ? () => { void act.promote(gated).then(approval.refresh) } : undefined}
+        promoteTitle={gated ? 'Ask an app owner and a platform admin to approve promoting the live sandbox release to production' : undefined}
+        promoteLabel={gated ? 'Request promotion' : undefined}
       />
       <div className="am2-cards">
+        <PromotionRequestCard slug={slug} state={approval.data} refresh={approval.refresh} onMsg={ctx.onMsg} onPromoted={() => setTimeout(ctx.refresh, 3000)} />
         <OwnershipCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AppDetailsCard ctx={ctx} />
         <IncidentsCard data={incidents} />

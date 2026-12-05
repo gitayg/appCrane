@@ -64,6 +64,8 @@ const defaults = {
   // The coder is AppCrane Pro; without it there is no live coder container.
   coderState: async (slug) => (await import('../../pro/index.js')).getSync('coder').coderState(slug),
   ports: async (slot) => (await import('../portAllocator.js')).getPortsForSlot(slot),
+  dualApprovalOn: async (db, appId) => (await import('../productionApproval.js')).dualApprovalOn(db, appId),
+  requestPromotion: async (a) => (await import('../productionApproval.js')).requestPromotion(a),
 };
 
 let testDeps = null;
@@ -261,13 +263,15 @@ function finish(db, app, run, outcome, now = Date.now()) {
   update(db, run, { status, reason: outcome.reason || null, finished_at: sqlTime(Date.now()) });
   if (status === 'ineligible') return run;
   ensureRequest(db, app, run);
-  logAudit(null, app.id, status === 'applied' || status === 'rolled_back' ? 'change.auto_approved' : 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
+  logAudit(null, app.id, status === 'applied' || status === 'rolled_back' ? 'change.auto_approved' : status === 'awaiting_approval' ? 'change.auto_patch_awaiting_approval' : 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
   const rt = rtLabel(run.runtime);
   const head = status === 'applied'
     ? `${ACTOR} rebuilt commit ${String(run.commit_sha).slice(0, 12)} on ${run.base_image} (${rt} ${run.from_version} → ${run.to_version}) under "${POLICY_NAME}" (sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}).`
     : status === 'rolled_back'
       ? `${ACTOR} promoted the rebuild on patched ${rt} to production (#${run.production_deployment_id}); it failed its health check and production was rolled back. ${run.reason || ''} Over to a person.`
-      : `${ACTOR} did not rebuild this app: ${run.reason} A person must act.`;
+      : status === 'awaiting_approval'
+        ? `${ACTOR} rebuilt commit ${String(run.commit_sha).slice(0, 12)} on ${run.base_image} (${rt} ${run.from_version} → ${run.to_version}): ${run.reason} Production changes when both have approved on the app's page.`
+        : `${ACTOR} did not rebuild this app: ${run.reason} A person must act.`;
   addNote(db, run.request_id, head, status === 'applied');
   if (status === 'applied') {
     db.prepare("UPDATE enhancement_requests SET status = 'done', done_note = ? WHERE id = ? AND status != 'done'")
@@ -398,13 +402,38 @@ async function execute(db, app, row, run, kind, d) {
   const why = stop || (!prodNow || prodNow.id !== prodLive.id ? `production changed while this run was in progress (it now runs deployment #${prodNow?.id ?? 'none'})` : null);
   if (why) throw fallback(`${why}; nothing was promoted (the rebuild is live in sandbox #${sandboxId}).`);
 
+  // Dual approval for production: the rebuild waits in sandbox for an app
+  // owner and a platform admin. The request carries the pin, the fresh base
+  // and the release-check delta the promote below would use.
+  if (await d.dualApprovalOn(db, app.id)) {
+    let filed;
+    try {
+      filed = await d.requestPromotion({ db, app: fresh, user: null, source: 'runtime-patch', sourceRunId: run.id, promoteOpts: { freshBase: true, releaseCheckDelta: delta }, expectSandboxDeploymentId: sandboxId });
+    } catch (e) {
+      throw fallback(`the promotion request could not be filed (${e.message}); the rebuild is live in sandbox #${sandboxId} and production was not touched.`);
+    }
+    update(db, run, { promotion_request_id: filed.request.id });
+    return new Outcome('awaiting_approval', `the rebuild is live and healthy in sandbox #${sandboxId}; production releases of this app need approval from an app owner and a platform admin, so promotion request #${filed.request.id} is waiting for them.`);
+  }
+
   let promoted;
   try {
     promoted = await d.promoteApp(fresh, null, { expectSandboxDeploymentId: sandboxId, freshBase: true, releaseCheckDelta: delta });
   } catch (e) {
     throw fallback(`promote was refused: ${e.message}`);
   }
-  const prodId = Number(promoted.deployment_id);
+  return afterPromote(db, app, run, Number(promoted.deployment_id), d, { fresh, sandboxRef: sbRt.ref });
+}
+
+/**
+ * Everything after production was promoted: wait for the deploy, health-check
+ * it (rolling back when it fails), record its base, verify it runs the fixed
+ * runtime, and retag the patched images so a later plain redeploy of the
+ * commit cannot reuse the old image. Shared by the worker's own promote and a
+ * promotion request approved later (settleApprovedRun), so both end the same.
+ */
+async function afterPromote(db, app, run, prodId, d, { fresh = app, sandboxRef = null } = {}) {
+  const rt = rtLabel(run.runtime);
   update(db, run, { production_deployment_id: prodId });
   const prod = await waitForDeployment(db, prodId, d);
   if (prod.status !== 'live') {
@@ -418,16 +447,42 @@ async function execute(db, app, row, run, kind, d) {
     throw new Outcome('rolled_back', `production deployment #${prodId} failed its health check after going live; ${how}.`);
   }
   await recordBase(db, d, app.slug, 'production', prodId);
-  const prodRt = await runtimeOf(d, app.slug, 'production', row.runtime);
-  if (!atLeast(prodRt.version, row.fixed_version)) {
+  const prodRt = await runtimeOf(d, app.slug, 'production', run.runtime);
+  if (!atLeast(prodRt.version, run.fixed_version)) {
     throw fallback(`production deployment #${prodId} is healthy but still runs ${rt} ${prodRt.version || 'unknown'} (the production build did not use a fresh base); a person must rebuild production.`);
   }
   // Later plain redeploys of this commit reuse the commit's image tag, so it
   // must name the patched image, not the one it replaced.
-  for (const r of [sbRt.ref, prodRt.ref]) {
+  for (const r of [sandboxRef, prodRt.ref]) {
     if (r && RT_SUFFIX.test(r)) { try { await d.retag(r, r.replace(RT_SUFFIX, '')); } catch (e) { log.warn(`[runtime-patch] retag ${r}: ${e.message}`); } }
   }
   return new Outcome('applied', null);
+}
+
+/**
+ * A run left 'awaiting_approval' whose promotion request ended. Promoted: the
+ * same post-promote steps as the worker's own promote (afterPromote). Anything
+ * else: back to a person. Recorded with finish(): audit, note, owner e-mail.
+ */
+export async function settleApprovedRun(db, runId, request) {
+  const d = dep();
+  const run = db.prepare('SELECT * FROM runtime_patch_runs WHERE id = ?').get(runId);
+  if (!run || run.status !== 'awaiting_approval') return null;
+  const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(run.app_id);
+  if (!app) return null;
+  let outcome;
+  if (request.status !== 'promoted' || !request.result_deployment_id) {
+    outcome = fallback(`promotion request #${request.id} ended ${request.status}${request.decision_note ? ` (${request.decision_note})` : ''}; production was not changed.`);
+  } else {
+    try {
+      const sb = await runtimeOf(d, app.slug, 'sandbox', run.runtime);
+      outcome = await afterPromote(db, app, run, Number(request.result_deployment_id), d, { sandboxRef: sb.ref });
+    } catch (e) {
+      outcome = e instanceof Outcome ? e : fallback(`unexpected error after the approved promote: ${e.message}`);
+    }
+  }
+  finish(db, app, run, outcome, d.now());
+  return outcome;
 }
 
 /** Act on one affected production row. Returns { action, reason, run_id? }. Never throws. */

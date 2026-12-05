@@ -54,11 +54,28 @@ const ADVISORIES = {
   'GHSA-RCE1': { id: 'GHSA-RCE1', summary: 'Code injection in minimist', database_specific: { cwe_ids: ['CWE-94'] } },
   'GHSA-PP01': { id: 'GHSA-PP01', summary: 'Prototype Pollution in lodash', database_specific: { cwe_ids: ['CWE-1321'] } },
 };
-const repoFiles = { 'package.json': read('base.package.json'), 'package-lock.json': read('base.package-lock.json') };
+const BASE_FILES = { 'package.json': read('base.package.json'), 'package-lock.json': read('base.package-lock.json') };
+// The branch tip's files, by repo path. Tests add subfolders (client/...) to it.
+const repoFiles = { ...BASE_FILES };
+const notFound = () => { const e = new Error('nope'); e.code = 'FILE_NOT_FOUND'; return e; };
+// One folder of repoFiles, as listManagedRepoDir returns it.
+function listDir(_a, dir) {
+  const pre = dir ? `${dir}/` : '';
+  const out = new Map();
+  for (const path of Object.keys(repoFiles)) {
+    if (!path.startsWith(pre)) continue;
+    const [name, ...rest] = path.slice(pre.length).split('/');
+    out.set(name, { name, isFile: rest.length === 0, isDirectory: rest.length > 0 });
+  }
+  if (dir && !out.size) throw notFound();
+  return [...out.values()];
+}
 
 let S;
 let calls;
 function reset() {
+  for (const k of Object.keys(repoFiles)) delete repoFiles[k];
+  Object.assign(repoFiles, BASE_FILES);
   for (const t of ['auto_patch_runs', 'enhancement_comments', 'audit_log', 'events', 'email_queue', 'deployments', 'health_state', 'app_auto_patch']) db.prepare(`DELETE FROM ${t}`).run();
   db.prepare("DELETE FROM settings WHERE key = 'auto_approve_rce_fixes'").run();
   // Production runs the branch tip: the only state auto-patch may build on.
@@ -68,7 +85,7 @@ function reset() {
     now: Date.parse('2026-10-22T12:00:00Z'), publishedAgoH: 48, fixedHasAdvisory: false, bump: null,
     sandbox: 'live', sandboxDown: false, rcBlocked: false, prod: 'live', prodDown: false, coder: { live: false }, restore: false,
   };
-  calls = { push: [], deploy: [], promote: [], rollback: [], releaseCheck: 0, bump: 0, osv: 0, osvVersions: [], bumpTo: [], rcCtx: [] };
+  calls = { listed: [], bumpIn: [], push: [], deploy: [], promote: [], rollback: [], releaseCheck: 0, bump: 0, osv: 0, osvVersions: [], bumpTo: [], rcCtx: [] };
   W._setAutoPatchDepsForTests({
     now: () => S.now, pollMs: 1, healthSettleMs: 0, deployTimeoutMs: 2000,
     fetchAdvisories: async (ids) => ({ records: new Map(ids.map((i) => [i, ADVISORIES[i]])), failures: new Map() }),
@@ -83,11 +100,12 @@ function reset() {
     versionList: async () => (S.versions || []).map((v) => ({ version: v.v, deprecated: v.dep || null, published: new Date(S.now - (v.agoH ?? 48) * H) })),
     productionBaseline: async () => S.baseline || { ok: true, scan_id: 1, findings: [FINDING, NOT_RCE] },
     branchHead: async () => S.tip,
-    readFile: async (_a, path) => { if (repoFiles[path]) return { content: repoFiles[path] }; const e = new Error('nope'); e.code = 'FILE_NOT_FOUND'; throw e; },
+    readFile: async (_a, path) => { if (path in repoFiles) return { content: repoFiles[path] }; throw notFound(); },
+    listDir: async (a, dir) => { calls.listed.push(dir); return listDir(a, dir); },
     runBump: async (a) => {
-      calls.bump++; calls.bumpTo.push(a.version);
+      calls.bump++; calls.bumpTo.push(a.version); calls.bumpIn.push(a.packageLock);
       if (S.bumpError) throw S.bumpError;
-      return S.bump || { packageJson: repoFiles['package.json'], packageLock: read('transitive.package-lock.json').replaceAll('1.2.6', a.version) };
+      return S.bump || { packageJson: a.packageJson, packageLock: read('transitive.package-lock.json').replaceAll('1.2.6', a.version) };
     },
     push: async (_a, files, opts) => { calls.push.push({ files: files.map((f) => f.path), opts }); return { commit: { sha: calls.push.length === 1 ? BUMP : REVERT } }; },
     deployApp: async (id, _a, env) => {
@@ -510,4 +528,400 @@ test('the npm helper\'s network cannot be confined: back to a person, nothing co
   assert.equal(r.action, 'fallback');
   assert.match(r.reason, /could not be confined to the npm registry .*nothing ran/);
   assert.equal(calls.push.length + calls.deploy.length + calls.promote.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// Subfolder npm projects: a server at the root plus a frontend in client/, each
+// with its own package-lock.json. The scan reads both, so auto-patch does too.
+// ---------------------------------------------------------------------------
+
+// A root lockfile that does not lock minimist@1.2.5 (it has 1.2.6).
+const CLEAN_ROOT_LOCK = read('transitive.package-lock.json');
+const pushed = () => calls.push.map((p) => p.files);
+const mailText = () => db.prepare("SELECT body_text FROM email_queue WHERE source = 'auto-patch'").get()?.body_text || '';
+
+test('subfolder: minimist locked only in client/ is bumped there, and the commit writes client/package-lock.json', async () => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'];
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.equal(calls.bump, 1);
+  assert.equal(calls.bumpIn[0], BASE_FILES['package-lock.json'], 'npm ran on the client lockfile');
+  assert.deepEqual(pushed(), [['client/package-lock.json']]);
+  assert.match(calls.push[0].opts.message, /In client\/package-lock\.json\./);
+  assert.deepEqual(JSON.parse(audits('change.auto_approved')[0].detail).lockfiles, ['client/package-lock.json']);
+  assert.match(db.prepare('SELECT body FROM enhancement_comments').get().body, /1\.2\.5 → 1\.2\.6 in client\/package-lock\.json under/);
+  assert.match(mailText(), /Lockfile: client\/package-lock\.json/);
+});
+
+test('subfolder: a direct dependency in client/ writes client/package.json too, and a revert restores both', async () => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  const pkg = JSON.parse(BASE_FILES['package.json']);
+  pkg.dependencies.minimist = '^1.2.5';
+  repoFiles['client/package.json'] = JSON.stringify(pkg, null, 2);
+  const lock = JSON.parse(BASE_FILES['package-lock.json']);
+  lock.packages[''].dependencies.minimist = '^1.2.5';
+  repoFiles['client/package-lock.json'] = JSON.stringify(lock, null, 2);
+  const pkgAfter = { ...pkg, dependencies: { ...pkg.dependencies, minimist: '^1.2.6' } };
+  const lockAfter = JSON.parse(repoFiles['client/package-lock.json']);
+  lockAfter.packages[''].dependencies.minimist = '^1.2.6';
+  Object.assign(lockAfter.packages['node_modules/minimist'], JSON.parse(CLEAN_ROOT_LOCK).packages['node_modules/minimist']);
+  S.bump = { packageJson: JSON.stringify(pkgAfter, null, 2), packageLock: JSON.stringify(lockAfter, null, 2) };
+  S.sandbox = 'failed';
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.deepEqual(pushed(), [['client/package-lock.json', 'client/package.json'], ['client/package-lock.json', 'client/package.json']]);
+  assert.equal(calls.promote.length, 0);
+});
+
+test('subfolder: minimist locked at the root and in client/ is bumped in both, in one commit', async () => {
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'];
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.equal(calls.bump, 2);
+  assert.deepEqual(pushed(), [['package-lock.json', 'client/package-lock.json']]);
+  assert.match(calls.push[0].opts.message, /In package-lock\.json, client\/package-lock\.json\./);
+  assert.match(mailText(), /Lockfiles: package-lock\.json, client\/package-lock\.json/);
+});
+
+for (const [what, setup, re] of [
+  ['its own .npmrc', () => { repoFiles['client/.npmrc'] = 'registry=https://npm.example.test/\n'; }, /^client\/ has \.npmrc; only a plain package-lock\.json/],
+  ['its own yarn.lock', () => { repoFiles['client/yarn.lock'] = '# yarn\n'; }, /^client\/ has yarn\.lock/],
+  ['npm workspaces of its own', () => {
+    repoFiles['client/package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), workspaces: ['packages/*'] });
+  }, /^client\/ uses npm workspaces \(client\/package\.json\)/],
+  ['a root package.json declaring workspaces', () => {
+    repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+    repoFiles['package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), workspaces: ['client'] });
+  }, /^client\/ is a member of the npm workspace declared in package\.json \(pattern "client"\)/],
+  ['a lock entry resolved off the public registry', () => {
+    repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'].replace('https://registry.npmjs.org/minimist/', 'https://npm.example.test/minimist/');
+  }, /^minimist in client\/package-lock\.json resolves from a registry other than the public npm registry/],
+  ['no package.json', () => { delete repoFiles['client/package.json']; }, /^client\/ has package-lock\.json but no package\.json/],
+]) {
+  test(`subfolder: client/ with ${what} refuses the whole run, naming the folder; the root is not patched either`, async () => {
+    repoFiles['client/package.json'] = BASE_FILES['package.json'];
+    repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'];
+    setup();
+    const r = await run();
+    assert.equal(r.action, 'fallback');
+    assert.match(r.reason, re);
+    assert.equal(calls.bump + calls.push.length + calls.deploy.length + calls.promote.length, 0);
+  });
+}
+
+test('a root .npmrc refuses a run that would patch only client/', async () => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  repoFiles['.npmrc'] = 'registry=https://npm.example.test/\n';
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'];
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.match(r.reason, /^the repository root has \.npmrc/);
+  assert.equal(calls.bump + calls.push.length, 0);
+});
+
+test('lockfiles under node_modules, dist, a dot-folder or deeper than 3 levels are not considered; the refusal lists what was checked', async () => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  for (const dir of ['node_modules/jspdf', 'dist', 'build', '.cache', 'a/b/c/d']) {
+    repoFiles[`${dir}/package.json`] = BASE_FILES['package.json'];
+    repoFiles[`${dir}/package-lock.json`] = BASE_FILES['package-lock.json'];
+  }
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.equal(r.reason, 'minimist@1.2.5 is not in any package-lock.json of the repository (checked package-lock.json).');
+  for (const skipped of ['node_modules', 'dist', 'build', '.cache', 'a/b/c/d']) assert.ok(!calls.listed.includes(skipped), `${skipped} was listed`);
+  assert.ok(calls.listed.includes('a/b/c'), 'depth 3 is still walked');
+  assert.equal(calls.bump + calls.push.length, 0);
+});
+
+test('nothing locks the vulnerable version: the refusal names every lockfile it checked', async () => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = CLEAN_ROOT_LOCK;
+  repoFiles['services/api/package.json'] = BASE_FILES['package.json'];
+  repoFiles['services/api/package-lock.json'] = CLEAN_ROOT_LOCK;
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.equal(r.reason, 'minimist@1.2.5 is not in any package-lock.json of the repository (checked package-lock.json, client/package-lock.json, services/api/package-lock.json).');
+  assert.match(mailText(), /checked package-lock\.json, client\/package-lock\.json, services\/api\/package-lock\.json/);
+});
+
+test('no package-lock.json anywhere the scan reads: refused with the reason', async () => {
+  delete repoFiles['package-lock.json'];
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.match(r.reason, /^the repository has no package-lock\.json in the folders the dependency scan reads/);
+});
+
+// ---------------------------------------------------------------------------
+// Local-path dependencies, workspace membership, empty tooling files, and the
+// lockfile list kept on the run row.
+// ---------------------------------------------------------------------------
+
+const withClient = (lockOverride) => {
+  repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = lockOverride || BASE_FILES['package-lock.json'];
+};
+const lockWith = (text, edit) => { const l = JSON.parse(text); edit(l); return JSON.stringify(l, null, 2); };
+
+for (const [what, setup, re] of [
+  ['client/package.json declares file:../shared', () => {
+    withClient();
+    repoFiles['client/package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), dependencies: { ...JSON.parse(BASE_FILES['package.json']).dependencies, shared: 'file:../shared' } });
+  }, /^client\/ depends on a local path: shared \(file:\.\.\/shared\) in client\/package\.json\. The npm helper sees only/],
+  ['client/package.json declares a relative path', () => {
+    withClient();
+    repoFiles['client/package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), devDependencies: { ui: '../ui' } });
+  }, /^client\/ depends on a local path: ui \(\.\.\/ui\) in client\/package\.json/],
+  ['client/package-lock.json has a link: true entry', () => withClient(lockWith(BASE_FILES['package-lock.json'], (l) => {
+    l.packages['node_modules/shared'] = { resolved: '../shared', link: true };
+  })), /^client\/ depends on a local path: node_modules\/shared \(a link to \.\.\/shared\) in client\/package-lock\.json/],
+  ['client/package-lock.json has a folder package outside node_modules', () => withClient(lockWith(BASE_FILES['package-lock.json'], (l) => {
+    l.packages['../shared'] = { name: 'shared', version: '1.0.0' };
+  })), /^client\/ depends on a local path: \.\.\/shared \(a local folder package\) in client\/package-lock\.json/],
+  ['client/package-lock.json resolves a tarball from file:', () => withClient(lockWith(BASE_FILES['package-lock.json'], (l) => {
+    l.packages['node_modules/vendored'] = { version: '1.0.0', resolved: 'file:vendor/vendored-1.0.0.tgz' };
+  })), /^client\/ depends on a local path: node_modules\/vendored \(file:vendor\/vendored-1\.0\.0\.tgz\)/],
+  ['the root package.json declares link:', () => {
+    repoFiles['package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), optionalDependencies: { tools: 'link:./tools' } });
+  }, /^the repository root depends on a local path: tools \(link:\.\/tools\) in package\.json/],
+  ['the root lockfile has a legacy file: dependency', () => {
+    repoFiles['package-lock.json'] = lockWith(BASE_FILES['package-lock.json'], (l) => { l.dependencies = { shared: { version: 'file:shared' } }; });
+  }, /^the repository root depends on a local path: shared \(file:shared\) in package-lock\.json/],
+]) {
+  test(`local path: ${what} is refused before npm runs, naming the folder and the dependency`, async () => {
+    setup();
+    const r = await run();
+    assert.equal(r.action, 'fallback');
+    assert.match(r.reason, re);
+    assert.equal(calls.bump + calls.push.length, 0);
+  });
+}
+
+for (const [what, workspaces, dir, expect] of [
+  ['packages/* does not take in client/', ['packages/*'], 'client', null],
+  ['a member through packages/*', ['packages/*'], 'packages/web', /^packages\/web\/ is a member of the npm workspace declared in package\.json \(pattern "packages\/\*"\)/],
+  ['a member through the { packages } form', { packages: ['./client/'] }, 'client', /^client\/ is a member .* \(pattern "\.\/client\/"\)/],
+  ['a member through **', ['apps/**'], 'apps/web/ui', /^apps\/web\/ui\/ is a member .* \(pattern "apps\/\*\*"\)/],
+  ['apps/** does not take in tools/', ['apps/**'], 'tools', null],
+  ['a negated pattern is not understood', ['packages/*', '!packages/legacy'], 'client', /has the workspace pattern "!packages\/legacy", which auto-patch does not understand, so it cannot tell whether client\/ is a member/],
+  ['braces are not understood', ['{apps,libs}/*'], 'client', /workspace pattern "\{apps,libs\}\/\*", which auto-patch does not understand/],
+  ['a workspaces object without packages cannot be read', { nohoist: ['**'] }, 'client', /has a workspaces field auto-patch cannot read, so it cannot tell whether client\/ is a member/],
+]) {
+  test(`workspaces: ${what}`, async () => {
+    repoFiles['package-lock.json'] = CLEAN_ROOT_LOCK;
+    repoFiles['package.json'] = JSON.stringify({ ...JSON.parse(BASE_FILES['package.json']), workspaces });
+    repoFiles[`${dir}/package.json`] = BASE_FILES['package.json'];
+    repoFiles[`${dir}/package-lock.json`] = BASE_FILES['package-lock.json'];
+    const r = await run();
+    if (!expect) {
+      assert.equal(r.action, 'applied', r.reason);
+      assert.deepEqual(pushed(), [[`${dir}/package-lock.json`]]);
+    } else {
+      assert.equal(r.action, 'fallback');
+      assert.match(r.reason, expect);
+      assert.equal(calls.bump + calls.push.length, 0);
+    }
+  });
+}
+
+test('workspaceMember: literal, *, ** and dot-folders', async () => {
+  const { workspaceMember } = await import('../server/services/autoPatch/workspaceMatch.js');
+  assert.deepEqual(workspaceMember(['client'], 'client'), { member: true, pattern: 'client' });
+  assert.deepEqual(workspaceMember(['client'], 'client/sub'), { member: false });
+  assert.deepEqual(workspaceMember(['pkg-*'], 'pkg-a'), { member: true, pattern: 'pkg-*' });
+  assert.deepEqual(workspaceMember(['pkg-*'], 'lib-a'), { member: false });
+  assert.deepEqual(workspaceMember(['**'], 'a/b/c'), { member: true, pattern: '**' });
+  assert.deepEqual(workspaceMember(['*'], '.hidden'), { member: false });
+  assert.deepEqual(workspaceMember(['a/**/c'], 'a/c'), { member: true, pattern: 'a/**/c' });
+  assert.deepEqual(workspaceMember(['a?'], 'ab'), { unsupported: 'a?' });
+  assert.deepEqual(workspaceMember(['a**'], 'ab'), { unsupported: 'a**' });
+});
+
+test('an empty or whitespace-only .npmrc, yarn.lock, pnpm-lock.yaml or npm-shrinkwrap.json counts as absent, as before', async () => {
+  withClient();
+  repoFiles['.npmrc'] = '  \n';
+  repoFiles['client/.npmrc'] = '';
+  repoFiles['client/yarn.lock'] = '\n';
+  repoFiles['client/pnpm-lock.yaml'] = '';
+  repoFiles['client/npm-shrinkwrap.json'] = ' ';
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.deepEqual(pushed(), [['client/package-lock.json']]);
+});
+
+test('the lockfile list is stored on the run row when patching starts', async () => {
+  repoFiles['client/package.json'] = BASE_FILES['package.json'];
+  repoFiles['client/package-lock.json'] = BASE_FILES['package-lock.json'];
+  S.sandbox = 'failed';
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.deepEqual(JSON.parse(runRow().lockfiles_json), ['package-lock.json', 'client/package-lock.json']);
+});
+
+test('a run a restart interrupted names its lockfiles in the audit row and the e-mail', async () => {
+  const req = reqFor(app, 'GHSA-RCE1');
+  db.prepare(`INSERT INTO auto_patch_runs (app_id, request_id, advisory_id, ecosystem, package, from_version, to_version, status, lockfiles_json)
+    VALUES (?, ?, 'GHSA-RCE1', 'npm', 'minimist', '1.2.5', '1.2.6', 'running', ?)`).run(app.id, req.id, JSON.stringify(['client/package-lock.json']));
+  assert.equal(W.recoverInterruptedRuns(db), 1);
+  const d = JSON.parse(audits('change.auto_patch_fallback')[0].detail);
+  assert.deepEqual(d.lockfiles, ['client/package-lock.json']);
+  assert.match(d.reason, /AppCrane restarted/);
+  assert.match(mailText(), /Lockfile: client\/package-lock\.json/);
+});
+
+test('a deferred run picked up again forgets the lockfiles of its earlier attempt', async () => {
+  const req = reqFor(app, 'GHSA-RCE1');
+  db.prepare(`INSERT INTO auto_patch_runs (app_id, request_id, advisory_id, ecosystem, package, status, lockfiles_json)
+    VALUES (?, ?, 'GHSA-RCE1', 'npm', 'minimist', 'deferred', ?)`).run(app.id, req.id, JSON.stringify(['old/package-lock.json']));
+  S.fixedHasAdvisory = true;
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.equal(runRow().lockfiles_json, null);
+  assert.equal(JSON.parse(audits('change.auto_patch_fallback')[0].detail).lockfiles, undefined);
+});
+
+// Git, hosted-shorthand, tarball-URL and off-registry dependencies: the helper
+// reaches only registry.npmjs.org, so these are refused before npm runs.
+const clientPkgWith = (sec, dep, spec) => {
+  const pkg = JSON.parse(BASE_FILES['package.json']);
+  pkg[sec] = { ...(pkg[sec] || {}), [dep]: spec };
+  return JSON.stringify(pkg, null, 2);
+};
+for (const [what, setup, re] of [
+  ['a git+ssh dependency', () => { withClient(); repoFiles['client/package.json'] = clientPkgWith('dependencies', 'ui', 'git+ssh://git@github.com/acme/ui.git'); },
+    /^client\/ depends on a package from outside the public npm registry: ui \(git\+ssh:\/\/git@github\.com\/acme\/ui\.git\) in client\/package\.json\. The npm helper can reach only registry\.npmjs\.org/],
+  ['a github: dependency', () => { withClient(); repoFiles['client/package.json'] = clientPkgWith('devDependencies', 'ui', 'github:acme/ui'); }, /^client\/ depends on a package from outside .*ui \(github:acme\/ui\) in client\/package\.json/],
+  ['a user/repo shorthand', () => { withClient(); repoFiles['client/package.json'] = clientPkgWith('optionalDependencies', 'ui', 'acme/ui'); }, /ui \(acme\/ui\) in client\/package\.json/],
+  ['a #committish', () => { withClient(); repoFiles['client/package.json'] = clientPkgWith('dependencies', 'ui', 'acme/ui#v1.2.0'); }, /ui \(acme\/ui#v1\.2\.0\) in client\/package\.json/],
+  ['an https tarball', () => { withClient(); repoFiles['client/package.json'] = clientPkgWith('peerDependencies', 'ui', 'https://cdn.example.test/ui-1.0.0.tgz'); }, /ui \(https:\/\/cdn\.example\.test\/ui-1\.0\.0\.tgz\) in client\/package\.json/],
+  ['an unrelated lock entry resolved from git', () => withClient(lockWith(BASE_FILES['package-lock.json'], (l) => {
+    l.packages['node_modules/ms'].resolved = 'git+ssh://git@github.com/vercel/ms.git#1d2a3b4c';
+  })), /^client\/ depends on a package from outside .*node_modules\/ms \(git\+ssh:\/\/git@github\.com\/vercel\/ms\.git#1d2a3b4c\) in client\/package-lock\.json/],
+  ['an unrelated lock entry resolved from another registry', () => withClient(lockWith(BASE_FILES['package-lock.json'], (l) => {
+    l.packages['node_modules/lodash'].resolved = 'https://npm.example.test/lodash/-/lodash-4.17.15.tgz';
+  })), /node_modules\/lodash \(https:\/\/npm\.example\.test\/lodash\/-\/lodash-4\.17\.15\.tgz\) in client\/package-lock\.json/],
+  ['a legacy lock dependency on github', () => {
+    repoFiles['package-lock.json'] = lockWith(BASE_FILES['package-lock.json'], (l) => { l.dependencies = { ui: { version: 'github:acme/ui#abc123' } }; });
+  }, /^the repository root depends on a package from outside .*ui \(github:acme\/ui#abc123\) in package-lock\.json/],
+]) {
+  test(`remote: ${what} is refused before npm runs, naming the folder and the dependency`, async () => {
+    setup();
+    const r = await run();
+    assert.equal(r.action, 'fallback');
+    assert.match(r.reason, re);
+    assert.equal(calls.bump + calls.push.length, 0);
+  });
+}
+
+test('remote: an npm: alias of a registry range is not refused', async () => {
+  withClient();
+  repoFiles['client/package.json'] = clientPkgWith('dependencies', 'lo', 'npm:lodash@^4.17.15');
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+});
+
+test('dual approval for production: the fix stops in sandbox, a promotion request is filed by the system, and the run reads "awaiting approval"', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    const r = await run();
+    assert.equal(r.action, 'awaiting_approval', r.reason);
+    assert.equal(calls.promote.length, 0, 'auto-patch never promotes while dual approval is on');
+    const row = runRow();
+    assert.equal(row.status, 'awaiting_approval');
+    assert.match(row.reason, /promotion request #\d+ is waiting/);
+    const req = db.prepare('SELECT * FROM promotion_requests WHERE id = ?').get(row.promotion_request_id);
+    assert.equal(req.status, 'pending');
+    assert.equal(req.source, 'auto-patch');
+    assert.equal(req.requested_by, null);
+    assert.equal(req.owner_approved_at, null, 'the system approves no side');
+    assert.equal(req.admin_approved_at, null, 'the system approves no side');
+    assert.equal(req.sandbox_deployment_id, row.sandbox_deployment_id);
+    assert.ok(JSON.parse(req.promote_opts_json).releaseCheckDelta, 'the request carries the release-check delta the promote would use');
+    assert.equal(audits('change.auto_patch_awaiting_approval').length, 1);
+    assert.equal(audits('change.auto_patch_fallback').length, 0, 'not recorded as a failure');
+    const mail = db.prepare("SELECT subject FROM email_queue WHERE source = 'auto-patch'").all();
+    assert.equal(mail.length, 1);
+    assert.match(mail[0].subject, /awaiting approval for production/);
+
+    // Owner and platform admin approve: the promote runs pinned to that sandbox, and the run settles.
+    const adminId = Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES ('Ada','ada@acme.test','platform_admin',1,'h-ada','human')").run().lastInsertRowid);
+    const promoted = [];
+    PA._setPromoteForTests(async (a, userId, opts) => {
+      promoted.push(opts);
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, finished_at) VALUES (?, 'production', 'live', ?, datetime('now', '-1 minute'))`).run(a.id, BUMP.slice(0, 8)).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', ?, datetime('now', '+1 minute'))").run(a.id, S.prodDown ? 1 : 0);
+      return { deployment_id: id, status: 'pending', version: null, from_sandbox: opts.expectSandboxDeploymentId };
+    });
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    const o = await PA.approveRequest({ db, app: freshApp, user: owner, requestId: req.id });
+    assert.equal(o.promoted, undefined);
+    const a2 = await PA.approveRequest({ db, app: freshApp, user: db.prepare('SELECT * FROM users WHERE id = ?').get(adminId), requestId: req.id });
+    const prodId = Number(a2.promoted.deployment_id);
+    assert.equal(promoted[0].expectSandboxDeploymentId, row.sandbox_deployment_id);
+    assert.ok(promoted[0].releaseCheckDelta);
+    await PA._settlementsForTests();
+    const settled = runRow();
+    assert.equal(settled.status, 'applied', settled.reason);
+    assert.equal(settled.production_deployment_id, prodId);
+    assert.equal(audits('change.auto_approved').length, 1, 'recorded like a run the worker promoted itself');
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM email_queue WHERE source = 'auto-patch'").get().n, 2, 'awaiting approval, then applied');
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE email = 'ada@acme.test'").run();
+  }
+});
+
+test('dual approval for production: an approved-later promote that fails its health check is rolled back, as the worker\'s own promote is', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  const both = Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES ('Bo','bo@acme.test','platform_admin',1,'h-bo','human')").run().lastInsertRowid);
+  db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(app.id, both);
+  try {
+    const r = await run();
+    assert.equal(r.action, 'awaiting_approval', r.reason);
+    S.prodDown = true;
+    PA._setPromoteForTests(async (a) => {
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, finished_at) VALUES (?, 'production', 'live', ?, datetime('now', '-1 minute'))`).run(a.id, BUMP.slice(0, 8)).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', 1, datetime('now', '+1 minute'))").run(a.id);
+      return { deployment_id: id, status: 'pending' };
+    });
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    await PA.approveRequest({ db, app: freshApp, user: db.prepare('SELECT * FROM users WHERE id = ?').get(both), requestId: runRow().promotion_request_id });
+    await PA._settlementsForTests();
+    assert.equal(runRow().status, 'rolled_back', runRow().reason);
+    assert.equal(calls.rollback.length, 1);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare('DELETE FROM app_user_roles WHERE user_id = ?').run(both);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE id = ?").run(both);
+  }
+});
+
+test('dual approval for production: a rejected request puts the run back with a person', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    await run();
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    PA.rejectRequest({ db, app: freshApp, user: owner, requestId: runRow().promotion_request_id, note: 'not now' });
+    await PA._settlementsForTests();
+    assert.equal(runRow().status, 'fallback');
+    assert.match(runRow().reason, /ended rejected \(not now\)/);
+    assert.equal(audits('change.auto_patch_fallback').length, 1);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+    db.prepare("UPDATE users SET active = 0, role = 'user' WHERE email = 'ada@acme.test'").run();
+  }
 });

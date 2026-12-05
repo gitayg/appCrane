@@ -13,6 +13,7 @@ import log from '../utils/logger.js';
 import { assessRedeployRisk, ACK_PARAM } from '../services/redeployRisk.js';
 import { assertNoRestoreInProgress } from '../services/managedDbRestoreGuard.js';
 import { parseLabel } from '../services/releaseLog.js';
+import { dualApprovalOn, approvalRequiredError, assertDirectProductionAllowed, requestPromotion, viewRequest, describeRequest } from '../services/productionApproval.js';
 
 const router = Router();
 
@@ -109,6 +110,12 @@ router.post('/:slug/deploy/upload', requireAppAccess, auditMiddleware('deploy-up
       try { unlinkSync(req.file.path); } catch (_) {}
       return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Production deploys are not permitted by your role on this app' } });
     }
+    // Dual approval: production takes a promotion request, never an upload.
+    if (env === 'production' && dualApprovalOn(getDb(), app.id)) {
+      try { unlinkSync(req.file.path); } catch (_) {}
+      const e = approvalRequiredError('an uploaded deploy');
+      return res.status(e.status).json({ error: { code: e.code, message: e.message } });
+    }
 
     // Same gate as POST /deploy/:env. An uploaded artifact reaches the same
     // stopApp + startApp pair, so it destroys the same container.
@@ -173,6 +180,7 @@ router.post('/:slug/deploy/:env', requireAppAccess, auditMiddleware('deploy'), a
 
   const db = getDb();
   const app = req.appRow;
+  if (env === 'production') assertDirectProductionAllowed(db, app, 'a direct deploy');
   const ports = getPortsForSlot(app.slot);
 
   // v2.7.31: refuse to pile a new deploy on top of one already in flight for
@@ -313,12 +321,24 @@ router.post('/:slug/promote', requireAppAccess, requireStepUp('promote_productio
     throw new AppError('Only the app owner can promote to production.', 403, 'FORBIDDEN');
   }
   assertNoRestoreInProgress(req.appRow.slug, 'production');
-  const { promoteApp } = await import('../services/deployer.js');
-  const r = await promoteApp(req.appRow, req.user.id).catch((e) => { if (e.releaseCheck) return e; throw e; });
-  if (r instanceof Error) return (await import('../services/releaseCheck.js')).sendReleaseRefusal(res, r);
+  // With dual approval off this is promoteApp, unchanged. With it on, a
+  // promotion request is created (or promoted at once when the caller is both
+  // an owner and a platform admin).
+  const out = await requestPromotion({ app: req.appRow, user: req.user }).catch((e) => { if (e.releaseCheck) return e; throw e; });
+  if (out instanceof Error) return (await import('../services/releaseCheck.js')).sendReleaseRefusal(res, out);
+  if (!out.promoted) {
+    const request = viewRequest(getDb(), out.request, req.user, req.appRow);
+    return res.status(202).json({
+      message: `Approval requested. ${describeRequest(request)} Production changes when both sides have approved.`,
+      approval_required: true,
+      request,
+    });
+  }
+  const r = out.promoted;
   res.status(r.status === 'pending' ? 202 : 200).json({
     message: `Promoting sandbox v${r.version || '?'} to production${r.mode === 'rebuild' ? ' (fresh build)' : ''}`,
     deployment: { id: r.deployment_id, from_sandbox: r.from_sandbox, status: r.status },
+    ...(out.request && { request: viewRequest(getDb(), out.request, req.user, req.appRow) }),
   });
 });
 

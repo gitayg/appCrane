@@ -58,6 +58,8 @@ export const GITHUB_APP_PUSH_SOURCE = Object.freeze({
   unavailableMsg: (env) => `Deploy service not available for GitHub App push-triggered ${env} deploy`,
 });
 
+export const NEEDS_APPROVAL_REASON = 'production releases of this app need approval from an app owner and a platform admin; deploy to sandbox and request a promotion';
+
 const ENVIRONMENTS = [
   { env: 'sandbox', flag: 'auto_deploy_sandbox' },
   { env: 'production', flag: 'auto_deploy_prod' },
@@ -145,6 +147,19 @@ export async function triggerAutoDeploys({
       log.warn(`[deploy-trigger] ${config.slug}/${env}: not deployed, a database restore is running`);
       logDelivery({ actionTaken: 'skipped_restore', branch, commitSha });
       continue;
+    }
+
+    // Dual approval for production (productionApproval.js): a push never ships
+    // to production while it is on. Recorded, not thrown: the push has landed
+    // and the sandbox deploy (if any) still runs.
+    if (env === 'production') {
+      const { dualApprovalOn } = await import('./productionApproval.js');
+      if (dualApprovalOn(db, config.app_id)) {
+        log.warn(`[deploy-trigger] ${config.slug}/production: not deployed, ${NEEDS_APPROVAL_REASON}`);
+        logDelivery({ actionTaken: 'skipped_needs_approval', branch, commitSha });
+        triggered.push({ env, status: 'needs_approval', reason: NEEDS_APPROVAL_REASON });
+        continue;
+      }
     }
 
     const queued = await queueBehindInflight({
@@ -306,16 +321,21 @@ export function pushDeployView(slug, result, defaultNext) {
     };
   }
   if (ad.triggered?.length) {
-    const startedRows = ad.triggered.filter((t) => t.status !== 'queued');
+    const startedRows = ad.triggered.filter((t) => t.deployment_id != null);
     const queuedRows = ad.triggered.filter((t) => t.status === 'queued');
+    const heldRows = ad.triggered.filter((t) => t.status === 'needs_approval');
     const started = startedRows.map((t) => `${t.env} deployment ${t.deployment_id}`).join(', ');
     const queuedNote = queuedRows.length
       ? ` ${queuedRows.map((t) => `${t.env} is queued behind deployment ${t.queued_behind}`).join(', ')}; it deploys once that finishes.`
       : '';
+    const heldNote = heldRows.length
+      ? ' Production was not deployed: its releases need approval from an app owner and a platform admin. Request it with appcrane_promote once sandbox is live and healthy.'
+      : '';
+    if (!startedRows.length) return { auto_deploy: ad, next: `Pushed.${queuedNote}${heldNote}` };
     return {
       auto_deploy: ad,
       next: `Pushed. Deploy on push started ${started} for commit ${ad.commit} — do not call appcrane_deploy for this commit. ` +
-        `Follow it with appcrane_wait_deploy deployment_id=${startedRows[0].deployment_id}.${queuedNote}`,
+        `Follow it with appcrane_wait_deploy deployment_id=${startedRows[0].deployment_id}.${queuedNote}${heldNote}`,
     };
   }
   const why = {

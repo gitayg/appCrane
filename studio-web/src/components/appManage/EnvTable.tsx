@@ -17,11 +17,12 @@ export type EnvDot = 'green' | 'red' | 'yellow' | 'gray'
  * Field | Production | Sandbox. The wrapper scrolls sideways on a narrow
  * screen and the field column stays put; the table never turns into cards.
  */
-export function EnvTable({ rows, dots, onPromote, promoteTitle, caption }: {
+export function EnvTable({ rows, dots, onPromote, promoteTitle, promoteLabel, caption }: {
   rows: EnvRow[]
   dots?: Partial<Record<EnvName, EnvDot>>
   onPromote?: () => void
   promoteTitle?: string
+  promoteLabel?: string
   caption?: string
 }) {
   const head = (env: EnvName) => (
@@ -30,7 +31,7 @@ export function EnvTable({ rows, dots, onPromote, promoteTitle, caption }: {
         <span className={`dot dot-${dots?.[env] ?? 'gray'}`} aria-hidden="true" />
         <span className="grow">{ENV_LABEL[env]}</span>
         {env === 'sandbox' && onPromote && (
-          <button className="btn btn-xs" onClick={onPromote} title={promoteTitle || 'Promote the live sandbox release to production'}>Promote</button>
+          <button className="btn btn-xs" onClick={onPromote} title={promoteTitle || 'Promote the live sandbox release to production'}>{promoteLabel || 'Promote'}</button>
         )}
       </span>
     </th>

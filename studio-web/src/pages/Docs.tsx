@@ -79,6 +79,11 @@ const REST_FAMILIES: { name: string; rows: [string, string, string][] }[] = [
     ["POST", "/api/apps/:slug/restart/:env", "Recreate the container with fresh env"],
     ["POST", "/api/apps/:slug/rollback/:env", "Roll back to a prior release"],
     ["POST", "/api/apps/:slug/promote", "Promote live sandbox to production"],
+    ["GET", "/api/apps/:slug/production-approval", "Dual approval for production: the switch and the waiting request"],
+    ["PUT", "/api/apps/:slug/production-approval", "Turn dual approval for production on or off (platform admin)"],
+    ["POST", "/api/apps/:slug/promotion-requests/:id/approve", "Approve a promotion request (app owner or platform admin side)"],
+    ["POST", "/api/apps/:slug/promotion-requests/:id/reject", "Reject a promotion request"],
+    ["POST", "/api/apps/:slug/promotion-requests/:id/cancel", "Cancel your own promotion request"],
   ] },
   { name: "Environment variables", rows: [
     ["GET", "/api/apps/:slug/env/:env", "List vars (?reveal=true to decrypt)"],

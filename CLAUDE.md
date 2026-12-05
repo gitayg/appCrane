@@ -95,6 +95,19 @@ docs/FIPS-IMAGES.md.
 overwriting it made them throw downstream. `test/app-row-shadowing.test.js` fails
 on any code line that reads or assigns `req.app`.
 
+## Dual approval for production: every release path answers to it
+`app_production_approval` (migration 326, `services/productionApproval.js`; its own table, because
+`apps` changes only by a full rebuild, see `test/upload-source-type.test.js`). While it is
+on, production changes only through a promotion request an app owner and a platform admin both
+approved. `deployApp` refuses every production deploy that is not an approved promotion
+(`opts.approvedPromotionId`), a rollback (`opts.rollback`), a redeploy of the live release
+(`opts.releaseCheck: 'skip'`) or a container-recovery row (`auto-heal:` log), and `promoteApp`
+refuses without an approved request. So a new code path that starts a production deploy or a
+promote must either go through `requestPromotion` / refuse with `assertDirectProductionAllowed`,
+or be a redeploy of what is already live. `test/production-release-gate.test.js` fails until
+every `deployApp(` / `promoteApp(` caller is listed there with its gate or its exemption
+(AppCrane Pro overlay callers, such as the AppStudio worker, are checked when installed).
+
 ## AppCrane Pro registry (server/pro/)
 Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
 about through `server/pro/index.js`: `has(feature)` (throws on an unknown name),
@@ -130,6 +143,10 @@ Overlay contract (steps 3 and 4 reuse it):
   For egress: an app with enforcement on (`egress_mode` or `app_egress`) is refused before its
   running container is stopped; `egress_coder_mode` enforce refuses every helper container.
   Their routes 402 behind their usual guards (step-up kept on the egress writes).
+  Governance (`services/governance/risk.js`) reads both through `getSync` (`effectiveRuntime`,
+  `egressMode`, in both PRO_INTERFACEs): without Pro their control rows carry `pro_required`
+  (the page says "Requires AppCrane Pro"), `platform.egress_mode` is null and the `no_gvisor` /
+  `egress_open` signals are not counted.
   For the coder (sessions and their containers, Ask, AppStudio agent runs, the Crew app coder,
   per-user Claude tokens, per-app Claude credentials, the platform Anthropic key's route):
   `/api/coder`, `/api/ask`, `/api/appstudio`, `/api/me/claude-token` and

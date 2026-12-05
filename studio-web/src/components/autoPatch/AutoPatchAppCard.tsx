@@ -78,7 +78,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
           </label>
           <div style={{ ...dim, marginTop: 6 }}>
             {d.enabled ? `On. A fixed version is applied once it has been on the registry for ${d.cooldown_hours}h.` : `Off: ${d.reason}.`}
-            {' '}Only npm (package-lock.json) is auto-patched.
+            {' '}Only npm (package-lock.json, at the root or in a subfolder such as client/) is auto-patched.
             {d.opted_out_by_role === 'platform_admin' && !d.can_change ? ' A platform admin turned this off; only a platform admin can turn it back on.' : ''}
             {!d.can_change && d.opted_out_by_role !== 'platform_admin' ? ' The owner or a platform admin can change this.' : ''}
           </div>

@@ -54,7 +54,8 @@ test('the public key format is base64 of the raw 32 bytes', () => {
   assert.equal(L.publicKeyFromBase64('AAAA'), null);
   assert.equal(L.publicKeyFromBase64(Buffer.alloc(33).toString('base64')), null);
   assert.equal(L.GRACE_DAYS, 14);
-  assert.deepEqual(L.LICENCE_PUBLIC_KEYS, [], 'no key is embedded until the owner adds one');
+  assert.equal(L.LICENCE_PUBLIC_KEYS.length, 1, 'exactly the owner\'s key is embedded');
+  for (const k of L.LICENCE_PUBLIC_KEYS) assert.ok(L.publicKeyFromBase64(k), 'every embedded key parses as a raw 32-byte Ed25519 key');
 });
 
 test('a tampered payload fails the signature check', () => {

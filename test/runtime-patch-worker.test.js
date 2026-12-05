@@ -301,3 +301,75 @@ test('delta mode: the release check is told the runtime fix seen in sandbox, and
   assert.equal(ctx.delta.baseline.ok, true);
   assert.equal(calls.promote.find((p) => p.app === app.slug).opts.releaseCheckDelta, ctx.delta);
 });
+
+test('dual approval for production: a rebuild approved later ends exactly like a self-promoted one (base recorded, version checked, images retagged)', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    const r = await sweep();
+    assert.equal(resultFor(r, app).action, 'awaiting_approval', resultFor(r, app).reason);
+    assert.equal(calls.promote.filter((c) => c.app === 'shop').length, 0);
+    const run = runFor(app);
+    const req = db.prepare('SELECT * FROM promotion_requests WHERE id = ?').get(run.promotion_request_id);
+    assert.equal(JSON.parse(req.promote_opts_json).freshBase, true);
+
+    // The approved promote does what promoteApp does in this harness.
+    PA._setPromoteForTests(async (a, userId, opts) => {
+      calls.promote.push({ app: a.slug, userId, opts });
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, commit_sha, finished_at) VALUES (?, 'production', 'live', ?, ?, datetime('now', '-1 minute'))`)
+        .run(a.id, TIP.slice(0, 8), TIP).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', 0, datetime('now', '+1 minute'))").run(a.id);
+      S.images[`${a.slug}/production`] = `appcrane-${a.slug}-production:aaaaaaaa-rt2`;
+      return { deployment_id: id, status: 'pending' };
+    });
+    const ada = db.prepare("SELECT * FROM users WHERE email = 'ada@acme.test'").get();
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    await PA.approveRequest({ db, app: freshApp, user: owner, requestId: req.id });
+    const done = await PA.approveRequest({ db, app: freshApp, user: ada, requestId: req.id });
+    assert.equal(calls.promote.at(-1).opts.freshBase, true);
+    await PA._settlementsForTests();
+
+    const settled = runFor(app);
+    assert.equal(settled.status, 'applied', settled.reason);
+    assert.equal(settled.production_deployment_id, Number(done.promoted.deployment_id));
+    const prod = db.prepare('SELECT base_image, base_digest FROM deployments WHERE id = ?').get(settled.production_deployment_id);
+    assert.deepEqual({ ...prod }, { base_image: 'php:8.3-apache', base_digest: NEW_DIGEST }, 'the production base is recorded');
+    assert.deepEqual(calls.retag.filter(([f]) => f.includes('-shop-')), [
+      ['appcrane-shop-sandbox:aaaaaaaa-rt1', 'appcrane-shop-sandbox:aaaaaaaa'],
+      ['appcrane-shop-production:aaaaaaaa-rt2', 'appcrane-shop-production:aaaaaaaa'],
+    ], 'the same retags as a self-promoted rebuild');
+    assert.equal(db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(settled.request_id).status, 'done');
+    assert.equal(audits('change.auto_approved').map((x) => JSON.parse(x.detail)).filter((x) => x.run_id === settled.id).length, 1);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+  }
+});
+
+test('dual approval for production: an approved rebuild that still runs the vulnerable runtime goes to a person, untagged', async () => {
+  const PA = await import('../server/services/productionApproval.js');
+  db.prepare('DELETE FROM promotion_requests').run();
+  db.prepare('INSERT OR REPLACE INTO app_production_approval (app_id, enabled) VALUES (?, 1)').run(app.id);
+  try {
+    await sweep();
+    S.prodVersion = '8.3.35';
+    PA._setPromoteForTests(async (a) => {
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, commit_sha, finished_at) VALUES (?, 'production', 'live', ?, ?, datetime('now', '-1 minute'))`).run(a.id, TIP.slice(0, 8), TIP).lastInsertRowid);
+      db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', 0, datetime('now', '+1 minute'))").run(a.id);
+      S.images[`${a.slug}/production`] = `appcrane-${a.slug}-production:aaaaaaaa-rt2`;
+      return { deployment_id: id, status: 'pending' };
+    });
+    const freshApp = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+    const reqId = runFor(app).promotion_request_id;
+    await PA.approveRequest({ db, app: freshApp, user: owner, requestId: reqId });
+    await PA.approveRequest({ db, app: freshApp, user: db.prepare("SELECT * FROM users WHERE email = 'ada@acme.test'").get(), requestId: reqId });
+    await PA._settlementsForTests();
+    assert.equal(runFor(app).status, 'fallback');
+    assert.match(runFor(app).reason, /still runs PHP 8\.3\.35/);
+    assert.equal(calls.retag.filter(([f]) => f.includes('-shop-')).length, 0);
+  } finally {
+    PA._setPromoteForTests(null);
+    db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+  }
+});

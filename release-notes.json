@@ -2,7 +2,31 @@
   "2.156.0": [
     "The four AppCrane Pro features (audit streams to a SIEM, gVisor, egress control and the coder) now live in a separate AppCrane Pro package instead of this repository. With the package installed they work exactly as before.",
     "Without the package, each one stops safely instead of running unprotected: an app set to require gVisor or egress control is refused at start rather than started without it, coder and audit-stream pages say they need AppCrane Pro, and their settings, sessions and history are kept.",
+    "On the Governance page, gVisor sandboxing and restricted outbound traffic read \"Requires AppCrane Pro\" when the package is not installed, and are left out of the riskiest-apps ranking.",
     "The licence is still reported only, not enforced: a server with the Pro package installed runs every Pro feature whether or not it has a licence."
+  ],
+  "2.155.1": [
+    "Apps can no longer be named governance or ownership, so an app cannot take over the new Governance and Ownership pages' addresses."
+  ],
+  "2.155.0": [
+    "New Governance page for platform admins: apps by risk class, open approvals with their age, patch status and who changed what in production over the last 30 days, with the audit integrity status, on one screen. Download it as JSON, or the production changes as CSV, for evidence.",
+    "New Ownership page for platform admins: every app, its owners, when each last worked on it, the last production release, and whether it is owned, has inactive owners or has no owner, with a CSV download.",
+    "Apps whose owners have not made a change, deployed or run an agent on them for 90 days (adjustable from 14 to 730) are flagged as dormant, and platform admins get one e-mail per app. Signing in alone does not count as working on an app."
+  ],
+  "2.154.0": [
+    "A platform admin can now require two approvals for an app's production releases: one from an app owner and one from a platform admin. Someone who is both can approve on their own.",
+    "With it on, Promote asks for approval instead of promoting. The request waits on the app's Overview tab, showing who has approved, and production changes only once both sides approve the exact sandbox release that was requested.",
+    "Direct deploys to production and automatic deploys on push are turned away for these apps, and auto-patch fixes wait in sandbox for the same two approvals. Rollbacks and restarts work as before.",
+    "Requests that are not approved within 7 days expire, and the people who still need to approve are e-mailed."
+  ],
+  "2.153.0": [
+    "RCE auto-patch now fixes apps whose vulnerable npm package is locked in a subfolder, such as a frontend in client/ with its own package-lock.json. Before, only the lockfile at the root of the repository was patched and such fixes always went to a person.",
+    "When the same vulnerable version is locked in several folders, every one of them is bumped in a single commit. If any of those folders cannot be patched safely, none is, and the note and e-mail name the folder and the reason.",
+    "Auto-patch notes and owner e-mails name the lockfile that was changed, and when nothing locks the vulnerable version they list the lockfiles that were checked.",
+    "A folder with a dependency npm cannot fetch from the public registry (another folder of the app, a git repository or a tarball URL) is handed to a person up front with the dependency named, and a folder under an npm workspace root is patched only when it is not one of the workspace's members."
+  ],
+  "2.152.2": [
+    "AppCrane Pro licence keys can now be checked: the public key they are verified against is built in. Nothing is restricted yet."
   ],
   "2.152.1": [
     "The dashboard uses React Router 7.18.7, which closes three security advisories. The dashboard does not render pages on the server, so none of them could be exploited in AppCrane."

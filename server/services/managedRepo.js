@@ -119,6 +119,12 @@ export async function readManagedRepoFile(app, path, opts) {
   return (await backendModule(repoBackendOf(app))).readManagedRepoFile(app.slug, path, opts);
 }
 
+/** One folder of a local app's branch tip, for auto-patch's lockfile walk. */
+export async function listManagedRepoDir(app, dir, opts) {
+  requireLocal(app);
+  return (await import('./localGit.js')).listManagedRepoDir(app.slug, dir, opts);
+}
+
 /** Branch tip of a local app's repo, for the supply-chain check. */
 export async function localBranchHeadSha(app, branch) {
   requireLocal(app);

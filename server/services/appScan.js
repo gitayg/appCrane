@@ -18,6 +18,7 @@
 import { existsSync, readdirSync } from 'fs';
 import { join, resolve } from 'path';
 import { MANIFESTS, parseManifest } from './ecosystems.js';
+import { walkManifestsSync } from './manifestWalk.js';
 import { manifestNotes, noManifestReason } from './pythonManifests.js';
 import { assertFinding, assertPackage } from './scanShapes.js';
 import { syncVulnRequests } from './vulnRequests.js';
@@ -122,29 +123,8 @@ const OSV_TIMEOUT_MS = 20000;
 // there carries the OSV ecosystem name, which is why nothing here has to know
 // that go.sum means 'Go'.
 
-// Bounds on the manifest walk, all three deliberate:
-//   depth 3   — a repo root, plus e.g. services/api/go.sum. Deep enough for the
-//               monorepo layouts on the box, shallow enough that a release
-//               directory full of checked-in fixtures cannot turn a scan into a
-//               filesystem crawl.
-//   50 files  — a scan that found fifty manifests has found a vendored tree,
-//               not an app. The cap keeps one pathological repo from spending
-//               the OSV batch budget for the whole fleet.
-//   2000 dirs — the same guard for wide trees rather than deep ones.
-// Hitting a bound truncates the list, which under-reports; that is why the
-// bounds are set well above any real app rather than tuned for the common case.
-const MANIFEST_MAX_DEPTH = 3;
-const MANIFEST_MAX_FILES = 50;
-const MANIFEST_MAX_DIRS = 2000;
-
-// Directories that hold other projects' manifests rather than this app's.
-// node_modules is the important one: an installed dependency ships its own
-// lockfiles, and those describe ITS development tree, not what this app runs.
-// Dot-directories are skipped wholesale by the walk.
-const SKIP_DIRS = new Set([
-  'node_modules', 'vendor', 'dist', 'build', 'coverage', 'target',
-  'venv', '__pycache__', 'site-packages',
-]);
+// The walk's bounds and skip list live in manifestWalk.js, shared with
+// auto-patch so both read the same folders.
 
 /**
  * Every manifest in the release, not the first one.
@@ -160,46 +140,23 @@ export function findLockfiles(releaseDir) {
   if (!releaseDir || !existsSync(releaseDir)) return [];
 
   const wanted = new Map(MANIFESTS.map((entry) => [entry.file, entry]));
-
-  const found = [];
-  let dirsVisited = 0;
-
-  const walk = (dir, depth) => {
-    if (found.length >= MANIFEST_MAX_FILES || dirsVisited >= MANIFEST_MAX_DIRS) return;
-    dirsVisited++;
-
-    let entries;
+  const list = (rel) => {
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      return readdirSync(rel ? join(releaseDir, rel) : releaseDir, { withFileTypes: true })
+        .map((d) => ({ name: d.name, isFile: d.isFile(), isDirectory: d.isDirectory() }));
     } catch {
       // An unreadable subdirectory is not a scan failure. The release root
       // being unreadable is, and that surfaces when the parse finds nothing.
-      return;
-    }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-    for (const d of entries) {
-      if (!d.isFile()) continue;
-      const entry = wanted.get(d.name);
-      if (!entry) continue;
-      found.push({ path: join(dir, d.name), ecosystem: entry.ecosystem, entry });
-      if (found.length >= MANIFEST_MAX_FILES) return;
-    }
-
-    if (depth >= MANIFEST_MAX_DEPTH) return;
-    for (const d of entries) {
       // isDirectory() is false for a symlink to a directory, so the walk cannot
       // follow one into a cycle or out of the release. The release root itself
       // is reached through the `current` symlink, which readdirSync resolves.
-      if (!d.isDirectory()) continue;
-      if (d.name.startsWith('.') || SKIP_DIRS.has(d.name)) continue;
-      walk(join(dir, d.name), depth + 1);
-      if (found.length >= MANIFEST_MAX_FILES || dirsVisited >= MANIFEST_MAX_DIRS) return;
+      return null;
     }
   };
-
-  walk(releaseDir, 0);
-  return found;
+  return walkManifestsSync(list, new Set(wanted.keys())).map(({ dir, file }) => {
+    const entry = wanted.get(file);
+    return { path: dir ? join(releaseDir, dir, file) : join(releaseDir, file), ecosystem: entry.ecosystem, entry };
+  });
 }
 
 /**
