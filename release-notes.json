@@ -1,4 +1,8 @@
 {
+  "2.157.2": [
+    "The public sign-in information an AI client reads before connecting to an app no longer shows the app's name, and answers the same whether or not the app exists, so app names can no longer be listed by someone who is not signed in.",
+    "Behind the scenes: a second live test no longer removes the egress relay it did not create."
+  ],
   "2.157.1": [
     "Updates are safer: AppCrane now runs only genuine database update files, so a copy of the server made on a Mac can no longer slip hidden files into an upgrade.",
     "AppCrane's built-in check that every app page and API verifies you can access that app now covers more places. It found no gaps.",

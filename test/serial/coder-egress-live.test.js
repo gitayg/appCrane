@@ -35,6 +35,10 @@ const target = http.createServer((req, res) => res.end(`TARGET_OK ${req.url}`));
 const crane = http.createServer((req, res) => res.end('CRANE_OK'));
 let TPORT; let CPORT; let db; let P; let H; let proxyMod; let coderRunArgs; let runAgentNewResolvedArgs; let helperSandbox;
 const SLUG = `cegrlive${process.pid}`;
+// Own relay name per process, so this test never replaces or deletes a relay it
+// did not create (the host's own, or a concurrent test's).
+const RELAY = `crane-egress-relay-test-${process.pid}`;
+let egressNetworkWasThere = false;
 
 if (!skip) {
   TPORT = await freePort(); CPORT = await freePort();
@@ -52,6 +56,9 @@ if (!skip) {
   helperSandbox = await import('../../server/services/builder/helperSandbox.js');
   ({ coderRunArgs } = await import('../../server/services/builder/appContainer.js'));
   ({ runAgentNewResolvedArgs } = await import('../../server/services/llm/runAgent.js'));
+  const egressContainer = await import('../../server/services/egress/container.js');
+  egressContainer._setRelayNameForTests(RELAY);
+  try { execFileSync('docker', ['network', 'inspect', egressContainer.EGRESS_NETWORK], { stdio: 'pipe' }); egressNetworkWasThere = true; } catch (_) {}
   const id = db.prepare("INSERT INTO apps (name, slug, slot, source_type) VALUES (?, ?, 853, 'github')").run(SLUG, SLUG).lastInsertRowid;
   db.prepare(`INSERT INTO capability_requests (app_id, capability, origin, status, requested_scope, scope, reason)
     VALUES (?, 'egress', 'request', 'approved', ?, ?, 'live test')`).run(id, JSON.stringify({ hosts: [`granted.t.test:${TPORT}`] }), JSON.stringify({ hosts: [`granted.t.test:${TPORT}`] }));
@@ -64,8 +71,8 @@ after(async () => {
     await helperSandbox.releaseHelperSandboxFor(CODER);
     H.stopSweep();
     await proxyMod.stopEgressProxy();
-    await dockerFile('docker', ['rm', '-f', 'crane-egress-relay']).catch(() => {});
-    await dockerFile('docker', ['network', 'rm', 'appcrane-apps-egress']).catch(() => {});
+    await dockerFile('docker', ['rm', '-f', RELAY]).catch(() => {});
+    if (!egressNetworkWasThere) await dockerFile('docker', ['network', 'rm', 'appcrane-apps-egress']).catch(() => {});
   }
   target.close(); crane.close();
   rmSync(ROOT, { recursive: true, force: true });

@@ -96,7 +96,7 @@ export const ALLOWLIST = {
     + '(SVG under a sandbox CSP); no app data or metadata.',
   'appMcp.js GET /oauth-protected-resource/api/mcp/apps/:slug':
     'RFC 9728 protected-resource metadata: an OAuth client reads it BEFORE it has a token, so it '
-    + 'must be unauthenticated. Returns the resource URL, issuer and scopes, plus the app name; '
+    + 'must be unauthenticated. Returns the resource URL, issuer and scopes only: no app name, and the same answer whether or not the app exists; '
     + 'every call that touches the app itself goes through the authenticated MCP front door.',
   'catalog.js GET /:slug/versions':
     'The :slug is a CATALOGUE slug (a curated public project like `odoo`), not an AppCrane app '
