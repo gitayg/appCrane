@@ -46,6 +46,8 @@ const CapabilityApprovals = lazyPage(() => import('./pages/CapabilityApprovals')
 const StepUp = lazyPage(() => import('./pages/StepUp'), 'StepUp')
 const AccessReviewCampaigns = lazyPage(() => import('./pages/AccessReviewCampaigns'), 'AccessReviewCampaigns')
 const AuditIntegrity = lazyPage(() => import('./pages/AuditIntegrity'), 'AuditIntegrity')
+const Governance = lazyPage(() => import('./pages/Governance'), 'Governance')
+const OwnershipReport = lazyPage(() => import('./pages/OwnershipReport'), 'OwnershipReport')
 const Reconcile = lazyPage(() => import('./pages/Reconcile'), 'Reconcile')
 
 function attemptStore(): AttemptStore | null {
@@ -299,6 +301,8 @@ export function AdminApp() {
           <Route path="/access-reviews/campaigns" element={<Layout><AccessReviewCampaigns /></Layout>} />
           <Route path="/access-reviews/campaigns/:id" element={<Layout><AccessReviewCampaigns /></Layout>} />
           <Route path="/audit-integrity" element={<Layout><AuditIntegrity /></Layout>} />
+          <Route path="/governance" element={<Layout><Governance /></Layout>} />
+          <Route path="/ownership" element={<Layout><OwnershipReport /></Layout>} />
           <Route path="/reconcile" element={<Layout><Reconcile /></Layout>} />
           <Route path="/requests/:id" element={<Layout><RequestDetail /></Layout>} />
           <Route path="/my-requests" element={<Navigate to="/requests" replace />} />

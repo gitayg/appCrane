@@ -123,6 +123,8 @@ const NAV: NavItem[] = [
   { id: 'events',       label: 'Events',       href: '/events',       icon: <Icon.Activity /> },
   // Ungated like Audit: the surveys API answers non-owners with 403 and the page explains.
   { id: 'surveys',      label: 'NPS & surveys', href: '/surveys',     icon: <Icon.Activity /> },
+  { id: 'governance', label: 'Governance', href: '/governance', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
+  { id: 'ownership', label: 'Ownership', href: '/ownership', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'intake',       label: 'Intake',       href: '/intake',       icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'capability-approvals', label: 'Capability approvals', href: '/capability-approvals', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'access-review-campaigns', label: 'Access reviews', href: '/access-reviews/campaigns', icon: <Icon.ShieldCheck />, platformAdminOnly: true },

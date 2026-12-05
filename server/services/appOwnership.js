@@ -18,6 +18,7 @@ import { enqueueEmail } from './emailQueue.js';
 import { logAudit } from '../middleware/audit.js';
 import { jobStarted, trackJobSync } from './jobHealth.js';
 import { renderOrphaned } from './appOwnershipMail.js';
+import { checkDormantOwnersThrottled } from './ownership/dormancy.js';
 import log from '../utils/logger.js';
 
 export const OWNER_MAIL_SOURCE = 'app-owner';
@@ -172,7 +173,9 @@ export function startAppOwnershipWorker() {
   if (timer) return;
   jobStarted('app-owner-orphans');
   const run = () => {
-    try { trackJobSync('app-owner-orphans', () => checkAppOwnership()); } catch (e) { log.warn(`[app-owner] sweep failed: ${e.message}`); }
+    try {
+      trackJobSync('app-owner-orphans', () => ({ ...checkAppOwnership(), dormancy: checkDormantOwnersThrottled() }));
+    } catch (e) { log.warn(`[app-owner] sweep failed: ${e.message}`); }
   };
   run();
   timer = setInterval(run, TICK_MS);

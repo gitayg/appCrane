@@ -80,6 +80,8 @@ export const SPEC = Object.freeze({
   app_layer_soft_mb: below(soft(int(1, 10_000_000, 2048, 'raised')), (db) => platformDefaults(db).layer_hard_mb, 'layer'),
   app_layer_hard_mb: below(int(1, 10_000_000, 8192, 'raised'), (db) => platformDefaults(db).layer_soft_mb, 'layer'),
   app_disk_auto_new: onOff('1', '0', (r) => ['0', 'false', 'off'].includes(lower(r))),
+  // Dormant owners (services/ownership/state.js DORMANT_DAYS): a longer window is weaker.
+  owner_dormant_after_days: int(14, 730, 90, 'raised'),
   db_allowlist_mode: {
     kind: 'enum', values: DB_ALLOWLIST_MODES, default: DEFAULT_DB_ALLOWLIST_MODE,
     parse(v) {

@@ -1,4 +1,9 @@
 {
+  "2.155.0": [
+    "New Governance page for platform admins: apps by risk class, open approvals with their age, patch status and who changed what in production over the last 30 days, with the audit integrity status, on one screen. Download it as JSON, or the production changes as CSV, for evidence.",
+    "New Ownership page for platform admins: every app, its owners, when each last worked on it, the last production release, and whether it is owned, has inactive owners or has no owner, with a CSV download.",
+    "Apps whose owners have not made a change, deployed or run an agent on them for 90 days (adjustable from 14 to 730) are flagged as dormant, and platform admins get one e-mail per app. Signing in alone does not count as working on an app."
+  ],
   "2.154.0": [
     "A platform admin can now require two approvals for an app's production releases: one from an app owner and one from a platform admin. Someone who is both can approve on their own.",
     "With it on, Promote asks for approval instead of promoting. The request waits on the app's Overview tab, showing who has approved, and production changes only once both sides approve the exact sandbox release that was requested.",

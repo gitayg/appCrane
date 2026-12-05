@@ -1198,6 +1198,8 @@ app.use('/api', (await import('./routes/licenseFindings.js')).default); // /api/
 app.use('/api', (await import('./routes/autoPatch.js')).default); // /api/auto-patch/policy, /api/apps/:slug/auto-patch
 app.use('/api', (await import('./routes/accessReviews.js')).default); // /api/access-reviews/*: periodic access reviews
 app.use('/api', (await import('./routes/appOwnership.js')).default); // /api/apps/:slug/ownership|owner-transfers|owner, /api/owner-transfers/*, /api/admin/orphaned-apps
+app.use('/api', (await import('./routes/ownershipReport.js')).default); // /api/admin/ownership-report[.csv]: owners, dormant owners, orphans
+app.use('/api', (await import('./routes/governance.js')).default); // /api/governance/overview: CISO overview
 app.use('/api', (await import('./routes/auditChain.js')).default); // /api/audit-chain/*: tamper-evident audit
 app.use('/api/state-reconcile', (await import('./routes/stateReconcile.js')).default); // deployment records vs Docker and disk: findings, one-click fixes, trash (platform admin)
 app.use('/api/adopt', (await import('./routes/adopt.js')).default); // Adopt an app: analyse a GitHub repo or zip, adopt to sandbox
@@ -1464,6 +1466,8 @@ app.get('/access-reviews/campaigns', (req, res) => sendHtml(res, adminSpa));
 app.get('/access-reviews/campaigns/:id', (req, res) => sendHtml(res, adminSpa));
 app.get('/audit-integrity', (req, res) => sendHtml(res, adminSpa));
 app.get('/owner-transfers', (req, res) => sendHtml(res, adminSpa));
+app.get('/governance', (req, res) => sendHtml(res, adminSpa));
+app.get('/ownership', (req, res) => sendHtml(res, adminSpa));
 app.get('/capability-approvals', (req, res) => sendHtml(res, adminSpa));
 app.get('/step-up', (req, res) => sendHtml(res, adminSpa)); // step-up confirmation (hosted-app return, agent grants)
 app.get('/tasks', (req, res) => sendHtml(res, adminSpa)); // My tasks; task e-mails link to /tasks?task=<id>
