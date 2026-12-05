@@ -11,7 +11,7 @@ import { sendS3 } from '../siem/s3Export.js';
 import { toAppAuditEcs } from './mapping.js';
 import { onAppAuditEvent } from './store.js';
 import { ownerAllowlist, platformPolicy, listStreamRows } from './streams.js';
-import { evaluateStreams } from './streamAlerts.js';
+import { evaluateStreams, _resetStreamAlertsForTests } from './streamAlerts.js';
 
 // Delivery for owner audit streams, the SIEM delivery model (durable cursor,
 // at-least-once, exponential backoff) over app_audit_events. The batch query
@@ -126,7 +126,11 @@ export async function tickAllStreams({ now } = {}) {
 }
 
 function registerJob() {
-  JOBS[JOB_ID] ??= { label: 'App audit streams', cadenceMs: 60_000 };
+  // failingMail: false: a stuck stream already mails the app's owners and the
+  // platform admins by name (streamAlerts.js), so Job Health's generic "job
+  // failing" mail would tell the admins the same thing twice. The job still
+  // shows failing in Job Health, and a late job is still mailed.
+  JOBS[JOB_ID] ??= { label: 'App audit streams', cadenceMs: 60_000, failingMail: false };
   jobStarted(JOB_ID, { cadenceMs: 60_000 });
 }
 
@@ -180,5 +184,6 @@ export function _setStreamSendersForTests(s) { senders = { ...senders, ...s }; }
 export function _resetAppAuditDeliveryForTests() {
   stopAppAuditDelivery();
   state.clear();
+  _resetStreamAlertsForTests();
   senders = { syslog: sendSyslog, https: sendHttps, s3: sendS3 };
 }

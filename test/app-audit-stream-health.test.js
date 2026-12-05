@@ -22,7 +22,7 @@ const { errorHandler } = await import('../server/utils/errors.js');
 const net = await import('../server/services/siem/netGuard.js');
 const delivery = await import('../server/services/appAudit/delivery.js');
 const streams = await import('../server/services/appAudit/streams.js');
-const { evaluateStreams } = await import('../server/services/appAudit/streamAlerts.js');
+const { evaluateStreams, RECOVER_LAG_RATIO } = await import('../server/services/appAudit/streamAlerts.js');
 const jobHealth = await import('../server/services/jobHealth.js');
 
 function mkUser(name, role = 'user') {
@@ -202,6 +202,7 @@ test('a stream whose oldest waiting event is older than max_lag_sec is stuck, ev
   assert.equal(mails('stuck').length, 2);
   const cur = (await call('GET', '/api/apps/sh-alpha/audit-streams', owner)).body.streams[0];
   await call('PUT', `/api/apps/sh-alpha/audit-streams/${id}`, owner, { config: { ...cur.config, max_lag_sec: 3600 } });
+  assert.equal(evaluateStreams(db).length, 1, 'clearly healthy once: still stuck (recovery needs two judgements in a row)');
   assert.equal(evaluateStreams(db).length, 0, 'within the raised max_lag_sec');
   assert.equal(audits('app-audit-stream-recovered').length, 1);
 });
@@ -233,6 +234,7 @@ test("the shared Job Health job fails while a stream is stuck, names it, and rec
 
   failWith = null;
   await delivery.deliverStream(id, { force: true });
+  await assert.rejects(delivery.runAppAuditStreamsJob(), /recovering/, 'the first healthy judgement keeps the job red');
   const ok = await delivery.runAppAuditStreamsJob();
   assert.equal(ok.stuck.length, 0);
   assert.equal(job().status, 'ok');
@@ -248,4 +250,65 @@ test('stream health is shown only to who manages the stream', async () => {
   assert.ok([403, 404].includes(out.status), `outsider got ${out.status}`);
   assert.equal((await call('POST', `/api/apps/sh-beta/audit-streams/${id}/flush`, outsider)).status, 404, "another app's stream is not reachable");
   assert.equal((await call('GET', '/api/apps/sh-alpha/audit-streams', admin)).body.streams[0].health.stuck, true);
+});
+
+test('lag hovering at max_lag_sec gives one stuck mail and no recovery until it is clearly below the limit', async () => {
+  await mkStream();
+  seed(ALPHA, 'invoice.paid', 0);
+  const t0 = Date.now();
+  const at = (sec) => evaluateStreams(db, { now: t0 + sec * 1000 }).length;
+  assert.equal(at(910), 1, 'over 900 s: stuck');
+  for (const sec of [890, 905, 880, 910, 895, 760, 930, 740]) assert.equal(at(sec), 1, `${sec}s: still stuck`);
+  assert.equal(mails('stuck').length, 2, 'one stuck mail per recipient, however often it crosses the limit');
+  assert.equal(mails('recovered').length, 0, 'no recovery inside the margin');
+  assert.equal(RECOVER_LAG_RATIO * 900, 720);
+  assert.equal(at(700), 1, 'first clearly healthy judgement: still stuck');
+  assert.equal(at(905), 1, 'over the limit again: the healthy streak restarts, no new mail');
+  assert.equal(at(700), 1);
+  assert.equal(at(760), 1, 'back inside the margin: the healthy streak restarts');
+  assert.equal(at(700), 1);
+  assert.equal(mails('recovered').length, 0);
+  assert.equal(at(650), 0, 'two clearly healthy judgements in a row: recovered');
+  assert.equal(mails('recovered').length, 2);
+  assert.equal(mails('stuck').length, 2);
+  assert.equal(audits('app-audit-stream-stuck').length, 1);
+  assert.equal(audits('app-audit-stream-recovered').length, 1);
+});
+
+test('a stuck stream mails once by name: no generic Job Health failing mail for app-audit-streams, other jobs still mail', async () => {
+  const jhMails = (job) => db.prepare("SELECT * FROM email_queue WHERE source = 'job-health' AND idempotency_key LIKE ?").all(`job-health:${job}:failing:%`);
+  db.prepare("DELETE FROM email_queue WHERE source = 'job-health'").run();
+  delivery.startAppAuditDelivery({ intervalMs: 3_600_000 });
+  jobHealth.enableJobHealthAlerts();
+  await mkStream();
+  seed(ALPHA, 'invoice.paid', 1000);
+  failWith = 'HTTP 500';
+  await assert.rejects(delivery.runAppAuditStreamsJob());
+  jobHealth.JOBS['test-other-job'] = { label: 'Another job', cadenceMs: 60_000 };
+  jobHealth.jobStarted('test-other-job');
+  await assert.rejects(jobHealth.trackJob('test-other-job', async () => { throw new Error('other job broke'); }));
+  await new Promise(r => setTimeout(r, 100));
+  try {
+    assert.equal(jobHealth.getJobHealth().find(j => j.id === delivery.JOB_ID).status, 'failing', 'still red in Job Health');
+    assert.equal(mails('stuck').length, 2, 'the stream mail went to the owner and the admin');
+    assert.equal(jhMails(delivery.JOB_ID).length, 0, 'no generic failing mail for app-audit-streams');
+    assert.equal(jhMails('test-other-job').length, 1, 'another failing job still mails the admin');
+  } finally { delete jobHealth.JOBS['test-other-job']; }
+});
+
+test('a stuck stream does not recover while delivery is still failing, even under alert_after_sec and with low lag', async () => {
+  const id = await mkStream();
+  seed(ALPHA, 'invoice.paid', 1000);
+  assert.equal(evaluateStreams(db).length, 1);
+  const cur = (await call('GET', '/api/apps/sh-alpha/audit-streams', owner)).body.streams[0];
+  await call('PUT', `/api/apps/sh-alpha/audit-streams/${id}`, owner, { config: { ...cur.config, max_lag_sec: 7200 } });
+  failWith = 'HTTP 502';
+  await assert.rejects(delivery.deliverStream(id, { force: true }));
+  for (let i = 0; i < 3; i++) assert.equal(evaluateStreams(db).length, 1, 'failing (for less than alert_after_sec) is not healthy');
+  assert.equal(mails('recovered').length, 0);
+  failWith = null;
+  await delivery.deliverStream(id, { force: true });
+  evaluateStreams(db);
+  assert.equal(evaluateStreams(db).length, 0);
+  assert.equal(mails('recovered').length, 2);
 });

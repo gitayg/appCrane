@@ -1,4 +1,8 @@
 {
+  "2.158.1": [
+    "A stuck app audit stream now reports recovery only once it is clearly healthy again (delivering, and well below its lag limit), so a stream hovering at the limit sends one alert, not a stream of them.",
+    "Platform admins now get one e-mail for a stuck stream instead of two, and the e-mail gives times in minutes and hours instead of seconds."
+  ],
   "2.158.0": [
     "App audit streams now show how far behind they are: events waiting, how old the oldest one is, and when the last delivery succeeded.",
     "When a stream stops delivering for 5 minutes, or falls more than 15 minutes behind, it is marked stuck: the app's owners and the platform admins get one e-mail, and another when it delivers again. Each stream can set its own limits.",

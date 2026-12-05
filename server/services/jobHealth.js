@@ -13,6 +13,9 @@ const ALERT_WATCH_MS = 15 * MIN;
 
 // Every background job AppCrane reports on. cadenceMs is how often a run is
 // expected; null means the job is one-shot (never late, only ok or failing).
+// failingMail: false (set by a job that registers itself) skips the admin
+// "job failing" e-mail for a job that sends its own, more specific alert; it
+// still shows failing here, and a late run is still mailed.
 export const JOBS = {
   'email-queue':      { label: 'E-mail queue worker',              cadenceMs: 5_000 },
   'app-access-mail':  { label: 'App access change e-mails',        cadenceMs: 15_000 },
@@ -196,7 +199,7 @@ function record(id, { startedAt, finishedAt, error }) {
       log.debug?.(`[job-health] could not record ${id}: ${e.message}`);
     }
   }
-  if (alertsEnabled && !ok && prev?.ok !== false) {
+  if (alertsEnabled && !ok && prev?.ok !== false && JOBS[id]?.failingMail !== false) {
     try { alertAdmins(id, 'failing', entry.error); } catch (_) {}
   }
   recordJobEvent(id, JOBS[id]?.label, prev?.ok, entry);

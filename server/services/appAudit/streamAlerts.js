@@ -18,6 +18,24 @@ import { renderStreamAlert } from './streamAlertMail.js';
 
 export const MAIL_SOURCE = 'app-audit-stream';
 
+// Recovery has a margin so a stream whose lag hovers at max_lag_sec does not
+// flap between stuck and recovered (a mail pair per crossing). Entering stuck
+// is the sink rule unchanged; leaving it needs delivery not failing at all
+// (failing_since clear, not merely under alert_after_sec) and lag at most
+// RECOVER_LAG_RATIO of max_lag_sec, on RECOVER_STREAK judgements in a row.
+// 80%: at the smallest max_lag_sec (60 s) that is a 12 s band, wider than the
+// 10 s delivery tick, so the lag of one tick's batch cannot cross both edges;
+// a stream that delivered its backlog drops to 0 and clears it at once. Two
+// judgements: one tick of slack (10 s), counted in memory, so a restart only
+// postpones a recovery by one tick.
+export const RECOVER_LAG_RATIO = 0.8;
+export const RECOVER_STREAK = 2;
+const healthyStreak = new Map();
+
+function clearlyHealthy(health) {
+  return !health.problem && !health.failing_since && health.lag_seconds <= RECOVER_LAG_RATIO * health.max_lag_sec;
+}
+
 
 function platformAdmins(db) {
   return db.prepare(`SELECT id, name, email FROM users
@@ -63,6 +81,7 @@ export function evaluateStreams(db = getDb(), { now = Date.now() } = {}) {
   for (const row of rows) {
     const health = streamHealth(row, db, now);
     if (health.problem && !row.stuck_since) {
+      healthyStreak.delete(row.id);
       const since = new Date(now).toISOString();
       const opened = db.prepare('UPDATE app_audit_streams SET stuck_since = ?, stuck_reason = ? WHERE id = ? AND stuck_since IS NULL')
         .run(since, health.problem, row.id).changes;
@@ -73,9 +92,19 @@ export function evaluateStreams(db = getDb(), { now = Date.now() } = {}) {
       }
       stuck.push({ row, health: { ...health, stuck: true, stuck_since: since } });
     } else if (health.problem) {
+      healthyStreak.delete(row.id);
       if (health.problem !== row.stuck_reason) db.prepare('UPDATE app_audit_streams SET stuck_reason = ? WHERE id = ?').run(health.problem, row.id);
       stuck.push({ row, health });
     } else if (row.stuck_since) {
+      if (row.enabled) {
+        const streak = clearlyHealthy(health) ? (healthyStreak.get(row.id) || 0) + 1 : 0;
+        healthyStreak.set(row.id, streak);
+        if (streak < RECOVER_STREAK) {
+          stuck.push({ row, health: { ...health, problem: `recovering, not yet clearly healthy (was: ${row.stuck_reason || 'stuck'})`, recovering: true } });
+          continue;
+        }
+      }
+      healthyStreak.delete(row.id);
       const closed = db.prepare('UPDATE app_audit_streams SET stuck_since = NULL, stuck_reason = NULL WHERE id = ? AND stuck_since = ?')
         .run(row.id, row.stuck_since).changes;
       if (!closed) continue;
@@ -87,3 +116,5 @@ export function evaluateStreams(db = getDb(), { now = Date.now() } = {}) {
   }
   return stuck;
 }
+
+export function _resetStreamAlertsForTests() { healthyStreak.clear(); }
