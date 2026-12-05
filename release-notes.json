@@ -1,4 +1,7 @@
 {
+  "2.158.2": [
+    "A container that runs out of memory is now recorded as an out-of-memory restart even when Docker reports it a moment late, instead of being counted as an ordinary crash."
+  ],
   "2.158.1": [
     "A stuck app audit stream now reports recovery only once it is clearly healthy again (delivering, and well below its lag limit), so a stream hovering at the limit sends one alert, not a stream of them.",
     "Platform admins now get one e-mail for a stuck stream instead of two, and the e-mail gives times in minutes and hours instead of seconds."
