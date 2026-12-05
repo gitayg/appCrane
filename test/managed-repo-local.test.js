@@ -4,6 +4,12 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Phase 2: a NEW managed app is created on this host (apps.repo_backend =
 // 'local') and every touchpoint uses <DATA_DIR>/repos/<slug>.git.
@@ -55,7 +61,7 @@ const { verifyCommitSha } = await import('../server/services/supplyChain.js');
 const { getPortsForSlot, getNextSlot } = await import('../server/services/portAllocator.js');
 const { repoBackendOf, usesLocalRepo } = await import('../server/services/managedRepo.js');
 const { PROBES } = await import('../server/services/credentialChecker.js');
-const { runAskJob, stopSession } = await import('../server/services/askClaude.js');
+if (CODER) await import('../server/services/askClaude.js');
 const lg = await import('../server/services/localGit.js');
 
 after(async () => {

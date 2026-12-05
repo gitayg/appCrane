@@ -121,7 +121,8 @@ import log from '../utils/logger.js';
 import { jobStarted, trackJobSync } from './jobHealth.js';
 import { syncAppCoderAgents, isReservedAppCoderName, APP_CODER_SUFFIX } from './crewAppCoderAgents.js';
 import { planQuestion, renderQuestion } from './crewQuestionView.js';
-import { removeCrewTaskHome } from './crewCoderHome.js';
+import { has, getSync } from '../pro/index.js';
+import { proRequiredError } from '../pro/required.js';
 
 export const CREW_LIMITS = Object.freeze({
   TASKS_PER_HOUR: 60,          // per sending agent
@@ -809,6 +810,11 @@ export function sendTask(user, { as_agent, to_agent, title, message, context_id,
   if (toName.endsWith(APP_CODER_SUFFIX)) syncAppCoders(db);
   const to = agentByName(db, toName);
   if (!to) fail(404, 'NOT_FOUND', `No agent named "${toName}" is registered. appcrane_crew_roster lists them.`);
+  // An app coder answers by running the app's coder session: AppCrane Pro.
+  // Without it nothing would ever answer, so the task is refused, not queued.
+  if (to.app_id != null && !has('coder')) {
+    throw proRequiredError('coder', `"${to.name}" is an app coder, which runs the app's coder session; the task was not sent.`);
+  }
   if (to.id === from.id) fail(400, 'VALIDATION', 'An agent cannot send a task to itself.');
   const cleanTitle = oneLine(title, CREW_LIMITS.TITLE_MAX);
   if (!cleanTitle) fail(400, 'VALIDATION', 'title is required: one line saying what you want done.');
@@ -1495,9 +1501,11 @@ export function purgeExpiredCrewHistory(db = getDb()) {
     db.prepare("DELETE FROM crew_rules WHERE revoked_at IS NOT NULL AND revoked_at < datetime('now', ?)").run(cutoff);
     return { tasks, messages, ids };
   })();
-  // A deleted task's Crew coder home (crewCoderHome.js) goes with it, not at the
+  // A deleted task's Crew coder home (crewCoderHome.js, Pro) goes with it, not at the
   // next restart's sweep. After the commit, so a rolled-back purge keeps them.
-  for (const id of r.ids) removeCrewTaskHome(id);
+  // The homes are AppCrane Pro's (coder); without it the stub does nothing and
+  // Pro's boot sweep removes any left once it is installed.
+  for (const id of r.ids) getSync('coder').removeCrewTaskHome(id).catch(() => {});
   return { tasks: r.tasks, messages: r.messages };
 }
 

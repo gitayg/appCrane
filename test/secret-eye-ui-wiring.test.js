@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const SRC = fileURLToPath(new URL('../studio-web/src/', import.meta.url));
 const web = (p) => readFileSync(join(SRC, p), 'utf8');
+const OVERLAY = new Set((await import('./pro-overlay.js')).overlayPaths());
 
 const secretValue = web('components/secret/SecretValue.tsx');
 const passwordInput = web('components/secret/PasswordInput.tsx');
@@ -90,6 +91,8 @@ test('every password field in the dashboard has the eye', () => {
   const raw = sources.filter(({ rel, text }) => rel !== 'components/secret/PasswordInput.tsx' && /type=["'{]+password/.test(text)).map((s) => s.rel);
   assert.deepEqual(raw, [], 'a password field bypasses PasswordInput');
   const users = sources.filter(({ text }) => /<PasswordInput\b/.test(text)).map((s) => s.rel).sort();
+  // AppCrane Pro overlay forms are expected only where the overlay is installed.
+  const present = (rel) => !OVERLAY.has(`studio-web/src/${rel}`) || existsSync(join(SRC, rel));
   assert.deepEqual(users, [
     'components/ChangePasswordCard.tsx', 'components/ClaudeTokenCard.tsx', 'components/Login.tsx', 'components/PlatformAnthropicKeyCard.tsx', 'components/SetUserPasswordModal.tsx', 'components/StepUpModal.tsx',
     'components/adopt/AdoptForm.tsx', 'components/adopt/SourceStep.tsx', 'components/appAudit/OwnerStreamForm.tsx',
@@ -98,7 +101,7 @@ test('every password field in the dashboard has the eye', () => {
     'components/env/EnvVarRow.tsx', 'components/env/EnvVarsPanel.tsx',
     'components/llm/LlmGatewaySettingsCard.tsx', 'components/mfa/TwoFactorCard.tsx', 'components/siem/SinkForm.tsx',
     'pages/Catalog.tsx', 'pages/McpAuthorize.tsx', 'pages/Settings.tsx', 'pages/Users.tsx',
-  ]);
+  ].filter(present));
   for (const { rel, text } of sources) {
     for (const m of text.matchAll(/<PasswordInput\b([\s\S]*?)\/>/g)) {
       assert.match(m[1], /\blabel=/, `${rel}: a PasswordInput has no accessible label`);

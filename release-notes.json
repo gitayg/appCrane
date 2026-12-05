@@ -1,4 +1,9 @@
 {
+  "2.156.0": [
+    "The four AppCrane Pro features (audit streams to a SIEM, gVisor, egress control and the coder) now live in a separate AppCrane Pro package instead of this repository. With the package installed they work exactly as before.",
+    "Without the package, each one stops safely instead of running unprotected: an app set to require gVisor or egress control is refused at start rather than started without it, coder and audit-stream pages say they need AppCrane Pro, and their settings, sessions and history are kept.",
+    "The licence is still reported only, not enforced: a server with the Pro package installed runs every Pro feature whether or not it has a licence."
+  ],
   "2.152.1": [
     "The dashboard uses React Router 7.18.7, which closes three security advisories. The dashboard does not render pages on the server, so none of them could be exploited in AppCrane."
   ],

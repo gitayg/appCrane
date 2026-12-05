@@ -4,6 +4,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Under CPU contention Caddy, sshd and AppCrane must win over containers: every
 // container AppCrane starts carries a low --cpu-shares weight (databases above
@@ -100,9 +106,11 @@ test('argv: app container and helpers carry the weight', async () => {
   assert.ok(run[0].includes('--cpu-shares=128'), run[0].join(' '));
   assert.ok(run[0].includes('--cpus=0.5'), 'the hard cap is unchanged');
 
-  const { helperRunArgs } = await import('../server/services/builder/workspaceRunner.js');
-  const ws = mkdtempSync(join(tmpdir(), 'crane-cpu-ws-'));
-  assert.ok(helperRunArgs({ workspaceDir: ws, name: 'x', argv: ['true'], memory: '256m' }).includes('--cpu-shares=128'));
+  if (CODER) { // the workspace helper is the coder's (AppCrane Pro)
+    const { helperRunArgs } = await import('../server/services/builder/workspaceRunner.js');
+    const ws = mkdtempSync(join(tmpdir(), 'crane-cpu-ws-'));
+    assert.ok(helperRunArgs({ workspaceDir: ws, name: 'x', argv: ['true'], memory: '256m' }).includes('--cpu-shares=128'));
+  }
   const { buildDockerArgs } = await import('../server/services/mcpStdioBridge.js');
   assert.ok(buildDockerArgs({ image: 'ghcr.io/x/y:1' }).args.includes('--cpu-shares=128'));
   const { redisSwapArgs } = await import('../server/services/managedDbDumpCmd.js');

@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { getDb } from '../db.js';
 import { requireAuth, requireAdmin, requireAppAccess } from '../middleware/auth.js';
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
+import { proRouter } from '../pro/index.js';
 import { getNextSlot, getPortsForSlot } from '../services/portAllocator.js';
 import { encrypt, generateApiKey, hashApiKey } from '../services/encryption.js';
 import { AppError } from '../utils/errors.js';
@@ -2036,76 +2037,10 @@ router.get('/suspicious-github-urls', requireAdmin, (req, res) => {
 
 // ── Per-app Claude Code OAuth credentials ──────────────────────────────
 //
-// Operators upload a credentials.json (the file `claude login` writes)
-// scoped to a specific app. AppCrane mounts it into that app's CLI
-// containers so the agent authenticates as the operator's Claude.ai
-// subscription instead of charging the global ANTHROPIC_API_KEY wallet.
-// Stored encrypted on the app row; never returned in plaintext.
-
-/**
- * GET /api/apps/:slug/claude-credentials — public summary of what's stored.
- * Never returns the raw tokens — just `{ present, expiresAt, accountUuid,
- * accessTokenTail }` so the UI can show a "configured" state without leaking.
- */
-router.get('/:slug/claude-credentials', requireAppAccess, async (req, res) => {
-  const { credentialsInfo } = await import('../services/claudeCredentials.js');
-  res.json(credentialsInfo(req.params.slug));
-});
-
-/**
- * PUT /api/apps/:slug/claude-credentials — upload/replace the stored creds.
- * Body: { credentials: <full JSON object> }  OR  raw JSON body that itself
- * is the credentials.json contents. Either shape is accepted to keep the
- * UI form simple (just FileReader → fetch).
- *
- * SECURITY: admin only. An app-assigned (non-admin) user must not be able
- * to overwrite the operator's billing credentials with their own — see
- * the v1.27.34 security review (H2).
- */
-router.put('/:slug/claude-credentials', requireAdmin, requireAppAccess, auditMiddleware('app-claude-credentials'), async (req, res) => {
-  const body = req.body || {};
-  const payload = body.credentials && typeof body.credentials === 'object'
-    ? body.credentials
-    : body;
-  const { setCredentials, validateCredentials } = await import('../services/claudeCredentials.js');
-  try {
-    validateCredentials(payload);
-    setCredentials(req.params.slug, payload);
-    // Long-lived per-app builder containers mount credentials.json at
-    // start-time only. If one is running, evict it so the next Build/
-    // Code dispatch starts a fresh container with the new creds —
-    // otherwise the user uploads new creds and the container keeps
-    // using the stale (or absent) mount, surfacing as "Not logged in"
-    // or "Credit balance is too low" depending on auth precedence.
-    try {
-      const { evict } = await import('../services/builder/appContainer.js');
-      evict(req.params.slug, 'credentials-changed');
-    } catch (_) {}
-    // Return the fresh summary so the UI can update without a second fetch.
-    const { credentialsInfo } = await import('../services/claudeCredentials.js');
-    res.json(credentialsInfo(req.params.slug));
-  } catch (e) {
-    throw new AppError(`invalid credentials: ${e.message}`, 400, 'VALIDATION');
-  }
-});
-
-/**
- * DELETE /api/apps/:slug/claude-credentials — clear stored creds. The next
- * dispatch falls back to the global ANTHROPIC_API_KEY.
- *
- * SECURITY: admin only. Same reasoning as PUT.
- */
-router.delete('/:slug/claude-credentials', requireAdmin, requireAppAccess, auditMiddleware('app-claude-credentials'), async (req, res) => {
-  const { clearCredentials } = await import('../services/claudeCredentials.js');
-  clearCredentials(req.params.slug);
-  // Same reasoning as PUT — evict the running builder so it stops
-  // mounting the (now-deleted) creds and falls back to API key auth
-  // on the next dispatch.
-  try {
-    const { evict } = await import('../services/builder/appContainer.js');
-    evict(req.params.slug, 'credentials-cleared');
-  } catch (_) {}
-  res.json({ present: false });
-});
+// GET / PUT / DELETE /api/apps/:slug/claude-credentials: the credentials.json
+// an app's coder containers authenticate with. AppCrane Pro (coder): the
+// routes live in the Pro overlay (routes/appClaudeCredentials.js); without it
+// they answer 402 PRO_REQUIRED and the stored credentials are kept.
+router.use('/:slug/claude-credentials', requireAppAccess, proRouter('coder', 'appCredentialsRouter'));
 
 export default router;

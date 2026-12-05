@@ -69,16 +69,12 @@ import { RESERVED_APP_PATH, withAppFrames } from './services/appOrigin.js';
 import settingsRoutes from './routes/settings.js';
 import configRoutes from './routes/config.js';
 import enhancementsRoutes from './routes/enhancements.js';
-import appstudioRoutes from './routes/appstudio.js';
 import oidcRoutes from './routes/oidc.js';
 import samlRoutes from './routes/saml.js';
 import ssoPopupRoutes from './routes/ssoPopup.js';
 import scimRoutes, { scimAdminRouter } from './routes/scim.js';
 import presenceRoutes from './routes/presence.js';
-import askRoutes from './routes/ask.js';
-import { sweepLegacyAskSessions } from './services/askClaude.js';
 import planRoutes from './routes/plan.js';
-import coderRoutes from './routes/coder.js';
 import skillsRoutes from './routes/skills.js';
 import mcpRoutes from './routes/mcp.js';
 import oauthRoutes, { wellKnownRouter as oauthWellKnownRoutes } from './routes/oauth.js';
@@ -109,8 +105,8 @@ import { globalNotices } from './services/platformNotices.js';
 import { adminExists } from './services/adminExists.js';
 import { loadPlatformSecrets } from './services/secretsProvider/index.js';
 import { migratePlatformAnthropicKey } from './services/platformAnthropicKeyBoot.js';
+import { getSync, proRouter } from './pro/index.js';
 import { scrubLegacyAuditSecrets } from './services/auditLegacyScrub.js';
-import { getPlatformAnthropicKey } from './services/platformAnthropicKey.js';
 import { enforceFipsAtStartup, fipsSetting } from './services/fipsMode.js';
 import { warnShortHmacKeysAtStartup } from './services/fipsShortKeys.js';
 import appMcpRoutes, { appMcpWellKnownRouter } from './routes/appMcp.js';
@@ -133,15 +129,19 @@ try { warnShortHmacKeysAtStartup(getDb(), { mode: fipsSetting(), log }); } catch
 // process.env stops carrying it (services/platformAnthropicKeyBoot.js).
 migratePlatformAnthropicKey({ envPath });
 scrubLegacyAuditSecrets();
-sweepLegacyAskSessions();
+// The coder is AppCrane Pro (server/pro/stubs/coder.js without it).
+const coderPro = () => getSync('coder');
+coderPro().sweepLegacyAskSessions().catch((e) => log.warn(`Ask: legacy session sweep failed: ${e.message}`));
 // Anonymous daily install check-in: counts and versions only, opt out with
 // APPCRANE_CHECKIN=off (services/installCheckin.js lists every field).
 {
   const { startInstallCheckin } = await import('./services/installCheckin.js');
   startInstallCheckin({ version: VERSION });
 }
-// AppCrane Pro: licence and package status, re-checked hourly. Reports only;
-// nothing is gated yet (server/pro/index.js).
+// AppCrane Pro: licence and package status, re-checked hourly. The licence is
+// reported only; a Pro feature moved out of this repository (audit streams,
+// gVisor, egress) runs when its overlay files are installed, else its
+// fail-closed stub (server/pro/index.js).
 {
   const { startProChecks } = await import('./pro/index.js');
   startProChecks();
@@ -1204,11 +1204,11 @@ app.use('/api/llm-gateway', (await import('./routes/llmGateway.js')).adminRouter
 app.use('/api/apps', (await import('./routes/llmGateway.js')).appRouter); // /api/apps/:slug/llm-gateway[/overrides|/usage]
 app.use('/api/connections', (await import('./routes/connections.js')).adminRouter); // platform connections: register, rotate, delete, usage (platform admin)
 app.use('/api/apps', (await import('./routes/connections.js')).appRouter); // /api/apps/:slug/connections: grants + usage (owner, app admin)
-app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egress allow-list platform mode (platform admin)
-app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
+app.use('/api/egress', (await import('./pro/index.js')).proRouter('egress', 'adminRouter')); // egress allow-list platform mode, coder egress mode (platform admin; AppCrane Pro, 402 without it)
+app.use('/api/apps', (await import('./pro/index.js')).proRouter('egress', 'appRouter')); // /api/apps/:slug/egress (AppCrane Pro, 402 without it)
 app.use('/api/pro', (await import('./routes/pro.js')).default); // AppCrane Pro licence + status (platform admin)
-app.use('/api/container-runtime', (await import('./routes/containerRuntime.js')).adminRouter); // gVisor runtime platform default (platform admin)
-app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); // /api/apps/:slug/runtime
+app.use('/api/container-runtime', (await import('./pro/index.js')).proRouter('gvisor', 'adminRouter')); // gVisor runtime platform default (platform admin; AppCrane Pro, 402 without it)
+app.use('/api/apps', (await import('./pro/index.js')).proRouter('gvisor', 'appRouter')); // /api/apps/:slug/runtime (AppCrane Pro, 402 without it)
 app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits
 app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
@@ -1232,13 +1232,13 @@ app.use('/api/enhancements', enhancementsRoutes); // Enhancement requests (Beare
 app.use('/api/service/tasks', (await import('./routes/tasksService.js')).default); // Tasks API for hosted apps (service-token auth, internal-only)
 app.use('/api/tasks', (await import('./routes/tasks.js')).default); // My tasks: per-user inbox across apps (requireAuth; party-only in services/tasks.js)
 app.use('/api/service', serviceApiRoutes); // v2.8.0 internal app service API (service-token auth, internal-only)
-app.use('/api/appstudio', appstudioRoutes); // AppStudio plan/code/build pipeline
+app.use('/api/appstudio', proRouter('coder', 'appstudioRouter')); // AppStudio plan/code/build pipeline (AppCrane Pro, 402 without it)
 app.use('/api/skills', skillsRoutes);       // Skill bundles loaded by all CLI agents via ~/.claude/skills/
 app.use('/api/webhooks', webhooksRoutes); // Public webhook endpoint (no auth — must be before logsRoutes)
 app.use('/api/presence', presenceRoutes); // Bearer auth (identity) — must be before logsRoutes (which installs X-API-Key requireAuth at /api)
-app.use('/api/ask', askRoutes);           // Ask Claude (Bearer auth)
+app.use('/api/ask', proRouter('coder', 'askRouter')); // Ask Claude (Bearer auth; AppCrane Pro, 402 without it)
 app.use('/api/plan', planRoutes);         // Plan panel (Bearer auth)
-app.use('/api/coder', coderRoutes);       // AppCrane Studio (API key + Bearer auth)
+app.use('/api/coder', proRouter('coder', 'coderRouter')); // AppCrane Studio (API key + Bearer auth; AppCrane Pro, 402 without it)
 // '/api/agents' is gone (v2.83.0). It was a second coder surface, wire-
 // compatible with AIDE, and GitHub-only: its ship route pushed a branch to a
 // remote, which the Crane-hosted apps /api/coder now serves do not have. It had
@@ -1269,7 +1269,7 @@ app.use('/api/settings/secrets-provider', (await import('./routes/secretsProvide
 app.use('/api/secret-connections', (await import('./routes/secretConnections.js')).default); // Vault / Infisical / 1Password / AWS SSM connections (platform admin)
 app.use('/api/settings', (await import('./routes/restoreDrills.js')).default); // /api/settings/restore-drills (platform admin)
 app.use('/api/evidence-packs', (await import('./routes/evidencePack.js')).default); // compliance evidence packs (platform admin)
-app.use('/api/settings', (await import('./routes/siem.js')).default); // /api/settings/siem: SIEM and log streaming (platform admin)
+app.use('/api/settings', (await import('./pro/index.js')).proRouter('audit_streams', 'siemRouter')); // /api/settings/siem: SIEM and log streaming (platform admin; AppCrane Pro, 402 without it)
 const itSetupRoutes = await import('./routes/itSetup.js');
 app.use('/api/it-setup', itSetupRoutes.itRouter); // IT setup page API: cc_itsetup cookie (path /api/it-setup) + CSRF header, per-link scopes
 app.use('/api', itSetupRoutes.adminRouter); // /api/it-setup-links, /api/sso-domains (platform admin)
@@ -1299,7 +1299,8 @@ app.use('/api/apps', whatsNewRoutes);     // /api/apps/:slug/whats-new — per-u
 app.use('/api/whats-new', platformWhatsNewRoutes); // /api/whats-new/platform — AppCrane update dialog (platform admins)
 app.use('/api/surveys', surveysRoutes);    // /api/surveys — in-app NPS surveys: pending card, answers, results, admin config
 app.use('/api', (await import('./routes/events.js')).default); // /api/events, /api/apps/:slug/events, /api/me/events: shared event store
-app.use('/api', (await import('./routes/appAudit.js')).default); // /api/apps/:slug/audit-events|audit-streams, /api/app-audit-events, /api/app-audit/settings (own guards per route)
+app.use('/api', (await import('./routes/appAudit.js')).default); // /api/apps/:slug/audit-events, /api/app-audit-events, /api/app-audit/settings (own guards per route)
+app.use('/api', (await import('./pro/index.js')).proRouter('audit_streams', 'appAuditStreamsRouter')); // /api/apps/:slug/audit-streams: owner streams (AppCrane Pro, 402 without it; own guards per route)
 
 app.use('/api', logsRoutes);             // /api/audit, /api/:slug/audit, /api/:slug/logs/:env
 app.use('/api', monitoringRoutes);       // /api/server/health
@@ -1769,20 +1770,12 @@ app.listen(PORT, HOST, async () => {
     log.warn(`Marked ${orphaned.changes} orphaned deployment(s) as failed (interrupted by restart)`);
   }
 
-  // Wipe any leftover per-app shared containers + workspaces from a prior
-  // process. Must run BEFORE coder session orphan recovery so the latter
-  // sees a clean slate to mark sessions paused against.
+  // Coder (AppCrane Pro): wipe leftover per-app coder containers and
+  // workspaces from a prior process, then recover the coder sessions that were
+  // active (marked paused). Without Pro the stub revokes every coder MCP key
+  // and removes the containers AppCrane labelled as coder containers.
   try {
-    const { recoverOrphans: recoverAppContainers } = await import('./services/builder/appContainer.js');
-    recoverAppContainers();
-  } catch (e) {
-    log.warn('App container orphan cleanup skipped: ' + e.message);
-  }
-
-  // Recover any coder sessions that were active when the server last restarted
-  try {
-    const { recoverOrphans } = await import('./services/builder/builderSession.js');
-    recoverOrphans();
+    await coderPro().recoverOrphans();
   } catch (e) {
     log.warn('Coder orphan recovery skipped: ' + e.message);
   }
@@ -1806,20 +1799,9 @@ app.listen(PORT, HOST, async () => {
     const { startHealthChecker } = await import('./services/healthChecker.js');
     startHealthChecker();
 
-    // Deliberately still keyed on the platform API key (v2.81.0). Every other
-    // AI entry point now accepts the acting user's own Claude subscription
-    // token, but this is a background queue: at boot there is no acting user,
-    // and a per-user token that appears (or is revoked) after boot would not
-    // move a gate that is only read once. Starting the worker on "some user
-    // somewhere has a token" would be a guess, not a check — so the honest
-    // state is that an enhancement queued against a user token alone sits
-    // unprocessed on a platform with no ANTHROPIC_API_KEY. Fixing it properly
-    // means the worker resolving a credential PER JOB (from
-    // enhancement_requests.user_id) and starting unconditionally.
-    if (getPlatformAnthropicKey()) {
-      const { startWorker } = await import('./services/appstudio/worker.js');
-      startWorker();
-    }
+    // The AppStudio worker (AppCrane Pro): started only when a platform
+    // Anthropic key is stored (server/pro/features/coder.js says why).
+    coderPro().startAppStudioWorker().catch((e) => log.error('AppStudio worker failed to start: ' + e.message));
 
     // GitHub PR poller — closes the request lifecycle (Closes appcrane#N).
     // Outbound only, safe in firewalled installs. Set APPCRANE_PR_POLL_DISABLED=1
@@ -1925,9 +1907,9 @@ app.listen(PORT, HOST, async () => {
     log.error('Capability grants sweep failed to start: ' + e.message);
   }
 
-  // Egress allow-list: the proxy (and relay) for enforced containers already running.
+  // Egress allow-list (AppCrane Pro): the proxy (and relay) for enforced containers already running.
   try {
-    await (await import('./services/egress/container.js')).resumeEgress();
+    await (await import('./services/containerIsolation.js')).resumeIsolation();
   } catch (e) {
     log.error('Egress proxy failed to start; enforced app containers have no way out until it does: ' + e.message);
   }
@@ -1978,8 +1960,7 @@ app.listen(PORT, HOST, async () => {
     try { const { startMongoKernelCheck } = await import('./services/mongoKernelCheck.js'); startMongoKernelCheck(); } catch (e) { log.error('MongoDB kernel check failed to start: ' + e.message); }
     try { const { startNodeSecurityCheck } = await import('./services/nodeSecurityCheck.js'); startNodeSecurityCheck(); } catch (e) { log.error('Node.js security check failed to start: ' + e.message); }
     try { const { startAccessReviews } = await import('./services/accessReviews/index.js'); startAccessReviews(); } catch (e) { log.error('Access review job failed to start: ' + e.message); }
-    try { (await import('./services/siem/delivery.js')).startSiemDelivery(); } catch (e) { log.error('SIEM delivery failed to start: ' + e.message); }
-    try { (await import('./services/appAudit/delivery.js')).startAppAuditDelivery(); } catch (e) { log.error('App audit streams failed to start: ' + e.message); }
+    try { (await import('./pro/index.js')).getSync('audit_streams').startDelivery(); } catch (e) { log.error('Audit stream delivery failed to start: ' + e.message); }
     try { (await import('./services/appAudit/retention.js')).startAppAuditRetention(); } catch (e) { log.error('App audit retention failed to start: ' + e.message); }
     try { (await import('./services/identityUpgradeRequests.js')).startIdentityUpgradeRequests(); } catch (e) { log.error('Identity upgrade requests failed to start: ' + e.message); }
   } catch (e) {
@@ -2083,8 +2064,7 @@ app.listen(PORT, HOST, async () => {
   // to the app coder's owner. After coder orphan recovery (above), so a turn a
   // restart cut off is failed rather than waited on.
   try {
-    const { startCrewAppCoder } = await import('./services/crewAppCoder.js');
-    startCrewAppCoder();
+    await coderPro().startCrewAppCoder();
   } catch (e) {
     log.error('Crew app coders failed to start: ' + e.message);
   }

@@ -7,7 +7,7 @@ type Status = {
   package: { installed: boolean; version: string | null; error: string | null }
   licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; features: string[] }
   enforced: boolean
-  features: Record<Feature, { licensed: boolean; source: string }>
+  features: Record<Feature, { licensed: boolean; source: string; installed?: boolean; error?: string | null }>
   install_id: string
 }
 
@@ -59,8 +59,8 @@ export function ProCard() {
     <div className="setting-card">
       <h3>AppCrane Pro</h3>
       <p>
-        A licence key unlocks the AppCrane Pro features on this server. For now every feature keeps working with or
-        without a licence; this card shows what your licence covers.
+        A licence key unlocks the AppCrane Pro features on this server. The licence is not checked yet: a feature
+        runs when it is built in or its Pro package files are installed. This card shows what your licence covers.
       </p>
       {status && (
         <div style={{ fontSize: '.85rem', marginBottom: 8 }}>
@@ -79,13 +79,17 @@ export function ProCard() {
             <div style={{ color: 'var(--red)' }}>The saved licence is not valid: {lic.reason}.</div>
           )}
           <div style={{ color: 'var(--dim)', marginTop: 4 }}>
-            Pro package: {status.package.installed ? `installed, version ${status.package.version}` : 'not installed (the features below are built in for now)'}
+            Pro package: {status.package.installed ? `installed, version ${status.package.version}` : 'not installed'}
             {status.package.error && <span style={{ color: 'var(--red)' }}> ({status.package.error})</span>}
           </div>
           <ul style={{ margin: '6px 0', paddingLeft: 18 }}>
             {(Object.keys(NAMES) as Feature[]).map(f => (
               <li key={f}>
                 {NAMES[f]}: {status.features[f]?.licensed ? 'Included in your licence' : <span style={{ color: 'var(--dim)' }}>Not licensed</span>}
+                {status.features[f]?.source === 'overlay'
+                  ? (status.features[f]?.installed ? ' (installed)' : <span style={{ color: 'var(--yellow, #f59e0b)' }}> (not installed: off on this server)</span>)
+                  : <span style={{ color: 'var(--dim)' }}> (built in for now)</span>}
+                {status.features[f]?.error && <span style={{ color: 'var(--red)' }}> ({status.features[f]?.error})</span>}
               </li>
             ))}
           </ul>

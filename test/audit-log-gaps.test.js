@@ -5,6 +5,12 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Audit-log gaps from the 2026-10-06 squash scan (ENISA SbD 4.5/4.10).
 // Authentication was not audited at all: no row for a password, OIDC or SAML
@@ -57,8 +63,10 @@ test('OIDC, SAML, Ask Claude, coder dispatch and file staging write audit rows',
   const expect = {
     'oidc.js': [/auditLogin\([^)]*'ok'/, /auditLogin\([^)]*'failed'/],
     'saml.js': [/auditLogin\([^)]*'ok'/, /auditLogin\([^)]*'failed'/],
-    'ask.js': [/logAudit\([^)]*'ask'/],
-    'coder.js': [/logAudit\([^)]*'coder-dispatch'/],
+    ...(CODER && {
+      'ask.js': [/logAudit\([^)]*'ask'/],
+      'coder.js': [/logAudit\([^)]*'coder-dispatch'/],
+    }),
     'files.js': [/logAudit\([^)]*'file-stage'/],
   };
   for (const [f, res] of Object.entries(expect)) {
@@ -66,6 +74,7 @@ test('OIDC, SAML, Ask Claude, coder dispatch and file staging write audit rows',
     for (const re of res) assert.match(src, re, `${f} does not write the expected audit row (${re})`);
   }
   // Content never goes in: the coder prompt and the Ask question are lengths.
+  if (!CODER) return;
   assert.doesNotMatch(readFileSync(join(root, 'coder.js'), 'utf8'), /logAudit\([^)]*prompt:\s*prompt/);
   assert.doesNotMatch(readFileSync(join(root, 'ask.js'), 'utf8'), /logAudit\([^)]*question:\s*question/);
 });

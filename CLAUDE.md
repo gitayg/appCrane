@@ -73,7 +73,8 @@ pull request (ubuntu-latest, Docker), split across 8 jobs: `TEST_SHARD=3/8 npm r
 test:shard` runs one of them locally (`--test-shard` must come before the file list;
 after it, node ignores it and runs everything). A test that starts containers pins
 `container_runtime_default=runc` after `initDb()`: the test docker shims answer
-`docker info` with no runtime list, and the built-in gVisor default refuses then.
+`docker info` with no runtime list, and with the Pro overlay installed the built-in gVisor
+default refuses then (without it the default is runc).
 
 ## Releasing: FIPS artifacts have their own tags
 The FIPS pieces are built by their own workflows on their own tags, not on `v*`:
@@ -96,13 +97,77 @@ on any code line that reads or assigns `req.app`.
 
 ## AppCrane Pro registry (server/pro/)
 Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
-about through `server/pro/index.js`: `has(feature)` (throws on an unknown name) and
-`requirePro(feature)` (402 `PRO_REQUIRED`). Step 1 reports only: `has()` is true for all
-four and `proStatus().enforced` is false; `_setProForTests` forces it in tests. The
-licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
+about through `server/pro/index.js`: `has(feature)` (throws on an unknown name),
+`requirePro(feature)` (402 `PRO_REQUIRED`, built by `server/pro/required.js`), and, since every
+Pro feature has moved out of this repo (`OVERLAY_FEATURES`: `audit_streams`, `gvisor`, `egress`,
+`coder`), `get(feature)` / `getSync(feature)` / `proRouter(feature, name)`. `proStatus().enforced` is false: the licence
+is reported only, so an overlay feature runs whenever its files are installed; `_setProForTests`
+forces state in tests (`modules: { audit_streams: null }` = not installed). The licence
+(settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
 `appcrane-pro-1.<base64url payload>.<base64url Ed25519 signature>`, payload
 `{licensee, install_id, features, issued_at, expires_at}`, checked by
 `server/pro/licence.js` against `LICENCE_PUBLIC_KEYS` (base64 raw 32-byte keys) and
 `installId()`, with a 14-day grace. The signing key lives only with the owner (the
 private appcrane-pro repo's `bin/keygen.mjs` writes it outside any repo); never put a
 private key in this repo, a test fixture or a server. Tests generate throwaway pairs.
+
+Overlay contract (steps 3 and 4 reuse it):
+- Pro files keep their exact paths in this tree, so their relative imports of public modules
+  are unchanged. Here they are deleted and listed one per line in the `.gitignore` block
+  "# AppCrane Pro overlay"; in the private repo they live under `overlay/<same path>` and
+  `overlay.json` lists them per feature. `server/pro/installed.json` (gitignored) records
+  `{version, features, installed_at}`; the registry reads it at import (top-level await) and
+  on `loadPro()`.
+- One entry module per feature, `server/pro/features/<feature>.js` (overlay), exporting every
+  name in the public stub's `PRO_INTERFACE` (`server/pro/stubs/<feature>.js`). The registry
+  refuses an entry that lacks one and uses the stub. The stub is the fail-closed behaviour of
+  DESIGN.md's "rule for a missing package"; for audit streams: routes 402 behind their usual
+  auth, Job Health `siem:<id>` / `app-audit-streams` failing with the notice, rows and cursors
+  untouched, IT setup 'siem' changes 402, app audit settings report streams off and
+  `owner_streams_available: false`. For gVisor: built-in default runc; an app whose runtime
+  resolves to runsc through the platform setting, its override or its plan floor
+  (`services/plans/runtimeFloor.js`, public) is refused (402) at every start, never run on runc.
+  For egress: an app with enforcement on (`egress_mode` or `app_egress`) is refused before its
+  running container is stopped; `egress_coder_mode` enforce refuses every helper container.
+  Their routes 402 behind their usual guards (step-up kept on the egress writes).
+  For the coder (sessions and their containers, Ask, AppStudio agent runs, the Crew app coder,
+  per-user Claude tokens, per-app Claude credentials, the platform Anthropic key's route):
+  `/api/coder`, `/api/ask`, `/api/appstudio`, `/api/me/claude-token` and
+  `/api/apps/:slug/claude-credentials` 402 behind their sign-in (the last two are mounted in
+  `routes/me.js` / `routes/apps.js` behind `requireMe` / `requireAppAccess`); `routes/mcp.js`
+  refuses a coder session MCP key (402) and the boot (`recoverOrphans`) revokes every open one
+  and removes the containers labelled `appcrane.container.type` app, ask, job, context, plan,
+  crew-coder or workspace-helper (no other); `crew.js` refuses a task to an app coder; the
+  seams in `deployer.js`, `appDelete.js`, `appRename.js` and auto-patch (`coderState`) do
+  nothing. Sessions, tokens, credentials, the platform key's ciphertext and workspaces are kept.
+  Kept public: `coderMcpKey.js`, `builder/helperSandbox.js`, `coderRequestView.js` +
+  `builder/requestsPrompt.js`, `crewAppCoderAgents.js` (identities, reserved names),
+  `platformAnthropicKey.js` (storage; its only public importer is `platformAnthropicKeyBoot.js`,
+  which still moves `ANTHROPIC_API_KEY` out of `.env` and the environment without Pro).
+  The coder's entry module imports every coder module on first use, never at load: the coder
+  reaches back to the registry (`helperSandbox.js` -> `containerIsolation.js`), which loads
+  entry modules under top-level await, so a static import there hangs the boot.
+- Every container start reaches egress and gVisor through one public decision point,
+  `server/services/containerIsolation.js` (`assertStartAllowed` before a stop or a `docker
+  start`/`restart`, `appStartIsolation` + `placeAppContainer` in `docker.js` runAppContainer,
+  `helperIsolation` via `builder/helperSandbox.js`, `helperRuntimeArgs`; the coder's own start
+  paths are in the overlay and held there by `test/pro-coder-overlay.test.js`). A new file that runs
+  `docker run/create/start/restart` fails `test/container-start-gate.test.js` until it is listed
+  there as gated or exempt (AppCrane's own containers); the same test holds each pre-stop gate
+  ahead of its stop. `test/pro-isolation-stubs.test.js` drives the refusals.
+- Public code never imports an overlay path statically (a missing file stops the boot);
+  `test/pro-overlay-imports.test.js` fails on one, and on a literal `import()` of one outside
+  tests. The SPA places Pro components through `studio-web/src/components/pro/proSlot.tsx`
+  (`import.meta.glob`, "Requires AppCrane Pro" when absent); add a new one to its glob list and
+  to `proComponents.tsx`.
+- Migrations, tables, key rotation and `settingsOwnedKeys.js` stay public.
+- Tests that need Pro files live in the overlay (`overlay/test/`). A public test that touches
+  a Pro feature branches on `proInstalled(feature)` from `test/pro-overlay.js` and must pass
+  in both states.
+
+Developing with Pro (needs the private appcrane-pro checkout next to this one):
+`node ../appcrane-pro/bin/install-overlay.mjs .` copies the overlay in (it refuses a path
+missing from the `.gitignore` block, so a Pro file can never be staged here), then restart and
+rebuild studio-web. Edit Pro files in place, copy them back to `appcrane-pro/overlay/`, and
+`node ../appcrane-pro/bin/uninstall-overlay.mjs .` before committing here. Run the affected
+tests in both states. Without the private repo everything here runs on the stubs.

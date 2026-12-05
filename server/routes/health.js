@@ -22,7 +22,7 @@ router.get('/:slug/health/:env', requireAppAccess, async (req, res) => {
   const config = db.prepare('SELECT * FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
   const state = db.prepare('SELECT * FROM health_state WHERE app_id = ? AND env = ?').get(req.appRow.id, env);
   const runtime = ['production', 'sandbox'].includes(env)
-    ? await (await import('../services/containerRuntime.js')).runtimeStatus(req.appRow, `appcrane-${req.appRow.slug}-${env}`, db)
+    ? await (await import('../pro/index.js')).getSync('gvisor').runtimeStatus(req.appRow, `appcrane-${req.appRow.slug}-${env}`, db)
     : null;
 
   const incidents = ['production', 'sandbox'].includes(env) ? await import('../services/restartIncidents.js') : null;

@@ -115,7 +115,7 @@ router.get('/', requireAuth, requirePlatformAdmin, (req, res) => {
 
 router.get('/crypto', requireAuth, requirePlatformAdmin, async (req, res) => {
   const db = getDb();
-  const { runscUnderFips } = await import('../services/containerRuntime.js');
+  const { runscUnderFips } = (await import('../pro/index.js')).getSync('gvisor');
   const { scannerImageStatus } = await import('../services/imageScan.js');
   const { mongoFipsStatus, withMongoStatus } = await import('../services/fipsMongo.js');
   const { caddyFipsStatus } = await import('../services/fipsGoBinaries.js');

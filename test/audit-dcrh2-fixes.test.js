@@ -5,6 +5,12 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import http from 'http';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Second Defending Code harness pass (2026-10-14): the mediums that were still
 // open at v2.107.2, each driven through the surface an attacker would use.
@@ -65,7 +71,7 @@ const appsRoutes = (await import('../server/routes/apps.js')).default;
 const deployRoutes = (await import('../server/routes/deploy.js')).default;
 const healthRoutes = (await import('../server/routes/health.js')).default;
 const logsRoutes = (await import('../server/routes/logs.js')).default;
-const askRoutes = (await import('../server/routes/ask.js')).default;
+const askRoutes = CODER ? (await import('../server/routes/ask.js')).default : null;
 const { errorHandler } = await import('../server/utils/errors.js');
 const { callTool } = await import('../server/services/mcpTools.js');
 
@@ -75,7 +81,7 @@ const server = await new Promise((r) => {
   a.use('/api/apps', appsRoutes);
   a.use('/api/apps', deployRoutes);
   a.use('/api/apps', healthRoutes);
-  a.use('/api/ask', askRoutes);
+  if (askRoutes) a.use('/api/ask', askRoutes);
   a.use('/api', logsRoutes);
   a.use(errorHandler);
   const s = a.listen(0, '127.0.0.1', () => r(s));
@@ -201,7 +207,7 @@ test('frame: MCP cannot write a Caddyfile-breaking frame_ancestors, and the gene
   db.prepare('UPDATE apps SET frame_ancestors = NULL WHERE id = ?').run(APP);
 });
 
-test('ask: the Ask Claude audit row names the asker', async () => {
+test('ask: the Ask Claude audit row names the asker', { skip: NEEDS_CODER }, async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (url, opts) => (String(url).includes('anthropic.com')
     ? Promise.resolve(new Response('{}', { status: 500 }))

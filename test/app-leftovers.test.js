@@ -5,6 +5,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Every per-app directory keyed by slug follows the app on rename and goes to
 // the trash on delete: backups (rows re-pointed, a restore works after the
@@ -114,8 +120,10 @@ test('rename moves backups, coder transcripts, attestations and npm cache, re-po
   const cs = db.prepare('SELECT * FROM coder_sessions WHERE id = ?').get(`cs-${app.slug}`);
   assert.equal(cs.app_slug, newSlug);
   assert.equal(cs.workspace_dir, join(ROOT, 'app-containers', newSlug, 'workspace'));
-  const { lastClaudeSessionId } = await import('../server/services/builder/appContainer.js');
-  assert.equal(lastClaudeSessionId(newSlug), 'sess-1', 'the coder cannot resume its conversation after the rename');
+  if (CODER) {
+    const { lastClaudeSessionId } = await import('../server/services/builder/appContainer.js');
+    assert.equal(lastClaudeSessionId(newSlug), 'sess-1', 'the coder cannot resume its conversation after the rename');
+  }
   const att = db.prepare('SELECT dir FROM deploy_attestations WHERE app_id = ?').get(app.id).dir;
   assert.equal(att, join(ROOT, 'attestations', newSlug, 'production', '1'));
   assert.equal(existsSync(join(att, 'image.sig')), true);

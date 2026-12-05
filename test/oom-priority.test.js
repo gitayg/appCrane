@@ -4,6 +4,12 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Under whole-host OOM the kernel must pick app containers before AppCrane,
 // sshd or the security agent: every container AppCrane starts carries a
@@ -89,9 +95,11 @@ test('argv: app container, helper builders and the redis restore helper carry th
   assert.equal(runs.length, 1);
   assert.ok(runs[0].includes('--oom-score-adj=500'), runs[0].join(' '));
 
-  const { helperRunArgs } = await import('../server/services/builder/workspaceRunner.js');
-  const ws = mkdtempSync(join(tmpdir(), 'crane-oom-ws-'));
-  assert.ok(helperRunArgs({ workspaceDir: ws, name: 'x', argv: ['true'], memory: '256m' }).includes('--oom-score-adj=500'));
+  if (CODER) { // the workspace helper is the coder's (AppCrane Pro)
+    const { helperRunArgs } = await import('../server/services/builder/workspaceRunner.js');
+    const ws = mkdtempSync(join(tmpdir(), 'crane-oom-ws-'));
+    assert.ok(helperRunArgs({ workspaceDir: ws, name: 'x', argv: ['true'], memory: '256m' }).includes('--oom-score-adj=500'));
+  }
   const { buildDockerArgs } = await import('../server/services/mcpStdioBridge.js');
   assert.ok(buildDockerArgs({ image: 'ghcr.io/x/y:1' }).args.includes('--oom-score-adj=500'));
   const { redisSwapArgs } = await import('../server/services/managedDbDumpCmd.js');

@@ -261,13 +261,15 @@ test('short-key report: every kind found, nothing secret returned; missing table
 
 test('saving an S3 secret: kept as before outside FIPS; refused by name under the FIPS provider before anything is written', async () => {
   const backup = await import('../server/services/backupScheduler.js');
-  const siem = await import('../server/services/siem/store.js');
+  // SIEM sinks are AppCrane Pro (audit_streams): checked only where the overlay is installed.
+  const { proInstalled } = await import('./pro-overlay.js');
+  const siem = proInstalled('audit_streams') ? await import('../server/services/siem/store.js') : null;
   const sink = (secret) => ({ name: 'arch', type: 's3', config: { bucket: 'audit-archive', region: 'us-east-1', access_key_id: 'AKIDEXAMPLE' }, secrets: { secret_access_key: secret } });
   const stored = () => db.prepare("SELECT value FROM settings WHERE key = 'backup_s3_secret_enc'").get()?.value || null;
   if (!REAL_FIPS) {
     backup.setBackupConfig({ bucket: 'b', access_key_id: 'AKIDEXAMPLE', secret_access_key: 'x'.repeat(9) }, null);
     assert.equal(backup.getBackupConfig().has_secret, true);
-    assert.ok(siem.validateSink(sink('abc')).secrets_enc);
+    if (siem) assert.ok(siem.validateSink(sink('abc')).secrets_enc);
     return;
   }
   backup.setBackupConfig({ bucket: 'b', access_key_id: 'AKIDEXAMPLE', secret_access_key: 'x'.repeat(10) }, null);
@@ -275,6 +277,7 @@ test('saving an S3 secret: kept as before outside FIPS; refused by name under th
   assert.throws(() => backup.setBackupConfig({ bucket: 'other', secret_access_key: 'x'.repeat(9) }, null), { code: 'S3_SECRET_TOO_SHORT_FOR_FIPS' });
   assert.equal(stored(), before);
   assert.equal(backup.getBackupConfig().bucket, 'b');
+  if (!siem) return;
   assert.throws(() => siem.validateSink(sink('abc')), { code: 'S3_SECRET_TOO_SHORT_FOR_FIPS' });
   assert.ok(siem.validateSink(sink('x'.repeat(10))).secrets_enc);
 });

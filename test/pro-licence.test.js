@@ -1,7 +1,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,13 +12,13 @@ const ROOT = mkdtempSync(join(tmpdir(), 'crane-pro-licence-'));
 process.env.DATA_DIR = ROOT;
 process.env.ENCRYPTION_KEY = 'd'.repeat(64);
 process.env.LOG_LEVEL = 'error';
-delete process.env.APPCRANE_PRO_DIR;
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
 const L = await import('../server/pro/licence.js');
 const pro = await import('../server/pro/index.js');
 const { installId } = await import('../server/services/installCheckin.js');
+const { proInstalled } = await import('./pro-overlay.js');
 
 after(() => { pro._setProForTests(null); rmSync(ROOT, { recursive: true, force: true }); });
 
@@ -133,24 +133,54 @@ const db = getDb();
 const setLicence = (t) => db.prepare("INSERT INTO settings (key, value) VALUES ('pro_licence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(t);
 beforeEach(() => { pro._setProForTests(null); db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run(); });
 
-test('PRO_FEATURES and has(): every feature is available in this step, unknown names throw', async () => {
+test('PRO_FEATURES and has(): every feature is in the overlay and available only when installed; unknown names throw', async () => {
   assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder']);
+  assert.deepEqual([...pro.OVERLAY_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder']);
   await pro.loadPro();
   for (const f of pro.PRO_FEATURES) {
-    assert.equal(pro.has(f), true, f);
-    assert.doesNotThrow(() => pro.requirePro(f));
+    const expected = pro.OVERLAY_FEATURES.includes(f) ? proInstalled(f) : true;
+    assert.equal(pro.has(f), expected, f);
+    if (expected) assert.doesNotThrow(() => pro.requirePro(f));
+    else assert.throws(() => pro.requirePro(f), (e) => e.status === 402 && e.code === 'PRO_REQUIRED');
   }
   assert.throws(() => pro.has('nope'), /unknown feature/);
   const s = pro.proStatus();
   assert.equal(s.enforced, false);
-  for (const f of pro.PRO_FEATURES) assert.deepEqual(s.features[f], { licensed: false, source: 'builtin' });
+  for (const f of pro.OVERLAY_FEATURES) {
+    assert.deepEqual(s.features[f], { licensed: false, source: 'overlay', installed: proInstalled(f), error: null }, f);
+    assert.equal((await pro.get(f)).available, proInstalled(f), f);
+  }
+});
+
+test('getSync: the stub when the overlay feature is absent, whatever the licence; the module when installed and not enforced', () => {
+  const real = { available: true };
+  pro._setProForTests({ modules: { audit_streams: null } });
+  assert.equal(pro.has('audit_streams'), false);
+  assert.equal(pro.getSync('audit_streams').available, false);
+  assert.equal(pro.getSync('audit_streams').NOTICE.includes('AppCrane Pro'), true, 'the real stub');
+  pro._setProForTests({ modules: { audit_streams: null }, licence: { present: true, valid: true, features: ['audit_streams'] } });
+  assert.equal(pro.getSync('audit_streams').available, false, 'a licence does not make absent files run');
+  pro._setProForTests(null);
+  pro._setProForTests({ modules: { audit_streams: real } });
+  assert.equal(pro.getSync('audit_streams'), real);
+  pro._setProForTests({ modules: { audit_streams: real }, enforced: true });
+  assert.notEqual(pro.getSync('audit_streams'), real, 'enforced without a licence: the stub');
+});
+
+test('proRouter dispatches per request and refuses a name outside the interface', () => {
+  assert.throws(() => pro.proRouter('audit_streams', 'nope'), /no router/);
+  let hit = null;
+  pro._setProForTests({ modules: { audit_streams: { available: true, siemRouter: (req, res, next) => { hit = 'real'; next(); } } } });
+  const h = pro.proRouter('audit_streams', 'siemRouter');
+  h({}, {}, () => {});
+  assert.equal(hit, 'real');
 });
 
 test('requirePro answers 402 PRO_REQUIRED with the contact page when has() is false', () => {
   pro._setProForTests({ enforced: true });
   assert.equal(pro.has('gvisor'), false);
   assert.throws(() => pro.requirePro('gvisor'), (e) => e.status === 402 && e.code === 'PRO_REQUIRED' && e.message.includes('https://appcrane.dev/contact.html'));
-  pro._setProForTests({ has: { egress: false } });
+  pro._setProForTests({ has: { egress: false, coder: true } });
   assert.throws(() => pro.requirePro('egress'), (e) => e.status === 402);
   assert.doesNotThrow(() => pro.requirePro('coder'));
 });
@@ -169,8 +199,8 @@ test('loadPro reads the stored licence against this install and reports it, neve
   assert.equal(s.features.coder.licensed, false);
   assert.ok(!JSON.stringify(s).includes(text.split('.')[2]), 'the status carries no part of the licence text');
 
-  pro._setProForTests({ publicKeys: [K.pub], enforced: true });
-  assert.equal(pro.has('egress'), true, 'with enforcement a licensed feature stays on');
+  pro._setProForTests({ publicKeys: [K.pub], enforced: true, modules: { egress: { available: true } } });
+  assert.equal(pro.has('egress'), true, 'with enforcement a licensed (and installed) feature stays on');
   assert.equal(pro.has('coder'), false, 'and an unlicensed one is off');
 
   setLicence(sign(base({ install_id: 'copied-from-elsewhere' })));
@@ -181,24 +211,21 @@ test('loadPro reads the stored licence against this install and reports it, neve
   assert.equal(bad.features.egress.licensed, false);
 });
 
-test('loadPro probes the package directory; a missing one is normal and a broken one is reported', async () => {
-  const dir = join(ROOT, 'pro-pkg');
-  process.env.APPCRANE_PRO_DIR = dir;
-  try {
-    let s = await pro.loadPro();
-    assert.deepEqual(s.package, { installed: false, version: null, error: null });
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'index.js'), "export const version = '2.152.0'; export const features = ['egress'];\n");
-    s = await pro.loadPro();
-    assert.deepEqual(s.package, { installed: true, version: '2.152.0', error: null });
-    const broken = join(ROOT, 'pro-broken');
-    mkdirSync(broken, { recursive: true });
-    writeFileSync(join(broken, 'index.js'), 'export const = ;\n');
-    process.env.APPCRANE_PRO_DIR = broken;
-    s = await pro.loadPro();
-    assert.equal(s.package.installed, false);
-    assert.match(s.package.error, /failed to load/);
-  } finally {
-    delete process.env.APPCRANE_PRO_DIR;
-  }
+test('loadPro reads installed.json; a missing one is normal and a broken one is reported', async () => {
+  const file = join(ROOT, 'installed.json');
+  let s = await pro.loadPro({ installedFile: file });
+  assert.deepEqual(s.package, { installed: false, version: null, error: null });
+  writeFileSync(file, JSON.stringify({ version: '2.153.0', features: ['audit_streams', 'made_up'], installed_at: '2026-12-01T00:00:00Z' }));
+  s = await pro.loadPro({ installedFile: file });
+  assert.deepEqual(s.package, { installed: true, version: '2.153.0', error: null });
+  writeFileSync(file, '{ not json');
+  s = await pro.loadPro({ installedFile: file });
+  assert.equal(s.package.installed, false);
+  assert.match(s.package.error, /unreadable/);
+  writeFileSync(file, JSON.stringify({ features: [] }));
+  s = await pro.loadPro({ installedFile: file });
+  assert.match(s.package.error, /no \{ version, features \}/);
+  assert.deepEqual(pro.readInstalled(file).features, []);
+  writeFileSync(file, JSON.stringify({ version: '1.0.0', features: ['audit_streams', 'made_up'] }));
+  assert.deepEqual(pro.readInstalled(file).features, ['audit_streams'], 'unknown names are dropped');
 });

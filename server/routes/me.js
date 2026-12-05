@@ -32,17 +32,11 @@ import { getDb } from '../db.js';
 import { hashApiKey } from '../services/encryption.js';
 import { roleKeysForUser } from '../services/appDefinedRoles.js';
 import { AppError } from '../utils/errors.js';
-import { auditMiddleware } from '../middleware/audit.js';
 import { readCookie, readSessionCookie, cookieWriteAllowed } from '../utils/sessionCookie.js';
 import { APP_SESSION_COOKIE } from '../services/appOrigin.js';
 import { resolveAppHost } from './appHandoff.js';
 import { assertUserKeyIngress } from '../utils/ingress.js';
-import {
-  userClaudeTokenMeta,
-  setUserClaudeToken,
-  clearUserClaudeToken,
-  validateUserClaudeToken,
-} from '../services/userClaudeToken.js';
+import { proRouter } from '../pro/index.js';
 
 const router = Router();
 
@@ -228,26 +222,9 @@ function requireMe(req, res, next) {
   next();
 }
 
-router.get('/me/claude-token', requireMe, (req, res) => {
-  res.json(userClaudeTokenMeta(req.user.id));
-});
-
-router.put('/me/claude-token', requireMe, auditMiddleware('user-claude-token-set'), (req, res) => {
-  const token = req.body?.token;
-  // Checked here so the caller gets a 400 with the reason rather than the
-  // store's 500, and checked AGAIN inside setUserClaudeToken so no other
-  // caller can bypass it. The reason string is built from the shape of the
-  // value, never from its bytes.
-  const reason = validateUserClaudeToken(token);
-  if (reason) throw new AppError(reason, 400, 'INVALID_TOKEN');
-
-  const meta = setUserClaudeToken(req.user.id, token, req.body?.expires_at ?? null);
-  res.json(meta);
-});
-
-router.delete('/me/claude-token', requireMe, auditMiddleware('user-claude-token-clear'), (req, res) => {
-  const removed = clearUserClaudeToken(req.user.id);
-  res.json({ removed, present: false, expiresAt: null });
-});
+// The handlers are AppCrane Pro (coder), in the Pro overlay's
+// routes/meClaudeToken.js; without it they answer 402 PRO_REQUIRED, after the
+// sign-in above, and a stored token is kept.
+router.use('/me/claude-token', requireMe, proRouter('coder', 'meClaudeTokenRouter'));
 
 export default router;

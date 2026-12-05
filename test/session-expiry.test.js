@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'fs';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // An expired session must not go unnoticed.
 //
@@ -47,7 +53,7 @@ const adminApi = read('adminApi.ts');
 // salvage was deleted, so (3) now guards the live file. That is the point of
 // these three: the hygiene has to be in whatever code actually opens an
 // EventSource, not in a museum piece nobody runs.
-const chat = read('components/coder/useCoderSession.ts');
+const chat = CODER ? read('components/coder/useCoderSession.ts') : null;
 
 // ---------------------------------------------------------------------------
 // Polarity
@@ -85,23 +91,23 @@ test('the fetch helper passes the request path so the exclusion can apply', () =
 // The silent loop (guarding the live coder stream, see the note above)
 // ---------------------------------------------------------------------------
 
-test('an SSE error probes the session before reconnecting', () => {
+test('an SSE error probes the session before reconnecting', { skip: NEEDS_CODER }, () => {
   assert.match(chat, /sessionStillValid\(\)/,
     'EventSource exposes no status code, so a lapsed session and a dropped connection are ' +
     'indistinguishable here; the only way to tell them apart is to ask over a channel that can answer');
 });
 
-test('the reconnect stops when the session is gone', () => {
+test('the reconnect stops when the session is gone', { skip: NEEDS_CODER }, () => {
   assert.match(chat, /if \(!ok \|\| stopped/,
     'a false answer means a bounce is under way — reconnecting then races the redirect');
 });
 
-test('the reconnect backs off and cannot be a tight loop', () => {
+test('the reconnect backs off and cannot be a tight loop', { skip: NEEDS_CODER }, () => {
   assert.match(chat, /Math\.min\(1000 \* 2 \*\* attempt/,
     'the old version retried as fast as the browser allowed, turning any outage into a hot loop');
 });
 
-test('the replacement EventSource is closed, not leaked', () => {
+test('the replacement EventSource is closed, not leaked', { skip: NEEDS_CODER }, () => {
   // The original created `es2` inside onerror, assigned onerror to it, and
   // returned a cleanup that closed only the ORIGINAL `es`. Every reconnect
   // leaked one EventSource, forever, for as long as the session stayed dead.

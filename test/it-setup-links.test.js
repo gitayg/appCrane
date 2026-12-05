@@ -24,7 +24,11 @@ const it = await import('../server/routes/itSetup.js');
 const oidcRoutes = (await import('../server/routes/oidc.js')).default;
 const identityRoutes = (await import('../server/routes/identity.js')).default;
 const scim = await import('../server/routes/scim.js');
-const siemRoutes = (await import('../server/routes/siem.js')).default;
+const pro = await import('../server/pro/index.js');
+const { proInstalled } = await import('./pro-overlay.js');
+// SIEM destinations are AppCrane Pro (audit_streams): with the overlay
+// installed a link adds one; without it the page is refused with 402.
+const PRO_STREAMS = proInstalled('audit_streams');
 const { errorHandler } = await import('../server/utils/errors.js');
 const conn = await import('../server/services/itSetup/connectionTest.js');
 const dv = await import('../server/services/domainVerification.js');
@@ -40,7 +44,7 @@ api.use('/api/auth/oidc', oidcRoutes);
 api.use('/api/identity', identityRoutes);
 api.use('/api/auth/scim', scim.scimAdminRouter);
 api.use('/api/scim/v2', scim.default);
-api.use('/api/settings', siemRoutes);
+api.use('/api/settings', pro.proRouter('audit_streams', 'siemRouter'));
 api.use('/api/it-setup', it.itRouter);
 api.use('/api', it.adminRouter);
 api.use(it.pageRouter);
@@ -280,12 +284,19 @@ test('domains via the link: add, verify; completion mails the platform admins an
 
   const tls = await s.c('POST', '/siem', { name: 'S', type: 'https', preset: 'splunk', config: { url: 'https://siem.example.test/hec' }, secrets: { token: 't' }, tls_skip_verify: true });
   assert.equal(tls.status, 400, 'a link cannot turn TLS verification off');
-  const sink = await (await s.c('POST', '/siem', { name: 'Splunk', type: 'https', preset: 'splunk', config: { url: 'https://siem.example.test/hec' }, secrets: { token: 'hec-SECRET-999' } })).json();
+  const staged = await s.c('POST', '/siem', { name: 'Splunk', type: 'https', preset: 'splunk', config: { url: 'https://siem.example.test/hec' }, secrets: { token: 'hec-SECRET-999' } });
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 0);
-  const sc = await s.c('POST', `/changes/${sink.change.id}/confirm`);
-  assert.equal(sc.status, 200);
-  assert.ok(!(await sc.text()).includes('hec-SECRET-999'));
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 1);
+  if (PRO_STREAMS) {
+    const sink = await staged.json();
+    const sc = await s.c('POST', `/changes/${sink.change.id}/confirm`);
+    assert.equal(sc.status, 200);
+    assert.ok(!(await sc.text()).includes('hec-SECRET-999'));
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 1);
+  } else {
+    assert.equal(staged.status, 402, 'without AppCrane Pro a link cannot add a SIEM destination');
+    assert.equal((await staged.json()).error.code, 'PRO_REQUIRED');
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM it_setup_changes WHERE scope = 'siem'").get().n, 0, 'nothing staged');
+  }
 
   const before = db.prepare("SELECT COUNT(*) AS n FROM email_queue WHERE source = 'it-setup'").get().n;
   assert.equal((await s.c('POST', '/complete')).status, 200);
@@ -293,14 +304,16 @@ test('domains via the link: add, verify; completion mails the platform admins an
   const mail = db.prepare("SELECT to_email, subject, body_text FROM email_queue WHERE source = 'it-setup' ORDER BY id DESC").all();
   assert.equal(mail.length - before, 1);
   assert.equal(mail[0].to_email, 'admin@t.test');
-  assert.match(mail[0].body_text, /SIEM/);
+  assert.match(mail[0].body_text, PRO_STREAMS ? /SIEM/ : /No change was applied/);
   assert.equal((await s.c('GET', '/state')).status, 401);
   assert.equal((await open(token)).body.error.code, 'LINK_COMPLETED');
   const acts = audits(id);
-  for (const a of ['it-setup.open', 'it-setup.domain-add', 'it-setup.stage', 'it-setup.apply', 'it-setup.complete']) assert.ok(acts.includes(a), a);
+  for (const a of ['it-setup.open', 'it-setup.domain-add', 'it-setup.complete', ...(PRO_STREAMS ? ['it-setup.stage', 'it-setup.apply'] : [])]) assert.ok(acts.includes(a), a);
 
-  assert.equal((await admin('POST', `/api/it-setup-links/${id}/rollback`)).status, 200);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 0, 'rolling back removes the SIEM destination');
+  if (PRO_STREAMS) {
+    assert.equal((await admin('POST', `/api/it-setup-links/${id}/rollback`)).status, 200);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 0, 'rolling back removes the SIEM destination');
+  }
 });
 
 test('the connection test refuses plain http and private addresses (no SSRF from the setup page)', async () => {

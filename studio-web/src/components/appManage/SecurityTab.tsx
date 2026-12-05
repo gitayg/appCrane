@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { adminApi } from '../../adminApi'
+import { adminApi, ApiError } from '../../adminApi'
 import { ReleaseCheckPanel } from '../intake/ReleaseCheckPanel'
 import { IntakeCard } from '../intake/IntakeCard'
 import { AppSupplyChainCard } from '../imageTrust/AppSupplyChainCard'
 import { CapabilitiesCard } from '../capabilities/CapabilitiesCard'
-import { AppEgressCard } from '../egress/AppEgressCard'
+import { AppEgressCard } from '../pro/proComponents'
 import { AutoPatchAppCard } from '../autoPatch/AutoPatchAppCard'
 import { AppAuditCard } from '../appAudit/AppAuditCard'
 import { EnvTable, type EnvRow } from './EnvTable'
@@ -19,8 +19,12 @@ const NAME: Record<string, string> = { runc: 'runc', runsc: 'gVisor (runsc)' }
 export function SecurityTab({ ctx }: { ctx: ManageCtx }) {
   const { slug, canAdmin, isPlatformAdmin } = ctx
   const [rt, setRt] = useState<RuntimeView | null>(null)
+  // The runtime policy is AppCrane Pro (gVisor): 402 without it.
+  const [rtPro, setRtPro] = useState(false)
   useEffect(() => {
-    adminApi.get<RuntimeView>(`/api/apps/${slug}/runtime`).then(setRt).catch(() => setRt(null))
+    adminApi.get<RuntimeView>(`/api/apps/${slug}/runtime`)
+      .then(r => { setRt(r); setRtPro(false) })
+      .catch(e => { setRt(null); setRtPro(e instanceof ApiError && e.status === 402) })
   }, [slug, ctx.reload])
 
   async function setRuntime(v: string) {
@@ -51,9 +55,9 @@ export function SecurityTab({ ctx }: { ctx: ManageCtx }) {
       key: 'policy', label: 'Runtime policy',
       both: (
         <span className="am2-row">
-          <span>{rt?.runtime ? NAME[rt.runtime] || rt.runtime : '—'}</span>
+          <span>{rtPro ? 'Requires AppCrane Pro (gVisor)' : rt?.runtime ? NAME[rt.runtime] || rt.runtime : '—'}</span>
           {rt?.source && <span className="am2-dim am2-small">from {rt.source}</span>}
-          {(canAdmin || isPlatformAdmin) && (
+          {(canAdmin || isPlatformAdmin) && !rtPro && (
             <select className="am2-input" aria-label="Runtime override" defaultValue="" onChange={e => { if (e.target.value) void setRuntime(e.target.value); e.target.value = '' }}>
               <option value="" disabled>Change…</option>
               <option value="default">Platform default</option>

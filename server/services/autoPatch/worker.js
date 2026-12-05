@@ -49,14 +49,8 @@ const defaults = {
   refuseDeployForMemory: async (ctx) => (await import('../deployer.js')).refuseDeployForMemory(ctx),
   assessRisk: async (ctx) => (await import('../redeployRisk.js')).assessRedeployRisk(ctx),
   restoreInProgress: async (slug) => (await import('../managedDbRestoreGuard.js')).restoreInProgress(slug),
-  coderState: async (slug) => {
-    const { getContainer } = await import('../builder/appContainer.js');
-    const c = getContainer(slug);
-    if (!c) return { live: false };
-    if (c.busy) return { live: true, busy: true };
-    const { listWorkspaceChanges } = await import('../builder/gitOps.js');
-    return { live: true, dirty: listWorkspaceChanges(c.workspaceDir).length > 0 };
-  },
+  // The coder is AppCrane Pro; without it there is no live coder container.
+  coderState: async (slug) => (await import('../../pro/index.js')).getSync('coder').coderState(slug),
   usesLocalRepo: async (app) => (await import('../managedRepo.js')).usesLocalRepo(app),
   resolveCommit: async (slug, hash) => (await import('./commits.js')).resolveCommitExact(slug, hash),
 };

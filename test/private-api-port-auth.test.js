@@ -7,6 +7,12 @@ import { createHash, randomBytes } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // APPCRANE_PRIVATE_API_PORT (utils/ingress.js): with it set, a personal user key
 // (users.api_key_hash, dhk_user_* / dhk_admin_*) is refused on a request Caddy
@@ -67,8 +73,12 @@ httpApp.use('/api/identity', (await import('../server/routes/identity.js')).defa
 httpApp.use('/api/enhancements', (await import('../server/routes/enhancements.js')).default);
 httpApp.use('/api', (await import('../server/routes/me.js')).default);
 httpApp.use('/api/plan', (await import('../server/routes/plan.js')).default);
-httpApp.use('/api/ask', (await import('../server/routes/ask.js')).default);
-httpApp.use('/api/coder', (await import('../server/routes/coder.js')).default);
+if (CODER) {
+  httpApp.use('/api/ask', (await import('../server/routes/ask.js')).default);
+  httpApp.use('/api/coder', (await import('../server/routes/coder.js')).default);
+}
+// Ask and the coder authenticate for themselves only with Pro; without it their stub sits behind requireAuth.
+const coderCall = (c) => CODER || !/^\/api\/(ask|coder)\//.test(c[1]);
 httpApp.use(errorHandler);
 const server = await new Promise((r) => { const s = httpApp.listen(0, '127.0.0.1', () => r(s)); });
 const BASE = `http://127.0.0.1:${server.address().port}`;
@@ -203,7 +213,7 @@ test('setting on: plan, ask, coder and enhancement-comment auth refuse a user ke
     ['GET', '/api/coder/models', {}],
     ['POST', '/api/enhancements/999999/delete', {}],
     ['GET', '/api/enhancements/999999/comments', {}],
-  ];
+  ].filter(coderCall);
   for (const [method, path, keyHeader] of calls) {
     const auth = keyHeader === 'bearer' ? { Authorization: `Bearer ${U.key}` } : keyHeader ? { 'X-API-Key': U.key } : {};
     const pub = await fetch(`${BASE}${path}`, { method, headers: { ...auth, ...PUBLIC } });
@@ -232,7 +242,7 @@ test('every route that accepts a personal key records it as used (api_key_last_u
     ['GET', '/api/coder/models', {}],
     ['POST', '/api/enhancements/999999/delete', {}],
     ['GET', '/api/enhancements/999999/comments', {}],
-  ];
+  ].filter(coderCall);
   const lastUsed = (id) => db.prepare('SELECT api_key_last_used_at v FROM users WHERE id = ?').get(id).v;
   for (const [method, path, keyHeader, body] of calls) {
     const u = mkUser();
@@ -260,7 +270,7 @@ test('every route that accepts a personal key refuses a deactivated account and 
     ['GET', '/api/coder/models', {}],
     ['POST', '/api/enhancements/999999/delete', {}],
     ['GET', '/api/enhancements/999999/comments', {}],
-  ];
+  ].filter(coderCall);
   const call = async (u, [method, path, keyHeader, body]) => {
     const auth = keyHeader === 'bearer' ? { Authorization: `Bearer ${u.key}` } : keyHeader ? { 'X-API-Key': u.key } : {};
     return fetch(`${BASE}${path.replace('KEY', u.key)}`, {

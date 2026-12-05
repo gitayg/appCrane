@@ -5,6 +5,15 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import http from 'http';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
+// /api/me/claude-token is the cookie-write probe below: its handlers are Pro, its
+// guard (requireMe: sign-in, then the CSRF check) is public, so a pass is 402 without Pro.
+const PASSED = CODER ? 200 : 402;
 
 // Per-app origins, server side (services/appOrigin.js). With
 // app_isolation_domain set, each app runs on its own host and is signed in by
@@ -326,10 +335,10 @@ test('isolation on: the platform cookie is __Host-cc_token, and a cookie write m
   assert.equal(cross.status, 403, cross.body);
   assert.equal(JSON.parse(cross.body).error.code, 'CSRF_REFUSED');
   assert.equal((await put({ Origin: `https://hub.${DOMAIN}` })).status, 403);
-  assert.equal((await put({ 'Sec-Fetch-Site': 'same-origin' })).status, 200);
-  assert.equal((await put({ Origin: `https://${PLATFORM}` })).status, 200);
+  assert.equal((await put({ 'Sec-Fetch-Site': 'same-origin' })).status, PASSED);
+  assert.equal((await put({ Origin: `https://${PLATFORM}` })).status, PASSED);
   // Bearer is not a cookie: no guard.
-  assert.equal((await call('/api/me/claude-token', { method: 'DELETE', headers: { Authorization: `Bearer ${plat}`, 'Sec-Fetch-Site': 'cross-site' } })).status, 200);
+  assert.equal((await call('/api/me/claude-token', { method: 'DELETE', headers: { Authorization: `Bearer ${plat}`, 'Sec-Fetch-Site': 'cross-site' } })).status, PASSED);
 });
 
 test('isolation off: cc_token works exactly as before and the app routes stay out of the way', async () => {
@@ -352,7 +361,7 @@ test('isolation off: cc_token works exactly as before and the app routes stay ou
     assert.equal((await call('/api/identity/handoff?app=hub&env=production', { headers: { Cookie: `cc_token=${plat}` } })).status, 400);
     assert.equal((await call('/__appcrane/session?code=x', { host: `hub.${DOMAIN}` })).status, 404);
     assert.equal((await call(`/api/identity/tls-ask?domain=hub.${DOMAIN}`)).status, 404);
-    assert.equal((await call('/api/me/claude-token', { method: 'DELETE', headers: { Cookie: `cc_token=${plat}`, 'Sec-Fetch-Site': 'same-site' } })).status, 200,
+    assert.equal((await call('/api/me/claude-token', { method: 'DELETE', headers: { Cookie: `cc_token=${plat}`, 'Sec-Fetch-Site': 'same-site' } })).status, PASSED,
       'no CSRF guard change with isolation off');
   } finally {
     isolationOn();

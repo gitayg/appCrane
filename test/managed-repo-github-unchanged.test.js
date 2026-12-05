@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Phase 2 of moving managed apps off GitHub: the property that protects every
 // managed app already in production.
@@ -110,7 +116,7 @@ const { verifyCommitSha } = await import('../server/services/supplyChain.js');
 const { getPortsForSlot } = await import('../server/services/portAllocator.js');
 const { repoBackendOf, usesLocalRepo } = await import('../server/services/managedRepo.js');
 const { PROBES } = await import('../server/services/credentialChecker.js');
-const { runAskJob, stopSession } = await import('../server/services/askClaude.js');
+const { runAskJob, stopSession } = CODER ? await import('../server/services/askClaude.js') : {};
 const logger = (await import('../server/utils/logger.js')).default;
 
 after(async () => {
@@ -398,7 +404,7 @@ test('promote of a NULL managed app takes the fresh-rebuild path', async () => {
   assert.equal(r.mode, 'rebuild');
 });
 
-test('AskClaude clones a NULL managed app from github_url, exactly as before', async () => {
+test('AskClaude clones a NULL managed app from github_url, exactly as before', { skip: NEEDS_CODER }, async () => {
   const app = legacyManagedApp('gh-ask');
   process.env.DOCKER_SHIM_MODE = 'ask';
   const sessionId = 910001;

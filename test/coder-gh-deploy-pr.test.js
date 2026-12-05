@@ -2,6 +2,12 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'http';
 import { readFileSync } from 'fs';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // openPullRequest against a stub GitHub REST server reached through
 // APPCRANE_GITHUB_API_BASE: a new PR, the 422 "already exists" reuse, and a
@@ -68,7 +74,7 @@ test('any other failure is GITHUB_PR_FAILED, with the token scrubbed from the me
   assert.equal(err.message.includes(TOKEN), false);
 });
 
-test('AppStudio open_pr goes through openPullRequest, not its own POST /pulls', () => {
+test('AppStudio open_pr goes through openPullRequest, not its own POST /pulls', { skip: NEEDS_CODER }, () => {
   const src = readFileSync(new URL('../server/services/appstudio/worker.js', import.meta.url), 'utf8');
   assert.match(src, /openPullRequest\(\{/);
   assert.equal(/\/pulls`, \{\s*method: 'POST'/.test(src), false);

@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // The Request picker runs inside the app's own document, and the modal it opens
 // lives in the dashboard. Neither failure below throws or shows in the console:
@@ -13,7 +19,7 @@ const web = (p) => readFileSync(new URL(`../studio-web/src/${p}`, import.meta.ur
 const peek  = web('hooks/usePeek.tsx');
 const modal = web('components/runtime-topbar/RequestModal.tsx');
 const panel = web('components/runtime-topbar/RequestPanel.tsx');
-const coder = web('components/coder/CoderPanel.tsx');
+const coder = CODER ? web('components/coder/CoderPanel.tsx') : null;
 const keep  = web('hooks/useKeepFocusFromIframe.ts');
 
 test('the pick swallows press/release events on the app window, in capture', () => {
@@ -44,10 +50,12 @@ test('the Request modal, the Request drawer and the coder composer all use the s
   assert.match(panel, /useKeepFocusFromIframe\(iframeRef, taRef, \{ enabled: open \}\)/);
   assert.match(panel, /ref=\{taRef\}[\s\S]{0,200}?onBlur=\{keep\.onBlur\}/);
   assert.match(panel, /if \(open && peek\.ctx\) keep\.claim\(\)/);
-  assert.match(coder, /useKeepFocusFromIframe\(props\.iframeRef, taRef, \{ enabled: open, frameKey: props\.frameKey \}\)/);
-  assert.match(coder, /onBlur=\{keep\.onBlur\}/);
-  assert.match(coder, /props\.onPeekConsumed\(\)\s*keep\.claim\(\)/);
-  for (const [name, src] of [['RequestModal', modal], ['RequestPanel', panel], ['CoderPanel', coder]]) {
+  if (coder) {
+    assert.match(coder, /useKeepFocusFromIframe\(props\.iframeRef, taRef, \{ enabled: open, frameKey: props\.frameKey \}\)/);
+    assert.match(coder, /onBlur=\{keep\.onBlur\}/);
+    assert.match(coder, /props\.onPeekConsumed\(\)\s*keep\.claim\(\)/);
+  }
+  for (const [name, src] of [['RequestModal', modal], ['RequestPanel', panel], ...(coder ? [['CoderPanel', coder]] : [])]) {
     assert.doesNotMatch(src, /userInAppRef/, `${name} carries its own copy of the guard instead of the shared hook`);
   }
 });

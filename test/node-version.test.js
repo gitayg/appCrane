@@ -7,6 +7,12 @@ import { join } from 'path';
 import { ensureDockerfile } from '../server/services/dockerfileGen.js';
 import { pickNodeVersion, describeNodeBuild, DEFAULT_NODE_MAJOR } from '../server/services/nodeVersion.js';
 import { scaffoldFiles } from '../server/services/adopt/scaffold.js';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -137,7 +143,7 @@ test('the adopt scaffolder uses the same picker for every FROM line', () => {
   assert.deepEqual(fromLines(filesOf({ 'index.html': '<p>' }), { kind: 'static' }), ['FROM node:22-alpine']);
 });
 
-test('the studio fallback recipe uses the same Node line as infra/studio.Dockerfile, which is AppCrane\'s own', () => {
+test('the studio fallback recipe uses the same Node line as infra/studio.Dockerfile, which is AppCrane\'s own', { skip: NEEDS_CODER }, () => {
   const src = readFileSync(new URL('../server/services/appstudio/generator.js', import.meta.url), 'utf8');
   const dockerfile = readFileSync(new URL('../infra/studio.Dockerfile', import.meta.url), 'utf8');
   const nvmrc = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trim();

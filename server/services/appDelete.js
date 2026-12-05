@@ -2,6 +2,7 @@ import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { AppError } from '../utils/errors.js';
 import { deleteAppCoderRows } from './crewAppCoderAgents.js';
+import { getSync } from '../pro/index.js';
 import { announce } from './crew.js';
 import { retainedAppSecrets } from './secretRefs.js';
 import { existsSync } from 'fs';
@@ -137,7 +138,8 @@ export async function deleteApp(app) {
   if (dirs.some(([kind, path]) => kind === 'coder_workspace' && existsSync(path))) {
     // The coder container mounts this directory; stop it (its uncommitted work
     // is preserved to a branch, as on an idle eviction) before the move.
-    try { (await import('./builder/appContainer.js')).evict(slug, 'app deleted'); } catch (e) { log.warn(`App delete '${slug}': coder container not evicted: ${e.message}`); }
+    // The coder is AppCrane Pro; without it there is no coder container (the stub's evict does nothing).
+    try { await getSync('coder').evict(slug, 'app deleted'); } catch (e) { log.warn(`App delete '${slug}': coder container not evicted: ${e.message}`); }
   }
   for (const [kind, path] of dirs) {
     if (!existsSync(path)) continue;

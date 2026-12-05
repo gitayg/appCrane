@@ -15,7 +15,7 @@ import { scrubToken } from './githubGitAuth.js';
 import { AppError } from '../utils/errors.js';
 import { pickUpAppIcon } from './appIcon.js';
 import { getIngressForApp } from './tcpIngress.js';
-import { ensureCodebaseContext } from './appstudio/contextBuilder.js';
+import { getSync } from '../pro/index.js';
 import { findEntry } from './catalogService.js';
 import {
   credentialsFor, secureLogin as defaultSecureLogin, tlsUrl, listForApp,
@@ -2297,6 +2297,10 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     // appcrane.db-scope label APPCRANE-DB reads (hostFirewall/dbDesired.js).
     let dbScope = null;
 
+    // Egress and gVisor (containerIsolation.js): an app that cannot be started
+    // as isolated as it is set up to be (AppCrane Pro absent) is refused here,
+    // with the previous version still serving.
+    await (await import('./containerIsolation.js')).assertStartAllowed({ slug: app.slug, env });
     // Checked again after the build, before the running container is stopped.
     await appDisk.assertDiskReadyForStart(app, env);
     await dockerStop(app.slug, env).catch(() => {});
@@ -2726,7 +2730,8 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     // Refresh AI codebase context in background after production deploy —
     // there is no codebase to index for an image app.
     if (env === 'production' && !isImageDeploy) {
-      ensureCodebaseContext(app.slug, releaseDir).catch(err => log.warn(`Context refresh failed for ${app.slug}: ${err.message}`));
+      // AppStudio's codebase context agent: AppCrane Pro (a no-op without it).
+      getSync('coder').refreshCodebaseContext(app.slug, releaseDir).catch(err => log.warn(`Context refresh failed for ${app.slug}: ${err.message}`));
     }
 
     // 9. Persist health endpoint from manifest

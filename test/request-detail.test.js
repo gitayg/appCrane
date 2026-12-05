@@ -4,6 +4,12 @@ import express from 'express';
 import { mkdtempSync, rmSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // One request's own page (/requests/:id) reads GET /api/enhancements/:id, and a
 // request sent to the coder links to the session it went to. Who may see what
@@ -54,7 +60,8 @@ db.prepare("INSERT INTO coder_sessions (id, app_slug, user_id, branch_name, stat
 db.prepare("INSERT INTO coder_sessions (id, app_slug, user_id, branch_name, status) VALUES ('cs-b', 'rqb', ?, 'b', 'idle')").run(BOWNER.id);
 
 const enh = (await import('../server/routes/enhancements.js')).default;
-const coder = (await import('../server/routes/coder.js')).default;
+// Mounted as server/index.js mounts it: the Pro coder router, or the stub (402) without it.
+const coder = (await import('../server/pro/index.js')).proRouter('coder', 'coderRouter');
 const { errorHandler } = await import('../server/utils/errors.js');
 const server = await new Promise((r) => {
   const a = express(); a.use(express.json()); a.use('/api/enhancements', enh); a.use('/api/coder', coder); a.use(errorHandler);
@@ -111,7 +118,7 @@ test('a dependency-scan request carries its advisory body and says so', async ()
   assert.equal((await get(`/api/enhancements/${R_VULN}`, MEMBER)).status, 404);
 });
 
-test('the session a request went to: readable by the app owner and a platform admin, refused for a member, another app or an outsider', async () => {
+test('the session a request went to: readable by the app owner and a platform admin, refused for a member, another app or an outsider', { skip: NEEDS_CODER }, async () => {
   // The coder is the app owner's and platform admins' alone (coder-owner-only.test.js).
   assert.equal((await get('/api/coder/rqa/session/cs-a', MEMBER)).status, 403);
   for (const who of [OWNER, PLATFORM]) {
@@ -144,6 +151,7 @@ test('the coder link names the session the request went to, and the frame opens 
   const frame = web('pages/AppFrame.tsx');
   assert.match(frame, /setCoderSession\(searchParams\.get\('session'\)\)/);
   assert.match(frame, /sessionId=\{coderSession\}/);
+  if (!CODER) return; // the panel and its session hook are AppCrane Pro
   const hook = web('components/coder/useCoderSession.ts');
   assert.match(hook, /if \(pinned\) \{[\s\S]{0,300}?coderApi\.session\(slug, pinned\)/, 'a pinned session is fetched by id, not looked up as the latest');
   const panel = web('components/coder/CoderPanel.tsx');

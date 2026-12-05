@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // The --add-host value every AppCrane container start emits, read from a
 // recording `docker` shim that plays a Linux daemon: `docker info` is not
@@ -44,7 +50,7 @@ initDb();
 getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container_runtime_default', 'runc')").run();
 const db = getDb();
 const { startApp } = await import('../server/services/docker.js');
-const { crewTurnContainerOptions } = await import('../server/services/crewAppCoderRunner.js');
+const { crewTurnContainerOptions } = CODER ? await import('../server/services/crewAppCoderRunner.js') : {};
 const hg = await import('../server/services/hostGateway.js');
 
 after(() => rmSync(ROOT, { recursive: true, force: true }));
@@ -90,7 +96,7 @@ test('HOST_GATEWAY_IP reaches the app container argv', async () => {
   }
 });
 
-test('a Crew coder turn gets the same mapping', () => {
+test('a Crew coder turn gets the same mapping', { skip: NEEDS_CODER }, () => {
   hg._resetHostGatewayCacheForTests();
   const opts = crewTurnContainerOptions({ slug: 'hg-http', taskId: 't1', workspaceDir: '/w', claudeHomeDir: '/h', containerName: 'c' });
   assert.deepEqual(opts.addHosts, ['host.docker.internal:172.17.0.1']);

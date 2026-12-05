@@ -5,6 +5,12 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // The platform Anthropic API key lives encrypted in the database, set by a
 // platform admin. Boot moves an old .env / environment value in and drops it
@@ -55,10 +61,11 @@ const { hashApiKey, decrypt } = await import('../server/services/encryption.js')
 const { errorHandler } = await import('../server/utils/errors.js');
 const pak = await import('../server/services/platformAnthropicKey.js');
 const { migratePlatformAnthropicKey } = await import('../server/services/platformAnthropicKeyBoot.js');
-const { runAgentNew, runAgentNewArgs, runAgentExec } = await import('../server/services/llm/runAgent.js');
-const { runAskJob, stopSession } = await import('../server/services/askClaude.js');
+// Its readers (agent runs, Ask, the key's route) are AppCrane Pro; the storage and the boot step are public.
+const { runAgentNew, runAgentNewArgs, runAgentExec } = CODER ? await import('../server/services/llm/runAgent.js') : {};
+const { runAskJob, stopSession } = CODER ? await import('../server/services/askClaude.js') : {};
 const settingsRouter = (await import('../server/routes/settings.js')).default;
-const appstudioRouter = (await import('../server/routes/appstudio.js')).default;
+const appstudioRouter = (await import('../server/pro/index.js')).proRouter('coder', 'appstudioRouter'); // as server/index.js mounts it
 
 initDb();
 // The docker shim answers `docker info` with no runtime list; pin runc so starts do not
@@ -89,7 +96,7 @@ app.use(errorHandler);
 const server = await new Promise((res) => { const s = app.listen(0, '127.0.0.1', () => res(s)); });
 after(async () => {
   server.closeAllConnections?.(); server.unref(); server.close();
-  (await import('../server/services/appstudio/worker.js')).stopWorker();
+  if (CODER) (await import('../server/services/appstudio/worker.js')).stopWorker();
 });
 const BASE = `http://127.0.0.1:${server.address().port}`;
 async function call(method, path, apiKey, body) {
@@ -178,7 +185,7 @@ test('a key from systemd encrypted credentials is named as that, not as AWS Secr
   assert.ok(!text.includes(KEY), 'no value logged');
 });
 
-test('docker argv never carries the key: run, exec and the Ask container', async () => {
+test('docker argv never carries the key: run, exec and the Ask container', { skip: NEEDS_CODER }, async () => {
   const ws = join(DATA, 'ws');
   mkdirSync(ws, { recursive: true });
   writeFileSync(DOCKER_LOG, '');
@@ -240,7 +247,7 @@ test('the generic settings routes never return or accept the stored key', async 
   assert.equal(rawStored(), raw, 'unchanged');
 });
 
-test('anthropic-key routes: admin only, value never echoed or audited', async () => {
+test('anthropic-key routes: admin only, value never echoed or audited', { skip: NEEDS_CODER }, async () => {
   for (const [m, body] of [['GET'], ['PUT', { key: OTHER }], ['DELETE']]) {
     assert.equal((await call(m, '/api/appstudio/anthropic-key', KEY_USER, body)).status, 403, `${m} as a non-admin`);
     assert.equal((await call(m, '/api/appstudio/anthropic-key', null, body)).status, 401, `${m} anonymous`);

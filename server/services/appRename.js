@@ -9,6 +9,7 @@ import { slugRefusal, slugTakenRefusal } from '../utils/slugPolicy.js';
 import { isAppOwnerOrPlatformAdmin } from './permissions.js';
 import log from '../utils/logger.js';
 import { syncAppCoders } from './crew.js';
+import { getSync } from '../pro/index.js';
 import { reconcilerLive } from './reconcileState.js';
 import { appDirsFor, dataRoot } from './appTrash.js';
 import { logAudit } from '../middleware/audit.js';
@@ -126,8 +127,8 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
   const coderDir = extraMoves.find(([k]) => k === 'coder_workspace');
   let coder = null;
   if (coderDir && existsSync(coderDir[1])) {
-    coder = await import('./builder/appContainer.js');
-    if (coder.getContainer(oldSlug)?.busy) {
+    coder = getSync('coder'); // AppCrane Pro; without it never busy, and evict does nothing
+    if (await coder.isCoderBusy(oldSlug)) {
       throw new AppError('The app\'s coder is running a turn. Rename when it has finished.', 409, 'CODER_BUSY');
     }
   }
@@ -211,7 +212,7 @@ export async function renameApp({ app, newSlug, redirect = true, user }) {
   // Stopped the way an idle sweep stops it (uncommitted work preserved to a
   // branch), so nothing writes to the directory while it moves.
   if (coder) {
-    try { coder.evict(oldSlug, 'app renamed'); } catch (e) { log.warn(`Rename ${oldSlug} -> ${newSlug}: coder container not evicted: ${e.message}`); }
+    try { await coder.evict(oldSlug, 'app renamed'); } catch (e) { log.warn(`Rename ${oldSlug} -> ${newSlug}: coder container not evicted: ${e.message}`); }
   }
 
   const undoSlug = () => db.transaction(() => {

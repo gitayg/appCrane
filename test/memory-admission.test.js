@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs';
 import { tmpdir, totalmem } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Memory admission control: a container whose cap would push the sum of all
 // running caps past the host's capacity is refused BEFORE the running one is
@@ -53,7 +59,7 @@ const snap = await import('../server/services/dockerSnapshot.js');
 const { notifyMemoryAdmission } = await import('../server/services/memoryAdmissionMail.js');
 const docker = await import('../server/services/docker.js');
 const deployer = await import('../server/services/deployer.js');
-const appContainer = await import('../server/services/builder/appContainer.js');
+const appContainer = CODER ? await import('../server/services/builder/appContainer.js') : null;
 
 /**
  * Script the host: total RAM (null = docker info fails), running containers
@@ -366,7 +372,7 @@ test('an automatic deploy refused in deployApp fails with the reason in its log,
   assert.ok(to.includes(ADMIN.email), 'platform admin told');
 });
 
-test('the coder container is refused the same way, before anything is cloned or started', async () => {
+test('the coder container is refused the same way, before anything is cloned or started', { skip: NEEDS_CODER }, async () => {
   const a = makeApp('coder1', 512, { source_type: 'managed' });
   host({ containers: [{ ...app('big', 'production'), mb: 3000 }] });
   await assert.rejects(appContainer.getOrCreate(a, () => {}, { userId: ADMIN.id }), (e) => {

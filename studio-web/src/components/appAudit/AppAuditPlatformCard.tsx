@@ -6,7 +6,7 @@ import type { AppAuditPage } from './types'
 // Settings > Security, platform admins: the app audit event policy
 // (/api/app-audit/settings) and every app's events (/api/app-audit-events).
 
-interface Settings { retention_days: number; min_days: number; max_days: number; owner_streams_enabled: boolean; owner_streams_private: boolean }
+interface Settings { retention_days: number; min_days: number; max_days: number; owner_streams_enabled: boolean; owner_streams_private: boolean; owner_streams_available?: boolean }
 const EMPTY = { app: '', action: '', actor_type: '', actor_id: '', target_type: '', target_id: '', since: '', until: '' }
 
 export function AppAuditPlatformCard() {
@@ -66,8 +66,12 @@ export function AppAuditPlatformCard() {
           <input className="input" type="number" min={s.min_days} max={s.max_days} value={days} onChange={e => setDays(e.target.value)} style={{ width: 90 }} /> days{' '}
           <button className="btn btn-xs" disabled={busy || Number(days) === s.retention_days} onClick={() => save({ retention_days: Number(days) })}>Save</button>
         </label>
-        <label><input type="checkbox" checked={s.owner_streams_enabled} disabled={busy} onChange={e => save({ owner_streams_enabled: e.target.checked })} /> App owners may stream their app's events to a SIEM</label>
-        <label><input type="checkbox" checked={s.owner_streams_private} disabled={busy || !s.owner_streams_enabled} onChange={e => save({ owner_streams_private: e.target.checked })} /> Owner streams may use the SIEM private allowlist</label>
+        {s.owner_streams_available === false
+          ? <span style={{ color: 'var(--text-dim)' }}>Owner streams to a SIEM: requires AppCrane Pro.</span>
+          : <>
+            <label><input type="checkbox" checked={s.owner_streams_enabled} disabled={busy} onChange={e => save({ owner_streams_enabled: e.target.checked })} /> App owners may stream their app's events to a SIEM</label>
+            <label><input type="checkbox" checked={s.owner_streams_private} disabled={busy || !s.owner_streams_enabled} onChange={e => save({ owner_streams_private: e.target.checked })} /> Owner streams may use the SIEM private allowlist</label>
+          </>}
       </div>
       {msg && <div style={{ fontSize: '.85rem', color: msg.ok ? 'var(--green)' : 'var(--red)', marginBottom: 6 }}>{msg.text}</div>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>

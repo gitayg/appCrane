@@ -7,12 +7,18 @@ import { join } from 'path';
 import { createHash, randomBytes } from 'crypto';
 import net from 'net';
 import Database from 'better-sqlite3';
+import { proInstalled } from './pro-overlay.js';
 
 // App audit events through the real server process (server/index.js): the
 // write path is mounted before the 50 MB parser (so its 32 KB cap holds),
 // takes only a service token and refuses a request that came through the
 // proxy; the read and settings routes answer behind their own guards; and the
-// delivery and retention workers are registered in Job Health.
+// delivery and retention workers are registered in Job Health. Owner streams
+// and SIEM sinks are AppCrane Pro (audit_streams): without the overlay their
+// routes answer 402 and a stored destination shows failing in Job Health with
+// the Pro notice, its row and cursor untouched.
+
+const PRO = proInstalled('audit_streams');
 
 let child;
 let base;
@@ -29,10 +35,7 @@ async function freePort() {
   });
 }
 
-before(async () => {
-  dataDir = mkdtempSync(join(tmpdir(), 'crane-app-audit-boot-'));
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
+async function boot(port) {
   child = spawn(process.execPath, ['server/index.js'], {
     env: {
       ...process.env,
@@ -43,9 +46,17 @@ before(async () => {
     stdio: 'ignore',
   });
   for (let i = 0; i < 120; i++) {
-    try { const r = await fetch(`${base}/api/info`); if (r.ok) break; } catch (_) { /* booting */ }
+    try { const r = await fetch(`${base}/api/info`); if (r.ok) return; } catch (_) { /* booting */ }
     await new Promise((r) => setTimeout(r, 250));
   }
+  throw new Error('the server did not answer /api/info');
+}
+
+before(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), 'crane-app-audit-boot-'));
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  await boot(port);
   const db = new Database(join(dataDir, 'deployhub.db'));
   db.prepare("INSERT INTO users (name,email,role,api_key_hash,active,kind) VALUES ('boot admin','admin@example.test','platform_admin',?,1,'human')").run(sha(adminKey));
   const memberId = db.prepare("INSERT INTO users (name,email,role,api_key_hash,active,kind) VALUES ('boot member','member@example.test','user',?,1,'human')").run(sha(memberKey)).lastInsertRowid;
@@ -89,7 +100,7 @@ test('read and settings routes answer behind their guards', async () => {
   assert.equal((await get('/api/app-audit-events', memberKey)).status, 403);
   const settings = await get('/api/app-audit/settings', adminKey);
   assert.equal(settings.status, 200);
-  assert.deepEqual(await settings.json(), { retention_days: 365, min_days: 30, max_days: 3650, owner_streams_enabled: true, owner_streams_private: false });
+  assert.deepEqual(await settings.json(), { retention_days: 365, min_days: 30, max_days: 3650, owner_streams_enabled: PRO, owner_streams_private: false, owner_streams_available: PRO });
   const csv = await get('/api/apps/boot-a/audit-events/export?format=csv', adminKey);
   assert.equal(csv.status, 200);
   assert.match(csv.headers.get('content-type'), /text\/csv/);
@@ -104,9 +115,63 @@ test('the delivery and retention workers are registered in Job Health', async ()
     const r = await get('/api/settings/job-health', adminKey);
     assert.equal(r.status, 200);
     text = await r.text();
-    if (text.includes('app-audit-streams') && text.includes('app-audit-retention')) break;
+    if ((!PRO || text.includes('app-audit-streams')) && text.includes('app-audit-retention')) break;
     await new Promise((res) => setTimeout(res, 200));
   }
-  assert.ok(text.includes('app-audit-streams'), 'app-audit-streams job');
+  if (PRO) assert.ok(text.includes('app-audit-streams'), 'app-audit-streams job');
   assert.ok(text.includes('app-audit-retention'), 'app-audit-retention job');
+});
+
+test('stream routes: 401 without a key; with Pro they answer, without it 402 PRO_REQUIRED', async () => {
+  assert.equal((await get('/api/settings/siem')).status, 401);
+  assert.equal((await get('/api/apps/boot-a/audit-streams')).status, 401);
+  assert.equal((await get('/api/settings/siem', memberKey)).status, 403);
+  const siem = await get('/api/settings/siem', adminKey);
+  const owner = await get('/api/apps/boot-a/audit-streams', adminKey);
+  assert.equal(siem.status, PRO ? 200 : 402);
+  assert.equal(owner.status, PRO ? 200 : 402);
+  if (!PRO) {
+    assert.equal((await siem.json()).error.code, 'PRO_REQUIRED');
+    assert.equal((await owner.json()).error.code, 'PRO_REQUIRED');
+    const put = await fetch(`${base}/api/app-audit/settings`, { method: 'PUT', headers: { 'content-type': 'application/json', 'x-api-key': adminKey }, body: JSON.stringify({ retention_days: 400 }) });
+    assert.notEqual(put.status, 402, 'retention is not Pro');
+  }
+});
+
+test('a stored SIEM sink and owner stream after a restart: Pro delivers, without Pro both fail in Job Health with the notice and keep their cursor', async () => {
+  const db = new Database(join(dataDir, 'deployhub.db'));
+  const appId = db.prepare("SELECT id FROM apps WHERE slug = 'boot-a'").get().id;
+  const sinkId = db.prepare("INSERT INTO siem_sinks (name, type, config, cursor_event_id) VALUES ('boot sink', 'https', '{\"url\":\"https://127.0.0.1:9/x\"}', 7)").run().lastInsertRowid;
+  db.prepare("INSERT INTO app_audit_streams (app_id, name, type, config, cursor_event_id) VALUES (?, 'boot stream', 'https', '{\"url\":\"https://127.0.0.1:9/x\"}', 3)").run(appId);
+  db.close();
+  const port = Number(new URL(base).port);
+  await new Promise((r) => { child.once('exit', r); child.kill(); });
+  await boot(port);
+
+  let jobs = [];
+  for (const until = Date.now() + 30000; Date.now() < until;) {
+    const r = await get('/api/settings/job-health', adminKey);
+    const body = await r.json();
+    jobs = body.jobs || body;
+    const sink = jobs.find((j) => j.id === `siem:${sinkId}`);
+    if (sink && (PRO || sink.status === 'failing') && (PRO || jobs.find((j) => j.id === 'app-audit-streams')?.status === 'failing')) break;
+    await new Promise((res) => setTimeout(res, 200));
+  }
+  const sink = jobs.find((j) => j.id === `siem:${sinkId}`);
+  assert.ok(sink, `siem:${sinkId} is in Job Health`);
+  const text = JSON.stringify(jobs);
+  if (PRO) {
+    assert.ok(!text.includes('need AppCrane Pro'), 'no Pro notice when Pro is installed');
+  } else {
+    assert.equal(sink.status, 'failing');
+    assert.match(JSON.stringify(sink), /audit streams need AppCrane Pro/);
+    const streams = jobs.find((j) => j.id === 'app-audit-streams');
+    assert.equal(streams?.status, 'failing');
+    assert.match(JSON.stringify(streams), /audit streams need AppCrane Pro/);
+    const check = new Database(join(dataDir, 'deployhub.db'), { readonly: true });
+    assert.equal(check.prepare('SELECT cursor_event_id FROM siem_sinks WHERE id = ?').get(sinkId).cursor_event_id, 7, 'sink cursor kept');
+    assert.equal(check.prepare("SELECT cursor_event_id FROM app_audit_streams WHERE name = 'boot stream'").get().cursor_event_id, 3, 'stream cursor kept');
+    assert.equal(check.prepare('SELECT COUNT(*) AS n FROM siem_sinks').get().n, 1, 'sink row kept');
+    check.close();
+  }
 });

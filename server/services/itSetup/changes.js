@@ -2,8 +2,7 @@ import crypto from 'crypto';
 import { getDb } from '../../db.js';
 import { encrypt, decrypt, generateApiKey, hashApiKey } from '../encryption.js';
 import { SSO_SETTING_KEY, ssoRequired } from '../authPolicy.js';
-import { validateSink, insertSink, deleteSink, getSinkRow, maskSink } from '../siem/store.js';
-import { unregisterJob } from '../siem/delivery.js';
+import { getSync as proFeature } from '../../pro/index.js';
 import { testOidc, testSaml } from './connectionTest.js';
 
 // Changes made from an IT setup link. A section edit is staged; it takes effect
@@ -16,6 +15,12 @@ import { testOidc, testSaml } from './connectionTest.js';
 // switch "Require SSO sign-in" into force (a provider enabled where none was),
 // the setting is stored off instead, as the first-provider rule in oidc.js
 // does, so password and break-glass admin sign-in keep working.
+//
+// A SIEM destination is AppCrane Pro (audit_streams). Without it, staging,
+// applying or rolling back a 'siem' change is refused with 402 and a section
+// shows no destination; the it_setup_changes rows are kept.
+
+const sinks = () => proFeature('audit_streams').itSetupSinks;
 
 const KEYS = {
   oidc: ['oidc_enabled', 'oidc_discovery_url', 'oidc_client_id', 'oidc_provider_name', 'oidc_client_secret_enc', SSO_SETTING_KEY],
@@ -69,7 +74,7 @@ export function validateInput(scope, body = {}) {
   }
   if (scope === 'siem') {
     if (body.tls_skip_verify === true) throw bad('A setup link cannot turn TLS verification off; ask a platform admin.');
-    const values = validateSink({ ...body, tls_skip_verify: false });
+    const values = sinks().validateSink({ ...body, tls_skip_verify: false });
     return { values };
   }
   throw bad(`Unknown scope ${scope}`);
@@ -141,7 +146,7 @@ export function applyChange(change, db = getDb()) {
     let ssoOnlyTurnedOff = false;
     let record;
     if (change.scope === 'siem') {
-      const sinkId = insertSink(after.values, { userId: null, startFrom: 'now' }, db);
+      const sinkId = sinks().insertSink(after.values, { userId: null, startFrom: 'now' }, db);
       record = { sink_id: sinkId };
     } else {
       const keys = KEYS[change.scope];
@@ -181,8 +186,8 @@ export function rollbackChange(change, adminId, { force = false } = {}, db = get
   const record = recordOf(change);
   return db.transaction(() => {
     if (change.scope === 'siem') {
-      deleteSink(record.sink_id, db);
-      unregisterJob(record.sink_id);
+      sinks().deleteSink(record.sink_id, db);
+      sinks().unregisterJob(record.sink_id);
     } else {
       const now = snapshot(db, Object.keys(record.after));
       const drifted = Object.keys(record.after).filter((k) => now[k] !== record.after[k]);
@@ -213,8 +218,8 @@ export function changeView(change, db = getDb()) {
     const v = after.values;
     values = { name: v.name, type: v.type, preset: v.preset, format: v.format, config: JSON.parse(v.config), has_secrets: !!v.secrets_enc };
     const applied = recordOf(change);
-    const row = applied?.sink_id ? getSinkRow(applied.sink_id, db) : null;
-    if (row) values.sink = maskSink(row);
+    const row = applied?.sink_id ? sinks().getSinkRow(applied.sink_id, db) : null;
+    if (row) values.sink = sinks().maskSink(row);
   } else values = after;
   const record = recordOf(change);
   return {
@@ -259,7 +264,8 @@ export function currentSection(scope, linkId, db = getDb()) {
   if (scope === 'siem') {
     const ids = db.prepare("SELECT before_enc FROM it_setup_changes WHERE link_id = ? AND scope = 'siem' AND status = 'applied'").all(linkId)
       .map((c) => JSON.parse(decrypt(c.before_enc)).sink_id);
-    return { sinks: ids.map((id) => getSinkRow(id, db)).filter(Boolean).map(maskSink) };
+    const s = sinks();
+    return { sinks: ids.map((id) => s.getSinkRow(id, db)).filter(Boolean).map((r) => s.maskSink(r)) };
   }
   return null;
 }

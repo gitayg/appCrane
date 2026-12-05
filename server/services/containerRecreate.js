@@ -282,6 +282,9 @@ async function recreate({ app, env, actor, reason, precheck, onStop }) {
   // Verified before the stop too: an untrusted image under enforce is refused
   // with the running container left alone.
   await (await import('../services/imageTrust/verify.js')).enforceImageTrust({ slug: app.slug, env, image, what: 'restart' });
+  // Egress and gVisor (containerIsolation.js), before the stop: an app that
+  // cannot be started as isolated as it is set up to be is left running.
+  await (await import('./containerIsolation.js')).assertStartAllowed({ slug: app.slug, env });
   // Admitted before the stop: a refusal leaves the running container alone.
   const { admitAppStart } = await import('../services/deployer.js');
   await admitAppStart({ app, env, userId: systemActor ? null : actor?.id ?? null, automatic: systemActor, what: 'restart' });

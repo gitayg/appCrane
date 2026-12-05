@@ -122,6 +122,10 @@ export async function notifyInactiveSleep(db, app, env, sleptAt, days) {
   }
 }
 
+async function defaultIsolation(app, env) {
+  await (await import('./containerIsolation.js')).assertStartAllowed({ slug: app.slug, env });
+}
+
 function defaultDeps() {
   return {
     db: getDb(),
@@ -130,6 +134,7 @@ function defaultDeps() {
     admit: defaultAdmit,
     verifyTrust: defaultVerifyTrust,
     assertDisk: defaultAssertDisk,
+    isolation: defaultIsolation,
     audit: defaultAudit,
     recoverSoon: async () => (await import('./containerRecovery.js')).recoverSoon(),
     notifyInactive: notifyInactiveSleep,
@@ -206,6 +211,10 @@ export async function wakeEnv(app, env, { reason = 'request', userId = null } = 
       // Its disk image (services/appDisk) mounted, or `docker start` would
       // bring it up on the empty directory underneath.
       await d.assertDisk(app, env);
+      // Egress and gVisor (containerIsolation.js): `docker start` keeps the
+      // container's runtime and network, but an app whose isolation cannot be
+      // had now (AppCrane Pro absent) stays asleep.
+      await d.isolation(app, env);
     } catch (e) {
       setSleepState(d.db, app.id, env, { state: 'sleeping', last_error: String(e.message).slice(0, 500) });
       log.warn(`[env-wake] ${app.slug} ${env} not woken: ${e.message}`);

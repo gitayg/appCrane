@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'url';
+import { get as proFeature } from '../../pro/index.js';
 
 // Modules other features ship, loaded only if present. A missing module, or
 // one without the expected export, degrades its evidence file to a statement
@@ -8,7 +9,7 @@ export const OPTIONAL = {
   accessReviews: { specs: ['../accessReviews/index.js', '../accessReviews/evidence.js', '../accessReviews.js'], exports: ['getAccessReviewEvidence'] },
   auditChain: { specs: ['../auditChain.js'], exports: ['verifyAuditChain', 'verifyChain', 'verify'] },
   releaseCheck: { specs: ['../releaseCheck.js'], exports: ['listReleaseChecks', 'CHECK_IDS'] },
-  siem: { specs: ['../siem/delivery.js'], exports: ['sinkHealth'] },
+  siem: { pro: 'audit_streams', exports: ['sinkHealth'] },
 };
 
 let overrides = null;
@@ -21,6 +22,12 @@ export async function loadOptional(name) {
   if (overrides && Object.prototype.hasOwnProperty.call(overrides, name)) {
     const mod = overrides[name];
     if (!mod) return { reason: 'module not installed' };
+    const fnName = def.exports.find((e) => mod[e] !== undefined);
+    return fnName ? { mod, fn: mod[fnName], name: fnName } : { reason: `module has none of: ${def.exports.join(', ')}` };
+  }
+  if (def.pro) {
+    const mod = await proFeature(def.pro);
+    if (!mod.available) return { reason: `AppCrane Pro ${def.pro} is not available on this server (not installed or not licensed)` };
     const fnName = def.exports.find((e) => mod[e] !== undefined);
     return fnName ? { mod, fn: mod[fnName], name: fnName } : { reason: `module has none of: ${def.exports.join(', ')}` };
   }

@@ -4,27 +4,23 @@ import { requireAuth, requirePlatformAdmin, requireAppAccess } from '../middlewa
 import { userHasAppPermission, isAppOwnerOrPlatformAdmin, isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
 import { logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
-import { sanitizeError } from '../services/jobHealth.js';
 import { validAction, LIMITS } from '../services/appAudit/schema.js';
 import {
   listAppEvents, listEventTypes, getAppAuditSettings, setAppAuditSettings, toCsv, EXPORT_MAX,
 } from '../services/appAudit/store.js';
-import {
-  validateStream, getStreamRow, listStreamRows, insertStream, updateStream, deleteStream, maskStream,
-  platformPolicy, setPlatformPolicy,
-} from '../services/appAudit/streams.js';
-import { deliverStream, sendStreamTest } from '../services/appAudit/delivery.js';
 import { getAppAuditRetentionDays, setAppAuditRetentionDays, validDays, MIN_DAYS, MAX_DAYS } from '../services/appAudit/retention.js';
 import { getDb } from '../db.js';
-import { HTTPS_PRESETS } from '../services/siem/https.js';
-import { secretKeysFor } from '../services/siem/store.js';
+import { getSync as proFeature } from '../pro/index.js';
+import { proRequiredError } from '../pro/required.js';
 
 // App audit events (services/appAudit/*): what hosted apps wrote about
 // themselves, read by the people the role matrix lets see the app's audit
 // trail (app.audit.view: owner and app admins by default, platform admins
-// always); event types by the owner or app admins; owner streams by the owner
-// or a platform admin. Mounted once at '/api'; every route carries its own
-// guards (a router.use() here would gate every /api request).
+// always); event types by the owner or app admins. Mounted once at '/api';
+// every route carries its own guards (a router.use() here would gate every
+// /api request). Owner streams to a SIEM are AppCrane Pro (audit_streams):
+// their routes are the Pro module's appAuditStreamsRouter, and the stream
+// policy below comes from the Pro registry (the stub reports streams off).
 
 const router = Router();
 
@@ -120,89 +116,6 @@ router.put('/apps/:slug/audit-events/settings', requireAuth, requireAppAccess, (
   res.json({ settings });
 });
 
-// ── per app: owner streams ───────────────────────────────────────────────
-
-function canManageStreams(req) {
-  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
-    throw new AppError('Audit streams are managed by the app owner or a platform admin', 403, 'FORBIDDEN');
-  }
-}
-
-function streamOr404(req) {
-  const row = getStreamRow(req.appRow.id, req.params.id);
-  if (!row) throw new AppError('Stream not found', 404, 'NOT_FOUND');
-  return row;
-}
-
-const streamDetail = (row, extra = {}) => ({ stream_id: row.id, name: row.name, type: row.type, preset: row.preset, ...extra });
-
-router.get('/apps/:slug/audit-streams', requireAuth, requireAppAccess, (req, res) => {
-  canManageStreams(req);
-  res.json({
-    streams: listStreamRows(req.appRow.id).map(maskStream), policy: platformPolicy(),
-    options: {
-      presets: Object.fromEntries(Object.entries(HTTPS_PRESETS).map(([k, v]) => [k, { label: v.label, secrets: v.secrets }])),
-      s3_secrets: secretKeysFor('s3'),
-    },
-  });
-});
-
-router.post('/apps/:slug/audit-streams', requireAuth, requireAppAccess, async (req, res) => {
-  canManageStreams(req);
-  let id;
-  try {
-    const values = await validateStream(req.body);
-    id = insertStream(req.appRow.id, values, { userId: req.user.id, startFrom: req.body?.start_from === 'all' ? 'all' : 'now' });
-  } catch (e) { throw rethrow(e); }
-  const row = getStreamRow(req.appRow.id, id);
-  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-create', streamDetail(row));
-  res.status(201).json({ stream: maskStream(row) });
-});
-
-router.put('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, async (req, res) => {
-  canManageStreams(req);
-  const current = streamOr404(req);
-  try { updateStream(current.id, await validateStream(req.body, current)); } catch (e) { throw rethrow(e); }
-  const row = getStreamRow(req.appRow.id, current.id);
-  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-update', streamDetail(row, {
-    fields: Object.keys(req.body || {}).filter(k => k !== 'secrets'), secrets_changed: Object.keys(req.body?.secrets || {}),
-  }));
-  res.json({ stream: maskStream(row) });
-});
-
-router.delete('/apps/:slug/audit-streams/:id', requireAuth, requireAppAccess, (req, res) => {
-  canManageStreams(req);
-  const row = streamOr404(req);
-  deleteStream(row.id);
-  logAudit(req.user.id, req.appRow.id, 'app-audit-stream-delete', streamDetail(row));
-  res.json({ deleted: true });
-});
-
-router.post('/apps/:slug/audit-streams/:id/test', requireAuth, requireAppAccess, async (req, res) => {
-  canManageStreams(req);
-  const row = streamOr404(req);
-  if (!platformPolicy().owner_streams_enabled) throw new AppError('A platform admin has turned off app audit streams', 403, 'OWNER_STREAMS_DISABLED');
-  try {
-    const r = await sendStreamTest({ ...row, app_slug: req.appRow.slug });
-    logAudit(req.user.id, req.appRow.id, 'app-audit-stream-test', streamDetail(row, { ok: true }));
-    res.json({ ok: true, ...r });
-  } catch (e) {
-    logAudit(req.user.id, req.appRow.id, 'app-audit-stream-test', streamDetail(row, { ok: false }));
-    res.json({ ok: false, error: sanitizeError(e) });
-  }
-});
-
-router.post('/apps/:slug/audit-streams/:id/flush', requireAuth, requireAppAccess, async (req, res) => {
-  canManageStreams(req);
-  const row = streamOr404(req);
-  try {
-    const r = await deliverStream(row.id, { force: true });
-    res.json({ ok: true, ...r, stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
-  } catch (e) {
-    res.json({ ok: false, error: sanitizeError(e), stream: maskStream(getStreamRow(req.appRow.id, row.id)) });
-  }
-});
-
 // ── platform ─────────────────────────────────────────────────────────────
 
 router.get('/app-audit-events', requireAuth, requirePlatformAdmin, (req, res) => {
@@ -218,20 +131,23 @@ router.get('/app-audit-events/export', requireAuth, requirePlatformAdmin, (req, 
 });
 
 router.get('/app-audit/settings', requireAuth, requirePlatformAdmin, (req, res) => {
-  res.json({ retention_days: getAppAuditRetentionDays(), min_days: MIN_DAYS, max_days: MAX_DAYS, ...platformPolicy() });
+  const streams = proFeature('audit_streams');
+  res.json({ retention_days: getAppAuditRetentionDays(), min_days: MIN_DAYS, max_days: MAX_DAYS, ...streams.platformPolicy(), owner_streams_available: streams.available });
 });
 
 router.put('/app-audit/settings', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
   const b = req.body || {};
+  const streams = proFeature('audit_streams');
   for (const k of ['owner_streams_enabled', 'owner_streams_private']) {
     if (b[k] !== undefined && typeof b[k] !== 'boolean') throw new AppError(`${k} must be true or false`, 400, 'VALIDATION');
+    if (b[k] !== undefined && !streams.available) throw proRequiredError('audit_streams');
   }
   if (b.retention_days !== undefined) {
     const d = validDays(b.retention_days);
     if (d == null) throw new AppError(`retention_days must be a whole number from ${MIN_DAYS} to ${MAX_DAYS}`, 400, 'VALIDATION');
     setAppAuditRetentionDays(d, req.user.id);
   }
-  const policy = setPlatformPolicy(b, req.user.id);
+  const policy = streams.available ? streams.setPlatformPolicy(b, req.user.id) : streams.platformPolicy();
   const out = { retention_days: getAppAuditRetentionDays(), ...policy };
   logAudit(req.user.id, null, 'app-audit-settings', out);
   res.json(out);

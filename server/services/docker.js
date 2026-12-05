@@ -994,17 +994,17 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
   // isolated network fails with that explained and the app still running,
   // instead of being torn down for a start that was never going to happen.
   const network = await ensureAppNetwork();
-  // Egress allow-list (services/egress/container.js): null unless enforced for
-  // this app, and set up before the stop for the same reason as the network.
-  const egressMod = await import('./egress/container.js');
-  const egress = await egressMod.egressPlan({ slug, env });
-  // gVisor (services/containerRuntime.js): [] for runc, ['--runtime=runsc']
-  // plus the upstream resolv.conf mount when policy requires it, or a throw
-  // when the host lacks runsc or a reachable nameserver — before the stop, so
-  // a refused start leaves the running container serving. An egress-enforced
-  // app gets no resolver of its own: it shares the anchor's, which points
-  // nowhere on purpose, and reaches the internet only through the proxy.
-  const runtimeArgs = await (await import('./containerRuntime.js')).runtimeRunArgs(slug, undefined, { dns: !egress });
+  // Egress allow-list and gVisor (AppCrane Pro, through containerIsolation.js),
+  // before the stop for the same reason as the network. egress: null unless
+  // enforced for this app. runtimeArgs: [] for runc, ['--runtime=runsc'] plus
+  // the upstream resolv.conf mount when policy requires it, or a throw when
+  // the host lacks runsc or a reachable nameserver. Without Pro, an app with
+  // egress enforced or a runsc policy is refused here (the stubs), never
+  // started less isolated. An egress-enforced app gets no resolver of its own:
+  // it shares the anchor's, which points nowhere on purpose, and reaches the
+  // internet only through the proxy.
+  const isolation = await import('./containerIsolation.js');
+  const { egress, runtimeArgs } = await isolation.appStartIsolation({ slug, env });
 
   await stopApp(slug, env).catch(() => {});
   // Now that nothing of this app is running, a declared volume's path is
@@ -1199,11 +1199,7 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
     args.push('-e', `${k}=${v}`);
   }
 
-  if (egress) {
-    const { appArgs, publish } = egressMod.applyEgressPlan(args, egress);
-    await egressMod.startAnchor(egress, publish, { slug, env });
-    args.splice(0, args.length, ...appArgs);
-  }
+  if (egress) args.splice(0, args.length, ...await isolation.placeAppContainer(args, egress, { slug, env }));
 
   // The image id image trust verified, not the tag it was read through: a tag
   // moved between the verify and this run would otherwise start other bytes.
@@ -1270,7 +1266,7 @@ export async function stopApp(slug, env) {
   const name = containerName(slug, env);
   try { await dockerExec(['stop', name], { timeout: 15000 }); } catch (e) {}
   try { await dockerExec(['rm', '-f', name]); } catch (e) {}
-  await (await import('./egress/container.js')).removeAnchor(slug, env);
+  await (await import('./containerIsolation.js')).releaseAppContainer(slug, env);
   invalidatePublishedPortsCache();
   invalidateResourcesCache();
   log.debug(`docker stopped: ${name}`);
@@ -1282,6 +1278,9 @@ export async function restartApp(slug, env) {
   // env on a disk image restarts only with it mounted (services/appDisk).
   const app = getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
   if (app) await (await import('./appDisk/index.js')).assertDiskReadyForStart(app, env);
+  // `docker restart` keeps the container's runtime and network, but an app
+  // whose isolation cannot be had now (AppCrane Pro absent) is not started.
+  await (await import('./containerIsolation.js')).assertStartAllowed({ slug, env });
   const running = await (await import('./imageTrust/dockerImage.js')).containerImageId(name);
   if (!running.error) {
     await (await import('./imageTrust/verify.js')).enforceImageTrust({ slug, env, image: running.ref, imageId: running.id, what: 'restart' });

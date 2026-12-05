@@ -16,6 +16,8 @@ import { resourceMetadataUrlOf, SCOPE_FULL } from '../services/oauthPolicy.js';
 import { viewAsRefusalMessage } from '../services/viewAs.js';
 import { isMcpOauthOnly, oauthOnlyExemptIds } from '../services/apiKeyExpiry.js';
 import { SCOPE, scopesOf } from '../services/mcpScopes.js';
+import { has } from '../pro/index.js';
+import { proRequiredError } from '../pro/required.js';
 
 const router = Router();
 
@@ -24,6 +26,13 @@ const router = Router();
 // AppCrane's authorization server. API-key clients ignore the header.
 function requireMcpAuth(req, res, next) {
   requireAuth(req, res, (err) => {
+    // A coder session key (services/coderMcpKey.js) exists only for a coder
+    // turn, which is AppCrane Pro: without it every one is refused (and the
+    // stub revokes them all at boot). requireAuth already limits such a key to
+    // POST /api/mcp, the route this guards.
+    if (!err && (req.user_mcp_key?.coder || req.user?.coder_key) && !has('coder')) {
+      return next(proRequiredError('coder', 'Coder session keys are refused.'));
+    }
     if (!err && apiKeyRefusedByOauthOnly(req)) {
       res.set('WWW-Authenticate', `Bearer error="invalid_token", error_description="API keys are turned off for MCP; sign in with OAuth", resource_metadata="${resourceMetadataUrlOf(req)}", scope="${SCOPE_FULL}"`);
       return next(new AppError('This AppCrane accepts only OAuth sign-in for MCP. API keys are turned off for MCP; connect your client again and sign in when it asks.', 401, 'MCP_OAUTH_ONLY'));

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
-import { AppAuditStreams } from './AppAuditStreams'
+import { AppAuditStreams } from '../pro/proComponents'
 import { AppAuditEventsTable } from './AppAuditEventsTable'
 import type { AppAuditConfig, AppAuditPage } from './types'
 

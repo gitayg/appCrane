@@ -4,6 +4,12 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // View as role (services/viewAs.js, middleware/viewAsGuard.js, routes/viewAs.js).
 // Driven through the real routers over HTTP with the credentials the SPA sends
@@ -58,7 +64,7 @@ httpApp.use('/api/auth', (await import('../server/routes/viewAs.js')).default);
 httpApp.use('/api/apps', (await import('../server/routes/apps.js')).default);
 httpApp.use('/api/apps', (await import('../server/routes/deploy.js')).default);
 httpApp.use('/api/apps', (await import('../server/routes/envVars.js')).default);
-httpApp.use('/api/coder', (await import('../server/routes/coder.js')).default);
+httpApp.use('/api/coder', (await import('../server/pro/index.js')).proRouter('coder', 'coderRouter')); // as server/index.js mounts it (402 without Pro)
 httpApp.use('/api/mcp', (await import('../server/routes/mcp.js')).default);
 httpApp.use('/api', (await import('../server/routes/logs.js')).default);
 httpApp.use(errorHandler);

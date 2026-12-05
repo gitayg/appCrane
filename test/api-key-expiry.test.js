@@ -7,6 +7,12 @@ import { fileURLToPath } from 'url';
 import { createHash, randomBytes } from 'crypto';
 import express from 'express';
 import Database from 'better-sqlite3';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // API key expiry, rotation and "MCP: OAuth only" (services/apiKeyExpiry.js,
 // migration 136, middleware/auth.js, routes/apiKeys.js, routes/mcp.js), driven
@@ -223,9 +229,12 @@ test('MCP: OAuth only refuses API keys on POST /api/mcp with an OAuth challenge;
   const coder = issueCoderMcpKey({ userId: u.id, appId: ALPHA, sessionId: 'sess-1' });
   const exempt = mkUser();
 
-  for (const h of [{ 'X-API-Key': k.key }, { 'X-API-Key': u.key }, { Authorization: `Bearer ${access}` }, { 'X-API-Key': coder.apiKey }]) {
+  for (const h of [{ 'X-API-Key': k.key }, { 'X-API-Key': u.key }, { Authorization: `Bearer ${access}` }]) {
     assert.equal((await mcp(h)).status, 200, `off: ${Object.keys(h)[0]}`);
   }
+  // A coder key works only with the coder (AppCrane Pro); without it every one is refused, 402.
+  const CODER_KEY_STATUS = CODER ? 200 : 402;
+  assert.equal((await mcp({ 'X-API-Key': coder.apiKey })).status, CODER_KEY_STATUS, 'off: coder key');
 
   db.prepare("INSERT INTO settings (key, value) VALUES ('mcp_oauth_only', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'").run();
   db.prepare("INSERT INTO settings (key, value) VALUES ('mcp_oauth_only_exempt_user_ids', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([exempt.id]));
@@ -238,7 +247,7 @@ test('MCP: OAuth only refuses API keys on POST /api/mcp with an OAuth challenge;
       assert.match(r.www, new RegExp(`resource_metadata="${BASE}/.well-known/oauth-protected-resource/api/mcp"`));
     }
     assert.equal((await mcp({ Authorization: `Bearer ${access}` })).status, 200, 'OAuth token accepted');
-    assert.equal((await mcp({ 'X-API-Key': coder.apiKey })).status, 200, 'coder per-turn key accepted');
+    assert.equal((await mcp({ 'X-API-Key': coder.apiKey })).status, CODER_KEY_STATUS, 'coder per-turn key: not refused by OAuth only');
     assert.equal((await mcp({ 'X-API-Key': exempt.key })).status, 200, 'exempt user accepted');
     assert.equal((await rest({ 'X-API-Key': u.key })).status, 200, 'REST unaffected');
   } finally {

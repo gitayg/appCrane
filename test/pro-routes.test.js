@@ -15,7 +15,6 @@ const ROOT = mkdtempSync(join(tmpdir(), 'crane-pro-routes-'));
 process.env.DATA_DIR = ROOT;
 process.env.ENCRYPTION_KEY = 'e'.repeat(64);
 process.env.LOG_LEVEL = 'error';
-delete process.env.APPCRANE_PRO_DIR;
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();

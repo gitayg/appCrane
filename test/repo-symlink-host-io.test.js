@@ -4,6 +4,12 @@ import { execFileSync } from 'child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, existsSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // Second Defending Code harness pass (2026-10-14), area 3. A release dir, an
 // AppStudio workspace and a coder workspace are git checkouts of the app's
@@ -98,7 +104,7 @@ test('snapshot: a linked .appcrane directory does not carry the snapshot out of 
   assert.ok(!existsSync(join(outside, 'github-snapshot.md')));
 });
 
-test('context: a linked key file never reaches the prompt', async () => {
+test('context: a linked key file never reaches the prompt', { skip: NEEDS_CODER }, async () => {
   const { ensureCodebaseContext } = await import('../server/services/appstudio/contextBuilder.js');
   const repo = release('ctx');
   const git = (...a) => execFileSync(REAL_GIT, ['-C', repo, ...a], { stdio: 'pipe' });

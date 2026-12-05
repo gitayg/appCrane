@@ -7,6 +7,12 @@ import { join } from 'path';
 import Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import { fakeSecretsManager, sandboxTree, SANDBOX_NODE_FLAGS, cleanEnv, K_A, K_B } from './secrets-provider-fake.mjs';
+import { proInstalled } from './pro-overlay.js';
+
+// The coder is AppCrane Pro (step 4 of the open-core split): its parts of
+// this file run only where the Pro overlay installed it.
+const CODER = proInstalled('coder');
+const NEEDS_CODER = !CODER && 'needs the AppCrane Pro coder (overlay not installed)';
 
 // The real server/index.js, from a sandbox directory with its own .env, so
 // what is proven is a boot from the .env an operator would have. Plus backup,
@@ -192,28 +198,38 @@ test('migrate, then boot from the secret: old data still decrypts; the status ro
     assert.equal(stBody.platform_secret_configured, true);
     assert.equal((await fetch(`${s.base}/api/settings/secrets-provider`)).status, 401, 'and needs auth');
 
-    // The boot moved the .env key into the database and dropped the line.
-    const g1 = await (await api(s, 'GET', '/api/appstudio/anthropic-key')).json();
-    assert.deepEqual([g1.configured, g1.source, g1.suffix], [true, 'database', ANTHROPIC.slice(-4)]);
+    // The boot moved the .env key into the database and dropped the line (with or without Pro).
     const envAfter = readFileSync(join(dir, '.env'), 'utf8');
     assert.ok(!envAfter.includes(ANTHROPIC) && !envAfter.includes(K_A));
+    if (!CODER) {
+      // The key's route is the coder's (AppCrane Pro): 402; the stored key is checked in the database.
+      assert.equal((await api(s, 'GET', '/api/appstudio/anthropic-key')).status, 402);
+      const kdb = new Database(join(dir, 'data', 'deployhub.db'), { readonly: true });
+      const enc = kdb.prepare("SELECT value FROM settings WHERE key = 'platform_anthropic_key_encrypted'").get()?.value;
+      kdb.close();
+      assert.ok(enc && !enc.includes(ANTHROPIC), 'stored, encrypted');
+      assert.equal((await import('../server/services/encryption.js')).decrypt(enc, K_A), ANTHROPIC);
+    } else {
+      const g1 = await (await api(s, 'GET', '/api/appstudio/anthropic-key')).json();
+      assert.deepEqual([g1.configured, g1.source, g1.suffix], [true, 'database', ANTHROPIC.slice(-4)]);
 
-    // A new key goes to the database: the platform secret and .env stay as they are.
-    const beforeSecret = sm.current('plat');
-    const good = await api(s, 'PUT', '/api/appstudio/anthropic-key', { key: 'sk-new-value-2' });
-    assert.equal(good.status, 200);
-    assert.equal(sm.current('plat'), beforeSecret, 'the platform secret is not written');
-    assert.deepEqual(JSON.parse(sm.current('plat')), { ENCRYPTION_KEY: K_A });
-    assert.equal(readFileSync(join(dir, '.env'), 'utf8'), envAfter, '.env is not written');
-    const g3 = await (await api(s, 'GET', '/api/appstudio/anthropic-key')).json();
-    assert.deepEqual([g3.source, g3.suffix], ['database', 'ue-2']);
+      // A new key goes to the database: the platform secret and .env stay as they are.
+      const beforeSecret = sm.current('plat');
+      const good = await api(s, 'PUT', '/api/appstudio/anthropic-key', { key: 'sk-new-value-2' });
+      assert.equal(good.status, 200);
+      assert.equal(sm.current('plat'), beforeSecret, 'the platform secret is not written');
+      assert.deepEqual(JSON.parse(sm.current('plat')), { ENCRYPTION_KEY: K_A });
+      assert.equal(readFileSync(join(dir, '.env'), 'utf8'), envAfter, '.env is not written');
+      const g3 = await (await api(s, 'GET', '/api/appstudio/anthropic-key')).json();
+      assert.deepEqual([g3.source, g3.suffix], ['database', 'ue-2']);
+    }
   } finally {
     await stop(s);
   }
   assert.ok(!s.all.includes(K_A) && !s.all.includes(ANTHROPIC) && !s.all.includes('sk-new-value'), 'no value in the server log');
 });
 
-test('without a provider the Anthropic route stores the key in the database, never in .env', async () => {
+test('without a provider the Anthropic route stores the key in the database, never in .env', { skip: NEEDS_CODER }, async () => {
   const dir = tree(`ENCRYPTION_KEY=${K_A}\n`);
   const first = await startServer(dir);
   await waitUp(first);

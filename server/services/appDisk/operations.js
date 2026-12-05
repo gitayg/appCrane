@@ -153,6 +153,9 @@ export async function convertEnv(app, env, user, ip) {
     logAudit(user.id, app.id, 'app-disk-convert-start', { env, size_mb: hard_mb, ip });
 
     const c = await containerRunning(app, env);
+    // Recreated after the convert: refused before the stop when it could not
+    // be started as isolated as it is set up to be (containerIsolation.js).
+    if (c.running) await (await import('../containerIsolation.js')).assertStartAllowed({ slug: app.slug, env });
     if (c.running) {
       const r = await d.run('docker', ['stop', `appcrane-${app.slug}-${env}`], { timeout: 60_000 });
       if (r.code !== 0) {
