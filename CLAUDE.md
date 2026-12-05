@@ -106,6 +106,16 @@ promote must either go through `requestPromotion` / refuse with `assertDirectPro
 or be a redeploy of what is already live. `test/production-release-gate.test.js` fails until
 every `deployApp(` / `promoteApp(` caller is listed there with its gate or its exemption.
 
+## The attestation report never claims a control is met
+`server/services/attestation/` measures this install and signs the result as evidence for the
+customer's audit. Its wording is "this install's configuration as measured at <time>"; the words in
+`wording.js` FORBIDDEN_WORDS (compliant, compliance, certified, certifies, attested by, attests,
+guarantee) must not appear in the JSON or the printable HTML, and `test/attestation-report.test.js`
+pins that list. A CMVP number is shown only when the loaded provider's BUILDINFO records it. Every
+item id needs control references in `controlRefs.js` (identifiers only, never control text). The
+gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
+merge changes that one file to `getSync('gvisor' | 'egress')`.
+
 ## AppCrane Pro registry (server/pro/)
 Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
 about through `server/pro/index.js`: `has(feature)` (throws on an unknown name) and

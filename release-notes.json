@@ -1,4 +1,10 @@
 {
+  "2.157.0": [
+    "New Attestation report on the Governance page for platform admins: it measures this install's security settings (encryption and FIPS mode, sign-in, change approvals, audit, isolation, image signing, ownership) at that moment and maps each one to SOC 2, ISO 27001 and NIST SP 800-171 controls.",
+    "Download the report as signed JSON, or open a printable version and save it as a PDF, as evidence for your own audit. Items that are yours to manage, such as the host, network and identity provider, are listed as not measured.",
+    "The report checks this install's public address live, offering only the post-quantum X25519MLKEM768 key exchange, and records what it agreed.",
+    "Failed sign-ins that were missing from the audit log are now recorded: a wrong two-factor code or an expired sign-in step, a wrong code while setting up two-factor during sign-in, too many attempts, and attempts on a locked account. Repeated refusals are recorded once a minute with a count."
+  ],
   "2.155.1": [
     "Apps can no longer be named governance or ownership, so an app cannot take over the new Governance and Ownership pages' addresses."
   ],

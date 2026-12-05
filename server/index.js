@@ -1200,6 +1200,7 @@ app.use('/api', (await import('./routes/accessReviews.js')).default); // /api/ac
 app.use('/api', (await import('./routes/appOwnership.js')).default); // /api/apps/:slug/ownership|owner-transfers|owner, /api/owner-transfers/*, /api/admin/orphaned-apps
 app.use('/api', (await import('./routes/ownershipReport.js')).default); // /api/admin/ownership-report[.csv]: owners, dormant owners, orphans
 app.use('/api', (await import('./routes/governance.js')).default); // /api/governance/overview: CISO overview
+app.use('/api', (await import('./routes/attestation.js')).default); // /api/attestation/report[.html], /verify: signed configuration report
 app.use('/api', (await import('./routes/auditChain.js')).default); // /api/audit-chain/*: tamper-evident audit
 app.use('/api/state-reconcile', (await import('./routes/stateReconcile.js')).default); // deployment records vs Docker and disk: findings, one-click fixes, trash (platform admin)
 app.use('/api/adopt', (await import('./routes/adopt.js')).default); // Adopt an app: analyse a GitHub repo or zip, adopt to sandbox

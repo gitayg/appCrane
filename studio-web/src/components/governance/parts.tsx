@@ -2,17 +2,18 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { appHref, type AppRef } from './types'
 
-export type Level = 'ok' | 'warn' | 'bad' | 'none'
+export type Level = 'ok' | 'warn' | 'bad' | 'none' | 'unmeasured'
 
-const COLOR: Record<Level, string> = { ok: 'var(--green-text)', warn: 'var(--yellow-text)', bad: 'var(--red)', none: 'var(--dim)' }
+const COLOR: Record<Level, string> = { ok: 'var(--green-text)', warn: 'var(--yellow-text)', bad: 'var(--red)', none: 'var(--dim)', unmeasured: 'var(--dim)' }
 
-/** A status shown by shape as well as colour: circle ok, triangle warning, square problem, ring nothing. */
+/** A status shown by shape as well as colour: circle ok, triangle warning, square problem, ring nothing, dashed square not measured. */
 export function Marker({ level, children }: { level: Level; children?: ReactNode }) {
   const c = COLOR[level]
   const shape = level === 'ok' ? <circle cx="6" cy="6" r="5" fill={c} />
     : level === 'warn' ? <path d="M6 1 L11 11 L1 11 Z" fill={c} />
       : level === 'bad' ? <rect x="1.5" y="1.5" width="9" height="9" fill={c} />
-        : <circle cx="6" cy="6" r="4.2" fill="none" stroke={c} strokeWidth="1.6" />
+        : level === 'unmeasured' ? <rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke={c} strokeWidth="1.4" strokeDasharray="2 1.5" />
+          : <circle cx="6" cy="6" r="4.2" fill="none" stroke={c} strokeWidth="1.6" />
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: c, fontWeight: 600 }}>
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style={{ flexShrink: 0 }}>{shape}</svg>

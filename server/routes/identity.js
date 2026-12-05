@@ -88,6 +88,7 @@ router.post('/login', (req, res) => {
   const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   if (!checkLoginRateLimit(ip)) {
     log.warn(`Login rate limit hit from ${ip}`);
+    auditLogin(null, 'failed', { method: 'password', reason: 'rate_limited', limiter: 'ip', ip }, { dedupeKey: `rate_limited:ip:${ip}` });
     throw new AppError('Too many login attempts. Try again in a minute.', 429, 'RATE_LIMITED');
   }
 
@@ -110,7 +111,14 @@ router.post('/login', (req, res) => {
   ).get(login, login);
 
   const failed = (reason) => auditLogin(user?.id, 'failed', { method: 'password', reason, login: String(login).slice(0, 200), ip });
-  const risk = guardPasswordAttempt(db, req, res, { user, login, ip });
+  let risk;
+  try {
+    risk = guardPasswordAttempt(db, req, res, { user, login, ip });
+  } catch (e) {
+    if (e.code === 'RATE_LIMITED') auditLogin(user?.id, 'failed', { method: 'password', reason: 'rate_limited', limiter: 'network', login: String(login).slice(0, 200), ip }, { dedupeKey: `rate_limited:net:${ip}` });
+    if (e.code === 'SIGNIN_LOCKED') auditLogin(user?.id, 'failed', { method: 'password', reason: 'locked', login: String(login).slice(0, 200), ip }, { dedupeKey: `locked:${user ? `u:${user.id}` : `l:${String(login).trim().toLowerCase()}`}` });
+    throw e;
+  }
   if (!user) {
     failed('unknown_user');
     onPasswordFailure(db, risk, { user: null, login, ip });

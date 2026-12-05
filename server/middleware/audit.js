@@ -15,11 +15,30 @@ import { recordAuditEvent } from '../services/eventStore.js';
  * was not audited at all). action 'login' or 'login-failed'; detail carries
  * the method, the reason and the client IP, never a password or token.
  */
-export function auditLogin(userId, outcome, detail) {
+export function auditLogin(userId, outcome, detail, { dedupeKey = null, dedupeMs = 60_000 } = {}) {
   try {
-    logAudit(userId ?? null, null, outcome === 'ok' ? 'login' : 'login-failed', detail);
+    let row = detail;
+    if (dedupeKey) {
+      const now = Date.now();
+      const seen = _loginDedupe.get(dedupeKey);
+      if (seen && now < seen.until) { seen.suppressed++; return; }
+      if (_loginDedupe.size >= LOGIN_DEDUPE_MAX) {
+        for (const [k, v] of _loginDedupe) if (now >= v.until) _loginDedupe.delete(k);
+        if (_loginDedupe.size >= LOGIN_DEDUPE_MAX) _loginDedupe.delete(_loginDedupe.keys().next().value);
+      }
+      if (seen?.suppressed) row = { ...detail, suppressed_since_last: seen.suppressed };
+      _loginDedupe.set(dedupeKey, { until: now + dedupeMs, suppressed: 0 });
+    }
+    logAudit(userId ?? null, null, outcome === 'ok' ? 'login' : 'login-failed', row);
   } catch (_) { /* auditing must never break a login */ }
 }
+
+// Refusals an attacker can repeat without limit (a throttle, a lock, a made-up
+// mfa_token) write one row per key per window; the next row after a window
+// carries how many were folded into it.
+const LOGIN_DEDUPE_MAX = 10_000;
+const _loginDedupe = new Map();
+export function _resetLoginAuditDedupeForTests() { _loginDedupe.clear(); }
 
 export function logAudit(userId, appId, action, detail, actorKind = null) {
   const db = getDb();
