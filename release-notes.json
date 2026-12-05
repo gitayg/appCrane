@@ -1,4 +1,7 @@
 {
+  "2.158.3": [
+    "Patching a file in an AppCrane-hosted repository works again: a normal diff, which ends with a new line, was refused as not matching the file."
+  ],
   "2.158.2": [
     "A container that runs out of memory is now recorded as an out-of-memory restart even when Docker reports it a moment late, instead of being counted as an ordinary crash."
   ],
