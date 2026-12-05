@@ -44,6 +44,10 @@ const target = http.createServer((req, res) => res.end(`TARGET_OK ${req.url}`));
 const crane = http.createServer((req, res) => res.end('CRANE_OK'));
 let TPORT; let HOST_PORT; let CRANE_PORT;
 let db; let startApp; let stopApp; let proxyMod; let policy;
+// This run's own relay (Docker Desktop only), so a crane-egress-relay already on
+// this host, or another test process's, is neither replaced nor removed.
+const RELAY = `crane-egress-relay-test-${process.pid}`;
+let egressNetworkWasThere = false;
 
 if (!skip) {
   TPORT = await freePort(); HOST_PORT = await freePort(); CRANE_PORT = await freePort();
@@ -68,6 +72,9 @@ if (!skip) {
   proxyMod = await import('../server/services/egress/proxy.js');
   policy = await import('../server/services/egress/policy.js');
   proxyMod._setEgressResolverForTests(async () => [{ address: '127.0.0.1', family: 4 }]);
+  const egressContainer = await import('../server/services/egress/container.js');
+  egressContainer._setRelayNameForTests(RELAY);
+  try { execFileSync('docker', ['network', 'inspect', egressContainer.EGRESS_NETWORK], { stdio: 'pipe' }); egressNetworkWasThere = true; } catch (_) {}
   const id = db.prepare("INSERT INTO apps (name, slug, slot, source_type) VALUES (?, ?, ?, 'github')").run(SLUG, SLUG, getNextSlot(db)).lastInsertRowid;
   db.prepare('INSERT INTO app_egress (app_id, enforced) VALUES (?, 1)').run(id);
   db.prepare(`INSERT INTO capability_requests (app_id, capability, origin, status, requested_scope, scope, reason)
@@ -78,14 +85,25 @@ if (!skip) {
     envVars: { CRANE_INTERNAL_URL: `http://host.docker.internal:${CRANE_PORT}` },
     memoryMb: 64, cpus: 0.25,
   });
+  // startApp returns once the container runs, not once httpd listens (the
+  // deployer's health probe covers that gap in production). Wait for the
+  // listener inside the app itself, so the publish test still makes exactly
+  // one request and a broken publish still fails it.
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const { stdout } = await execFileAsync('docker', ['exec', APP, 'netstat', '-ltn'], { timeout: 10000 }).catch((e) => ({ stdout: `${e.stdout || ''}` }));
+    if (/:3000\s.*LISTEN/.test(stdout)) break;
+    if (Date.now() > deadline) throw new Error(`the app in ${APP} never listened on :3000:\n${stdout}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 
 after(async () => {
   if (db) {
     await stopApp(SLUG, ENV).catch(() => {});
     await proxyMod.stopEgressProxy();
-    await execFileAsync('docker', ['rm', '-f', 'crane-egress-relay']).catch(() => {});
-    await execFileAsync('docker', ['network', 'rm', 'appcrane-apps-egress']).catch(() => {});
+    await execFileAsync('docker', ['rm', '-f', RELAY]).catch(() => {});
+    if (!egressNetworkWasThere) await execFileAsync('docker', ['network', 'rm', 'appcrane-apps-egress']).catch(() => {});
   }
   target.close(); crane.close();
   rmSync(ROOT, { recursive: true, force: true });

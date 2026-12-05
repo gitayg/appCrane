@@ -128,3 +128,8 @@ licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
 `installId()`, with a 14-day grace. The signing key lives only with the owner (the
 private appcrane-pro repo's `bin/keygen.mjs` writes it outside any repo); never put a
 private key in this repo, a test fixture or a server. Tests generate throwaway pairs.
+
+## Migrations and route checks
+- A migration file must match `^\d{3}-[a-z0-9-]+\.sql$` (`MIGRATION_NAME_RE` in server/db.js). Anything else in server/migrations is skipped with a warning at boot; `test/migration-filenames.test.js` fails if a shipped file does not match.
+- `scripts/check-route-authz.mjs --strict` (CI and the pre-commit hook): every route whose full path, mount prefix included, has `:slug`/`:appSlug`/`:app`/`:appId` needs `requireAppAccess`/`requireAppUser`/`requirePlatformAdmin` before its handler. An `:id` route whose handler SQL touches a table with `app_id`/`app_slug` needs a route-level guard or an `ID_ALLOWLIST` entry naming where the row's app is checked. Exceptions live in `ALLOWLIST`/`ID_ALLOWLIST` with a reason; stale entries fail.
+- Live egress tests give the Docker Desktop relay a per-process name (`_setRelayNameForTests` in services/egress/container.js); never `docker rm -f crane-egress-relay` from a test.

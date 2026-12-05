@@ -155,10 +155,34 @@ function ensureMigrationsTable() {
   )`);
 }
 
+let migrationsDirOverride = null;
+
+export function _setMigrationsDirForTests(dir) {
+  migrationsDirOverride = dir;
+}
+
+function migrationsPath() {
+  return migrationsDirOverride || join(__dirname, 'migrations');
+}
+
+// Only `NNN-lowercase-name.sql` is a migration. A tree copied with macOS tar or
+// zip carries AppleDouble files (`._326-*.sql`) that ended in .sql and were
+// applied and recorded on 2026-12-04; dotfiles, backups and notes are skipped too.
+export const MIGRATION_NAME_RE = /^\d{3}-[a-z0-9-]+\.sql$/;
+const warnedSkipped = new Set();
+
 function migrationFiles() {
-  const migrationsDir = join(__dirname, 'migrations');
+  const migrationsDir = migrationsPath();
   if (!existsSync(migrationsDir)) return [];
-  return readdirSync(migrationsDir).filter(f => f.endsWith('.sql')).sort();
+  const files = [];
+  for (const f of readdirSync(migrationsDir)) {
+    if (MIGRATION_NAME_RE.test(f)) files.push(f);
+    else if (!warnedSkipped.has(f)) {
+      warnedSkipped.add(f);
+      log.warn(`Skipping ${f} in ${migrationsDir}: not a migration file name (expected NNN-name.sql)`);
+    }
+  }
+  return files.sort();
 }
 
 function pendingMigrations() {
@@ -169,7 +193,7 @@ function pendingMigrations() {
 function runMigrations() {
   ensureMigrationsTable();
 
-  const migrationsDir = join(__dirname, 'migrations');
+  const migrationsDir = migrationsPath();
   if (!existsSync(migrationsDir)) return;
 
   const files = migrationFiles();

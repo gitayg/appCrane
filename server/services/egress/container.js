@@ -59,6 +59,9 @@ let docker = defaultDocker;
 export function _setDockerForTests(fn) { docker = fn || defaultDocker; }
 
 export const anchorName = (slug, env) => `crane-egress-anchor.${slug}.${env}`;
+let relayName = RELAY_NAME;
+/** Test seam: a live test runs its own relay rather than replacing the one this host already has. */
+export function _setRelayNameForTests(name) { relayName = name || RELAY_NAME; }
 export const proxyPort = () => Number(process.env.APPCRANE_EGRESS_PROXY_PORT) || 5003;
 export const cranePort = () => Number(process.env.PORT) || 5001;
 
@@ -104,18 +107,18 @@ export async function ensureRelay(gateway, ports) {
   const want = `RELAY_GW=${gateway}|RELAY_PORTS=${ports.join(' ')}`;
   let have = null;
   try {
-    const out = await docker(['inspect', RELAY_NAME, '--format', '{{.State.Running}}|{{range .Config.Env}}{{.}};{{end}}'], 10_000);
+    const out = await docker(['inspect', relayName, '--format', '{{.State.Running}}|{{range .Config.Env}}{{.}};{{end}}'], 10_000);
     const [running, env] = out.split('|');
     const vars = env.split(';');
     have = running === 'true' ? `${vars.find((v) => v.startsWith('RELAY_GW=')) || ''}|${vars.find((v) => v.startsWith('RELAY_PORTS=')) || ''}` : null;
   } catch (_) { have = null; }
   if (have === want) return;
-  await docker(['rm', '-f', RELAY_NAME], 20_000).catch(() => {});
-  await docker(['run', '-d', '--name', RELAY_NAME, '--label', 'appcrane.egress-relay=1', '--restart', 'unless-stopped',
+  await docker(['rm', '-f', relayName], 20_000).catch(() => {});
+  await docker(['run', '-d', '--name', relayName, '--label', 'appcrane.egress-relay=1', '--restart', 'unless-stopped',
     '--network', 'host', '--add-host', 'host.docker.internal:host-gateway', '--user', '65534:65534', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges', '--read-only', '--memory', '64m', '--pids-limit', '512', CPU_APP_FLAG, OOM_APP_FLAG,
     '-e', `RELAY_GW=${gateway}`, '-e', `RELAY_PORTS=${ports.join(' ')}`, HELPER_IMAGE, 'sh', '-c', RELAY_SCRIPT], 120_000);
-  log.info(`[egress] relay ${RELAY_NAME} forwards ${gateway}:{${ports.join(',')}} to this host`);
+  log.info(`[egress] relay ${relayName} forwards ${gateway}:{${ports.join(',')}} to this host`);
 }
 
 /**
