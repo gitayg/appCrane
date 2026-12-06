@@ -11,7 +11,11 @@ import { checkRouteAuthz, prefixCovers } from '../scripts/check-route-authz.mjs'
 // the pre-commit hook run it with --strict). Each fixture below is one way a
 // route can take an app identifier; the ones named fail* must be reported and
 // the pass* ones must not. Up to v2.157.0 the check missed every fail* case
-// except fail01, fail08 and fail17, and reported pass04 and pass05.
+// except fail01, fail08 and fail17, and reported pass04 and pass05. Up to
+// v2.158.6 it also missed fail29-fail44 (paths through constants, templates
+// and loops, factory / namespace / cross-file mounts, unmounted routers,
+// unreadable paths, router aliases, a renamed Router import, :sourceSlug,
+// a mount prefix imported from another module or not readable at all).
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'check-route-authz.mjs');
 const HEAD = `import { Router } from 'express';
@@ -109,16 +113,112 @@ router.get('/:slug/x', requireAuth, (req, res) => { loadApp(req.params.slug, req
 router.use('/:slug', requireAppAccess);`),
   'pass28_regex_with_quote.js': route(`const SLUG = /^[a-z0-9'(]+$/;
 router.get('/:slug/x', requireAuth, requireAppAccess, (req, res) => res.json({ ok: SLUG.test('a') }));`),
+  // v2.158.7: paths, routers and mounts the check used to skip in silence.
+  'fail29_path_const.js': route(`const P = '/:slug/x';
+router.get(P, requireAuth, (req, res) => res.json({}));`),
+  'fail30_template_const.js': route('const BASE = \'/:slug\';\nrouter.get(`${BASE}/x`, requireAuth, (req, res) => res.json({}));'),
+  'fail31_factory_router.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+export function createFactoryRouter() {
+  const r = Router({ mergeParams: true });
+  r.get('/x', requireAuth, (req, res) => res.json({}));
+  return r;
+}
+export default createFactoryRouter();
+`,
+  'fail32_namespace_mount.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+export const nsRouter = Router({ mergeParams: true });
+nsRouter.get('/x', requireAuth, (req, res) => res.json({}));
+`,
+  'pass33a_cross_file_parent.js': `import { Router } from 'express';
+import child from './fail33b_cross_file_child.js';
+const router = Router();
+router.use('/:slug', child);
+export default router;
+`,
+  'fail33b_cross_file_child.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+const router = Router({ mergeParams: true });
+router.get('/x', requireAuth, (req, res) => res.json({}));
+export default router;
+`,
+  'pass34a_cross_file_parent_guarded.js': `import { Router } from 'express';
+import { requireAppAccess } from '../middleware/auth.js';
+import * as kids from './pass34b_cross_file_child.js';
+const router = Router();
+router.use('/:slug', requireAppAccess, kids.childRouter);
+export default router;
+`,
+  'pass34b_cross_file_child.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+export const childRouter = Router({ mergeParams: true });
+childRouter.get('/x', requireAuth, (req, res) => res.json({}));
+`,
+  'fail35_unmounted_router.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+export const lostRouter = Router();
+lostRouter.get('/x', requireAuth, (req, res) => res.json({}));
+`,
+  'fail36_unreadable_path.js': route(`router.get(pathFor('x'), requireAuth, (req, res) => res.json({}));`),
+  'fail37_router_alias.js': route(`const r2 = router;
+r2.get('/:slug/x', requireAuth, (req, res) => res.json({}));`),
+  'fail38_renamed_router_ctor.js': `import { Router as makeRouter } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+const router = makeRouter();
+router.get('/:slug/x', requireAuth, (req, res) => res.json({}));
+export default router;
+`,
+  'fail39_param_source_slug.js': route(`router.post('/copy/:sourceSlug', requireAuth, (req, res) => res.json({}));`),
+  'fail40_loop_paths.js': route(`for (const p of ['/:slug/a', '/:slug/b']) router.get(p, requireAuth, (req, res) => res.json({}));`),
+  'pass41_loop_paths_guarded.js': route(`for (const p of ['/:slug/a', '/:slug/b']) router.get(p, requireAuth, requireAppAccess, (req, res) => res.json({}));`),
+  'fail43_imported_const_prefix.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+import { APP_PREFIX } from '../services/paths.js';
+const router = Router();
+const sub = Router({ mergeParams: true });
+sub.get('/x', requireAuth, (req, res) => res.json({}));
+router.use(APP_PREFIX, sub);
+export default router;
+`,
+  'fail44_unknown_const_prefix.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+import { MISSING_PREFIX } from '../services/nowhere.js';
+const router = Router();
+const sub = Router({ mergeParams: true });
+sub.get('/x', requireAuth, (req, res) => res.json({}));
+router.use(MISSING_PREFIX, sub);
+export default router;
+`,
+  'pass42_alias_use_guard.js': route(`const r2 = router;
+router.use(requireAppAccess);
+r2.get('/:slug/x', requireAuth, (req, res) => res.json({}));`),
 };
 
+// Fixtures mounted in a particular way below; every other one is mounted at
+// '/' so its own path is the path checked (an unmounted router is a finding).
+const SPECIAL = new Set([
+  'fail23_mounted_under_slug.js', 'pass24_mounted_under_slug_guarded_at_mount.js', 'fail31_factory_router.js',
+  'fail32_namespace_mount.js', 'fail33b_cross_file_child.js', 'pass34b_cross_file_child.js', 'fail35_unmounted_router.js',
+]);
+const plain = Object.entries(FIXTURES).filter(([n]) => !SPECIAL.has(n));
 const INDEX = `import express from 'express';
 import mounted from './routes/fail23_mounted_under_slug.js';
+import factory from './routes/fail31_factory_router.js';
 import { requireAppAccess } from './middleware/auth.js';
+${plain.map(([n, src], k) => {
+    const named = /export const (\w+) = Router/.exec(src);
+    return named ? `import { ${named[1]} as m${k} } from './routes/${n}';` : `import m${k} from './routes/${n}';`;
+  }).join('\n')}
 const app = express();
 app.set('trust proxy', 1);
 app.get('trust proxy');
 app.use('/api/apps/:slug/thing', mounted);
 app.use('/api/apps/:slug/other', requireAppAccess, (await import('./routes/pass24_mounted_under_slug_guarded_at_mount.js')).default);
+app.use('/api/apps/:slug/factory', factory);
+const ns = await import('./routes/fail32_namespace_mount.js');
+app.use('/api/apps/:slug/ns', ns.nsRouter);
+${plain.map((_, k) => `app.use('/', m${k});`).join('\n')}
 app.get('/api/apps/:slug/icon', (req, res) => res.end());
 `;
 
@@ -129,6 +229,8 @@ function tree() {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   for (const [name, src] of Object.entries(FIXTURES)) writeFileSync(join(root, 'server', 'routes', name), src);
   writeFileSync(join(root, 'server', 'index.js'), INDEX);
+  mkdirSync(join(root, 'server', 'services'), { recursive: true });
+  writeFileSync(join(root, 'server', 'services', 'paths.js'), "export const APP_PREFIX = '/:slug';\n");
   writeFileSync(join(root, 'server', 'migrations', '001-test.sql'), `CREATE TABLE promotion_requests (
   id INTEGER PRIMARY KEY,
   app_id INTEGER NOT NULL
@@ -145,8 +247,8 @@ const ROOT = tree();
 const files = (list) => [...new Set(list.map(f => f.file.split('/').pop()))].sort();
 
 test('every fail* fixture is reported and no pass* fixture is', () => {
-  const { findings, idFindings } = checkRouteAuthz({ root: ROOT, allowlist: {}, idAllowlist: {} });
-  const reported = files([...findings, ...idFindings]);
+  const { findings, idFindings, unmounted = [], unreadable = [] } = checkRouteAuthz({ root: ROOT, allowlist: {}, idAllowlist: {} });
+  const reported = files([...findings, ...idFindings, ...unmounted, ...unreadable]);
   const expected = [...Object.keys(FIXTURES).filter(n => n.startsWith('fail')), 'index.js'].sort();
   assert.deepEqual(reported, expected);
 });
@@ -181,6 +283,21 @@ test('an allowlist entry silences its route; one that matches nothing is reporte
   });
   assert.ok(!findings.some(f => f.key === 'fail01_requireAuth_only.js GET /:slug/x'));
   assert.deepEqual(staleAllowlist, ['gone.js GET /:slug/nothing']);
+});
+
+test('factory, namespace and cross-file mounts are checked at their full path; unmounted and unreadable are named', () => {
+  const { findings, unmounted, unreadable } = checkRouteAuthz({ root: ROOT, allowlist: {}, idAllowlist: {} });
+  const pathOf = (file) => findings.filter(f => f.file.endsWith(file)).map(f => f.path).sort();
+  assert.deepEqual(pathOf('fail31_factory_router.js'), ['/api/apps/:slug/factory/x']);
+  assert.deepEqual(pathOf('fail32_namespace_mount.js'), ['/api/apps/:slug/ns/x']);
+  assert.deepEqual(pathOf('fail33b_cross_file_child.js'), ['/:slug/x']);
+  assert.deepEqual(pathOf('fail29_path_const.js'), ['/:slug/x']);
+  assert.deepEqual(pathOf('fail30_template_const.js'), ['/:slug/x']);
+  assert.deepEqual(pathOf('fail40_loop_paths.js'), ['/:slug/a', '/:slug/b']);
+  assert.deepEqual(unmounted.map(u => u.key), ['fail35_unmounted_router.js router lostRouter']);
+  assert.deepEqual(pathOf('fail43_imported_const_prefix.js'), ['/:slug/x']);
+  assert.deepEqual(unreadable.map(u => `${u.file.split('/').pop()} ${u.arg}`).sort(),
+    ["fail36_unreadable_path.js pathFor('x')", 'fail44_unknown_const_prefix.js use(MISSING_PREFIX, ...)']);
 });
 
 test('use() prefixes cover by express prefix rules', () => {

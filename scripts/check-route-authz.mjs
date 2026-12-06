@@ -11,12 +11,23 @@
  * app. See the "Per-app authz on per-app resources" feedback memory.
  *
  * What is scanned: every router in server/routes/*.js (any variable created
- * with Router(), not only one named `router`) and the routes declared on
- * `app` in server/index.js. Each route's full path is its mount prefix from
- * server/index.js (or an in-file `router.use(path, subRouter)`) plus its own
- * path, read from '...', "..." or `...` literals, `router.route(path).get()`
- * chains and router.all included. Comments are stripped before anything is
- * matched, so a guard name in a comment counts for nothing.
+ * with Router(), not only one named `router`; `Router` imported under another
+ * name and `const r2 = router` aliases included) and the routes declared on
+ * `app` in server/index.js. Each route's full path is its mount prefix plus its
+ * own path. Mounts are traced from server/index.js (an imported router, a
+ * namespace import's member, `(await import(..)).name`), through route files
+ * that import another route file's router and use() it, and through in-file
+ * `router.use(path, subRouter)`; a factory export (`export default createX()`)
+ * names the router its local factory returns. Paths are read from '...', "..."
+ * or `...` literals, file-level string constants (and `${CONST}` inside a
+ * template), `export const` strings imported from a relative module, and
+ * `for (const p of [..literals..])` loops; `router.route(path).get()` chains
+ * and router.all included. Comments are stripped before anything is matched,
+ * so a guard name in a comment counts for nothing.
+ *
+ * Silence is not a pass: a router with routes that no mount reaches, a route
+ * path that is not readable (a call, a regex, an unknown variable) and an
+ * UPPER_CASE mount prefix that cannot be resolved are each reported.
  *
  * A route is app-scoped if its full path has an app identifier param
  * (APP_PARAMS: :slug, :appSlug, :app, :appId, ...). It is guarded when ANY of:
@@ -45,8 +56,13 @@
  * NOT covered (needs a human or a test): an `:id` route whose SQL lives in a
  * service or in a helper the handler calls (only the handler's own text is
  * read); a guarded `/:slug/x/:id` route whose handler loads the id without
- * `AND app_id = ?` (guard checks app A, row belongs to app B); routers built in
- * a loop or a helper function; guards that are factories (`requireX('y')`).
+ * `AND app_id = ?` (guard checks app A, row belongs to app B); guards that are
+ * factories (`requireX('y')`: reported, so they need a name in APP_GUARDS);
+ * a guard applied conditionally (`cond ? next() : requireAppAccess(..)` counts
+ * as a guard); an ownership marker that is only mentioned (in a string, or a
+ * call whose result is ignored); routes whose app comes from the Host header
+ * (the /__appcrane widgets) rather than a path param; a `${expr}` in a path
+ * that is not a known constant (read as literal text).
  *
  * Exit 0 always, unless --strict, which exits 1 on findings. Same contract as
  * check-role-patterns.sh so it can be wired into the pre-commit hook and CI.
@@ -75,8 +91,14 @@ export const IN_HANDLER_MARKERS = [
 
 // Route params that name an app. requireAppAccess/requireAppUser read
 // req.params.slug only, so a route using one of the others must check access
-// in the handler (or be renamed to :slug).
-export const APP_PARAMS = ['slug', 'appSlug', 'app', 'appId', 'app_id', 'app_slug', 'appName'];
+// in the handler (or be renamed to :slug). `repo` is an app's git repository
+// (routes/gitHttp.js).
+export const APP_PARAMS = ['slug', 'appSlug', 'app', 'appId', 'app_id', 'app_slug', 'appName', 'repo'];
+// Any other param that reads as an app identifier: ends in Slug / _slug
+// (`:sourceSlug`, `:target_slug`), or starts with app followed by a capital
+// or _ (`:appKey`, `:app_name`). `:targetApp` and `:apple` do not match.
+export const APP_PARAM_RE = /^(?:[a-z]\w*Slug|\w+_slug|app(?:[A-Z_]\w*)?)$/;
+export const isAppParam = (p) => APP_PARAMS.includes(p) || APP_PARAM_RE.test(p);
 
 // Routes that are intentionally unguarded, with the reason they're safe.
 // Keep this list short and justified — every entry is a deliberate exception.
@@ -280,7 +302,7 @@ export function prefixCovers(prefix, path) {
 function joinPath(a, b) { return (a.replace(/\/$/, '') + '/' + b.replace(/^\//, '')).replace(/\/+$/, '') || '/'; }
 
 /** Parse one source file: imports, routers, uses, routes, local arrays and helpers. */
-export function parseFile(name, src, { appVar = null } = {}) {
+export function parseFile(name, src, { appVar = null, readModule = null } = {}) {
   const f = { name, ...lex(src) };
   const { skel, code } = f;
 
@@ -294,9 +316,66 @@ export function parseFile(name, src, { appVar = null } = {}) {
   }
 
   // Router variables. In server/index.js the express app itself is one.
+  // `Router` may be imported under another name (import { Router as R }).
   f.routers = new Set();
-  for (const m of skel.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*(?:express\s*\.\s*)?Router\s*\(/g)) f.routers.add(m[1]);
+  f.routerAt = {};
+  const routerCtors = ['Router', ...Object.entries(f.alias).filter(([, o]) => o === 'Router').map(([l]) => l)];
+  const ctorRe = new RegExp(`(?:const|let|var)\\s+([\\w$]+)\\s*=\\s*(?:new\\s+)?(?:express\\s*\\.\\s*)?(?:${[...new Set(routerCtors)].join('|')})\\s*\\(`, 'g');
+  for (const m of skel.matchAll(ctorRe)) { f.routers.add(m[1]); f.routerAt[m[1]] = m.index; }
   if (appVar) f.routers.add(appVar);
+  // `const r2 = router;` makes r2 the same router.
+  f.routerAlias = {};
+  for (const m of skel.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*([\w$]+)\s*;/g)) {
+    if (f.routers.has(m[2]) && !f.routers.has(m[1])) { f.routers.add(m[1]); f.routerAlias[m[1]] = m[2]; }
+  }
+
+  // `const NAME = '/literal'` string constants, so a path or mount prefix
+  // written through one is read instead of skipped.
+  f.consts = {};
+  for (const m of code.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`$\\]*)`)\s*[;\n]/g)) {
+    f.consts[m[1]] = m[2] ?? m[3] ?? m[4];
+  }
+  // ...and string constants imported from another module
+  // (`import { RESERVED_APP_PATH } from '../services/appOrigin.js'`).
+  if (readModule) {
+    for (const m of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"](\.{1,2}\/[^'"]+\.js)['"]/g)) {
+      const other = readModule(m[2]);
+      if (!other) continue;
+      const exported = {};
+      for (const e of lex(other).code.matchAll(/export\s+const\s+([\w$]+)\s*=\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`$\\]*)`)\s*[;\n]/g)) {
+        exported[e[1]] = e[2] ?? e[3] ?? e[4];
+      }
+      for (const part of m[1].split(',')) {
+        const [orig, local] = part.split(/\s+as\s+/).map(x => x.trim());
+        if (orig && Object.hasOwn(exported, orig)) f.consts[local || orig] = exported[orig];
+      }
+    }
+  }
+
+  // `for (const p of ['/a', '/b'])` loop variables over literal arrays: a
+  // route registered in such a loop is read once per element.
+  f.loopVars = {};
+  for (const m of skel.matchAll(/for\s*\(\s*(?:const|let|var)\s+([\w$]+)\s+of\s*\[/g)) {
+    const { list } = argsBracket(skel, m.index + m[0].length - 1);
+    const vals = list.map(x => literal(f, x));
+    if (vals.length && vals.every(v => v !== null)) f.loopVars[m[1]] = vals;
+  }
+
+  // Routers imported from other route files: name -> { file, exp } (exp '*'
+  // for a namespace, whose members are read as ns.member).
+  f.routeImports = {};
+  const dirRe = '\\.\\/(?:routes\\/)?';
+  for (const m of code.matchAll(new RegExp(`import\\s+(?:([\\w$]+)\\s*,?\\s*)?(?:\\{([^}]*)\\}|\\*\\s*as\\s+([\\w$]+))?\\s*from\\s*['"]${dirRe}([\\w.-]+\\.js)['"]`, 'g'))) {
+    if (m[1]) f.routeImports[m[1]] = { file: m[4], exp: 'default' };
+    if (m[3]) f.routeImports[m[3]] = { file: m[4], exp: '*' };
+    if (m[2]) for (const part of m[2].split(',')) {
+      const [orig, local] = part.split(/\s+as\s+/).map(x => x.trim());
+      if (orig) f.routeImports[local || orig] = { file: m[4], exp: orig };
+    }
+  }
+  for (const m of code.matchAll(new RegExp(`(?:const|let|var)\\s+([\\w$]+)\\s*=\\s*await\\s+import\\(\\s*['"]${dirRe}([\\w.-]+\\.js)['"]\\s*\\)`, 'g'))) {
+    f.routeImports[m[1]] = { file: m[2], exp: '*' };
+  }
 
   // Local `const x = [...]` arrays (middleware bundles).
   f.arrays = {};
@@ -323,23 +402,35 @@ export function parseFile(name, src, { appVar = null } = {}) {
   // Calls on a router: use, route(...).verb chains, and verbs.
   f.uses = [];
   f.routes = [];
+  f.unreadable = [];
   const recv = [...f.routers].map(r => r.replace(/\$/g, '\\$')).join('|');
   if (!recv) return f;
   const callRe = new RegExp(`(?<![\\w$.])(${recv})\\s*\\.\\s*(use|route|${METHODS.join('|')})\\s*\\(`, 'g');
   for (const m of skel.matchAll(callRe)) {
-    const [, router, verb] = m;
+    const [, written, verb] = m;
+    const router = f.routerAlias[written] || written;
     const open = m.index + m[0].length - 1;
     const { list, close } = args(skel, open);
     const line = src.slice(0, m.index).split('\n').length;
     if (verb === 'use') {
-      const first = list[0] && literal(f, list[0]);
+      let first = list[0] && literal(f, list[0]);
+      let unknownPrefix = null;
+      if (list[0] && first == null) {
+        const id = text(f, list[0]);
+        if (Object.hasOwn(f.consts, id)) first = f.consts[id];
+        // An UPPER_CASE name in the path position is a path constant this
+        // check could not read; a router mounted behind it has no known prefix.
+        else if (/^[A-Z][A-Z0-9_]*$/.test(id)) unknownPrefix = id;
+      }
+      if (first != null && first.includes('${')) first = substConsts(f, first);
       const rest = first !== null && first !== undefined ? list.slice(1) : list;
-      f.uses.push({ router, at: m.index, prefix: first ?? '', mws: rest, line });
+      f.uses.push({ router, at: m.index, prefix: first ?? '', mws: rest, line, unknownPrefix });
       continue;
     }
     if (verb === 'route') {
-      const path = list[0] && literal(f, list[0]);
-      if (path == null) continue;
+      const rp = list[0] && pathsOf(f, list[0]);
+      if (!rp) { if (list[0]) f.unreadable.push({ router, line, arg: text(f, list[0]) }); continue; }
+      const path = rp[0];
       // .get(...).post(...) chained after route(path)
       let k = close + 1;
       for (;;) {
@@ -354,8 +445,13 @@ export function parseFile(name, src, { appVar = null } = {}) {
     }
     if (!list.length) continue;
     const paths = pathsOf(f, list[0]);
-    if (!paths) continue; // app.get('trust proxy'), map.get(key), ...
-    if (list.length < 2) continue;
+    if (list.length < 2) continue; // app.get('trust proxy'), map.get(key), ...
+    if (!paths) {
+      // A string that is not a path is a setting (app.get('etag', fn) does not
+      // exist, but app.set does); anything else is a path we could not read.
+      if (literal(f, list[0]) === null) f.unreadable.push({ router, line, arg: text(f, list[0]) });
+      continue;
+    }
     for (const path of paths) {
       f.routes.push({ router, at: m.index, method: verb, path, mws: list.slice(1, -1), handler: list[list.length - 1], line });
     }
@@ -385,15 +481,27 @@ function endOfExpr(skel, at) {
 
 /** A route's first argument as a list of paths (string literal or array of them), else null. */
 function pathsOf(f, r) {
-  const one = literal(f, r);
+  let one = literal(f, r);
+  if (one === null) {
+    const id = text(f, r);
+    if (Object.hasOwn(f.consts, id)) one = f.consts[id];
+  }
+  if (one !== null && one.includes('${')) one = substConsts(f, one);
   if (one !== null) return one.startsWith('/') ? [one] : null;
+  const loop = f.loopVars[text(f, r)];
+  if (loop) return loop.every(v => v.startsWith('/')) ? loop : null;
   const s = shape(f, r);
   if (s.startsWith('[')) {
     const { list } = argsBracket(f.skel, r.start + f.skel.slice(r.start).indexOf('['));
-    const vals = list.map(x => literal(f, x));
+    const vals = list.map(x => { const t = text(f, x); return Object.hasOwn(f.consts, t) ? f.consts[t] : literal(f, x); });
     if (vals.length && vals.every(v => v !== null && v.startsWith('/'))) return vals;
   }
   return null;
+}
+
+/** `${NAME}` in a template path replaced by the file's string constant NAME, when it has one. */
+function substConsts(f, s) {
+  return s.replace(/\$\{\s*([\w$]+)\s*\}/g, (all, id) => (Object.hasOwn(f.consts, id) ? f.consts[id] : all));
 }
 
 /** Does this code (comments stripped, strings kept) carry an ownership check? */
@@ -446,27 +554,31 @@ function isGuard(f, r, helpers, seen = new Set()) {
 }
 
 /**
- * Mount table from server/index.js: route file -> list of { prefix, export }.
- * Matches `app.use('/p', X)` where X is an imported router or
+ * The route-file router a `use()` argument names, or null: an imported router
+ * (`import x from './routes/f.js'`, `{ a as b }`), a namespace member
+ * (`import * as ns` / `const ns = await import(...)`, then `ns.name`), or
  * `(await import('./routes/f.js')).name`.
  */
-export function parseMounts(indexSrc) {
-  const f = parseFile('index.js', indexSrc, { appVar: 'app' });
-  const imports = {};
-  for (const m of f.code.matchAll(/import\s+([\w$]+)?\s*,?\s*(?:\{([^}]*)\})?\s*from\s*['"]\.\/routes\/([\w.-]+)['"]/g)) {
-    if (m[1]) imports[m[1]] = { file: m[3], exp: 'default' };
-    if (m[2]) for (const part of m[2].split(',')) {
-      const [orig, local] = part.split(/\s+as\s+/).map(s => s.trim());
-      if (orig) imports[local || orig] = { file: m[3], exp: orig === 'default' ? 'default' : orig };
-    }
-  }
+function mountTarget(f, t) {
+  const dyn = /^\(\s*await\s+import\(\s*['"]\.\/(?:routes\/)?([\w.-]+\.js)['"]\s*\)\s*\)\s*\.\s*([\w$]+)$/.exec(t);
+  if (dyn) return { file: dyn[1], exp: dyn[2] };
+  const member = /^([\w$]+)\s*\.\s*([\w$]+)$/.exec(t);
+  if (member && f.routeImports[member[1]]?.exp === '*') return { file: f.routeImports[member[1]].file, exp: member[2] };
+  const imp = f.routeImports[t];
+  return imp && imp.exp !== '*' ? imp : null;
+}
+
+/**
+ * Mount table from server/index.js: route file -> list of { prefix, export }.
+ * Matches `app.use('/p', X)` for every form mountTarget() reads.
+ */
+export function parseMounts(indexSrc, { readModule = null } = {}) {
+  const f = parseFile('index.js', indexSrc, { appVar: 'app', readModule });
   const mounts = [];
   for (const u of f.uses) {
     if (u.router !== 'app') continue;
     for (const mw of u.mws) {
-      const t = text(f, mw);
-      const dyn = /^\(\s*await\s+import\(\s*['"]\.\/routes\/([\w.-]+)['"]\s*\)\s*\)\s*\.\s*([\w$]+)$/.exec(t);
-      const target = dyn ? { file: dyn[1], exp: dyn[2] } : imports[t];
+      const target = mountTarget(f, text(f, mw));
       if (target) {
         const guarded = u.mws.slice(0, u.mws.indexOf(mw)).some(x => isGuard(f, x, localHelpers(f)));
         mounts.push({ ...target, prefix: u.prefix || '/', guarded, line: u.line });
@@ -476,8 +588,12 @@ export function parseMounts(indexSrc) {
   return { mounts, index: f };
 }
 
-/** Which router variable does `export default X` / `export const X` / `export { X as y }` name? */
-function exportedRouters(f, src) {
+/**
+ * Which router variable does `export default X` / `export const X` / `export { X as y }`
+ * name? A factory export (`export default createXRouter()`, `export const r = makeR()`)
+ * names the router the local factory function returns.
+ */
+function exportedRouters(f) {
   const out = {};
   for (const r of f.routers) {
     if (new RegExp(`export\\s+(?:const|let|var)\\s+${r.replace(/\$/g, '\\$')}\\b`).test(f.skel)) out[r] = r;
@@ -489,6 +605,19 @@ function exportedRouters(f, src) {
       const [local, exp] = part.split(/\s+as\s+/).map(s => s.trim());
       if (f.routers.has(local)) out[exp || local] = local;
     }
+  }
+  const factoryRouter = (fn) => {
+    const r = f.funcs[fn];
+    if (!r) return null;
+    const inside = [...f.routers].filter(x => f.routerAt[x] > r.start && f.routerAt[x] < r.end);
+    const body = f.skel.slice(r.start, r.end);
+    return inside.find(x => new RegExp(`return\\s+${x.replace(/\$/g, '\\$')}\\b`).test(body)) || inside[0] || null;
+  };
+  const fd = /export\s+default\s+([\w$]+)\s*\(/.exec(f.skel);
+  if (fd && factoryRouter(fd[1])) out.default = factoryRouter(fd[1]);
+  for (const m of f.skel.matchAll(/export\s+(?:const|let|var)\s+([\w$]+)\s*=\s*([\w$]+)\s*\(/g)) {
+    const r = factoryRouter(m[2]);
+    if (r) out[m[1]] = r;
   }
   return out;
 }
@@ -522,56 +651,119 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
   const routesDir = join(root, 'server', 'routes');
   const indexPath = join(root, 'server', 'index.js');
   const indexSrc = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : '';
-  const { mounts, index } = parseMounts(indexSrc);
+  const reader = (dir) => (spec) => {
+    const path = resolve(dir, spec);
+    return existsSync(path) ? readFileSync(path, 'utf8') : null;
+  };
+  const { mounts, index } = parseMounts(indexSrc, { readModule: reader(join(root, 'server')) });
 
   const files = readdirSync(routesDir).filter(x => x.endsWith('.js')).sort();
   const parsed = files.map(file => {
     const src = readFileSync(join(routesDir, file), 'utf8');
-    return { file, src, f: parseFile(file, src) };
+    return { file, src, f: parseFile(file, src, { readModule: reader(routesDir) }) };
   });
   if (indexSrc) parsed.push({ file: 'index.js', src: indexSrc, f: index, isIndex: true });
 
   const findings = [];
   const idFindings = [];
+  const unmounted = [];
+  const unreadable = [];
   const seenKeys = new Set();
   const all = [];
 
-  for (const { file, src, f, isIndex } of parsed) {
-    const helpers = localHelpers(f);
-    const exported = isIndex ? {} : exportedRouters(f, src);
+  // Mounts reaching each route file: from server/index.js, then from any route
+  // file that imports another's router and use()s it, resolved until stable.
+  const ext = {};                 // file -> [{ exp, prefix, guarded }]
+  const addExt = (file, m) => {
+    const list = (ext[file] ||= []);
+    if (list.some(x => x.exp === m.exp && x.prefix === m.prefix && x.guarded === m.guarded)) return false;
+    list.push(m);
+    return true;
+  };
+  for (const m of mounts) addExt(m.file, { exp: m.exp, prefix: m.prefix, guarded: m.guarded });
+  for (const p of parsed) {
+    p.helpers = localHelpers(p.f);
+    p.exported = p.isIndex ? {} : exportedRouters(p.f);
+  }
 
-    // Mount prefixes for each router of this file. A router reached only
-    // through an in-file `use(path, sub)` inherits that path and the guards
-    // before it; one mounted from index.js gets the index prefix.
-    const prefixes = {};          // router -> [{ prefix, guarded }]
+  // Each router's prefixes: [{ prefix, guarded, reached }]. `reached` is
+  // false for the fallback a router gets when nothing mounts it.
+  const prefixesOf = ({ file, f, isIndex, helpers, exported }) => {
+    const prefixes = {};
     for (const r of f.routers) prefixes[r] = [];
-    if (isIndex) prefixes.app = [{ prefix: '', guarded: false }];
+    if (isIndex) prefixes.app = [{ prefix: '', guarded: false, reached: true }];
     for (const [exp, r] of Object.entries(exported)) {
-      for (const m of mounts.filter(x => x.file === file && x.exp === exp)) prefixes[r].push({ prefix: m.prefix, guarded: m.guarded });
+      for (const m of (ext[file] || []).filter(x => x.exp === exp)) prefixes[r].push({ prefix: m.prefix, guarded: m.guarded, reached: true });
     }
-    // In-file sub-router mounts, resolved outer to inner until stable.
+    for (const [alias, r] of Object.entries(f.routerAlias)) prefixes[alias] = prefixes[r];
+    // In-file sub-router mounts, resolved outer to inner until stable. A router
+    // reached only through an in-file `use(path, sub)` inherits that path and
+    // the guards before it.
     for (let pass = 0; pass < 5; pass++) {
       for (const u of f.uses) {
         for (let k = 0; k < u.mws.length; k++) {
           const name = text(f, u.mws[k]);
-          if (!f.routers.has(name) || name === u.router) continue;
+          if (!f.routers.has(name) || name === u.router || f.routerAlias[name] === u.router) continue;
           const before = u.mws.slice(0, k).some(x => isGuard(f, x, helpers));
           const parentGuardedAt = (path) => guardedByUse(f, helpers, u.router, u.at, path);
-          for (const p of prefixes[u.router].length ? prefixes[u.router] : [{ prefix: '', guarded: false }]) {
+          for (const p of prefixes[u.router].length ? prefixes[u.router] : [{ prefix: '', guarded: false, reached: false }]) {
             const prefix = joinPath(p.prefix, u.prefix || '/');
-            if (prefixes[name].some(x => x.prefix === prefix)) continue;
-            prefixes[name].push({ prefix, guarded: p.guarded || before || parentGuardedAt(u.prefix || '/') });
+            if (prefixes[name].some(x => x.prefix === prefix && x.reached === p.reached)) continue;
+            prefixes[name].push({ prefix, guarded: p.guarded || before || parentGuardedAt(u.prefix || '/'), reached: p.reached });
           }
         }
+      }
+    }
+    return prefixes;
+  };
+
+  for (let pass = 0, grew = true; grew && pass < 10; pass++) {
+    grew = false;
+    for (const p of parsed) {
+      if (p.isIndex) continue;
+      const prefixes = prefixesOf(p);
+      for (const u of p.f.uses) {
+        for (let k = 0; k < u.mws.length; k++) {
+          const target = mountTarget(p.f, text(p.f, u.mws[k]));
+          if (!target) continue;
+          const before = u.mws.slice(0, k).some(x => isGuard(p.f, x, p.helpers));
+          const parentGuarded = guardedByUse(p.f, p.helpers, u.router, u.at, u.prefix || '/');
+          for (const par of prefixes[u.router] || []) {
+            if (!par.reached) continue;
+            const m = { exp: target.exp, prefix: joinPath(par.prefix, u.prefix || '/'), guarded: par.guarded || before || parentGuarded };
+            if (addExt(target.file, m)) grew = true;
+          }
+        }
+      }
+    }
+  }
+
+  for (const p of parsed) {
+    const { file, f, isIndex, helpers } = p;
+    const prefixes = prefixesOf(p);
+    const shownFile = isIndex ? 'server/index.js' : `server/routes/${file}`;
+    for (const u of f.unreadable) unreadable.push({ file: shownFile, line: u.line, arg: u.arg });
+    for (const u of f.uses) {
+      if (!u.unknownPrefix) continue;
+      const mountsRouter = u.mws.some(x => { const t = text(f, x); return f.routers.has(t) || mountTarget(f, t); });
+      if (mountsRouter) unreadable.push({ file: shownFile, line: u.line, arg: `use(${u.unknownPrefix}, ...)` });
+    }
+    if (!isIndex) {
+      for (const r of f.routers) {
+        if (f.routerAlias[r] || !f.routes.some(x => x.router === r || f.routerAlias[x.router] === r)) continue;
+        if (prefixes[r].some(x => x.reached)) continue;
+        const at = f.routerAt[r] ?? 0;
+        unmounted.push({ file: shownFile, line: f.code.slice(0, at).split('\n').length, router: r, key: `${file} router ${r}` });
       }
     }
 
     for (const r of f.routes) {
       const key = `${file} ${r.method.toUpperCase()} ${r.path}`;
-      const mountList = prefixes[r.router]?.length ? prefixes[r.router] : [{ prefix: '', guarded: false }];
+      const mountList = prefixes[r.router]?.some(x => x.reached) ? prefixes[r.router].filter(x => x.reached)
+        : prefixes[r.router]?.length ? prefixes[r.router] : [{ prefix: '', guarded: false }];
       for (const mount of mountList) {
         const full = joinPath(mount.prefix, r.path);
-        const appScoped = paramsOf(full).some(p => APP_PARAMS.includes(p));
+        const appScoped = paramsOf(full).some(isAppParam);
         const inline = r.mws.some(x => isGuard(f, x, helpers));
         const viaUse = guardedByUse(f, helpers, r.router, r.at, r.path);
         const handlerSrc = handlerBody(f, r.handler);
@@ -599,7 +791,10 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
     .filter(k => !seenKeys.has(k) && !all.some(a => a.key === k));
   // De-duplicate (a router mounted twice yields the same finding twice).
   const dedupe = (l) => [...new Map(l.map(x => [`${x.file}:${x.line}:${x.key}:${x.path}`, x])).values()];
-  return { findings: dedupe(findings), idFindings: dedupe(idFindings), staleAllowlist, routes: all, tables };
+  return {
+    findings: dedupe(findings), idFindings: dedupe(idFindings), staleAllowlist, routes: all, tables,
+    unmounted, unreadable,
+  };
 }
 
 /** A route is guarded by a `use(...)` on its router declared before it whose prefix covers its path. */
@@ -623,9 +818,9 @@ function main() {
   const STRICT = argv.includes('--strict');
   const ri = argv.indexOf('--root');
   const root = ri !== -1 ? resolve(argv[ri + 1]) : join(dirname(fileURLToPath(import.meta.url)), '..');
-  const { findings, idFindings, staleAllowlist } = checkRouteAuthz({ root });
+  const { findings, idFindings, staleAllowlist, unmounted, unreadable } = checkRouteAuthz({ root });
 
-  if (findings.length === 0 && idFindings.length === 0 && staleAllowlist.length === 0) {
+  if (!findings.length && !idFindings.length && !staleAllowlist.length && !unmounted.length && !unreadable.length) {
     console.log('[check-route-authz] OK — every app-scoped route enforces per-app authorization.');
     process.exit(0);
   }
@@ -650,6 +845,24 @@ ${idFindings.length} route(s) load a row of an app-scoped table by id. Either ga
 the route (requirePlatformAdmin, or move it under /:slug with requireAppAccess
 and load the row WHERE id = ? AND app_id = ?), or check the loaded row's app in
 the handler AND add the route to ID_ALLOWLIST in this script saying where.`);
+  }
+  if (unmounted.length) {
+    console.error('\n[check-route-authz] Routers with routes that no mount could be traced to:\n');
+    for (const x of unmounted) console.error(`  ${x.file}:${x.line}  ${x.key}`);
+    console.error(`
+${unmounted.length} router(s) are never mounted in a way this check reads, so their
+routes were checked at their bare path, without the mount's prefix (which may
+hold :slug) or the mount's guards. Mount them from server/index.js or from a
+route file with app.use / router.use and a literal (or const) prefix, export
+them as a router variable or a local factory call, or remove them.`);
+  }
+  if (unreadable.length) {
+    console.error('\n[check-route-authz] Routes whose path could not be read:\n');
+    for (const x of unreadable) console.error(`  ${x.file}:${x.line}  ${x.arg}`);
+    console.error(`
+${unreadable.length} route(s) take a path that is not a string literal, an array of
+them, or a file-level string constant, so whether it names an app is unknown.
+Write the path as a literal.`);
   }
   if (staleAllowlist.length) {
     console.error('\n[check-route-authz] ALLOWLIST entries that match no route (remove or fix the key):');

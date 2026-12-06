@@ -1,4 +1,7 @@
 {
+  "2.158.7": [
+    "AppCrane's own check that every app route verifies the caller may use that app now also covers routes it used to skip: routers built by a function, mounted through another route file or a namespace import, and paths written through constants or loops. A route it cannot read, or a router it cannot trace to where it is mounted, now fails the check instead of passing unseen."
+  ],
   "2.158.6": [
     "The deploy log now reports a changed lockfile anywhere in the app, such as client/package-lock.json, not only the one at the top of the repository. Each deploy records every lockfile it built from and says which ones changed, were added or were removed since the last successful deploy."
   ],
