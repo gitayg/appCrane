@@ -1,9 +1,47 @@
 {
-  "2.156.0": [
+  "2.159.0": [
     "The four AppCrane Pro features (audit streams to a SIEM, gVisor, egress control and the coder) now live in a separate AppCrane Pro package instead of this repository. With the package installed they work exactly as before.",
     "Without the package, each one stops safely instead of running unprotected: an app set to require gVisor or egress control is refused at start rather than started without it, coder and audit-stream pages say they need AppCrane Pro, and their settings, sessions and history are kept.",
-    "On the Governance page, gVisor sandboxing and restricted outbound traffic read \"Requires AppCrane Pro\" when the package is not installed, and are left out of the riskiest-apps ranking.",
+    "On the Governance page, gVisor sandboxing and restricted outbound traffic read \"Requires AppCrane Pro\" when the package is not installed and are left out of the riskiest-apps ranking; the attestation report likewise reports no gVisor, egress or audit-stream protection without it.",
     "The licence is still reported only, not enforced: a server with the Pro package installed runs every Pro feature whether or not it has a licence."
+  ],
+  "2.158.5": [
+    "The redeploy check reads gVisor's file only for apps that really run under gVisor, and never follows a link, so an app cannot point it at a file on the host."
+  ],
+  "2.158.4": [
+    "RCE auto-patch now handles an app whose package.json overrides the package it is patching: the override moves to the fixed version with the dependency, instead of npm refusing with EOVERRIDE and the fix going to a person.",
+    "Apps running under gVisor no longer get a data-loss warning on every redeploy. AppCrane now reads how much gVisor's own file actually holds: nothing written means no warning, and real writes are reported with their size."
+  ],
+  "2.158.3": [
+    "Patching a file in an AppCrane-hosted repository works again: a normal diff, which ends with a new line, was refused as not matching the file."
+  ],
+  "2.158.2": [
+    "A container that runs out of memory is now recorded as an out-of-memory restart even when Docker reports it a moment late, instead of being counted as an ordinary crash."
+  ],
+  "2.158.1": [
+    "A stuck app audit stream now reports recovery only once it is clearly healthy again (delivering, and well below its lag limit), so a stream hovering at the limit sends one alert, not a stream of them.",
+    "Platform admins now get one e-mail for a stuck stream instead of two, and the e-mail gives times in minutes and hours instead of seconds."
+  ],
+  "2.158.0": [
+    "App audit streams now show how far behind they are: events waiting, how old the oldest one is, and when the last delivery succeeded.",
+    "When a stream stops delivering for 5 minutes, or falls more than 15 minutes behind, it is marked stuck: the app's owners and the platform admins get one e-mail, and another when it delivers again. Each stream can set its own limits.",
+    "A stuck stream now turns the App audit streams job red in Job Health, naming the stream, instead of staying green.",
+    "A rejected API key, MCP key, OAuth token or expired session now appears in the audit log as a failed sign-in with the reason (repeats from one network are folded into one entry a minute; the key is never recorded), and new-request e-mails link straight to the request."
+  ],
+  "2.157.2": [
+    "The public sign-in information an AI client reads before connecting to an app no longer shows the app's name, and answers the same whether or not the app exists, so app names can no longer be listed by someone who is not signed in.",
+    "Behind the scenes: a second live test no longer removes the egress relay it did not create."
+  ],
+  "2.157.1": [
+    "Updates are safer: AppCrane now runs only genuine database update files, so a copy of the server made on a Mac can no longer slip hidden files into an upgrade.",
+    "AppCrane's built-in check that every app page and API verifies you can access that app now covers more places. It found no gaps.",
+    "Behind the scenes: an intermittent test failure is fixed."
+  ],
+  "2.157.0": [
+    "New Attestation report on the Governance page for platform admins: it measures this install's security settings (encryption and FIPS mode, sign-in, change approvals, audit, isolation, image signing, ownership) at that moment and maps each one to SOC 2, ISO 27001 and NIST SP 800-171 controls.",
+    "Download the report as signed JSON, or open a printable version and save it as a PDF, as evidence for your own audit. Items that are yours to manage, such as the host, network and identity provider, are listed as not measured.",
+    "The report checks this install's public address live, offering only the post-quantum X25519MLKEM768 key exchange, and records what it agreed.",
+    "Failed sign-ins that were missing from the audit log are now recorded: a wrong two-factor code or an expired sign-in step, a wrong code while setting up two-factor during sign-in, too many attempts, and attempts on a locked account. Repeated refusals are recorded once a minute with a count."
   ],
   "2.155.1": [
     "Apps can no longer be named governance or ownership, so an app cannot take over the new Governance and Ownership pages' addresses."

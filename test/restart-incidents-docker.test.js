@@ -104,13 +104,17 @@ test('LIVE: the docker events watcher records OOM deaths Docker restarts on its 
   watcher.startRestartWatcher();
   await waitFor(() => watcher.watcherConnected(), 10000);
   await new Promise(r => setTimeout(r, 1500));
-  await runApp(app.slug, 'sandbox', ['--memory=16m', '--memory-swap=16m', '--restart=on-failure:2'], 'echo booting-oom; exec tail /dev/zero');
+  const name = await runApp(app.slug, 'sandbox', ['--memory=16m', '--memory-swap=16m', '--restart=on-failure:2'], 'echo booting-oom; exec tail /dev/zero');
 
   const rows = await waitFor(() => {
     const r = db.prepare("SELECT * FROM restart_incidents WHERE app_id = ? AND trigger = 'oom' ORDER BY id").all(app.id);
     return r.length >= 3 ? r : null;
   }, 60000);
-  assert.ok(rows, 'three OOM deaths were recorded (one start plus two on-failure restarts)');
+  // On a miss, say which half failed: every incident recorded (a death taken
+  // for a crash) against what Docker itself counted (a death never seen).
+  const seen = () => JSON.stringify(db.prepare('SELECT trigger, summary, detail FROM restart_incidents WHERE app_id = ? ORDER BY id').all(app.id));
+  const docker = async () => dk(['inspect', '-f', 'restarts={{.RestartCount}} status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}}', name]).catch(e => e.message);
+  assert.ok(rows, `three OOM deaths were recorded (one start plus two on-failure restarts); recorded: ${seen()}; docker: ${rows ? '' : await docker()}; watcher connected: ${watcher.watcherConnected()}`);
   for (const r of rows) {
     assert.equal(r.action, 'observed');
     assert.equal(r.kind, 'memory');

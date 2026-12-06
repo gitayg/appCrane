@@ -2,7 +2,10 @@
 // from `docker events`. Measured against Docker 29 (the sequences below are
 // what the daemon emits, per container):
 //   crash               die (exitCode != 0), then start when on-failure restarts it
-//   OOM kill            oom, die (exitCode 137), then start
+//   OOM kill            oom, die (exitCode 137), then start; on Docker 29.4 the
+//                       oom came about 2 ms AFTER the die in 7 of 180 deaths
+//                       measured, so an unexplained exit 137 waits OOM_GRACE_MS
+//                       for it (cgroup v2 can also lose the event entirely)
 //   docker stop/restart kill (signal 15), [kill (9)], stop, die, [start, restart]
 //   docker rm -f        kill (9), die, destroy
 // So a die with no kill just before it is the container's own doing (crash or
@@ -26,6 +29,7 @@ import { recordIncident, takeExpected, recentIncident } from './restartIncidents
 export const KILL_WINDOW_MS = 30_000;
 export const OOM_WINDOW_MS = 10_000;
 export const ATTRIBUTE_DELAY_MS = 30_000;
+export const OOM_GRACE_MS = 3_000;
 const NAME_RE = /^appcrane-([a-z0-9][a-z0-9-]*)-(production|sandbox)$/;
 
 const byContainer = new Map();
@@ -38,7 +42,7 @@ let retryTimer = null;
 
 function entry(id) {
   let e = byContainer.get(id);
-  if (!e) { e = { killAt: 0, oomAt: 0, killCapture: null }; byContainer.set(id, e); }
+  if (!e) { e = { killAt: 0, oomAt: 0, killCapture: null, oomWaiters: [] }; byContainer.set(id, e); }
   return e;
 }
 
@@ -69,7 +73,16 @@ export async function attributePlanned({ db, app, env, sinceMs, now = Date.now()
   return 'stop';
 }
 
-export async function handleEvent(ev, { db = getDb(), now = () => Date.now(), delayMs = attributeDelayMs } = {}) {
+/** Resolves true when an oom event for this container arrives within ms, else false. */
+function lateOom(e, ms) {
+  return new Promise((resolve) => {
+    const done = (seen) => { clearTimeout(timer); e.oomWaiters = e.oomWaiters.filter(w => w !== done); resolve(seen); };
+    const timer = setTimeout(() => done(false), ms);
+    e.oomWaiters.push(done);
+  });
+}
+
+export async function handleEvent(ev, { db = getDb(), now = () => Date.now(), delayMs = attributeDelayMs, oomGraceMs = OOM_GRACE_MS } = {}) {
   if (ev?.Type !== 'container') return null;
   const id = ev.Actor?.ID || ev.id;
   const action = String(ev.Action || ev.status || '');
@@ -81,7 +94,7 @@ export async function handleEvent(ev, { db = getDb(), now = () => Date.now(), de
   const e = entry(id);
   const t = now();
 
-  if (action === 'oom') { e.oomAt = t; return null; }
+  if (action === 'oom') { e.oomAt = t; for (const w of [...e.oomWaiters]) w(true); return null; }
   if (action === 'kill') {
     if (!e.killCapture || t - e.killAt > KILL_WINDOW_MS) e.killCapture = captureContainer(who.name, { timeoutMs: 6000 });
     e.killAt = t;
@@ -92,8 +105,12 @@ export async function handleEvent(ev, { db = getDb(), now = () => Date.now(), de
   const exitCode = ev.Actor?.Attributes?.exitCode != null ? Number(ev.Actor.Attributes.exitCode) : null;
   const planned = e.killAt && t - e.killAt <= KILL_WINDOW_MS;
   if (!planned) {
-    const capture = await captureContainer(who.name, { memory: false });
-    const oom = (e.oomAt && t - e.oomAt <= OOM_WINDOW_MS) || capture.state?.oom_killed;
+    const oomFirst = !!(e.oomAt && t - e.oomAt <= OOM_WINDOW_MS);
+    const [capture, oomAfter] = await Promise.all([
+      captureContainer(who.name, { memory: false }),
+      !oomFirst && exitCode === 137 && oomGraceMs > 0 ? lateOom(e, oomGraceMs) : false,
+    ]);
+    const oom = oomFirst || oomAfter || (e.oomAt && t - e.oomAt <= OOM_WINDOW_MS) || capture.state?.oom_killed;
     const restarts = capture.state?.restart_count ?? null;
     return recordIncident({
       appId: who.app.id, env: who.env, trigger: oom ? 'oom' : 'crash', action: 'observed', capture, db,

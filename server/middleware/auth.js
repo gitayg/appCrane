@@ -11,6 +11,8 @@ import { auditExpiredUse, expiredMessage, expireUserKey, isPast } from '../servi
 import { touchSession } from '../services/sessionPolicy.js';
 import { userKeyIngressError } from '../utils/ingress.js';
 import { recordUserKeyUse } from '../services/userKeyUse.js';
+import { auditLogin } from './audit.js';
+import { networkOf } from '../services/signinRisk/stuffing.js';
 
 /**
  * Authentication middleware. Accepts either:
@@ -52,9 +54,10 @@ export function requireAuth(req, res, next) {
     // Personal MCP key (user-issued; format: dhk_mcp_<random>). Authenticates
     // AS the user but is MCP-only — accessibility resolves dynamically to
     // "apps where this user is currently Owner" (see mcpTools.js).
+    let mcpRow = null;
     if (apiKey.startsWith('dhk_mcp_')) {
       const keyHash = hashApiKey(apiKey);
-      const row = db.prepare(`
+      const row = mcpRow = db.prepare(`
         SELECT umk.id AS umk_id, umk.label, umk.expires_at, umk.revoked_at,
                umk.read_only, umk.coder_session_id, umk.app_id, umk.blueprint_id,
                u.id AS uid, u.name, u.email, u.role, u.active, u.kind, u.username,
@@ -66,22 +69,24 @@ export function requireAuth(req, res, next) {
       `).get(keyHash);
       if (row && row.coder_session_id == null && row.expires_at && isPast(row.expires_at)) {
         auditExpiredUse(row.uid, 'mcp', row.umk_id, row.expires_at, req.ip);
-        return next(new AppError(expiredMessage(row.expires_at, 'the MCP page (rotate it there)'), 401, 'API_KEY_EXPIRED'));
+        return refuse(req, next, new AppError(expiredMessage(row.expires_at, 'the MCP page (rotate it there)'), 401, 'API_KEY_EXPIRED'),
+          { userId: row.uid, method: 'mcp_key', reason: 'expired', keyId: row.umk_id });
       }
       if (row && (row.expires_at == null || !isPast(row.expires_at))) {
-        if (!row.active) return next(new AppError('Account is deactivated', 403, 'DEACTIVATED'));
+        const who = { userId: row.uid, method: 'mcp_key', keyId: row.umk_id };
+        if (!row.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { ...who, reason: 'deactivated' });
         if (!isMcpPath) {
-          return next(new AppError('Personal MCP keys (dhk_mcp_*) are restricted to /api/mcp and /api/files/staged endpoints', 403, 'KEY_SCOPE_RESTRICTED'));
+          return refuse(req, next, new AppError('Personal MCP keys (dhk_mcp_*) are restricted to /api/mcp and /api/files/staged endpoints', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
         }
         let coder = null;
         if (row.coder_session_id != null) {
           // A coder session key: POST /api/mcp only (not staged files, not the
           // admin catalogue or GitHub-container routes beside it), one app.
           if (req.method !== 'POST' || !/^\/api\/mcp\/?$/.test(path)) {
-            return next(new AppError('Coder session keys are restricted to POST /api/mcp', 403, 'KEY_SCOPE_RESTRICTED'));
+            return refuse(req, next, new AppError('Coder session keys are restricted to POST /api/mcp', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
           }
           const app = db.prepare('SELECT slug FROM apps WHERE id = ?').get(row.app_id);
-          if (!app) return next(new AppError('Invalid API key', 401, 'UNAUTHORIZED'));
+          if (!app) return refuse(req, next, new AppError('Invalid API key', 401, 'UNAUTHORIZED'), { ...who, reason: 'app_gone' });
           coder = { sessionId: row.coder_session_id, appId: row.app_id, slug: app.slug };
         }
         try { db.prepare("UPDATE user_mcp_keys SET last_used_at = datetime('now') WHERE id = ?").run(row.umk_id); } catch (_) {}
@@ -121,11 +126,11 @@ export function requireAuth(req, res, next) {
     // already provided. Anyone holding a `dhk_app_*` from before now gets
     // a clear migration message instead of silent rejection.
     if (apiKey.startsWith('dhk_app_')) {
-      return next(new AppError(
+      return refuse(req, next, new AppError(
         'App-scoped keys (dhk_app_*) were removed in v2.2.12. Issue a personal MCP key (dhk_mcp_*) for the user instead, and assign them the appropriate per-app role at /users.',
         410,
         'KEY_TYPE_REMOVED',
-      ));
+      ), { method: 'api_key', reason: 'key_type_removed' });
     }
 
     // v2.124.0: personal app sign-in keys (dhk_uak_*) open one app's
@@ -134,7 +139,8 @@ export function requireAuth(req, res, next) {
     // explicit refusal is for the person holding it, who would otherwise read
     // "Invalid API key" and assume the key is broken.
     if (apiKey.startsWith('dhk_uak_')) {
-      return next(new AppError('App sign-in keys (dhk_uak_*) only sign in to the app they were issued for; they cannot call the AppCrane API', 403, 'KEY_SCOPE_RESTRICTED'));
+      return refuse(req, next, new AppError('App sign-in keys (dhk_uak_*) only sign in to the app they were issued for; they cannot call the AppCrane API', 403, 'KEY_SCOPE_RESTRICTED'),
+        { method: 'app_sign_in_key', reason: 'wrong_scope' });
     }
 
     const userKeyHash = hashApiKey(apiKey);
@@ -143,21 +149,23 @@ export function requireAuth(req, res, next) {
       const gone = db.prepare('SELECT id, api_key_expires_at FROM users WHERE api_key_expired_hash = ?').get(userKeyHash);
       if (gone) {
         auditExpiredUse(gone.id, 'user', gone.id, gone.api_key_expires_at, req.ip);
-        return next(new AppError(expiredMessage(gone.api_key_expires_at), 401, 'API_KEY_EXPIRED'));
+        return refuse(req, next, new AppError(expiredMessage(gone.api_key_expires_at), 401, 'API_KEY_EXPIRED'),
+          { userId: gone.id, method: 'api_key', reason: 'expired' });
       }
       onApiKeyFailure(req.ip, userKeyHash);
-      return next(new AppError('Invalid API key', 401, 'UNAUTHORIZED'));
+      return refuse(req, next, new AppError('Invalid API key', 401, 'UNAUTHORIZED'), unknownKeyAudit(db, apiKey, userKeyHash, mcpRow));
     }
-    if (!user.active) return next(new AppError('Account is deactivated', 403, 'DEACTIVATED'));
+    if (!user.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { userId: user.id, method: 'api_key', reason: 'deactivated' });
     if (user.api_key_expires_at && isPast(user.api_key_expires_at)) {
       try { expireUserKey(db, user.id); } catch (_) {}
       auditExpiredUse(user.id, 'user', user.id, user.api_key_expires_at, req.ip);
-      return next(new AppError(expiredMessage(user.api_key_expires_at), 401, 'API_KEY_EXPIRED'));
+      return refuse(req, next, new AppError(expiredMessage(user.api_key_expires_at), 401, 'API_KEY_EXPIRED'),
+        { userId: user.id, method: 'api_key', reason: 'expired' });
     }
     // APPCRANE_PRIVATE_API_PORT: a personal key is refused on the public port
     // (utils/ingress.js). Ahead of the last-used stamp: a refusal is not a use.
     const ingressErr = userKeyIngressError(req, user.id, req.baseUrl === '/git' ? 'git' : 'rest');
-    if (ingressErr) return next(ingressErr);
+    if (ingressErr) return refuse(req, next, ingressErr, { userId: user.id, method: 'api_key', reason: 'private_port_only' });
     recordUserKeyUse(user.id, db);
     req.user = user;
     req.auth_kind = 'api_key';
@@ -173,7 +181,7 @@ export function requireAuth(req, res, next) {
       FROM identity_sessions s JOIN users u ON s.user_id = u.id
       WHERE s.token_hash = ? AND s.scope = 'platform' AND datetime(s.expires_at) > datetime('now') AND u.active = 1
     `).get(hashApiKey(bearer));
-    if (!session) return next(new AppError('Invalid or expired session', 401, 'UNAUTHORIZED'));
+    if (!session) return refuse(req, next, new AppError('Invalid or expired session', 401, 'UNAUTHORIZED'), { method: 'session', reason: 'unknown_or_expired' });
     const { _session_id, _session_last_seen_at, _session_absolute_expires_at, ...sessionUser } = session;
     try {
       touchSession(db, { id: _session_id, last_seen_at: _session_last_seen_at, absolute_expires_at: _session_absolute_expires_at }, sessionUser);
@@ -205,14 +213,15 @@ function applyViewAs(req, credential) {
 // scope and the grant's read-only flag, the same carriage as a dhk_mcp_* key.
 function oauthAccessToken(req, token, next) {
   const row = lookupAccessToken(token);
-  if (!row) return next(new AppError('Invalid or expired access token', 401, 'UNAUTHORIZED'));
-  if (!row.active) return next(new AppError('Account is deactivated', 403, 'DEACTIVATED'));
+  if (!row) return refuse(req, next, new AppError('Invalid or expired access token', 401, 'UNAUTHORIZED'), { method: 'oauth_token', reason: 'unknown_or_expired' });
+  const who = { userId: row.uid, method: 'oauth_token', keyId: `oauth-${row.grant_id}` };
+  if (!row.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { ...who, reason: 'deactivated' });
   const path = req.baseUrl + (req.path || '') || req.originalUrl || '';
   if (req.method !== 'POST' || !/^\/api\/mcp\/?$/.test(path)) {
-    return next(new AppError('OAuth access tokens are restricted to POST /api/mcp', 403, 'KEY_SCOPE_RESTRICTED'));
+    return refuse(req, next, new AppError('OAuth access tokens are restricted to POST /api/mcp', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
   }
   if (canonicalResource(row.resource) !== canonicalResource(mcpResourceOf(req))) {
-    return next(new AppError('This access token was issued for a different resource', 401, 'UNAUTHORIZED'));
+    return refuse(req, next, new AppError('This access token was issued for a different resource', 401, 'UNAUTHORIZED'), { ...who, reason: 'wrong_resource' });
   }
   req.user = {
     id: row.uid, name: row.name, email: row.email,
@@ -227,6 +236,30 @@ function oauthAccessToken(req, token, next) {
   req.auth_kind = 'oauth';
   applyCredentialScopes(req.user, req.user_mcp_key, effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id }));
   return next();
+}
+
+// A credential was presented and refused: one 'login-failed' row (no row when
+// no credential was sent at all, which is every anonymous request). The detail
+// names the method, the reason, the address and, for a key that matched a row,
+// its row id (already returned by GET /api/me/mcp-keys and written in
+// api-key.expired-used rows);
+// never the key, the token, its hash or a prefix. One row per minute per source
+// network, per method and per key id, so a bot repeating a bad key cannot flood
+// the log; the next row carries how many were folded into it.
+function refuse(req, next, err, { userId = null, method, reason, keyId = null }) {
+  auditLogin(userId, 'failed', { method, reason, ...(keyId != null && { key_id: keyId }), ip: req.ip || null },
+    { dedupeKey: `credential:${method}:${networkOf(req.ip)}:${keyId ?? '-'}` });
+  return next(err);
+}
+
+// An X-API-Key that matched no live user key: a revoked or an expired coder
+// MCP key still has its row, so say which, with its owner and id.
+function unknownKeyAudit(db, apiKey, keyHash, mcpRow) {
+  if (!apiKey.startsWith('dhk_mcp_')) return { method: 'api_key', reason: 'unknown_key' };
+  if (mcpRow) return { userId: mcpRow.uid, method: 'mcp_key', reason: 'expired', keyId: mcpRow.umk_id };
+  const revoked = db.prepare('SELECT id, user_id FROM user_mcp_keys WHERE key_hash = ? AND revoked_at IS NOT NULL').get(keyHash);
+  if (revoked) return { userId: revoked.user_id, method: 'mcp_key', reason: 'revoked', keyId: revoked.id };
+  return { method: 'mcp_key', reason: 'unknown_key' };
 }
 
 // A coder key's scope is its one app, inside whatever scope its owner's keys

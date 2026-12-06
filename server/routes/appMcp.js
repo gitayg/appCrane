@@ -438,17 +438,20 @@ router.get('/:slug/tools', requireAuth, (req, res) => {
 
 // RFC 9728 metadata for one app endpoint: names it as its own resource, so an
 // OAuth client asks for (and gets) a token bound to this app only.
+// Anonymous by design (a client reads it before it has a token), so it says
+// nothing about the app: the same answer for every well-formed slug, whether
+// or not the app exists, and no display name. Whether the app exists is
+// decided when a token is requested for it (resolveRequestedResource).
 appMcpWellKnownRouter.get('/oauth-protected-resource/api/mcp/apps/:slug', (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   const t = parseTarget(req.params.slug);
-  const app = t && getDb().prepare('SELECT slug, name FROM apps WHERE slug = ?').get(t.slug);
-  if (!app) return res.status(404).json({ error: 'not_found' });
+  if (!t) return res.status(404).json({ error: 'not_found' });
   res.json({
     resource: appResourceOf(req, t.slug, t.env),
     authorization_servers: [issuerOf(req)],
     scopes_supported: SCOPES_SUPPORTED,
     bearer_methods_supported: ['header'],
-    resource_name: `${app.name || app.slug} on AppCrane (${t.env})`,
+    resource_name: `AppCrane app MCP endpoint (${t.env})`,
   });
 });
 

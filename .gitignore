@@ -50,12 +50,17 @@ undefined/
 /server/services/appAudit/delivery.js
 /server/services/appAudit/mapping.js
 /server/services/appAudit/streams.js
+/server/services/appAudit/streamAlertMail.js
+/server/services/appAudit/streamAlerts.js
+/server/services/appAudit/streamHealth.js
 /studio-web/src/components/siem/SiemSinks.tsx
 /studio-web/src/components/siem/SinkForm.tsx
 /studio-web/src/components/siem/siemTypes.ts
 /studio-web/src/components/appAudit/AppAuditStreams.tsx
 /studio-web/src/components/appAudit/OwnerStreamForm.tsx
+/studio-web/src/components/appAudit/StreamHealthLine.tsx
 /test/app-audit-streams.test.js
+/test/app-audit-stream-health.test.js
 /test/pro-audit-streams-overlay.test.js
 /test/s3-export-guard.test.js
 /test/siem-api.test.js

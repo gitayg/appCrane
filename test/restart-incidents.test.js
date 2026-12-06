@@ -236,6 +236,15 @@ test('watcher: a die with no kill before it is a crash; a die after a kill is at
   const oom = await watcher.handleEvent(ev('die', { exitCode: '137' }, 'c2'), { delayMs: 0 });
   assert.equal(oom.trigger, 'oom');
 
+  // Docker 29.4 delivered the oom after the die in 7 of 180 measured OOM deaths:
+  // an exit 137 with no oom yet waits for it.
+  const late = watcher.handleEvent(ev('die', { exitCode: '137' }, 'c5'), { delayMs: 0, oomGraceMs: 3000 });
+  await new Promise(r => setTimeout(r, 300));
+  await watcher.handleEvent(ev('oom', {}, 'c5'), { delayMs: 0 });
+  assert.equal((await late).trigger, 'oom', 'an oom arriving after the die still makes it an OOM death');
+  const noOom = await watcher.handleEvent(ev('die', { exitCode: '137' }, 'c6'), { delayMs: 0, oomGraceMs: 100 });
+  assert.equal(noOom.trigger, 'crash', 'no oom within the grace: a crash with exit 137');
+
   db.prepare("INSERT INTO env_sleep (app_id, env, state) VALUES (?, 'sandbox', 'sleeping')").run(app.id);
   await watcher.handleEvent(ev('kill', { signal: '15' }, 'c3'), { delayMs: 0 });
   const slept = await watcher.handleEvent(ev('die', { exitCode: '0' }, 'c3'), { delayMs: 0 });

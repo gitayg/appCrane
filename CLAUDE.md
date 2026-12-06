@@ -108,6 +108,18 @@ or be a redeploy of what is already live. `test/production-release-gate.test.js`
 every `deployApp(` / `promoteApp(` caller is listed there with its gate or its exemption
 (AppCrane Pro overlay callers, such as the AppStudio worker, are checked when installed).
 
+## The attestation report never claims a control is met
+`server/services/attestation/` measures this install and signs the result as evidence for the
+customer's audit. Its wording is "this install's configuration as measured at <time>"; the words in
+`wording.js` FORBIDDEN_WORDS (compliant, compliance, certified, certifies, attested by, attests,
+guarantee) must not appear in the JSON or the printable HTML, and `test/attestation-report.test.js`
+pins that list. A CMVP number is shown only when the loaded provider's BUILDINFO records it. Every
+item id needs control references in `controlRefs.js` (identifiers only, never control text). The
+gVisor and egress features are read only through `attestation/isolationSource.js`, which reaches them
+with `getSync('gvisor' | 'egress')` (`platformDefault` / `platformDefaultSource` are in the gvisor
+PRO_INTERFACE for it); without the overlay the isolation items, and the audit items for SIEM sinks and
+app streams, say "Requires AppCrane Pro" and report no protection.
+
 ## AppCrane Pro registry (server/pro/)
 Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
 about through `server/pro/index.js`: `has(feature)` (throws on an unknown name),
@@ -188,3 +200,9 @@ missing from the `.gitignore` block, so a Pro file can never be staged here), th
 rebuild studio-web. Edit Pro files in place, copy them back to `appcrane-pro/overlay/`, and
 `node ../appcrane-pro/bin/uninstall-overlay.mjs .` before committing here. Run the affected
 tests in both states. Without the private repo everything here runs on the stubs.
+
+## Migrations and route checks
+- test/restart-incidents-docker.test.js OOM case: on a failure, read the `recorded:`/`docker:` part of the message. `crash` rows with `oom=false` mean Docker never reported the OOM (seen with containerd on cgroup v2); fewer rows than `restarts=`+1 mean deaths the watcher never saw. The watcher waits up to `OOM_GRACE_MS` (3 s) for a late `oom` after an exit 137.
+- A migration file must match `^\d{3}-[a-z0-9-]+\.sql$` (`MIGRATION_NAME_RE` in server/db.js). Anything else in server/migrations is skipped with a warning at boot; `test/migration-filenames.test.js` fails if a shipped file does not match.
+- `scripts/check-route-authz.mjs --strict` (CI and the pre-commit hook): every route whose full path, mount prefix included, has `:slug`/`:appSlug`/`:app`/`:appId` needs `requireAppAccess`/`requireAppUser`/`requirePlatformAdmin` before its handler. An `:id` route whose handler SQL touches a table with `app_id`/`app_slug` needs a route-level guard or an `ID_ALLOWLIST` entry naming where the row's app is checked. Exceptions live in `ALLOWLIST`/`ID_ALLOWLIST` with a reason; stale entries fail.
+- Live egress tests give the Docker Desktop relay a per-process name (`_setRelayNameForTests` in services/egress/container.js); never `docker rm -f crane-egress-relay` from a test.

@@ -19,7 +19,8 @@ export const FEATURE = 'gvisor';
 // What public code may use from this feature: the real module must export
 // every name here (the registry refuses to load it otherwise).
 export const PRO_INTERFACE = Object.freeze([
-  'available', 'assertStartAllowed', 'runtimeRunArgs', 'runtimeStatus', 'effectiveRuntime', 'runscUnderFips', 'adminRouter', 'appRouter',
+  'available', 'assertStartAllowed', 'runtimeRunArgs', 'runtimeStatus', 'effectiveRuntime', 'runscUnderFips',
+  'platformDefault', 'platformDefaultSource', 'adminRouter', 'appRouter',
 ]);
 export const available = false;
 const RUNTIMES = ['runc', 'runsc'];
@@ -83,6 +84,16 @@ export async function runtimeStatus(app, _containerName, db = getDb()) {
 export function effectiveRuntime(app, db = getDb()) {
   const source = explicitRunsc(app, db);
   return { runtime: 'runc', desired: source ? 'runsc' : 'runc', source: SOURCE[source] || 'platform', pro_required: FEATURE };
+}
+
+/** The runtime an app with no override starts under: runc without Pro (a runsc setting refuses the start instead). */
+export function platformDefault() {
+  return 'runc';
+}
+
+/** 'builtin': without Pro the default is runc whatever is stored (a stored runsc refuses starts, see explicitRunsc). */
+export function platformDefaultSource() {
+  return 'builtin';
 }
 
 /** Settings -> Cryptography: no app runs under gVisor without Pro. */

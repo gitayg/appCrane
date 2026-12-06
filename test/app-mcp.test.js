@@ -264,7 +264,13 @@ test('protected-resource metadata names each app endpoint as its own resource', 
   const b = await r.json();
   assert.equal(b.resource, `${BASE}/api/mcp/apps/alpha`);
   assert.deepEqual(b.authorization_servers, [BASE]);
-  assert.equal((await fetch(`${BASE}/.well-known/oauth-protected-resource/api/mcp/apps/nope`)).status, 404);
+  // Anonymous: no app name, and an unknown app answers exactly like a real one.
+  assert.doesNotMatch(b.resource_name, /alpha/i);
+  const nope = await fetch(`${BASE}/.well-known/oauth-protected-resource/api/mcp/apps/nope`);
+  assert.equal(nope.status, 200);
+  const nb = await nope.json();
+  assert.equal(nb.resource, `${BASE}/api/mcp/apps/nope`);
+  assert.equal(nb.resource_name, b.resource_name, 'same answer whether or not the app exists');
   const fakeReq = { protocol: 'http', get: () => server.address().port && `127.0.0.1:${server.address().port}` };
   const exists = (s) => ['alpha', 'beta'].includes(s);
   assert.equal(resolveRequestedResource(fakeReq, undefined, exists), `${BASE}/api/mcp`);

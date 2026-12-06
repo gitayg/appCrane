@@ -39,7 +39,14 @@ function parseHunks(diffText) {
       continue;
     }
     if (line.length === 0) {
-      // A bare empty line inside a hunk represents a context blank line.
+      // A bare empty line inside a hunk represents a context blank line, but
+      // only while the hunk still expects lines: a diff that ends with a
+      // newline (as every generated diff does) splits into a final empty
+      // element, which is not a line of the hunk. Counting it made every such
+      // hunk fail to match.
+      const oldCtx = current.oldLines.length;
+      const newCtx = current.newLines.length;
+      if (oldCtx >= current.oldLen && newCtx >= current.newLen) continue;
       current.oldLines.push('');
       current.newLines.push('');
       continue;

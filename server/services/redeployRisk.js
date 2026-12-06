@@ -83,6 +83,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { posix } from 'path';
+import { lstat } from 'fs/promises';
 
 const execFileAsync = promisify(execFile);
 
@@ -376,6 +377,74 @@ export const EPHEMERAL_SEGMENTS = Object.freeze(['tmp', 'temp', 'cache', '.npm']
 /** Runs of path components that mean scratch wherever they appear. */
 export const EPHEMERAL_SUBPATHS = Object.freeze(['.next/server/route-cache']);
 
+// GVISOR_FILESTORE — gVisor (runsc) keeps a container's root-filesystem
+// writes inside one host file instead of as paths in the overlay, so `docker
+// diff` of a runsc container shows exactly one entry. Measured on runsc
+// release-20261116.0, containerd snapshotter: an alpine container that wrote
+// /keepme.txt and a 5 MB /srv/state/db.bin showed only
+//   A /.gvisor.filestore.<64 hex>
+// The file has a 1 GiB apparent size whatever happens; its ALLOCATED size is
+// the signal: 0 blocks idle, 8 blocks (4 KB) after a 3-byte write, ~5 MB after
+// the 5 MB write, 0 again after the file was deleted. Nine production runsc
+// containers on one host all carried 0 allocated blocks. So the entry is never
+// a path to mount: it is replaced by the allocated byte count, and only a
+// non-zero count (or one that cannot be read) is reported.
+export const GVISOR_FILESTORE_RE = /^\/\.gvisor\.filestore\.([0-9a-f]{16,128})$/;
+
+/** Pull gVisor filestore entries out of a parsed diff. Pure. */
+export function splitGvisorFilestores(diff = []) {
+  const rest = [];
+  const filestores = [];
+  for (const e of diff) {
+    const m = GVISOR_FILESTORE_RE.exec(e.path);
+    if (m) filestores.push({ path: e.path, key: m[1] });
+    else rest.push(e);
+  }
+  return { diff: rest, filestores };
+}
+
+/** Where the filestore lives on the host: beside the container's upper dir
+ *  (overlay2 graph driver) or in the containerd snapshotter's per-snapshot
+ *  directory, which is named after the same key the file is. */
+export function gvisorFilestoreCandidates({ key, upperDir, dockerRoot }) {
+  const name = `.gvisor.filestore.${key}`;
+  const out = [];
+  if (upperDir) out.push(posix.join(upperDir, name));
+  if (dockerRoot) out.push(posix.join(dockerRoot, 'rootfs', 'overlayfs', key, name));
+  return out;
+}
+
+async function measureFilestore(name, key) {
+  const fmt = async (args) => {
+    const { stdout } = await execFileAsync('docker', args, { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
+    return (stdout || '').trim();
+  };
+  let runtime = '';
+  try { runtime = await fmt(['inspect', name, '--format', '{{.HostConfig.Runtime}}']); } catch (e) {
+    return { error: `could not read the container runtime (${String(e.stderr || e.message || e).trim().split('\n')[0].slice(0, 200)})` };
+  }
+  // Only runsc writes a filestore. Under any other runtime an entry with this
+  // name is the app's own file (possibly a symlink to a host path), so it is
+  // left in the diff and reported like any other written path.
+  if (runtime !== 'runsc') return { notGvisor: true };
+  let upperDir = '';
+  try { upperDir = await fmt(['inspect', name, '--format', '{{if .GraphDriver}}{{index .GraphDriver.Data "UpperDir"}}{{end}}']); } catch (_) { upperDir = ''; }
+  if (upperDir === '<no value>') upperDir = '';
+  let dockerRoot = '';
+  try { dockerRoot = await fmt(['info', '--format', '{{.DockerRootDir}}']); } catch (_) { dockerRoot = ''; }
+  let lastErr = 'no candidate path';
+  for (const p of gvisorFilestoreCandidates({ key, upperDir, dockerRoot })) {
+    try {
+      const st = await lstat(p);
+      if (!st.isFile()) { lastErr = 'not a regular file'; continue; }
+      return { bytes: Number(st.blocks) * 512 };
+    } catch (e) {
+      lastErr = e.code || e.message;
+    }
+  }
+  return { error: `gVisor keeps this container's root-filesystem writes in one file, and AppCrane could not read its size (${lastErr})` };
+}
+
 /** The parameter a caller passes to say "yes, I know". One spelling, shared by
  *  the REST routes and the MCP tools, so an agent that learns it once from an
  *  error message can use it on either surface. */
@@ -654,7 +723,29 @@ export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT
       : String(err.stderr || err.message || err).trim().split('\n')[0].slice(0, 300);
   }
 
-  return { present: true, imageVolumes, bindDestinations, mountDestinations, diff, diffError };
+  let gvisorBytes;
+  if (diff) {
+    const split = splitGvisorFilestores(diff);
+    if (split.filestores.length) {
+      let bytes = 0;
+      let notGvisor = false;
+      for (const f of split.filestores) {
+        const m = await measureFilestore(name, f.key);
+        if (m.notGvisor) { notGvisor = true; break; }
+        if (m.error) { diffError = m.error; bytes = undefined; break; }
+        bytes += m.bytes;
+      }
+      if (!notGvisor) { diff = split.diff; gvisorBytes = bytes; }
+    }
+  }
+
+  return { present: true, imageVolumes, bindDestinations, mountDestinations, diff, diffError, gvisorBytes };
+}
+
+function humanBytes(n) {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 /** Has anything for this app+env ever actually reached `live`? Used only to
@@ -701,6 +792,7 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
     written_paths: [],
     written_detail: [],
     writable_layer_unknown: false,
+    gvisor_written_bytes: 0,
     // Always true, on every app, declared or not: <shared>/data is bind-mounted
     // at /data by every code path that creates a container.
     always_persisted: ['/data'],
@@ -757,10 +849,11 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
     mountDestinations: state.mountDestinations || state.bindDestinations || [],
   });
   const writableUnknown = !!state.diffError;
+  const gvisorBytes = Number.isFinite(state.gvisorBytes) ? state.gvisorBytes : 0;
   const writtenPaths = written.map((w) => w.path);
   const kept = ['/data', ...persisted];
 
-  if (atRisk.length === 0 && writtenPaths.length === 0 && !writableUnknown) {
+  if (atRisk.length === 0 && writtenPaths.length === 0 && !writableUnknown && gvisorBytes === 0) {
     return {
       ...base,
       at_risk: false,
@@ -804,14 +897,20 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
       'outside its mounts is unknown — reported as at-risk rather than as safe. '
     : '';
 
+  const gvisorSentence = gvisorBytes > 0
+    ? `It runs under gVisor, which keeps everything written to the container's own filesystem in one file; ` +
+      `that file holds ${humanBytes(gvisorBytes)} of writes outside the mounts, and gVisor does not show which ` +
+      'paths they are, so they are lost with the container. '
+    : '';
+
   const remedies = [];
   if (atRisk.length) remedies.push(atRisk.join(', '));
   if (writtenPaths.length) remedies.push(writtenPaths.join(', '));
 
   const reason =
-    atRisk.length && (writtenPaths.length || writableUnknown) ? 'undeclared-volumes+writable-layer'
+    atRisk.length && (writtenPaths.length || writableUnknown || gvisorBytes) ? 'undeclared-volumes+writable-layer'
       : atRisk.length ? 'undeclared-volumes'
-        : writtenPaths.length ? 'writable-layer'
+        : writtenPaths.length || gvisorBytes ? 'writable-layer'
           : 'writable-layer-unknown';
 
   return {
@@ -823,10 +922,11 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
     written_paths: writtenPaths,
     written_detail: written,
     writable_layer_unknown: writableUnknown,
+    gvisor_written_bytes: gvisorBytes,
     reason,
     summary:
       `Redeploying ${app.slug}/${env} destroys and recreates ${container}. ` +
-      volumeSentence + writtenSentence + unknownSentence +
+      volumeSentence + writtenSentence + gvisorSentence + unknownSentence +
       `These paths DO survive: ${kept.join(', ')}. ` +
       (remedies.length
         ? `To keep ${remedies.join(' and ')} across future deploys, add them to the app's volume_paths first, ` +

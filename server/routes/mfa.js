@@ -40,6 +40,29 @@ function challengeOr400(db, token, purpose, opts) {
   return found;
 }
 
+// A failed second step is a failed sign-in: one 'login-failed' row with the
+// method and reason, never the code or the mfa_token. A made-up token can be
+// sent without limit, so those rows are folded per address per minute.
+const SECOND_STEP_REASONS = {
+  verify: { bad_code: 'bad_mfa_code', bad_recovery_code: 'bad_mfa_code', replayed: 'mfa_code_replayed', rate_limited: 'rate_limited', not_enrolled: 'mfa_not_enrolled' },
+  enroll: { bad_enroll_code: 'bad_enroll_code', rate_limited: 'rate_limited', no_pending: 'enroll_expired', pending_expired: 'enroll_expired' },
+};
+function auditSecondStepFailure(userId, method, reason, ip) {
+  auditLogin(userId, 'failed', { method, reason, ip }, reason === 'mfa_token_invalid' ? { dedupeKey: `mfa_token_invalid:${userId ?? '-'}:${ip}` } : undefined);
+}
+function secondStepChallenge(db, token, purpose, method, ip) {
+  try {
+    return challengeOr400(db, token, purpose);
+  } catch (e) {
+    auditSecondStepFailure(null, method, 'mfa_token_invalid', ip);
+    throw e;
+  }
+}
+function secondStepCodeError(step, userId, method, result, ip) {
+  auditSecondStepFailure(userId, method, SECOND_STEP_REASONS[step][result.reason] || result.reason || 'bad_mfa_code', ip);
+  return codeError(result);
+}
+
 function sessionBody(session, user) {
   return {
     token: session.token,
@@ -65,10 +88,14 @@ router.post('/verify', (req, res) => {
   const sso = typeof mfa_token === 'string' && mfa.challengeMethod(db, mfa_token);
   if (!sso) refuseUnlessSsoOptional(db, req, { method: 'password+mfa' });
   if (!code || typeof code !== 'string') throw new AppError('code is required', 400, 'VALIDATION');
-  const { challenge, user } = challengeOr400(db, mfa_token, 'verify');
+  const stepMethod = `${sso || 'password'}+mfa`;
+  const { challenge, user } = secondStepChallenge(db, mfa_token, 'verify', stepMethod, ip);
   const result = mfa.verifyCode(db, user, code, { ip });
-  if (!result.ok) throw codeError(result);
-  if (!mfa.consumeChallenge(db, challenge.id)) throw new AppError('The sign-in step expired. Sign in again.', 400, 'MFA_TOKEN_INVALID');
+  if (!result.ok) throw secondStepCodeError('verify', user.id, stepMethod, result, ip);
+  if (!mfa.consumeChallenge(db, challenge.id)) {
+    auditSecondStepFailure(user.id, stepMethod, 'mfa_token_invalid', ip);
+    throw new AppError('The sign-in step expired. Sign in again.', 400, 'MFA_TOKEN_INVALID');
+  }
   const session = issueSession(db, req, res, user, challenge.app_id);
   markSessionMfa(db, session.token, result.method);
   // Strictly true: a truthy string from a hand-made request is not consent.
@@ -102,9 +129,9 @@ router.post('/enroll/confirm', (req, res) => {
   const ip = ipOf(req);
   const { mfa_token, code } = req.body || {};
   if (!code || typeof code !== 'string') throw new AppError('code is required', 400, 'VALIDATION');
-  const { challenge, user } = challengeOr400(db, mfa_token, 'enroll');
+  const { challenge, user } = secondStepChallenge(db, mfa_token, 'enroll', 'password+totp-enroll', ip);
   const result = mfa.activateEnrollment(db, user, code, { ip });
-  if (!result.ok) throw codeError(result);
+  if (!result.ok) throw secondStepCodeError('enroll', user.id, 'password+totp-enroll', result, ip);
   mfa.consumeChallenge(db, challenge.id);
   const session = issueSession(db, req, res, user, challenge.app_id);
   markSessionMfa(db, session.token, 'totp');

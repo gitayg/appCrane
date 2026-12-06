@@ -21,6 +21,18 @@
 // Docker network whose only way out is a proxy that tunnels to
 // registry.npmjs.org:443 and nothing else (egress.js); if that cannot be set
 // up, nothing runs. The image is pinned by digest, not by tag.
+//
+// A top-level `overrides[name]` string (measured with npm 10.9 in the helper
+// image and npm 11.19, 2026-12-06): `npm install <name>@<fixed>` fails with
+// EOVERRIDE whenever the override differs from the spec on the command line,
+// and rewriting the override to "^<fixed>" first still fails (the
+// command-line spec "<fixed>" differs from it). Direct: the override is the
+// "$<name>" reference for the npm run, then written as the final spec on the
+// host, which npm accepts against the new lockfile unchanged. Transitive: npm
+// 10 cannot resolve "$<name>" before the package is a direct dependency, so the
+// first install runs without the override, and the restored package.json
+// carries the final spec (the old one would pin an exact old version back).
+// An object-form override is refused for a person.
 
 import { execFile, execFileSync } from 'child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync, mkdirSync } from 'fs';
@@ -39,6 +51,7 @@ export const NPM_HELPER_MEMORY_MB = 1024;
 const TIMEOUT_MS = 180_000;
 const NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$/;
+const OVERRIDE_RANGE_RE = /^[0-9A-Za-z.^~<>=|*+ -]+$/;
 
 const SCRIPT = [
   'set -eu',
@@ -115,22 +128,39 @@ function scratchRoot() {
 }
 
 /**
+ * What the helper gets: the save style, the package.json npm runs on, the one
+ * put back in transitive mode, and how the package.json npm wrote is finished.
+ */
+export function prepareNpmBump({ packageJson, name, version, mode }) {
+  const pkg = JSON.parse(packageJson);
+  const save = mode === 'direct' && pinnedExactly(pkg, name) ? 'exact' : 'prefix';
+  const override = overrideRewrite(pkg, name, version, mode, save);
+  return {
+    save,
+    work: override ? withOverride(packageJson, name, override.during) : packageJson,
+    orig: override ? withOverride(packageJson, name, override.final) : packageJson,
+    finish: (written) => (override && mode === 'direct' ? withOverride(written, name, override.final) : written),
+  };
+}
+
+/**
  * Run the bump. Returns { packageJson, packageLock } as the bytes npm wrote.
  * Throws with the helper's stderr tail on failure.
  */
 export async function runNpmBump({ packageJson, packageLock, name, version, mode }) {
+  const prep = prepareNpmBump({ packageJson, name, version, mode });
+  const save = prep.save;
   const workDir = mkdtempSync(join(scratchRoot(), 'bump-'));
   const containerName = `appcrane-auto-patch-${randomBytes(6).toString('hex')}`;
   let proxy = null;
   try {
     proxy = await startEgressProxy({ image: NPM_HELPER_IMAGE, scratch: scratchRoot() });
     mkdirSync(join(workDir, 'orig'));
-    writeFileSync(join(workDir, 'package.json'), packageJson);
+    writeFileSync(join(workDir, 'package.json'), prep.work);
     writeFileSync(join(workDir, 'package-lock.json'), packageLock);
-    writeFileSync(join(workDir, 'orig', 'package.json'), packageJson);
+    writeFileSync(join(workDir, 'orig', 'package.json'), prep.orig);
     chmodSync(workDir, 0o777);
     for (const f of ['package.json', 'package-lock.json']) chmodSync(join(workDir, f), 0o666);
-    const save = mode === 'direct' && pinnedExactly(JSON.parse(packageJson), name) ? 'exact' : 'prefix';
     const args = npmHelperArgs({ workDir, name, version, mode, containerName, network: proxy.network, proxyUrl: proxy.url, save });
     await new Promise((res, rej) => {
       execFile('docker', args, { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
@@ -140,7 +170,7 @@ export async function runNpmBump({ packageJson, packageLock, name, version, mode
       });
     });
     return {
-      packageJson: readFileSync(join(workDir, 'package.json'), 'utf8'),
+      packageJson: prep.finish(readFileSync(join(workDir, 'package.json'), 'utf8')),
       packageLock: readFileSync(join(workDir, 'package-lock.json'), 'utf8'),
     };
   } finally {
@@ -150,6 +180,48 @@ export async function runNpmBump({ packageJson, packageLock, name, version, mode
 }
 
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
+
+const hasOwn = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * The top-level `overrides[name]` to rewrite around the npm run, or null when
+ * there is none to touch (absent, or the "$name" reference, which follows the
+ * dependency by itself). `during` is what npm sees (undefined: no override);
+ * `final` is what the app keeps: the spec npm writes for the dependency in
+ * direct mode (exact when the dependency is pinned, else ^version), and in
+ * transitive mode exact when the override was an exact version, else
+ * ^version. Throws on an object form or a non-range string (alias, URL,
+ * path): a person decides those.
+ */
+export function overrideRewrite(pkg, name, version, mode, save = 'prefix') {
+  if (!hasOwn(pkg?.overrides, name)) return null;
+  const cur = pkg.overrides[name];
+  if (cur && typeof cur === 'object') throw new Error(`package.json overrides ${name} with a nested object; a person must update that override`);
+  if (typeof cur !== 'string') throw new Error(`package.json overrides ${name} with ${JSON.stringify(cur)}; a person must update that override`);
+  if (cur.startsWith('$')) return null;
+  if (!OVERRIDE_RANGE_RE.test(cur)) throw new Error(`package.json overrides ${name} with ${JSON.stringify(cur)}, which is not a version range; a person must update that override`);
+  const exact = mode === 'direct' ? save === 'exact' : VERSION_RE.test(cur.trim());
+  return { during: mode === 'direct' ? `$${name}` : undefined, final: exact ? version : `^${version}` };
+}
+
+/** package.json text with overrides[name] set (undefined removes it), keeping its indent and line ends. */
+export function withOverride(text, name, value) {
+  const pkg = JSON.parse(text);
+  pkg.overrides[name] = value;
+  const indent = text.match(/^\{\r?\n([ \t]+)/)?.[1] ?? 2;
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const out = JSON.stringify(pkg, null, indent).replace(/\n/g, nl);
+  return /\r?\n$/.test(text) ? out + nl : out;
+}
+
+function withoutOverride(pkg, name) {
+  if (!hasOwn(pkg?.overrides, name)) return pkg;
+  const { [name]: _drop, ...rest } = pkg.overrides;
+  return { ...pkg, overrides: rest };
+}
+
+// A plain range string that runNpmBump rewrites (not the "$name" reference).
+const rewritable = (pkg, name) => hasOwn(pkg?.overrides, name) && typeof pkg.overrides[name] === 'string' && !pkg.overrides[name].startsWith('$');
 
 function stable(v) {
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
@@ -225,12 +297,19 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
     return { ok: false, problems: [`a manifest is not valid JSON: ${e.message}`], changed: [] };
   }
 
+  const ovMoved = rewritable(bPkg, name);
   if (mode === 'transitive') {
-    if (before.packageJson !== after.packageJson) problems.push('package.json changed for a transitive dependency');
+    if (before.packageJson !== after.packageJson) {
+      const want = ovMoved && VERSION_RE.test(bPkg.overrides[name].trim()) ? toVersion : `^${toVersion}`;
+      const onlyOverride = ovMoved && aPkg?.overrides?.[name] === want && same(withoutOverride(bPkg, name), withoutOverride(aPkg, name));
+      if (!onlyOverride) problems.push('package.json changed for a transitive dependency');
+    }
   } else {
     const sec = sectionOf(bPkg, name);
     if (!sec || sectionOf(aPkg, name) !== sec) problems.push(`${name} moved out of package.json ${sec || 'dependencies'}`);
-    if (!same(withoutTarget(bPkg, name), withoutTarget(aPkg, name))) problems.push('package.json changed beyond the range of ' + name);
+    const strip = (p) => withoutTarget(ovMoved ? withoutOverride(p, name) : p, name);
+    if (!same(strip(bPkg), strip(aPkg))) problems.push('package.json changed beyond the range of ' + name);
+    if (ovMoved && sec && aPkg?.overrides?.[name] !== aPkg?.[sec]?.[name]) problems.push(`the override of ${name} is ${JSON.stringify(aPkg?.overrides?.[name])}, not the dependency's ${JSON.stringify(aPkg?.[sec]?.[name])}`);
     if (sec && pinnedExactly(bPkg, name) && aPkg?.[sec]?.[name] !== toVersion) problems.push(`${name} was pinned to an exact version and is now ${JSON.stringify(aPkg?.[sec]?.[name])}, not ${toVersion}`);
   }
 

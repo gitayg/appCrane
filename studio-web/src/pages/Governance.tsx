@@ -7,6 +7,7 @@ import { RiskSection } from '../components/governance/RiskSection'
 import { ApprovalsSection } from '../components/governance/ApprovalsSection'
 import { PatchSection } from '../components/governance/PatchSection'
 import { ChangesSection } from '../components/governance/ChangesSection'
+import { AttestationSection } from '../components/governance/AttestationSection'
 
 // The dashboard has no global link colour; the browser default is unreadable on the dark theme.
 const GOV_CSS = '.gov a:not(.stat) { color: var(--accent); } .gov a.stat:hover { border-color: var(--accent); } .gov details > summary { color: var(--accent); }'
@@ -83,6 +84,7 @@ export function Governance() {
             days={o.window.days}
             onCsv={() => downloadExport('/api/governance/production-changes.csv', 'production-changes.csv').catch(fail)}
           />
+          <AttestationSection />
         </>
       )}
     </div>
