@@ -19,6 +19,8 @@ process.env.LOG_LEVEL = 'error';
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// This file creates more apps than the free limit (server/services/appLimit.js).
+(await import('../server/services/appLimit.js'))._setAppLimitForTests({ source: 'licence', limit: null });
 const db = getDb();
 db.prepare("INSERT INTO role_permissions (permission, role, granted) VALUES ('platform.create_app', 'user', 1) ON CONFLICT(permission, role) DO UPDATE SET granted = 1").run();
 

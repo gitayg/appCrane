@@ -1,30 +1,33 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
-import { useFlash, FocusTextarea } from '../formHelpers'
+import { useFlash, FocusTextarea, FocusInput } from '../formHelpers'
+import { LICENCE_CONTACT_URL, announceLicenceChanged, type AppsLimit } from './appsLimit'
 
-type Feature = 'audit_streams' | 'gvisor' | 'egress' | 'coder'
 type Status = {
-  package: { installed: boolean; version: string | null; error: string | null }
-  licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; features: string[] }
-  enforced: boolean
-  features: Record<Feature, { licensed: boolean; source: string }>
+  licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; trial?: boolean }
+  apps?: AppsLimit
   install_id: string
-}
-
-const CONTACT = 'https://appcrane.dev/contact.html'
-const NAMES: Record<Feature, string> = {
-  audit_streams: 'Audit streams (send audit events to a SIEM)',
-  gvisor: 'gVisor sandboxed containers',
-  egress: 'Outbound access control (egress allow-lists)',
-  coder: 'Coder, Ask and AI agent runs',
 }
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
 
+function AppsLine({ apps, licence }: { apps: AppsLimit; licence: Status['licence'] }) {
+  if (!apps.unlimited && apps.limit != null) {
+    return (
+      <div>
+        Apps: <b>{apps.count} of {apps.limit}</b>
+        {apps.at_limit && <span style={{ color: 'var(--yellow, #f59e0b)' }}> (limit reached: existing apps keep running, new apps cannot be added)</span>}
+      </div>
+    )
+  }
+  if (apps.source === 'trial') return <div>Apps: <b>{apps.count}</b>, unlimited during the trial, until {day(licence.expires_at)}.</div>
+  return <div>Apps: <b>{apps.count}</b>, unlimited. Licensed to <b>{licence.licensee}</b>.</div>
+}
+
 /**
- * AppCrane Pro licence (/api/pro): what this server's licence covers, the
- * install ID a licence is issued for, and paste / remove. Nothing is switched
- * off without a licence yet.
+ * AppCrane licence (/api/pro): how many apps this server has against its
+ * limit, the install ID a licence is issued for, a self-service trial key,
+ * and paste / remove.
  */
 export function ProCard() {
   const [status, setStatus] = useState<Status | null>(null)
@@ -32,6 +35,10 @@ export function ProCard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, flashSaved] = useFlash()
+  const [email, setEmail] = useState('')
+  const [trialBusy, setTrialBusy] = useState(false)
+  const [trialSent, setTrialSent] = useState<string | null>(null)
+  const [trialError, setTrialError] = useState<string | null>(null)
 
   useEffect(() => { adminApi.get<Status>('/api/pro').then(setStatus).catch(() => {}) }, [])
 
@@ -39,6 +46,7 @@ export function ProCard() {
     setBusy(true); setError(null)
     try {
       setStatus(await action())
+      announceLicenceChanged()
       setText('')
       flashSaved()
     } catch (e) {
@@ -50,24 +58,40 @@ export function ProCard() {
 
   const save = () => run(() => adminApi.put<Status>('/api/pro/licence', { licence: text.trim() }))
   const remove = () => {
-    if (!window.confirm('Remove the AppCrane Pro licence from this server?')) return
+    if (!window.confirm('Remove the licence from this server? Existing apps keep running, but no new app can be added above the free limit.')) return
     run(() => adminApi.del<Status>('/api/pro/licence'))
   }
 
+  async function startTrial(e: React.FormEvent) {
+    e.preventDefault()
+    setTrialBusy(true); setTrialError(null); setTrialSent(null)
+    try {
+      const r = await adminApi.post<{ status: string; email: string }>('/api/pro/trial', { email: email.trim() })
+      setTrialSent(r.email || email.trim())
+    } catch (err) {
+      setTrialError(err instanceof Error ? err.message : 'Request failed')
+    } finally {
+      setTrialBusy(false)
+    }
+  }
+
   const lic = status?.licence
+  const fullLicence = !!(lic?.present && lic.valid && !lic.trial)
+  const freeLimit = status?.apps && !status.apps.unlimited && status.apps.limit != null ? status.apps.limit : 5
   return (
     <div className="setting-card">
-      <h3>AppCrane Pro</h3>
+      <h3>AppCrane licence</h3>
       <p>
-        A licence key unlocks the AppCrane Pro features on this server. For now every feature keeps working with or
-        without a licence; this card shows what your licence covers.
+        Every AppCrane feature is free. Without a licence this server can have up to {freeLimit} apps; a licence
+        removes that limit. Apps above the limit keep running and deploying; only adding a new app is refused.
       </p>
       {status && (
         <div style={{ fontSize: '.85rem', marginBottom: 8 }}>
+          {status.apps && lic && <AppsLine apps={status.apps} licence={lic} />}
           {!lic?.present && <div>No licence.</div>}
           {lic?.present && lic.valid && (
             <div>
-              Licensed to <b>{lic.licensee}</b>, valid until {day(lic.expires_at)}.
+              {lic.trial ? 'Trial licence' : <>Licensed to <b>{lic.licensee}</b></>}, valid until {day(lic.expires_at)}.
               {lic.in_grace && (
                 <div style={{ color: 'var(--yellow, #f59e0b)' }}>
                   This licence expired on {day(lic.expires_at)}. It keeps working for a short grace period; request a renewal now.
@@ -79,21 +103,36 @@ export function ProCard() {
             <div style={{ color: 'var(--red)' }}>The saved licence is not valid: {lic.reason}.</div>
           )}
           <div style={{ color: 'var(--dim)', marginTop: 4 }}>
-            Pro package: {status.package.installed ? `installed, version ${status.package.version}` : 'not installed (the features below are built in for now)'}
-            {status.package.error && <span style={{ color: 'var(--red)' }}> ({status.package.error})</span>}
-          </div>
-          <ul style={{ margin: '6px 0', paddingLeft: 18 }}>
-            {(Object.keys(NAMES) as Feature[]).map(f => (
-              <li key={f}>
-                {NAMES[f]}: {status.features[f]?.licensed ? 'Included in your licence' : <span style={{ color: 'var(--dim)' }}>Not licensed</span>}
-              </li>
-            ))}
-          </ul>
-          <div style={{ color: 'var(--dim)' }}>
             This server's install ID (send it when you ask for a licence): <code>{status.install_id}</code>
           </div>
         </div>
       )}
+
+      {status && !fullLicence && (
+        <form onSubmit={startTrial} style={{ margin: '10px 0', fontSize: '.85rem' }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>Start a 30-day trial</div>
+          <div style={{ color: 'var(--dim)', marginBottom: 6 }}>
+            A trial key allows any number of apps for 30 days. AppCrane emails it to the address you enter.
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <FocusInput
+              type="email"
+              required
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              aria-label="Email address for the trial key"
+              style={{ flex: '1 1 220px', maxWidth: 320 }}
+            />
+            <button type="submit" className="btn" disabled={trialBusy || !email.trim()}>
+              {trialBusy ? 'Sending...' : 'Email me a trial key'}
+            </button>
+          </div>
+          {trialSent && <div style={{ color: 'var(--green, #22c55e)', marginTop: 6 }}>Key sent to {trialSent}. Paste it below when it arrives.</div>}
+          {trialError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{trialError}</div>}
+        </form>
+      )}
+
       <FocusTextarea
         value={text}
         onChange={e => setText(e.target.value)}
@@ -103,7 +142,7 @@ export function ProCard() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
         <button className="btn btn-accent" onClick={save} disabled={busy || !text.trim()}>{busy ? 'Saving...' : 'Save'}</button>
         {lic?.present && <button className="btn" onClick={remove} disabled={busy}>Remove</button>}
-        <a href={CONTACT} target="_blank" rel="noopener noreferrer">Request a licence key</a>
+        <a href={LICENCE_CONTACT_URL} target="_blank" rel="noopener noreferrer">Request a licence key</a>
         {saved && <span className="saved-msg">Saved</span>}
       </div>
       {error && <div style={{ fontSize: '.82rem', color: 'var(--red)', marginTop: 6 }}>{error}</div>}

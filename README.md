@@ -1012,25 +1012,31 @@ path is the security boundary — the ingress isn't.
 
 Node.js 24, Express 5, SQLite, Docker, Caddy 2, SAML/OIDC/SCIM, AES-256-GCM, Commander.js, Ubuntu 22.04+
 
-## AppCrane Pro
+## Licence: 5 apps free, more with a key
 
-AppCrane Pro is the commercial part of AppCrane, unlocked with a licence key. It covers four
-features: **audit streams** (sending audit events to a SIEM), **gVisor** sandboxed containers,
-**egress** (outbound access control) and the **coder** (coder sessions, Ask and AI agent runs).
+Every AppCrane feature is free on every install, including audit streams, gVisor sandboxed
+containers, egress control and the coder. Without a licence a server can have up to **5 apps**
+(one app = its sandbox and production; deleted apps don't count). A licence key removes the
+limit. Apps above the limit keep running and deploying; only adding a new app is refused
+(HTTP 402 `APP_LIMIT`, on the dashboard, `POST /api/apps`, adopt and the MCP create tools).
 
-**Nothing is gated yet**: every one of these features still ships in this repository and keeps
-working with or without a licence. A platform admin sees what a licence covers on Settings >
-Security > AppCrane Pro, where they can paste or remove one and copy the server's install ID
-(a licence is issued for one install ID). To request a key: https://appcrane.dev/contact.html
+A platform admin manages the licence on Settings > Security > AppCrane licence: paste or remove
+a key, copy the server's install ID (a key is issued for one install ID), or start a **30-day
+trial** with unlimited apps, which is emailed to the address given. A licensed server shows a
+"Pro" badge next to the logo ("Pro trial" during a trial). To request a key:
+https://appcrane.dev/contact.html#pro-licence
 
 | Route | Who | What |
 |---|---|---|
-| `GET /api/pro` | platform admin | licence status (licensee, features, expiry, grace), Pro package installed/version, the four features, the install ID. Never the licence text. |
+| `GET /api/pro/apps-limit` | signed-in user | `{ count, limit, unlimited, source, near_limit, at_limit }`; `source` is `free`, `licence` or `trial`. |
+| `GET /api/pro` | platform admin | licence status (licensee, expiry, grace, trial), the app limit, the install ID. Never the licence text. |
 | `PUT /api/pro/licence` `{ licence }` | platform admin, step-up | checks the key before storing it; an invalid key is refused with the reason (400) and the current one is kept. Audited `pro-licence-set`. |
 | `DELETE /api/pro/licence` | platform admin, step-up | removes it. Audited `pro-licence-removed`. |
+| `POST /api/pro/trial` `{ email }` | platform admin, step-up | asks the trial service (`APPCRANE_TRIAL_URL`, default `https://trial.appcrane.dev/v1/trial`) to email a 30-day key for this install ID. One trial per install. |
 
-Licences are verified offline (Ed25519), at boot and every hour; one keeps working for 14 days
-after it expires.
+Licences are verified offline (Ed25519). A licence key may carry an app limit (`max_apps`);
+without one it is unlimited, and it keeps working for 14 days after it expires. A trial key is
+signed with a separate key, lasts at most 31 days and has no grace period.
 
 ## License
 

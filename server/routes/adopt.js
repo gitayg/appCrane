@@ -19,6 +19,7 @@ function send(res, e) {
   const body = { code: e.code && typeof e.code === 'string' ? e.code : status === 403 ? 'FORBIDDEN' : 'ADOPT_FAILED', message: e.message };
   if (e.tool) body.tool = e.tool;
   if (e.appSlug) body.app = e.appSlug;
+  if (e.publicDetails && typeof e.publicDetails === 'object') Object.assign(body, e.publicDetails);
   res.status(status).json({ error: body });
 }
 

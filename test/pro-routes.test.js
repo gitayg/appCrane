@@ -184,12 +184,13 @@ test('the card calls the routes the server serves, through adminApi (step-up awa
   assert.match(card, /adminApi\.get<Status>\('\/api\/pro'\)/);
   assert.match(card, /adminApi\.put<Status>\('\/api\/pro\/licence', \{ licence: text\.trim\(\) \}\)/);
   assert.match(card, /adminApi\.del<Status>\('\/api\/pro\/licence'\)/);
-  assert.match(card, /https:\/\/appcrane\.dev\/contact\.html/);
+  assert.match(card, /adminApi\.post<[^>]+>\('\/api\/pro\/trial'/);
+  assert.match(card, /LICENCE_CONTACT_URL/);
+  assert.match(web('components/pro/appsLimit.ts'), /https:\/\/appcrane\.dev\/contact\.html#pro-licence/);
 });
 
 test('the card reads the fields the status returns', () => {
-  for (const f of ['install_id', 'licensee', 'expires_at', 'in_grace', 'installed', 'version', 'licensed']) {
+  for (const f of ['install_id', 'licensee', 'expires_at', 'in_grace', 'trial', 'apps', 'count', 'unlimited']) {
     assert.match(card, new RegExp(`\\b${f}\\b`), f);
   }
-  for (const f of ['audit_streams', 'gvisor', 'egress', 'coder']) assert.match(card, new RegExp(`\\b${f}:`), f);
 });

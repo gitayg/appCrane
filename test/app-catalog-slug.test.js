@@ -70,6 +70,8 @@ const noDocker = dockerOk ? false : 'no reachable Docker daemon on this host';
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// This file creates more apps than the free limit (server/services/appLimit.js).
+(await import('../server/services/appLimit.js'))._setAppLimitForTests({ source: 'licence', limit: null });
 const db = getDb();
 // This file exercises a real daemon, not memory admission (test/memory-admission.test.js); a busy
 // Docker host must not refuse its containers.

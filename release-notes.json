@@ -1,4 +1,9 @@
 {
+  "2.159.0": [
+    "Every AppCrane feature is now free, including audit streams, gVisor sandboxes, outbound access control and the coder. Without a licence a server can have up to 5 apps; a licence key removes that limit. Servers that already have more than 5 apps keep every app running and deploying; only adding another app is refused until a licence is installed.",
+    "Settings > Security has a new AppCrane licence card: it shows how many apps the server has against its limit, takes a licence key, and can email a 30-day trial key with unlimited apps. The Add Application, Adopt and Catalogue screens warn when one free app is left and explain how to add more at the limit.",
+    "A licensed server shows a Pro badge next to the AppCrane logo, or Pro trial during a trial."
+  ],
   "2.158.10": [
     "Servers that run in FIPS mode now install a web server build without the vulnerable go-jose v3 library. A FIPS server picks it up the next time its web server is reinstalled."
   ],

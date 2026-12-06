@@ -38,6 +38,8 @@ const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { releasePendingPortAfterRecreate } = await import('../server/services/tcpIngress.js');
 initDb();
+// This file creates more apps than the free limit (server/services/appLimit.js).
+(await import('../server/services/appLimit.js'))._setAppLimitForTests({ source: 'licence', limit: null });
 const db = getDb();
 
 const {

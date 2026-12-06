@@ -8,6 +8,7 @@ import { getDb } from '../db.js';
 import { requireAuth, requireAdmin, requireAppAccess } from '../middleware/auth.js';
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
 import { getNextSlot, getPortsForSlot } from '../services/portAllocator.js';
+import { assertMayCreateApp } from '../services/appLimit.js';
 import { encrypt, generateApiKey, hashApiKey } from '../services/encryption.js';
 import { AppError } from '../utils/errors.js';
 import { slugRefusal, slugTakenRefusal } from '../utils/slugPolicy.js';
@@ -621,6 +622,7 @@ router.post('/', requireAuth, auditMiddleware('app-create'), async (req, res) =>
   if (!userHasPlatformPermission(req.user, 'platform.create_app')) {
     throw new AppError('You do not have permission to create apps.', 403, 'FORBIDDEN');
   }
+  assertMayCreateApp();
 
   const { name, slug, domain, description, category, source_type, github_url, branch, github_token, max_ram_mb, max_cpu_percent, visibility, public_access, image_ref, container_port, health_path, catalog_slug } = req.body;
 
@@ -754,6 +756,7 @@ router.post('/', requireAuth, auditMiddleware('app-create'), async (req, res) =>
   // domain is a custom override only — routing uses CRANE_DOMAIN/slug by default
   const appDomain = domain || null;
 
+  assertMayCreateApp(db); // no await between this and the insert
   const result = db.prepare(`
     INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, image_ref, container_port, health_path, catalog_slug, image_retention)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

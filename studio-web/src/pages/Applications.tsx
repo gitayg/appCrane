@@ -18,6 +18,8 @@ import { usePeek, type PeekCtx } from '../hooks/usePeek'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useMe, isAdmin, canCreateApps } from '../hooks/useMe'
 import { BugPanel } from '../components/runtime-topbar/BugPanel'
+import { AppLimitNotice } from '../components/pro/AppLimitNotice'
+import { fetchAppsLimit, type AppsLimit } from '../components/pro/appsLimit'
 import { defineCraneAppTopbar } from '../topbar-element/entry'
 import { SAND_HIDDEN_HINT } from '../topbar-element/CraneAppTopbar'
 import { Icon } from '../components/icons'
@@ -123,6 +125,9 @@ interface PromptModal {
   // v2.7.15: independently-copyable sections (e.g. "Managed Code" vs
   // "Unmanaged (GitHub)") so the user copies just the path they want.
   sections?: { label: string; text: string }[]
+  // The free app limit, read before an onboarding key is issued: at the
+  // limit the modal shows only the notice, since the create would be refused.
+  limit?: AppsLimit | null
 }
 
 type SortKey = 'name' | 'visibility' | 'category' | 'ram' | 'cpu' | 'images' | 'storage'
@@ -829,6 +834,11 @@ export function Applications() {
   // until v3.0.)
 
   async function generateAgentKey() {
+    const limit = await fetchAppsLimit().catch(() => null)
+    if (limit?.at_limit) {
+      setPromptModal({ open: true, title: 'Add Application', limit })
+      return
+    }
     let failReason = ''
     // v2.7.4: ALWAYS issue a personal MCP key for the logged-in user — admins
     // included. Previously admins got a throwaway role:admin onboarding-agent
@@ -1032,6 +1042,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
       open: true,
       title: 'Add Application',
       key,
+      limit,
       sections: [
         { label: 'Managed Code', text: managedPrompt },
         { label: 'Unmanaged (GitHub)', text: githubPrompt },
@@ -1201,6 +1212,15 @@ STEP 3 - In any terminal run \`claude\`, then paste:
     <div className="prompt-overlay" onClick={() => setPromptModal({ open: false })}>
       <div className="prompt-modal" onClick={e => e.stopPropagation()}>
         <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: 16 }}>{promptModal.title ?? 'API Key'}</div>
+        {promptModal.limit?.at_limit ? (
+          <>
+            <AppLimitNotice limit={promptModal.limit} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              <button className="btn" onClick={() => setPromptModal({ open: false })}>Close</button>
+            </div>
+          </>
+        ) : (<>
+        {promptModal.limit?.near_limit && <div style={{ marginBottom: 12 }}><AppLimitNotice limit={promptModal.limit} /></div>}
         <div style={{ background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 7, padding: '10px 14px', fontFamily: 'monospace', fontSize: '.85rem', wordBreak: 'break-all', marginBottom: 12, cursor: 'text', userSelect: 'all' }}>
           {promptModal.key}
         </div>
@@ -1250,6 +1270,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
         <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <button className="btn" onClick={() => setPromptModal({ open: false })}>Close</button>
         </div>
+        </>)}
       </div>
     </div>
   )

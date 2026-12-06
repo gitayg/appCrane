@@ -16,6 +16,7 @@ import { buildsInFlightOf, isConnectionDrop, waitForNewVersion, type BuildsInFli
 import { serverDate } from '../utils/serverDate'
 import { setClientErrorVersion } from '../lib/clientErrors'
 import { setVisibleInterval } from '../utils/visibleInterval'
+import { useAppsLimit } from './pro/appsLimit'
 
 interface NavItem { id: string; label: string; href: string; icon: ReactElement; external?: boolean; platformAdminOnly?: boolean; adminOnly?: boolean; ownerOrAdmin?: boolean }
 interface NavApp {
@@ -164,6 +165,8 @@ export function Layout({ children, subItems, activeSub }: Props) {
   })
   const [mobileOpen, setMobileOpen] = useState(false)
   const collapsed = !pinned && !peek && !mobileOpen
+  const appsLimit = useAppsLimit()
+  const licensed = appsLimit?.source === 'licence' || appsLimit?.source === 'trial'
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
   const [userName, setUserName] = useState('')
   // v2.5.9: AppCrane version + update info is platform_admin-only. We
@@ -716,6 +719,12 @@ export function Layout({ children, subItems, activeSub }: Props) {
         <div className="sidebar-logo-section">
           <a href="/dashboard" className="sidebar-logo">
             App<span>Crane</span>
+            {licensed && !collapsed && (
+              <span className={`sidebar-logo-pro${appsLimit?.source === 'trial' ? ' sidebar-logo-pro-trial' : ''}`}
+                title={appsLimit?.source === 'trial' ? 'AppCrane Pro trial: unlimited apps for 30 days' : 'AppCrane Pro: licensed, unlimited apps'}>
+                {appsLimit?.source === 'trial' ? 'Pro trial' : 'Pro'}
+              </span>
+            )}
           </a>
           {/* v2.14.1: the version + update pill lives in the sidebar (moved
               from the topbar). Platform-admin only; hidden in the icon rail. */}

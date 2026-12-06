@@ -5,12 +5,12 @@ import { getDb } from '../db.js';
 import { installId } from '../services/installCheckin.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
-import { LICENCE_PUBLIC_KEYS, verifyLicence } from './licence.js';
+import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence.js';
 
-// The AppCrane Pro registry. Step 1 of the open-core split (see the
-// appcrane-pro DESIGN.md): it verifies the licence and reports, and gates
-// nothing. Every Pro feature still ships in this repository, so has() is true
-// for all of them and `enforced` is false.
+// The AppCrane Pro registry. Every feature is free on every install, so has()
+// is true for all of them. The licence only lifts the app limit (at most
+// FREE_APP_LIMIT apps without one, services/appLimit.js); this file verifies
+// and reports it.
 
 export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder']);
 export const LICENCE_SETTING = 'pro_licence';
@@ -18,7 +18,7 @@ export const CONTACT_URL = 'https://appcrane.dev/contact.html';
 const REFRESH_MS = 60 * 60 * 1000;
 
 const EMPTY_PACKAGE = { installed: false, version: null, error: null };
-const EMPTY_LICENCE = { present: false, valid: false, reason: null, licensee: null, expires_at: null, in_grace: false, features: [] };
+const EMPTY_LICENCE = { present: false, valid: false, reason: null, licensee: null, expires_at: null, in_grace: false, trial: false, max_apps: null, features: [] };
 
 let state = { package: EMPTY_PACKAGE, licence: EMPTY_LICENCE };
 let testState = null;
@@ -32,9 +32,14 @@ export function licencePublicKeys() {
   return testState?.publicKeys || LICENCE_PUBLIC_KEYS;
 }
 
+/** Trial public keys (tests may replace them). */
+export function licenceTrialKeys() {
+  return testState?.trialKeys || TRIAL_PUBLIC_KEYS;
+}
+
 /** verifyLicence against this server's install ID and the configured keys. */
 export function checkLicence(text, { dataDir = process.env.DATA_DIR || './data', now } = {}) {
-  return verifyLicence(text, { publicKeys: licencePublicKeys(), installId: installId(dataDir), ...(now && { now }) });
+  return verifyLicence(text, { publicKeys: licencePublicKeys(), trialKeys: licenceTrialKeys(), installId: installId(dataDir), ...(now && { now }) });
 }
 
 async function probePackage(dataDir) {
@@ -63,6 +68,8 @@ function readLicence(db, dataDir) {
     licensee: v.licensee ?? null,
     expires_at: v.expires_at ?? null,
     in_grace: v.in_grace,
+    trial: v.valid ? v.trial : false,
+    max_apps: v.valid ? v.max_apps : null,
     features: v.features.filter((f) => PRO_FEATURES.includes(f)),
   };
 }
@@ -87,21 +94,18 @@ export function startProChecks() {
   }
 }
 
-const enforced = () => testState?.enforced === true;
 const licensed = (f) => state.licence.valid && state.licence.features.includes(f);
 
 export function proStatus() {
   const features = {};
   for (const f of PRO_FEATURES) features[f] = { licensed: licensed(f), source: 'builtin' };
-  return { package: { ...state.package }, licence: { ...state.licence, features: [...state.licence.features] }, enforced: enforced(), features };
+  return { package: { ...state.package }, licence: { ...state.licence, features: [...state.licence.features] }, enforced: false, features };
 }
 
-/** Whether a Pro feature may run. True for every feature until enforcement ships. */
+/** Whether a Pro feature may run: always, every feature is free. */
 export function has(feature) {
   assertKnown(feature);
-  if (testState?.has && Object.prototype.hasOwnProperty.call(testState.has, feature)) return testState.has[feature] === true;
-  if (!enforced()) return true;
-  return licensed(feature);
+  return true;
 }
 
 export function requirePro(feature) {
@@ -110,8 +114,8 @@ export function requirePro(feature) {
 }
 
 /**
- * Tests: null resets. { publicKeys?: string[], enforced?: boolean,
- * has?: { feature: boolean }, licence?: object, package?: object }.
+ * Tests: null resets. { publicKeys?: string[], trialKeys?: string[],
+ * licence?: object, package?: object }.
  */
 export function _setProForTests(next) {
   testState = next || null;

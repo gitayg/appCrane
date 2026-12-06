@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { PasswordInput } from '../secret/PasswordInput'
 import type { AdoptResult, Analysis } from './adoptTypes'
+import { AppLimitError } from '../pro/AppLimitNotice'
+import { contactUrlOf, isAppLimitError } from '../pro/appsLimit'
 
 interface Props {
   analysis: Analysis
@@ -23,12 +25,14 @@ export function AdoptForm({ analysis, onAdopted }: Props) {
   const [ack, setAck] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [limitError, setLimitError] = useState<{ message: string; contactUrl: string } | null>(null)
   const critical = r.risk_counts.critical > 0
 
   async function adopt(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    setLimitError(null)
     try {
       const env_vars = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== ''))
       const res = await adminApi.post<AdoptResult>(`/api/adopt/${encodeURIComponent(analysis.id)}/adopt`, {
@@ -38,7 +42,8 @@ export function AdoptForm({ analysis, onAdopted }: Props) {
       setValues({})
       onAdopted(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (isAppLimitError(err)) setLimitError({ message: err.message, contactUrl: contactUrlOf(err.details) })
+      else setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -117,6 +122,7 @@ export function AdoptForm({ analysis, onAdopted }: Props) {
         <span style={{ marginLeft: 10, color: 'var(--dim)', fontSize: '.78rem' }}>Production is never touched; promote from the app later.</span>
       </div>
       {error && <div style={{ color: '#fca5a5', fontSize: '.85rem' }}>{error}</div>}
+      {limitError && <AppLimitError message={limitError.message} contactUrl={limitError.contactUrl} />}
     </form>
   )
 }

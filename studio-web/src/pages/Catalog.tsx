@@ -6,6 +6,8 @@ import { getMongoProvisionView, type MongoProvisionView, type MongoMissing } fro
 import { useAppTabs } from '../components/AppTabsContext'
 import { serverDate } from '../utils/serverDate'
 import { PasswordInput } from '../components/secret/PasswordInput'
+import { AppLimitNotice, AppLimitError } from '../components/pro/AppLimitNotice'
+import { useAppsLimit, contactUrlOf, isAppLimitError, LICENCE_CONTACT_URL } from '../components/pro/appsLimit'
 
 // v2.59.x: the app catalogue — 76 curated self-hostable business apps, readable
 // by EVERY logged-in user and deployable by whoever holds `platform.create_app`.
@@ -1062,6 +1064,10 @@ function InstallDialog({ entry, onClose, onCreated }: {
   const [versionsLoading, setVersionsLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 402 APP_LIMIT from POST /api/apps: the server's free app limit, shown with
+  // the way out rather than as a plain failure.
+  const [limitError, setLimitError] = useState<{ message: string; contactUrl: string } | null>(null)
+  const appsLimit = useAppsLimit()
   // A duplicate slug is not a generic error and is not rendered as one — see
   // the 409 branch in submit().
   const [takenSlug, setTakenSlug] = useState<string | null>(null)
@@ -1135,6 +1141,7 @@ function InstallDialog({ entry, onClose, onCreated }: {
   const externalDbIncomplete = !dbHost.trim() || !dbName.trim() || !dbUser.trim() || !dbPassword
 
   const blockers: string[] = []
+  if (appsLimit?.at_limit || limitError) blockers.push('room for another app (this server is at its free app limit)')
   if (!name.trim()) blockers.push('a name')
   if (!slugOk) blockers.push('a slug of lowercase letters, digits and dashes')
   if (!branchOk) blockers.push('a git ref of letters, digits and . _ / -')
@@ -1161,6 +1168,7 @@ function InstallDialog({ entry, onClose, onCreated }: {
   async function submit() {
     setSubmitting(true)
     setError(null)
+    setLimitError(null)
     setTakenSlug(null)
     setWarning(null)
     // Variable NAMES this page wrote itself — the generated secrets and the
@@ -1267,8 +1275,21 @@ function InstallDialog({ entry, onClose, onCreated }: {
         )
         setDone({ slug, name: name.trim(), deploying: false, provisioned: false, injectedEnv: [], wroteEnv })
       } catch (err) {
-        setError('Creating the app failed: ' + (err instanceof Error ? err.message : String(err)))
+        if (isAppLimitError(err)) setLimitError({ message: err.message, contactUrl: contactUrlOf(err.details) })
+        else setError('Creating the app failed: ' + (err instanceof Error ? err.message : String(err)))
       }
+      setSubmitting(false)
+      return
+    }
+    if (res.status === 402) {
+      const payload = await res.json().catch(() => ({}))
+      const err = (payload as { error?: { code?: string; message?: string } & Record<string, unknown> })?.error
+      if (err?.code === 'APP_LIMIT') {
+        setLimitError({ message: err.message || 'This server is at its free app limit.', contactUrl: contactUrlOf(err) })
+        setSubmitting(false)
+        return
+      }
+      setError('Creating the app failed: ' + (err?.message || 'HTTP 402') + '. No database was provisioned and no deploy was started.')
       setSubmitting(false)
       return
     }
@@ -1522,8 +1543,11 @@ function InstallDialog({ entry, onClose, onCreated }: {
                 <button className="btn" onClick={onCreated}>Back to the catalogue</button>
               </div>
             </>
+          ) : appsLimit?.at_limit ? (
+            <AppLimitNotice limit={appsLimit} />
           ) : (
             <>
+              {!limitError && <AppLimitNotice limit={appsLimit} />}
               <p style={{ margin: 0, color: 'var(--dim)', lineHeight: 1.5 }}>
                 {entry.short}
                 {entry.license ? <> · Licence <code style={{ fontFamily: 'monospace' }}>{entry.license}</code></> : null}
@@ -1994,11 +2018,12 @@ function InstallDialog({ entry, onClose, onCreated }: {
                   {error}
                 </div>
               )}
+              {limitError && <AppLimitError message={limitError.message} contactUrl={limitError.contactUrl || LICENCE_CONTACT_URL} />}
             </>
           )}
         </div>
 
-        {!done && (
+        {!done && !appsLimit?.at_limit && (
           <div style={{ padding: '10px 16px', borderTop: '1px solid var(--border)', background: 'var(--surface2)', display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ fontSize: '.75rem', color: 'var(--dim)' }}>
               {blockers.length > 0

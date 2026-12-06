@@ -108,6 +108,9 @@ export async function reconcileOrphanedApps({ dryRun = false, dataDir } = {}) {
   }
 
   // ── Register each orphaned app ────────────────────────────────────────────
+  // Not gated by the app limit (services/appLimit.js): this re-registers apps
+  // whose containers are already running, so it recovers existing apps rather
+  // than creating new ones.
   const registerApp = db.transaction((slug, slot, meta) => {
     const result = db.prepare(`
       INSERT INTO apps (name, slug, slot, source_type, github_url, branch, description, resource_limits, image_retention)

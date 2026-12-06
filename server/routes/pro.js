@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { readFileSync } from 'node:fs';
 import { requireAuth, requirePlatformAdmin } from '../middleware/auth.js';
 import { requireStepUp } from '../services/stepUp.js';
 import { installId } from '../services/installCheckin.js';
@@ -6,20 +7,33 @@ import { logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import { getDb } from '../db.js';
 import { checkLicence, loadPro, proStatus, LICENCE_SETTING } from '../pro/index.js';
+import { appLimitStatus, LICENCE_CONTACT_URL } from '../services/appLimit.js';
 
-// AppCrane Pro licence and status (server/pro/). Platform admin only.
-//   GET    /api/pro          status; the install ID a licence is issued for.
-//                            Never the licence text.
-//   PUT    /api/pro/licence  { licence }: checked before it is stored, so a
-//                            typo never replaces a working licence (step-up)
-//   DELETE /api/pro/licence  removes it (step-up)
+// AppCrane licence and status (server/pro/). Platform admin only, except
+// apps-limit.
+//   GET    /api/pro            status; the install ID a licence is issued for;
+//                              the app limit. Never the licence text.
+//   GET    /api/pro/apps-limit the app count and limit (any signed-in user)
+//   PUT    /api/pro/licence    { licence }: checked before it is stored, so a
+//                              typo never replaces a working licence (step-up)
+//   DELETE /api/pro/licence    removes it (step-up)
+//   POST   /api/pro/trial      { email }: asks the trial issuer to mail a
+//                              30-day trial licence for this install (step-up)
 
 const router = Router();
 const guard = [requireAuth, requirePlatformAdmin];
-const view = () => ({ ...proStatus(), install_id: installId() });
+const view = () => ({ ...proStatus(), install_id: installId(), apps: appLimitStatus() });
+const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+const TRIAL_TIMEOUT_MS = 10_000;
+const EMAIL_RE = /^[^\s@"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+$/;
+const trialUrl = () => process.env.APPCRANE_TRIAL_URL || 'https://trial.appcrane.dev/v1/trial';
 
 router.get('/', ...guard, (req, res) => {
   res.json(view());
+});
+
+router.get('/apps-limit', requireAuth, (req, res) => {
+  res.json(appLimitStatus());
 });
 
 router.put('/licence', ...guard, requireStepUp('security_settings'), async (req, res) => {
@@ -39,6 +53,38 @@ router.delete('/licence', ...guard, requireStepUp('security_settings'), async (r
   logAudit(req.user.id, null, 'pro-licence-removed', { had_licence: had });
   await loadPro();
   res.json(view());
+});
+
+router.post('/trial', ...guard, requireStepUp('security_settings'), async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+  if (!email || email.length > 254 || !EMAIL_RE.test(email)) throw new AppError('email must be a valid e-mail address: the trial licence is sent there', 400, 'VALIDATION');
+  let r;
+  try {
+    r = await fetch(trialUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ install_id: installId(), email, version: VERSION }),
+      signal: AbortSignal.timeout(TRIAL_TIMEOUT_MS),
+    });
+  } catch (_) {
+    throw new AppError(`The trial service could not be reached. Request a licence key with the contact form instead: ${LICENCE_CONTACT_URL}`, 502, 'TRIAL_UNAVAILABLE');
+  }
+  if (r.status === 202) {
+    logAudit(req.user.id, null, 'pro-trial-requested', { status: 'sent' });
+    return res.json({ status: 'sent', email });
+  }
+  let issuerMessage = '';
+  try {
+    const body = await r.json();
+    const m = body?.error?.message ?? body?.error ?? body?.message;
+    if (typeof m === 'string') issuerMessage = m.slice(0, 300);
+  } catch (_) { /* not json */ }
+  if (r.status >= 400 && r.status < 500) {
+    const err = new AppError(issuerMessage || `The trial service refused the request (HTTP ${r.status}).`, 400, 'TRIAL_REFUSED');
+    err.publicDetails = { issuer_status: r.status };
+    throw err;
+  }
+  throw new AppError(`The trial service did not answer as expected (HTTP ${r.status}). Request a licence key with the contact form instead: ${LICENCE_CONTACT_URL}`, 502, 'TRIAL_UNAVAILABLE');
 });
 
 export default router;

@@ -132,6 +132,26 @@ test('an analysis belongs to the person who ran it', async () => {
   assert.equal(db.prepare("SELECT COUNT(*) n FROM apps WHERE slug = 'stolen-app'").get().n, 0);
 });
 
+test('at the free app limit adoption is refused before the analysis is claimed', async () => {
+  const a = await uploadZip(admin.key, lovableZip());
+  assert.equal(a.status, 201);
+  const fill = [];
+  for (let i = 0; db.prepare('SELECT COUNT(*) n FROM apps').get().n < 5; i++) {
+    fill.push(Number(db.prepare("INSERT INTO apps (name, slug, slot, source_type, branch) VALUES (?, ?, ?, 'github', 'main')").run(`fill-${i}`, `fill-${i}`, 900 + i).lastInsertRowid));
+  }
+  try {
+    const r = await api(admin.key, 'POST', `/api/adopt/${a.body.id}/adopt`, { name: 'Over', slug: 'over-limit', stage: 'sandbox' });
+    assert.equal(r.status, 402, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, 'APP_LIMIT');
+    assert.equal(r.body.error.limit, 5);
+    assert.equal(r.body.error.contact_url, 'https://appcrane.dev/contact.html#pro-licence');
+    assert.equal(db.prepare("SELECT status FROM app_adoptions WHERE id = ?").get(a.body.id).status, 'analyzed', 'still adoptable once a slot frees');
+    assert.equal(lg.localRepoExists('over-limit'), false);
+  } finally {
+    for (const id of fill) db.prepare('DELETE FROM apps WHERE id = ?').run(id);
+  }
+});
+
 test('production is refused before anything is created', async () => {
   const a = await uploadZip(admin.key, lovableZip());
   const r = await api(admin.key, 'POST', `/api/adopt/${a.body.id}/adopt`, { name: 'Prod try', slug: 'prod-try', stage: 'production' });

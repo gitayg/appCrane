@@ -35,6 +35,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'fs';
 import { join, resolve, dirname } from 'path';
 import crypto from 'crypto';
 import { slugRefusal, slugTakenRefusal } from '../utils/slugPolicy.js';
+import { assertMayCreateApp } from './appLimit.js';
 import { registerAgent, roster, whoIsOn, sendTask, inbox, reply, redactCrewArgs, assertCrewCaller } from './crew.js';
 import { myRules } from './crewDecisions.js';
 import { fetchAppProbe } from './appProbeFetch.js';
@@ -2417,6 +2418,7 @@ const TOOLS = [
     handler: async (user, args) => {
       // Mirror server/routes/apps.js POST / validation rules
       const { name, slug, github_url } = args;
+      assertMayCreateApp();
       const { submitIntake, normalizeIntake } = await import('./appIntake.js');
       normalizeIntake(args.intake || {});
       if (!name || !slug) throw new Error('name and slug are required');
@@ -2463,6 +2465,7 @@ const TOOLS = [
       const branch = args.branch || 'main';
       const domainCheck = refuseDomainAtCreate(db, user, args.domain);
 
+      assertMayCreateApp(db); // no await between this and the insert
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, image_ref, container_port, health_path, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -4005,6 +4008,8 @@ const TOOLS = [
         };
       }
       { const slugTaken = slugTakenRefusal(db, slug); if (slugTaken) throw new Error(slugTaken); }
+      // Before the repo is created; checked again right before the insert.
+      assertMayCreateApp(db);
 
       // Create the GitHub repo first — if this fails (token misconfigured,
       // owner is wrong, slug collides), bail before touching the DB so we
@@ -4033,6 +4038,7 @@ const TOOLS = [
       });
       const branch = args.branch || repo.default_branch || 'main';
 
+      assertMayCreateApp(db); // no await between this and the insert
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, repo_backend, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, 'managed', ?, ?, NULL, ?, ?, ?, ?)

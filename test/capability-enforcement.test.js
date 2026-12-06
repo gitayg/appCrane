@@ -13,6 +13,8 @@ import {
 const { issueServiceToken } = await import('../server/services/appServiceToken.js');
 const { ensureManifestDatabase } = await import('../server/services/manifestDatabase.js');
 const { callTool } = await import('../server/services/mcpTools.js');
+// This file creates more apps than the free limit (server/services/appLimit.js).
+(await import('../server/services/appLimit.js'))._setAppLimitForTests({ source: 'licence', limit: null });
 
 const PA = mkUser({ name: 'Pat Platform', role: 'platform_admin' });
 

@@ -116,18 +116,27 @@ item id needs control references in `controlRefs.js` (identifiers only, never co
 gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
 merge changes that one file to `getSync('gvisor' | 'egress')`.
 
-## AppCrane Pro registry (server/pro/)
-Every Pro feature (`PRO_FEATURES`: `audit_streams`, `gvisor`, `egress`, `coder`) is asked
-about through `server/pro/index.js`: `has(feature)` (throws on an unknown name) and
-`requirePro(feature)` (402 `PRO_REQUIRED`). Step 1 reports only: `has()` is true for all
-four and `proStatus().enforced` is false; `_setProForTests` forces it in tests. The
-licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
+## Licence: the 5-app limit (server/services/appLimit.js, server/pro/)
+Every feature is free; the only thing a licence changes is the app count. Without a valid
+licence a server may hold `FREE_APP_LIMIT` (5) rows in `apps`; `assertMayCreateApp(db)` refuses
+the next with 402 `APP_LIMIT`. Call it right before every `INSERT INTO apps`, synchronously
+(no `await` between check and insert), and also early, before side effects such as repo
+creation. `test/app-limit-gate.test.js` fails on an insert without it; `reconcile.js` is exempt
+(it re-registers apps whose containers already run). Never gate deploys, updates or restarts:
+servers above the limit keep every existing app. Tests that create more than 5 apps call
+`_setAppLimitForTests({ source: 'licence', limit: null })`; never add an env-var bypass.
+`server/pro/index.js` keeps `has()` / `requirePro()` true for every feature.
+
+The licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
 `appcrane-pro-1.<base64url payload>.<base64url Ed25519 signature>`, payload
-`{licensee, install_id, features, issued_at, expires_at}`, checked by
-`server/pro/licence.js` against `LICENCE_PUBLIC_KEYS` (base64 raw 32-byte keys) and
-`installId()`, with a 14-day grace. The signing key lives only with the owner (the
-private appcrane-pro repo's `bin/keygen.mjs` writes it outside any repo); never put a
-private key in this repo, a test fixture or a server. Tests generate throwaway pairs.
+`{licensee, install_id, features, issued_at, expires_at, max_apps?, trial?}`, checked by
+`server/pro/licence.js` against `LICENCE_PUBLIC_KEYS` and `installId()`: no `max_apps` means
+unlimited, 14-day grace. A payload signed by a `TRIAL_PUBLIC_KEYS` key is valid only with
+`trial: true` and at most 31 days between issue and expiry, with no grace: the trial private
+key sits on the online trial service, so a stolen one can never yield a longer licence. Both
+private keys live only with the owner (the private appcrane-pro repo issues keys and runs the
+trial service); never put a private key in this repo, a test fixture or a server other than
+the trial service. Tests generate throwaway pairs.
 
 ## Migrations and route checks
 - test/restart-incidents-docker.test.js OOM case: on a failure, read the `recorded:`/`docker:` part of the message. `crash` rows with `oom=false` mean Docker never reported the OOM (seen with containerd on cgroup v2); fewer rows than `restarts=`+1 mean deaths the watcher never saw. The watcher waits up to `OOM_GRACE_MS` (3 s) for a late `oom` after an exit 137.

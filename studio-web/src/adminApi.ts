@@ -111,7 +111,8 @@ async function req<T = unknown>(path: string, init?: RequestInit, stepped = fals
   }
   if (!r.ok) {
     const body = await r.json().catch(() => ({}))
-    const err = (body as { error?: { message?: string; code?: string } & Record<string, unknown> })?.error
+    const raw = (body as { error?: string | ({ message?: string; code?: string } & Record<string, unknown>) })?.error
+    const err = typeof raw === 'string' ? { message: raw } as { message?: string; code?: string } & Record<string, unknown> : raw
     throw new ApiError(err?.message || `HTTP ${r.status}`, r.status, err?.code || 'HTTP_ERROR', err || {})
   }
   const data = await r.json().catch(() => ({}))

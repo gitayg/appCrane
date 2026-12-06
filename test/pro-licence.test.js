@@ -36,7 +36,8 @@ function sign(payload, privateKey = K.privateKey) {
 }
 const base = (over = {}) => ({ licensee: 'Example Co', install_id: ID, features: ['audit_streams', 'egress'], issued_at: '2026-01-01T00:00:00Z', expires_at: '2027-01-01T00:00:00Z', ...over });
 const NOW = new Date('2026-06-01T00:00:00Z');
-const opts = (over = {}) => ({ publicKeys: [K.pub], installId: ID, now: NOW, ...over });
+const T = keyPair();
+const opts = (over = {}) => ({ publicKeys: [K.pub], trialKeys: [T.pub], installId: ID, now: NOW, ...over });
 
 test('a valid licence verifies and reports its fields', () => {
   const v = L.verifyLicence(sign(base()), opts());
@@ -79,11 +80,12 @@ test('a licence signed with another key is refused', () => {
 });
 
 test('no configured key means no licence is valid', () => {
-  const v = L.verifyLicence(sign(base()), opts({ publicKeys: [] }));
+  const v = L.verifyLicence(sign(base()), opts({ publicKeys: [], trialKeys: [] }));
   assert.equal(v.valid, false);
   assert.match(v.reason, /no licence public key/);
-  assert.equal(L.verifyLicence(sign(base()), { installId: ID, now: NOW }).valid, false, 'the built-in list is empty');
-  assert.equal(L.verifyLicence(sign(base()), opts({ publicKeys: ['not a key'] })).valid, false);
+  assert.equal(L.verifyLicence(sign(base()), { installId: ID, now: NOW }).valid, false, 'the built-in keys are not this test key');
+  assert.equal(L.verifyLicence(sign(base()), opts({ publicKeys: ['not a key'], trialKeys: [] })).valid, false);
+  assert.match(L.verifyLicence(sign(base()), opts({ publicKeys: [] })).reason, /signature does not match/, 'a main-key licence is not accepted by a trial key');
 });
 
 test('a licence for another install is refused', () => {
@@ -128,13 +130,85 @@ test('malformed input returns a reason and never throws', () => {
   }
 });
 
+// ── max_apps and trial keys ─────────────────────────────────────────────────
+
+const trialPayload = (over = {}) => base({ trial: true, issued_at: '2026-05-20T00:00:00Z', expires_at: '2026-06-19T00:00:00Z', ...over });
+
+test('a main-key licence without max_apps is unlimited and not a trial; max_apps is reported', () => {
+  const v = L.verifyLicence(sign(base()), opts());
+  assert.equal(v.valid, true, v.reason);
+  assert.equal(v.trial, false);
+  assert.equal(v.max_apps, null);
+  assert.equal(L.verifyLicence(sign(base({ max_apps: 10 })), opts()).max_apps, 10);
+  const flagged = L.verifyLicence(sign(base({ trial: true })), opts());
+  assert.equal(flagged.valid, true, 'the trial flag on a main-key licence is ignored');
+  assert.equal(flagged.trial, false);
+  for (const bad of [0, -1, 2.5, '10']) {
+    const r = L.verifyLicence(sign(base({ max_apps: bad })), opts());
+    assert.equal(r.valid, false, String(bad));
+    assert.match(r.reason, /malformed/);
+  }
+});
+
+test('the built-in trial key list holds exactly one parseable key', () => {
+  assert.deepEqual(L.TRIAL_PUBLIC_KEYS, ['AOY8bTi5IPbxKkDT3WmZw11Q4IKTnmuOU3hcT3rZkKY=']);
+  assert.ok(L.publicKeyFromBase64(L.TRIAL_PUBLIC_KEYS[0]));
+  assert.equal(L.TRIAL_MAX_DAYS, 31);
+});
+
+test('trial key + trial:true + 30 days is a valid trial', () => {
+  const v = L.verifyLicence(sign(trialPayload(), T.privateKey), opts());
+  assert.equal(v.valid, true, v.reason);
+  assert.equal(v.trial, true);
+  assert.equal(v.in_grace, false);
+  const span31 = L.verifyLicence(sign(trialPayload({ expires_at: '2026-06-20T00:00:00Z' }), T.privateKey), opts());
+  assert.equal(span31.valid, true, '31 days is the most a trial may span');
+});
+
+test('trial key + a span over 31 days is invalid', () => {
+  const v = L.verifyLicence(sign(trialPayload({ expires_at: '2026-06-29T00:00:00Z' }), T.privateKey), opts());
+  assert.equal(v.valid, false);
+  assert.match(v.reason, /trial may last at most 31 days/);
+  const justOver = L.verifyLicence(sign(trialPayload({ expires_at: '2026-06-20T00:00:01Z' }), T.privateKey), opts());
+  assert.equal(justOver.valid, false, 'one second over 31 days');
+  const year = L.verifyLicence(sign(base({ trial: true }), T.privateKey), opts());
+  assert.equal(year.valid, false, 'a stolen trial key cannot sign a year-long licence');
+});
+
+test('trial key without trial:true is invalid', () => {
+  for (const over of [{ trial: undefined }, { trial: false }, { trial: 'true' }]) {
+    const v = L.verifyLicence(sign(trialPayload(over), T.privateKey), opts());
+    assert.equal(v.valid, false, JSON.stringify(over));
+    assert.match(v.reason, /signed with a trial key but not marked as a trial/);
+  }
+});
+
+test('a trial gets no grace period', () => {
+  const exp = Date.parse('2026-06-19T00:00:00Z');
+  const last = L.verifyLicence(sign(trialPayload(), T.privateKey), opts({ now: new Date(exp) }));
+  assert.equal(last.valid, true, last.reason);
+  const after1s = L.verifyLicence(sign(trialPayload(), T.privateKey), opts({ now: new Date(exp + 1000) }));
+  assert.equal(after1s.valid, false);
+  assert.equal(after1s.in_grace, false);
+  assert.match(after1s.reason, /the trial expired on 2026-06-19/);
+  const mainKey = L.verifyLicence(sign(trialPayload()), opts({ now: new Date(exp + 1000) }));
+  assert.equal(mainKey.valid, true, 'the same payload on the main key keeps its grace');
+  assert.equal(mainKey.in_grace, true);
+});
+
+test('a trial is checked against the install ID like any licence', () => {
+  const v = L.verifyLicence(sign(trialPayload({ install_id: 'elsewhere' }), T.privateKey), opts());
+  assert.equal(v.valid, false);
+  assert.match(v.reason, /different server/);
+});
+
 // ── registry ────────────────────────────────────────────────────────────────
 
 const db = getDb();
 const setLicence = (t) => db.prepare("INSERT INTO settings (key, value) VALUES ('pro_licence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(t);
 beforeEach(() => { pro._setProForTests(null); db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run(); });
 
-test('PRO_FEATURES and has(): every feature is available in this step, unknown names throw', async () => {
+test('PRO_FEATURES and has(): every feature is free, unknown names throw', async () => {
   assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder']);
   await pro.loadPro();
   for (const f of pro.PRO_FEATURES) {
@@ -147,13 +221,15 @@ test('PRO_FEATURES and has(): every feature is available in this step, unknown n
   for (const f of pro.PRO_FEATURES) assert.deepEqual(s.features[f], { licensed: false, source: 'builtin' });
 });
 
-test('requirePro answers 402 PRO_REQUIRED with the contact page when has() is false', () => {
-  pro._setProForTests({ enforced: true });
-  assert.equal(pro.has('gvisor'), false);
-  assert.throws(() => pro.requirePro('gvisor'), (e) => e.status === 402 && e.code === 'PRO_REQUIRED' && e.message.includes('https://appcrane.dev/contact.html'));
-  pro._setProForTests({ has: { egress: false } });
-  assert.throws(() => pro.requirePro('egress'), (e) => e.status === 402);
-  assert.doesNotThrow(() => pro.requirePro('coder'));
+test('has() and requirePro() pass for every feature with no licence, an invalid one, or a test state', async () => {
+  setLicence('appcrane-pro-1.garbage.x');
+  await pro.loadPro();
+  pro._setProForTests({ enforced: true, has: { egress: false } });
+  for (const f of pro.PRO_FEATURES) {
+    assert.equal(pro.has(f), true, f);
+    assert.doesNotThrow(() => pro.requirePro(f));
+  }
+  assert.equal(pro.proStatus().enforced, false);
 });
 
 test('loadPro reads the stored licence against this install and reports it, never the text', async () => {
@@ -170,9 +246,9 @@ test('loadPro reads the stored licence against this install and reports it, neve
   assert.equal(s.features.coder.licensed, false);
   assert.ok(!JSON.stringify(s).includes(text.split('.')[2]), 'the status carries no part of the licence text');
 
-  pro._setProForTests({ publicKeys: [K.pub], enforced: true });
-  assert.equal(pro.has('egress'), true, 'with enforcement a licensed feature stays on');
-  assert.equal(pro.has('coder'), false, 'and an unlicensed one is off');
+  assert.equal(s.licence.trial, false);
+  assert.equal(s.licence.max_apps, null);
+  assert.equal(pro.has('coder'), true, 'an unlicensed feature is still on');
 
   setLicence(sign(base({ install_id: 'copied-from-elsewhere' })));
   pro._setProForTests({ publicKeys: [K.pub] });
@@ -180,6 +256,17 @@ test('loadPro reads the stored licence against this install and reports it, neve
   assert.equal(bad.licence.valid, false);
   assert.match(bad.licence.reason, /different server/);
   assert.equal(bad.features.egress.licensed, false);
+});
+
+test('loadPro reports a trial licence and its max_apps', async () => {
+  const id = installId(ROOT);
+  const now = Date.now();
+  setLicence(sign(base({ install_id: id, trial: true, max_apps: 20, issued_at: new Date(now - 86400000).toISOString(), expires_at: new Date(now + 29 * 86400000).toISOString() }), T.privateKey));
+  pro._setProForTests({ publicKeys: [K.pub], trialKeys: [T.pub] });
+  const s = await pro.loadPro();
+  assert.equal(s.licence.valid, true, s.licence.reason);
+  assert.equal(s.licence.trial, true);
+  assert.equal(s.licence.max_apps, 20);
 });
 
 test('loadPro probes the package directory; a missing one is normal and a broken one is reported', async () => {

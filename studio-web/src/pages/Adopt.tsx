@@ -4,6 +4,8 @@ import { AdoptDone } from '../components/adopt/AdoptDone'
 import { AdoptForm } from '../components/adopt/AdoptForm'
 import { ReportView } from '../components/adopt/ReportView'
 import { SourceStep } from '../components/adopt/SourceStep'
+import { AppLimitNotice } from '../components/pro/AppLimitNotice'
+import { useAppsLimit } from '../components/pro/appsLimit'
 import type { AdoptResult, Analysis, SourceGuide } from '../components/adopt/adoptTypes'
 
 /**
@@ -17,6 +19,8 @@ export function Adopt() {
   const [denied, setDenied] = useState('')
   const [analysis, setAnalysis] = useState<Analysis | null>(null)
   const [result, setResult] = useState<AdoptResult | null>(null)
+  const limit = useAppsLimit()
+  const blocked = !!limit?.at_limit && !result
 
   useEffect(() => {
     adminApi.get<{ tools: SourceGuide[]; limits: { max_archive_bytes: number } }>('/api/adopt/sources')
@@ -33,8 +37,9 @@ export function Adopt() {
         Bring an app built with Lovable, Bolt, v0, Replit or Figma Make onto this server: behind your sign-in, scanned for exposed keys, deployed to a sandbox.
       </p>
       {denied && <div className="card" style={{ padding: 16, color: '#fca5a5' }}>{denied}</div>}
-      {!denied && !analysis && <SourceStep guides={guides} maxBytes={maxBytes} onAnalyzed={setAnalysis} />}
-      {!denied && analysis && !result && (
+      {!denied && !result && <div style={{ marginBottom: 12 }}><AppLimitNotice limit={limit} /></div>}
+      {!denied && !blocked && !analysis && <SourceStep guides={guides} maxBytes={maxBytes} onAnalyzed={setAnalysis} />}
+      {!denied && !blocked && analysis && !result && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <ReportView analysis={analysis} />
           <AdoptForm analysis={analysis} onAdopted={setResult} />

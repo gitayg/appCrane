@@ -33,6 +33,8 @@ process.env.LOG_LEVEL = 'error';
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// This file creates more apps than the free limit (server/services/appLimit.js).
+(await import('../server/services/appLimit.js'))._setAppLimitForTests({ source: 'licence', limit: null });
 const db = getDb();
 
 function mkUser(name, role) {

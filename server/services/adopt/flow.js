@@ -8,6 +8,7 @@ import { encrypt } from '../encryption.js';
 import { userHasPlatformPermission } from '../permissions.js';
 import { isEnvFilePath } from '../envFilePushGuard.js';
 import { slugRefusal, slugTakenRefusal } from '../../utils/slugPolicy.js';
+import { assertMayCreateApp } from '../appLimit.js';
 import log from '../../utils/logger.js';
 import { readProjectZip } from './archive.js';
 import { buildReport, scaffoldFor, uploadedEnvValues } from './report.js';
@@ -205,6 +206,9 @@ export async function adoptAnalyzed(user, opts, deps = {}) {
   if (slugProblem) throw new AdoptError('VALIDATION', slugProblem);
   const taken = slugTakenRefusal(db, slug);
   if (taken) throw new AdoptError('DUPLICATE', taken, 409);
+  // Refused before the analysis is claimed, so it stays adoptable once a slot
+  // frees; appcrane_create_managed_app checks again right before its insert.
+  assertMayCreateApp(db);
 
   const supplied = opts.env_vars && typeof opts.env_vars === 'object' ? opts.env_vars : {};
   for (const [k, v] of Object.entries(supplied)) {
