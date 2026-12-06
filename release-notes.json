@@ -1,4 +1,7 @@
 {
+  "2.158.6": [
+    "The deploy log now reports a changed lockfile anywhere in the app, such as client/package-lock.json, not only the one at the top of the repository. Each deploy records every lockfile it built from and says which ones changed, were added or were removed since the last successful deploy."
+  ],
   "2.158.5": [
     "The redeploy check reads gVisor's file only for apps that really run under gVisor, and never follows a link, so an app cannot point it at a file on the host."
   ],
