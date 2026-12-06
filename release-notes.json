@@ -1,4 +1,7 @@
 {
+  "2.159.2": [
+    "No change to how AppCrane works: a self-check that the updater tests native modules before restarting was updated to follow the restart step's new place in the code."
+  ],
   "2.159.1": [
     "Updating AppCrane from the command line as a regular user now finishes the restart itself when that user may use sudo without a password, and otherwise tells you the exact command to run, including sudo.",
     "Asking for a trial key now emails a confirmation link; opening it shows the key to paste into the licence card."

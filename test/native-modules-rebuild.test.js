@@ -59,7 +59,7 @@ test('crane update rebuilds native modules and does not restart onto a tree that
   const src = readFileSync(new URL('../cli/index.js', import.meta.url), 'utf8');
   const update = src.slice(src.indexOf(".command('update')"), src.indexOf("// ── Caddy"));
   const ensure = update.indexOf('ensureNativeModules(projectDir');
-  const restart = update.indexOf("execFileSync('systemctl', ['restart', 'appcrane']");
+  const restart = update.indexOf("restartService('appcrane'");
   assert.ok(ensure > 0 && restart > ensure, 'native check must run before the restart');
   assert.match(update.slice(ensure, restart), /if \(!native\.ok\)[\s\S]*process\.exit\(1\)/);
   assert.ok(update.indexOf('planNodeUpgrade(') < update.indexOf("git reset --hard origin/main"), 'runtime decided before the tree moves');
