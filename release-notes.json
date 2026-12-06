@@ -1,4 +1,7 @@
 {
+  "2.158.9": [
+    "The FIPS build of Caddy no longer includes go-jose v3, which has known security issues and no fixed v3 release: its certificate-authority libraries move to versions that use go-jose v4. Hosts keep the current FIPS Caddy until the rebuilt binary is published and its checksums are pinned in a following release."
+  ],
   "2.158.8": [
     "Restarting AppCrane no longer sets off \"background job late\" e-mails: Job Health now gives each job its full window after a restart before calling it late, and the SSO domain DNS check runs a minute after startup instead of an hour later."
   ],

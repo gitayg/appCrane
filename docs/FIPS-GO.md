@@ -98,6 +98,18 @@ modules. xcaddy does pass `GOFIPS140` through: `GOFIPS140=v1.0.0 xcaddy build
 v2.11.9` produced a binary with `build GOFIPS140=v1.0.0-c2097c7c`, should a
 plugin ever be needed.
 
+Two dependencies are pinned above what Caddy v2.11.9 asks for, so that no
+package from `github.com/go-jose/go-jose/v3` is built in (Dependabot
+GHSA-mgcc-cww5-fp2q and two medium alerts; there is no fixed v3):
+`github.com/smallstep/certificates v0.30.3-0.20261105213751-6d5a251fbe01` (the
+commit Caddy's master branch pins) and `go.step.sm/crypto v0.92.0`. Released
+`certificates` v0.30.2 still uses go-jose v3, and `crypto` v0.92 alone does
+not build against it. `go mod why -m github.com/go-jose/go-jose/v3` must say
+the main module does not need it; `go list -m all` still names v3.0.5 because
+Caddy's own `go.mod` requires it, but `go.mod` and `go.sum` here do not list it
+and the binary does not contain it (`go version -m`). Drop the two pins when a
+Caddy release requires these versions or newer.
+
 The Trivy image is not bit-for-bit reproducible: `apk add ca-certificates git`
 takes whatever Alpine 3.24 has that day. The Trivy binary inside it is built
 the same way as Caddy.
@@ -117,6 +129,12 @@ On a pull request touching `infra/fips` it builds both and publishes nothing.
 
 `scripts/fips-caddy.sh` downloads from the release tag named in its
 `RELEASE_TAG` (`fips-go-v2` since v2.151.5). A new tag per Caddy dependency change: the build is reproducible (a local `docker buildx build` of the same commit gives the same bytes), so the hashes can be pinned from one architecture's CI run plus a local build, then the tag is pointed at the commit that carries them.
+
+The `go.mod` change of v2.158.9 (go-jose v3 removed) is not yet in a release:
+`RELEASE_TAG` and the two `SHA256_*` pins still name the `fips-go-v2` binaries,
+which still contain go-jose v3. Installs keep working on those until a later
+release moves `RELEASE_TAG` to `fips-go-v3` together with the new pins, after
+the `fips-go-v3` tag has been built.
 
 ## Installing on a host
 
