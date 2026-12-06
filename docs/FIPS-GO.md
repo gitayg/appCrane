@@ -128,13 +128,12 @@ the same way as Caddy.
 On a pull request touching `infra/fips` it builds both and publishes nothing.
 
 `scripts/fips-caddy.sh` downloads from the release tag named in its
-`RELEASE_TAG` (`fips-go-v2` since v2.151.5). A new tag per Caddy dependency change: the build is reproducible (a local `docker buildx build` of the same commit gives the same bytes), so the hashes can be pinned from one architecture's CI run plus a local build, then the tag is pointed at the commit that carries them.
+`RELEASE_TAG` (`fips-go-v3` since v2.158.10; `fips-go-v2` from v2.151.5). A new tag per Caddy dependency change: the build is reproducible (a local `docker buildx build` of the same commit gives the same bytes), so the hashes can be pinned from one architecture's CI run plus a local build, then the tag is pointed at the commit that carries them.
 
-The `go.mod` change of v2.158.9 (go-jose v3 removed) is not yet in a release:
-`RELEASE_TAG` and the two `SHA256_*` pins still name the `fips-go-v2` binaries,
-which still contain go-jose v3. Installs keep working on those until a later
-release moves `RELEASE_TAG` to `fips-go-v3` together with the new pins, after
-the `fips-go-v3` tag has been built.
+The `go.mod` change of v2.158.9 (go-jose v3 removed) ships in the `fips-go-v3`
+binaries; v2.158.10 moved `RELEASE_TAG` and the two `SHA256_*` pins to them.
+Hosts installed from `fips-go-v2` keep that binary until `fips-caddy.sh install`
+is run again.
 
 ## Installing on a host
 

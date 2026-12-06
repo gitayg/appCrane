@@ -1,4 +1,7 @@
 {
+  "2.158.10": [
+    "Servers that run in FIPS mode now install a web server build without the vulnerable go-jose v3 library. A FIPS server picks it up the next time its web server is reinstalled."
+  ],
   "2.158.9": [
     "The FIPS build of Caddy no longer includes go-jose v3, which has known security issues and no fixed v3 release: its certificate-authority libraries move to versions that use go-jose v4. Hosts keep the current FIPS Caddy until the rebuilt binary is published and its checksums are pinned in a following release."
   ],
