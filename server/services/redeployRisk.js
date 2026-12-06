@@ -83,7 +83,7 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { posix } from 'path';
-import { stat } from 'fs/promises';
+import { lstat } from 'fs/promises';
 
 const execFileAsync = promisify(execFile);
 
@@ -419,6 +419,14 @@ async function measureFilestore(name, key) {
     const { stdout } = await execFileAsync('docker', args, { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
     return (stdout || '').trim();
   };
+  let runtime = '';
+  try { runtime = await fmt(['inspect', name, '--format', '{{.HostConfig.Runtime}}']); } catch (e) {
+    return { error: `could not read the container runtime (${String(e.stderr || e.message || e).trim().split('\n')[0].slice(0, 200)})` };
+  }
+  // Only runsc writes a filestore. Under any other runtime an entry with this
+  // name is the app's own file (possibly a symlink to a host path), so it is
+  // left in the diff and reported like any other written path.
+  if (runtime !== 'runsc') return { notGvisor: true };
   let upperDir = '';
   try { upperDir = await fmt(['inspect', name, '--format', '{{if .GraphDriver}}{{index .GraphDriver.Data "UpperDir"}}{{end}}']); } catch (_) { upperDir = ''; }
   if (upperDir === '<no value>') upperDir = '';
@@ -427,7 +435,8 @@ async function measureFilestore(name, key) {
   let lastErr = 'no candidate path';
   for (const p of gvisorFilestoreCandidates({ key, upperDir, dockerRoot })) {
     try {
-      const st = await stat(p);
+      const st = await lstat(p);
+      if (!st.isFile()) { lastErr = 'not a regular file'; continue; }
       return { bytes: Number(st.blocks) * 512 };
     } catch (e) {
       lastErr = e.code || e.message;
@@ -717,14 +726,16 @@ export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT
   let gvisorBytes;
   if (diff) {
     const split = splitGvisorFilestores(diff);
-    diff = split.diff;
     if (split.filestores.length) {
-      gvisorBytes = 0;
+      let bytes = 0;
+      let notGvisor = false;
       for (const f of split.filestores) {
         const m = await measureFilestore(name, f.key);
-        if (m.error) { diffError = m.error; gvisorBytes = undefined; break; }
-        gvisorBytes += m.bytes;
+        if (m.notGvisor) { notGvisor = true; break; }
+        if (m.error) { diffError = m.error; bytes = undefined; break; }
+        bytes += m.bytes;
       }
+      if (!notGvisor) { diff = split.diff; gvisorBytes = bytes; }
     }
   }
 

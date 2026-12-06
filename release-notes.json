@@ -1,4 +1,7 @@
 {
+  "2.158.5": [
+    "The redeploy check reads gVisor's file only for apps that really run under gVisor, and never follows a link, so an app cannot point it at a file on the host."
+  ],
   "2.158.4": [
     "RCE auto-patch now handles an app whose package.json overrides the package it is patching: the override moves to the fixed version with the dependency, instead of npm refusing with EOVERRIDE and the fix going to a person.",
     "Apps running under gVisor no longer get a data-loss warning on every redeploy. AppCrane now reads how much gVisor's own file actually holds: nothing written means no warning, and real writes are reported with their size."
