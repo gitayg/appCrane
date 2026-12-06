@@ -1,4 +1,8 @@
 {
+  "2.158.4": [
+    "RCE auto-patch now handles an app whose package.json overrides the package it is patching: the override moves to the fixed version with the dependency, instead of npm refusing with EOVERRIDE and the fix going to a person.",
+    "Apps running under gVisor no longer get a data-loss warning on every redeploy. AppCrane now reads how much gVisor's own file actually holds: nothing written means no warning, and real writes are reported with their size."
+  ],
   "2.158.3": [
     "Patching a file in an AppCrane-hosted repository works again: a normal diff, which ends with a new line, was refused as not matching the file."
   ],
