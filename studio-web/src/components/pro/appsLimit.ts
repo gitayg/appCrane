@@ -12,6 +12,7 @@ export interface AppsLimit {
 }
 
 export const LICENCE_CONTACT_URL = 'https://appcrane.dev/contact.html#pro-licence'
+export const LICENCE_TERMS_URL = 'https://appcrane.dev/licence-terms.html'
 export const PRO_CARD_PATH = '/settings#security'
 
 export const fetchAppsLimit = () => adminApi.get<AppsLimit>('/api/pro/apps-limit')

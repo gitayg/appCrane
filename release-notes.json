@@ -1,4 +1,7 @@
 {
+  "2.159.3": [
+    "The licence card in Settings links to the AppCrane licence key terms, which apply to licence and trial keys; the software itself stays under the Elastic License 2.0."
+  ],
   "2.159.2": [
     "No change to how AppCrane works: a self-check that the updater tests native modules before restarting was updated to follow the restart step's new place in the code."
   ],

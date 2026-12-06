@@ -1038,6 +1038,8 @@ Licences are verified offline (Ed25519). A licence key may carry an app limit (`
 without one it is unlimited, and it keeps working for 14 days after it expires. A trial key is
 signed with a separate key, lasts at most 31 days and has no grace period.
 
+Licence and trial keys are issued under the [licence key terms](https://appcrane.dev/licence-terms.html); the software itself stays under the Elastic License 2.0.
+
 ## License
 
 [Elastic License 2.0](LICENSE). Source-available, free to use: install it, modify it and run it for your own organisation, including inside a company. What the license does not allow is offering AppCrane to third parties as a hosted or managed service, or removing or getting around its license notices. Releases up to and including v2.148.1 were published under the GNU AGPL v3 and stay available under it.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { useFlash, FocusTextarea, FocusInput } from '../formHelpers'
-import { LICENCE_CONTACT_URL, announceLicenceChanged, type AppsLimit } from './appsLimit'
+import { LICENCE_CONTACT_URL, LICENCE_TERMS_URL, announceLicenceChanged, type AppsLimit } from './appsLimit'
 
 type Status = {
   licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; trial?: boolean }
@@ -146,6 +146,9 @@ export function ProCard() {
         {saved && <span className="saved-msg">Saved</span>}
       </div>
       {error && <div style={{ fontSize: '.82rem', color: 'var(--red)', marginTop: 6 }}>{error}</div>}
+      <div style={{ fontSize: '.78rem', color: 'var(--dim)', marginTop: 8 }}>
+        Adding a licence or trial key accepts the <a href={LICENCE_TERMS_URL} target="_blank" rel="noopener noreferrer">licence key terms</a>. AppCrane itself is licensed under the Elastic License 2.0.
+      </div>
     </div>
   )
 }
