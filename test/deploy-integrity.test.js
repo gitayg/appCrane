@@ -13,6 +13,7 @@ import { join } from 'path';
 const {
   checkRequestedCommit, parseStatusZ, judgeTree, verifyReleaseTree,
   fingerprintLockfile, describeLockfileChange, PIPELINE_WRITTEN, NO_LOCKFILE,
+  fingerprintTreeLockfiles, describeTreeLockfileChange, TREE_MAX_DEPTH,
 } = await import('../server/services/deployIntegrity.js');
 
 const ROOT = mkdtempSync(join(tmpdir(), 'crane-integrity-'));
@@ -158,4 +159,44 @@ test('lockfiles of the other stacks AppCrane builds are fingerprinted too', () =
     writeFileSync(join(dir, name), 'x\n');
     assert.equal(fingerprintLockfile(dir).name, name);
   }
+});
+
+test('fingerprintTreeLockfiles: every lockfile in the tree, nested ones too; skips node_modules, .git and symlinks', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crane-treelock-'));
+  writeFileSync(join(dir, 'package-lock.json'), 'root\n');
+  mkdirSync(join(dir, 'client'));
+  writeFileSync(join(dir, 'client', 'package-lock.json'), 'client\n');
+  mkdirSync(join(dir, 'packages', 'api'), { recursive: true });
+  writeFileSync(join(dir, 'packages', 'api', 'pnpm-lock.yaml'), 'api\n');
+  writeFileSync(join(dir, 'packages', 'bun.lock'), 'bun\n');
+  writeFileSync(join(dir, 'packages', 'yarn.lock'), 'yarn\n');
+  mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
+  writeFileSync(join(dir, 'node_modules', 'x', 'package-lock.json'), 'dep\n');
+  mkdirSync(join(dir, '.git'));
+  writeFileSync(join(dir, '.git', 'yarn.lock'), 'git\n');
+  symlinkSync('/etc/hosts', join(dir, 'client', 'yarn.lock'));
+  symlinkSync(join(dir, 'packages'), join(dir, 'linked'));
+  let deep = dir;
+  for (let i = 0; i <= TREE_MAX_DEPTH; i++) { deep = join(deep, `d${i}`); mkdirSync(deep); }
+  writeFileSync(join(deep, 'yarn.lock'), 'too deep\n');
+  const r = fingerprintTreeLockfiles(dir);
+  assert.deepEqual(r.files, {
+    'client/package-lock.json': sha256('client\n'),
+    'package-lock.json': sha256('root\n'),
+    'packages/api/pnpm-lock.yaml': sha256('api\n'),
+    'packages/bun.lock': sha256('bun\n'),
+    'packages/yarn.lock': sha256('yarn\n'),
+  });
+  assert.equal(r.truncated, true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('describeTreeLockfileChange: first, unchanged, changed, added and removed', () => {
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const cur = { files: { 'client/package-lock.json': a, 'package-lock.json': a }, truncated: false };
+  assert.match(describeTreeLockfileChange(cur, null), /^Lockfiles: 2 in the release tree \(no earlier successful deploy/);
+  assert.match(describeTreeLockfileChange(cur, { id: 7, lockfiles_json: JSON.stringify(cur.files) }), /^Lockfiles: 2 in the release tree, all unchanged since deploy #7\.$/);
+  const line = describeTreeLockfileChange(cur, { id: 7, lockfiles_json: JSON.stringify({ 'client/package-lock.json': b, 'web/yarn.lock': b }) });
+  assert.equal(line, 'Lockfiles CHANGED since deploy #7: changed client/package-lock.json (was bbbbbbbbbbbb…, now aaaaaaaaaaaa…); added package-lock.json; removed web/yarn.lock. 2 in the release tree. Reported, not blocked.');
+  assert.match(describeTreeLockfileChange({ files: {}, truncated: true }, null), /tree walk stopped early/);
 });

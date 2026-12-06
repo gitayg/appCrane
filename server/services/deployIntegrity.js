@@ -157,6 +157,90 @@ export function describeLockfileChange(current, previous) {
   return `Lockfile CHANGED since deploy #${previous.id} (${which}): was ${prevDesc}, now ${cur}. Reported, not blocked.`;
 }
 
+// Every lockfile in the release tree, not only the root one: a monorepo's
+// client/package-lock.json is installed by the build just the same.
+export const TREE_LOCKFILE_NAMES = new Set([...LOCKFILE_NAMES, 'bun.lock']);
+export const TREE_SKIP_DIRS = new Set(['node_modules', '.git']);
+export const TREE_MAX_DEPTH = 6;
+export const TREE_MAX_DIRS = 5000;
+
+function isTreeLockfile(name) {
+  return TREE_LOCKFILE_NAMES.has(name) || /^requirements.*\.txt$/.test(name);
+}
+
+/**
+ * { "<release-relative path>": sha256 } of every lockfile in the tree, the root
+ * one included. Symlinks are neither followed nor hashed; node_modules and .git
+ * are skipped; the walk stops TREE_MAX_DEPTH directories down and after
+ * TREE_MAX_DIRS directories (`truncated` says so).
+ */
+export function fingerprintTreeLockfiles(dir) {
+  const files = {};
+  let truncated = false;
+  let seen = 0;
+  const queue = [{ abs: dir, rel: '', depth: 0 }];
+  while (queue.length) {
+    const { abs, rel, depth } = queue.shift();
+    if (++seen > TREE_MAX_DIRS) { truncated = true; break; }
+    let ents;
+    try {
+      ents = readdirSync(abs, { withFileTypes: true });
+    } catch (_) {
+      continue;
+    }
+    ents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of ents) {
+      const relPath = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (TREE_SKIP_DIRS.has(e.name)) continue;
+        if (depth + 1 > TREE_MAX_DEPTH) { truncated = true; continue; }
+        queue.push({ abs: join(abs, e.name), rel: relPath, depth: depth + 1 });
+      } else if (e.isFile() && isTreeLockfile(e.name)) {
+        files[relPath] = createHash('sha256').update(readFileSync(join(abs, e.name))).digest('hex');
+      }
+    }
+  }
+  const sorted = {};
+  for (const k of Object.keys(files).sort()) sorted[k] = files[k];
+  return { files: sorted, truncated };
+}
+
+/** The deploy-log line comparing every lockfile in the tree with the previous successful deploy's. */
+export function describeTreeLockfileChange(current, previous) {
+  const paths = Object.keys(current.files);
+  const cut = current.truncated ? ' (tree walk stopped early: deeper lockfiles not recorded)' : '';
+  const count = `${paths.length} in the release tree${cut}`;
+  if (!previous) return `Lockfiles: ${count} (no earlier successful deploy with recorded lockfiles to compare).`;
+  let prev;
+  try {
+    prev = JSON.parse(previous.lockfiles_json) || {};
+  } catch (_) {
+    prev = {};
+  }
+  const short = (h) => `${h.slice(0, 12)}…`;
+  const changed = [];
+  const added = [];
+  for (const p of paths) {
+    if (!(p in prev)) added.push(p);
+    else if (prev[p] !== current.files[p]) changed.push(`${p} (was ${short(prev[p])}, now ${short(current.files[p])})`);
+  }
+  const removed = Object.keys(prev).filter((p) => !(p in current.files)).sort();
+  if (!changed.length && !added.length && !removed.length) return `Lockfiles: ${count}, all unchanged since deploy #${previous.id}.`;
+  const parts = [];
+  if (changed.length) parts.push(`changed ${changed.join(', ')}`);
+  if (added.length) parts.push(`added ${added.join(', ')}`);
+  if (removed.length) parts.push(`removed ${removed.join(', ')}`);
+  return `Lockfiles CHANGED since deploy #${previous.id}: ${parts.join('; ')}. ${count}. Reported, not blocked.`;
+}
+
+/** The newest successful deploy of this app/env before `deployId` that recorded the tree's lockfiles. */
+export function previousTreeLockfiles(db, appId, env, deployId) {
+  return db.prepare(
+    "SELECT id, lockfiles_json FROM deployments WHERE app_id = ? AND env = ? AND id < ?"
+    + " AND status IN ('live', 'rolled_back') AND lockfiles_json IS NOT NULL ORDER BY id DESC LIMIT 1",
+  ).get(appId, env, deployId) || null;
+}
+
 /** The newest successful deploy of this app/env before `deployId` that recorded a lockfile fingerprint. */
 export function previousLockfile(db, appId, env, deployId) {
   return db.prepare(
@@ -165,18 +249,22 @@ export function previousLockfile(db, appId, env, deployId) {
   ).get(appId, env, deployId) || null;
 }
 
-/** Record this deploy's lockfile and return the log line. */
+/** Record this deploy's root lockfile and every lockfile in its tree; return its two log lines. */
 export function recordLockfile(db, { appId, env, deployId, dir }) {
   const current = fingerprintLockfile(dir);
   const line = describeLockfileChange(current, previousLockfile(db, appId, env, deployId));
-  db.prepare('UPDATE deployments SET lockfile_name = ?, lockfile_sha256 = ? WHERE id = ?').run(current.name, current.sha256, deployId);
-  return line;
+  const tree = fingerprintTreeLockfiles(dir);
+  const treeLine = describeTreeLockfileChange(tree, previousTreeLockfiles(db, appId, env, deployId));
+  db.prepare('UPDATE deployments SET lockfile_name = ?, lockfile_sha256 = ?, lockfiles_json = ? WHERE id = ?')
+    .run(current.name, current.sha256, JSON.stringify(tree.files), deployId);
+  return [line, treeLine];
 }
 
 /** Carry the lockfile fingerprint onto a deployment row that reuses another row's release (rollback, promote). */
 export function copyLockfile(db, fromId, toId) {
   db.prepare(
     'UPDATE deployments SET lockfile_name = (SELECT lockfile_name FROM deployments WHERE id = ?),'
-    + ' lockfile_sha256 = (SELECT lockfile_sha256 FROM deployments WHERE id = ?) WHERE id = ?',
-  ).run(fromId, fromId, toId);
+    + ' lockfile_sha256 = (SELECT lockfile_sha256 FROM deployments WHERE id = ?),'
+    + ' lockfiles_json = (SELECT lockfiles_json FROM deployments WHERE id = ?) WHERE id = ?',
+  ).run(fromId, fromId, fromId, toId);
 }

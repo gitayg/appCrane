@@ -2130,7 +2130,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
       integrity.pinned = await verifyReleaseTree({ dir: releaseDir, expectedSha: integrity.expectedSha, allowed: integrity.allowed, stage: 'before build' });
       const written = Object.keys(integrity.pinned);
       appendLog(`Deploy integrity: release tree is exactly commit ${integrity.expectedSha}${written.length ? ` (plus files AppCrane wrote: ${written.join(', ')})` : ''}.`);
-      appendLog(recordLockfile(db, { appId: app.id, env, deployId, dir: releaseDir }));
+      for (const line of recordLockfile(db, { appId: app.id, env, deployId, dir: releaseDir })) appendLog(line);
     };
 
     db.prepare("UPDATE deployments SET status = 'deploying' WHERE id = ?").run(deployId);

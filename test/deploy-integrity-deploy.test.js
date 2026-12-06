@@ -227,3 +227,17 @@ test('the lockfile line says whether it changed since the previous successful de
   const again = await deploy('di-app');
   assert.match(again.log, new RegExp(`CHANGED since deploy #${first.id} `));
 });
+
+test('a nested lockfile (client/package-lock.json) is recorded and its change is logged, not only the root one', async () => {
+  await tool('appcrane_push_to_managed_app', { slug: 'di-app', message: 'client', files: [{ path: 'client/package-lock.json', content: LOCK_V1 }] });
+  const base = await deploy('di-app');
+  assert.deepEqual(JSON.parse(base.row.lockfiles_json), { 'client/package-lock.json': sha256(LOCK_V1), 'package-lock.json': sha256(LOCK_V2) });
+  db.prepare("UPDATE deployments SET status = 'live' WHERE id = ?").run(base.id);
+
+  await tool('appcrane_push_to_managed_app', { slug: 'di-app', message: 'client left-pad', files: [{ path: 'client/package-lock.json', content: LOCK_V2 }] });
+  const changed = await deploy('di-app');
+  assert.match(changed.log, new RegExp(`Lockfile: package-lock\\.json sha256 [0-9a-f]{12}…, unchanged since deploy #${base.id}\\.`));
+  assert.match(changed.log, new RegExp(`Lockfiles CHANGED since deploy #${base.id}: changed client/package-lock\\.json \\(was ${sha256(LOCK_V1).slice(0, 12)}…, now ${sha256(LOCK_V2).slice(0, 12)}…\\)\\. 2 in the release tree\\. Reported, not blocked\\.`));
+  assert.equal(JSON.parse(changed.row.lockfiles_json)['client/package-lock.json'], sha256(LOCK_V2));
+  assert.equal(changed.row.lockfile_name, 'package-lock.json', 'the root columns still name the root lockfile');
+});
