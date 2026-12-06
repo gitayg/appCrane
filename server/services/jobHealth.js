@@ -222,6 +222,15 @@ function historyFor(db, id) {
     .map(r => ({ ...r, ok: r.ok === 1 }));
 }
 
+// A restart resets every job's timer, so a job is measured from this process's
+// start when that is newer than its last run; otherwise any restart more than a
+// grace period after an hourly run reported the job late before it could run.
+function lateBase(last, startedAt) {
+  const finished = last ? Date.parse(last.finished_at) : null;
+  if (finished == null) return startedAt ?? null;
+  return startedAt != null && startedAt > finished ? startedAt : finished;
+}
+
 /** Pure status rule, exported for tests. */
 export function computeStatus({ cadenceMs, startedAt, enabled, last, running }, now = Date.now()) {
   if (enabled === false) return 'disabled';
@@ -231,7 +240,7 @@ export function computeStatus({ cadenceMs, startedAt, enabled, last, running }, 
     return 'never-run';
   }
   if (!last.ok) return 'failing';
-  if (cadenceMs != null && !running && now - Date.parse(last.finished_at) > windowFor(cadenceMs)) return 'late';
+  if (cadenceMs != null && !running && now - lateBase(last, startedAt) > windowFor(cadenceMs)) return 'late';
   return 'ok';
 }
 
@@ -258,7 +267,7 @@ export function getJobHealth(now = Date.now()) {
     const running = active.has(id);
     let status = computeStatus({ cadenceMs, startedAt: s?.at ?? null, enabled, last, running }, now);
     if (status === 'ok' && details.get(id)?.severity === 'warning') status = 'warning';
-    const base = last ? Date.parse(last.finished_at) : s?.at ?? null;
+    const base = lateBase(last, s?.at ?? null);
     const next = cadenceMs != null && base != null && status !== 'disabled'
       ? new Date(base + cadenceMs).toISOString() : null;
     const lastFailure = last && !last.ok ? last : history.find(h => !h.ok) || null;

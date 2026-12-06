@@ -79,7 +79,7 @@ default refuses then (without it the default is runc).
 ## Releasing: FIPS artifacts have their own tags
 The FIPS pieces are built by their own workflows on their own tags, not on `v*`:
 `fips-provider-3.5.9` (OpenSSL FIPS provider, `.github/workflows/fips-provider.yml`),
-`fips-go-v2` (Caddy and Trivy with the Go Cryptographic Module, `fips-go.yml`) and
+`fips-go-v3` (Caddy and Trivy with the Go Cryptographic Module, `fips-go.yml`) and
 `fips-images-v*` (Postgres, MariaDB, Redis and coder images, `fips-images.yml`).
 `scripts/fips-enable.sh`, `scripts/fips-caddy.sh` and `server/services/fipsImages.js`
 download from those tags, so a FIPS install fails until they are pushed. After a

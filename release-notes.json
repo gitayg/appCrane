@@ -5,6 +5,15 @@
     "On the Governance page, gVisor sandboxing and restricted outbound traffic read \"Requires AppCrane Pro\" when the package is not installed and are left out of the riskiest-apps ranking; the attestation report likewise reports no gVisor, egress or audit-stream protection without it.",
     "The licence is still reported only, not enforced: a server with the Pro package installed runs every Pro feature whether or not it has a licence."
   ],
+  "2.158.10": [
+    "Servers that run in FIPS mode now install a web server build without the vulnerable go-jose v3 library. A FIPS server picks it up the next time its web server is reinstalled."
+  ],
+  "2.158.9": [
+    "The FIPS build of Caddy no longer includes go-jose v3, which has known security issues and no fixed v3 release: its certificate-authority libraries move to versions that use go-jose v4. Hosts keep the current FIPS Caddy until the rebuilt binary is published and its checksums are pinned in a following release."
+  ],
+  "2.158.8": [
+    "Restarting AppCrane no longer sets off \"background job late\" e-mails: Job Health now gives each job its full window after a restart before calling it late, and the SSO domain DNS check runs a minute after startup instead of an hour later."
+  ],
   "2.158.7": [
     "AppCrane's own check that every app route verifies the caller may use that app now also covers routes it used to skip: routers built by a function, mounted through another route file or a namespace import, and paths written through constants or loops. A route it cannot read, or a router it cannot trace to where it is mounted, now fails the check instead of passing unseen."
   ],

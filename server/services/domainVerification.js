@@ -156,7 +156,10 @@ export async function runDomainChecks(opts = {}, db = getDb()) {
 }
 
 let timer = null;
-export function startDomainVerifier() {
+let firstRun = null;
+// First check a minute after startup, then hourly: waiting a full hour after a
+// restart left Job Health reporting the job late.
+export function startDomainVerifier({ firstRunMs = 60_000 } = {}) {
   if (timer) return;
   jobStarted('domain-verification', { cadenceMs: TICK_MS });
   let running = false;
@@ -167,6 +170,15 @@ export function startDomainVerifier() {
     catch (e) { log.error(`[domain-verification] pass failed: ${e.message}`); }
     finally { running = false; }
   };
+  firstRun = setTimeout(tick, firstRunMs);
+  firstRun.unref?.();
   timer = setInterval(tick, TICK_MS);
   timer.unref?.();
+}
+
+export function stopDomainVerifier() {
+  if (timer) clearInterval(timer);
+  if (firstRun) clearTimeout(firstRun);
+  timer = null;
+  firstRun = null;
 }
