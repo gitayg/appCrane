@@ -18,7 +18,10 @@
  * namespace import's member, `(await import(..)).name`), through route files
  * that import another route file's router and use() it, and through in-file
  * `router.use(path, subRouter)`; a factory export (`export default createX()`)
- * names the router its local factory returns. Paths are read from '...', "..."
+ * names the router its local factory returns. A `proRouter('feature', 'name')`
+ * mount (AppCrane Pro) is followed into server/pro/features/<feature>.js, read
+ * from disk, to the route file whose router that entry module exports; with no
+ * entry module (overlay not installed) it mounts nothing. Paths are read from '...', "..."
  * or `...` literals, file-level string constants (and `${CONST}` inside a
  * template), `export const` strings imported from a relative module, and
  * `for (const p of [..literals..])` loops; `router.route(path).get()` chains
@@ -26,8 +29,9 @@
  * so a guard name in a comment counts for nothing.
  *
  * Silence is not a pass: a router with routes that no mount reaches, a route
- * path that is not readable (a call, a regex, an unknown variable) and an
- * UPPER_CASE mount prefix that cannot be resolved are each reported.
+ * path that is not readable (a call, a regex, an unknown variable), an
+ * UPPER_CASE mount prefix that cannot be resolved and a proRouter() mount whose
+ * installed entry module's export cannot be traced are each reported.
  *
  * A route is app-scoped if its full path has an app identifier param
  * (APP_PARAMS: :slug, :appSlug, :app, :appId, ...). It is guarded when ANY of:
@@ -377,6 +381,16 @@ export function parseFile(name, src, { appVar = null, readModule = null } = {}) 
     f.routeImports[m[1]] = { file: m[2], exp: '*' };
   }
 
+  // `proRouter` imported from the AppCrane Pro registry (server/pro/index.js),
+  // under any local name.
+  f.proRouterNames = new Set();
+  for (const m of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]((?:\.{1,2}\/)+(?:[\w.-]+\/)*pro\/index\.js)['"]/g)) {
+    for (const part of m[1].split(',')) {
+      const [orig, local] = part.split(/\s+as\s+/).map(x => x.trim());
+      if (orig === 'proRouter') f.proRouterNames.add(local || orig);
+    }
+  }
+
   // Local `const x = [...]` arrays (middleware bundles).
   f.arrays = {};
   for (const m of skel.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*\[/g)) {
@@ -559,7 +573,12 @@ function isGuard(f, r, helpers, seen = new Set()) {
  * (`import * as ns` / `const ns = await import(...)`, then `ns.name`), or
  * `(await import('./routes/f.js')).name`.
  */
-function mountTarget(f, t) {
+function mountTarget(f, t, pro = null) {
+  const proCall = proRouterCall(f, t);
+  if (proCall) {
+    if (proCall.error) return { error: proCall.error };
+    return pro ? pro(proCall.feature, proCall.name) : { absent: true };
+  }
   const dyn = /^\(\s*await\s+import\(\s*['"]\.\/(?:routes\/)?([\w.-]+\.js)['"]\s*\)\s*\)\s*\.\s*([\w$]+)$/.exec(t);
   if (dyn) return { file: dyn[1], exp: dyn[2] };
   const member = /^([\w$]+)\s*\.\s*([\w$]+)$/.exec(t);
@@ -569,23 +588,131 @@ function mountTarget(f, t) {
 }
 
 /**
+ * `proRouter('feature', 'name')` (imported from server/pro/index.js) or
+ * `(await import('./pro/index.js')).proRouter('feature', 'name')`: the router
+ * the AppCrane Pro overlay's entry module for that feature exports as `name`.
+ * Returns { feature, name }, { error } for a call this check cannot read, or null.
+ */
+function proRouterCall(f, t) {
+  const argRe = '\\(\\s*([\'"])(\\w+)\\1\\s*,\\s*([\'"])([\\w$]+)\\3\\s*\\)';
+  const dyn = new RegExp(`^\\(\\s*await\\s+import\\(\\s*['"](?:\\.{1,2}\\/)+(?:[\\w.-]+\\/)*pro\\/index\\.js['"]\\s*\\)\\s*\\)\\s*\\.\\s*proRouter\\s*${argRe}$`).exec(t);
+  if (dyn) return { feature: dyn[2], name: dyn[4] };
+  const call = /^([\w$]+)\s*\(/.exec(t);
+  if (call && f.proRouterNames.has(call[1])) {
+    const m = new RegExp(`^[\\w$]+\\s*${argRe}$`).exec(t);
+    return m ? { feature: m[2], name: m[4] } : { error: t };
+  }
+  if (/(?<![\w$])proRouter\s*\(/.test(t)) return { error: t };
+  return null;
+}
+
+/**
+ * Resolve a proRouter(feature, name) mount against the overlay entry module
+ * server/pro/features/<feature>.js, parsed from disk (never imported). Returns
+ * { file, exp } for the route file and the export the router is, { absent }
+ * when the entry module is not installed (the stub answers 402, no routes), or
+ * { error } when it is installed and the export cannot be traced.
+ */
+export function proResolver(root) {
+  const routesDir = resolve(root, 'server', 'routes');
+  const cache = new Map();
+  const parseEntry = (feature) => {
+    const path = join(root, 'server', 'pro', 'features', `${feature}.js`);
+    if (!/^\w+$/.test(feature) || !existsSync(path)) return null;
+    const src = readFileSync(path, 'utf8');
+    const e = { path, ...lex(src) };
+    // Imports: local -> { spec, exp }.
+    e.imports = {};
+    for (const m of e.code.matchAll(/import\s+(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*['"]([^'"]+)['"]/g)) {
+      if (m[1]) e.imports[m[1]] = { spec: m[3], exp: 'default' };
+      if (m[2]) for (const part of m[2].split(',')) {
+        const [orig, local] = part.split(/\s+as\s+/).map(x => x.trim());
+        if (orig) e.imports[local || orig] = { spec: m[3], exp: orig };
+      }
+    }
+    // Loader tables: `const routes = { coder: () => import('../../routes/coder.js') }`.
+    e.loaders = {};
+    for (const m of e.skel.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*\{/g)) {
+      const open = m.index + m[0].length - 1;
+      const body = e.code.slice(open, matchClose(e.skel, open).close);
+      for (const l of body.matchAll(/([\w$]+)\s*:\s*(?:async\s*)?\(\s*\)\s*=>\s*import\(\s*['"]([^'"]+)['"]\s*\)/g)) e.loaders[`${m[1]}.${l[1]}`] = l[2];
+    }
+    // Local functions, for `lazyRouter(load)` wrappers.
+    e.funcs = {};
+    for (const m of e.skel.matchAll(/function\s+([\w$]+)\s*\(/g)) {
+      const { close } = matchClose(e.skel, m.index + m[0].length - 1);
+      const b = e.skel.indexOf('{', close);
+      if (b !== -1) e.funcs[m[1]] = e.code.slice(m.index, matchClose(e.skel, b).close + 1);
+    }
+    return e;
+  };
+  const routeFile = (e, spec, exp) => {
+    const file = resolve(dirname(e.path), spec);
+    if (dirname(file) !== routesDir) return { error: `${spec} is not a server/routes file` };
+    if (!existsSync(file)) return { error: `${spec} is not installed` };
+    return { file: file.slice(routesDir.length + 1), exp };
+  };
+  const fromLocal = (e, local) => {
+    const imp = e.imports[local];
+    if (imp && imp.spec.startsWith('.')) return routeFile(e, imp.spec, imp.exp);
+    return null;
+  };
+  return (feature, name) => {
+    const key = `${feature}.${name}`;
+    if (cache.has(key)) return cache.get(key);
+    if (!cache.has(feature)) cache.set(feature, parseEntry(feature));
+    const e = cache.get(feature);
+    let out;
+    if (!e) out = { absent: true };
+    else {
+      const where = `server/pro/features/${feature}.js`;
+      for (const m of e.code.matchAll(/export\s*\{([^}]*)\}/g)) {
+        for (const part of m[1].split(',')) {
+          const [local, exp] = part.split(/\s+as\s+/).map(x => x.trim());
+          if ((exp || local) === name) out = fromLocal(e, local) || { error: `${where}: export ${name} is not an imported route file's router` };
+        }
+      }
+      const c = new RegExp(`export\\s+(?:const|let|var)\\s+${name.replace(/\$/g, '\\$')}\\s*=\\s*`).exec(e.skel);
+      if (!out && c) {
+        const at = c.index + c[0].length;
+        const init = e.code.slice(at, endOfExpr(e.skel, at)).trim();
+        const wrap = /^([\w$]+)\s*\(([\s\S]*)\)$/.exec(init);
+        if (/^[\w$]+$/.test(init)) out = fromLocal(e, init);
+        else if (wrap && e.funcs[wrap[1]] && /\.\s*default\b/.test(e.funcs[wrap[1]])) {
+          // lazyRouter(load): the router is the default export of the module `load` imports.
+          const direct = /^\s*(?:async\s*)?\(\s*\)\s*=>\s*import\(\s*['"]([^'"]+)['"]\s*\)\s*$/.exec(wrap[2]);
+          const spec = direct ? direct[1] : e.loaders[wrap[2].replace(/\s+/g, '')];
+          if (spec) out = routeFile(e, spec, 'default');
+        }
+        out ||= { error: `${where}: export ${name} = ${init.slice(0, 60)} is not a router this check can trace` };
+      }
+      out ||= { error: `${where} exports no '${name}'` };
+    }
+    cache.set(key, out);
+    return out;
+  };
+}
+
+/**
  * Mount table from server/index.js: route file -> list of { prefix, export }.
  * Matches `app.use('/p', X)` for every form mountTarget() reads.
  */
-export function parseMounts(indexSrc, { readModule = null } = {}) {
+export function parseMounts(indexSrc, { readModule = null, pro = null } = {}) {
   const f = parseFile('index.js', indexSrc, { appVar: 'app', readModule });
   const mounts = [];
+  const unresolved = [];
   for (const u of f.uses) {
     if (u.router !== 'app') continue;
     for (const mw of u.mws) {
-      const target = mountTarget(f, text(f, mw));
-      if (target) {
+      const target = mountTarget(f, text(f, mw), pro);
+      if (target?.error) unresolved.push({ line: u.line, arg: target.error });
+      if (target?.file) {
         const guarded = u.mws.slice(0, u.mws.indexOf(mw)).some(x => isGuard(f, x, localHelpers(f)));
         mounts.push({ ...target, prefix: u.prefix || '/', guarded, line: u.line });
       }
     }
   }
-  return { mounts, index: f };
+  return { mounts, unresolved, index: f };
 }
 
 /**
@@ -655,7 +782,8 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
     const path = resolve(dir, spec);
     return existsSync(path) ? readFileSync(path, 'utf8') : null;
   };
-  const { mounts, index } = parseMounts(indexSrc, { readModule: reader(join(root, 'server')) });
+  const pro = proResolver(root);
+  const { mounts, unresolved, index } = parseMounts(indexSrc, { readModule: reader(join(root, 'server')), pro });
 
   const files = readdirSync(routesDir).filter(x => x.endsWith('.js')).sort();
   const parsed = files.map(file => {
@@ -667,7 +795,8 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
   const findings = [];
   const idFindings = [];
   const unmounted = [];
-  const unreadable = [];
+  const unreadable = unresolved.map(u => ({ file: 'server/index.js', ...u }));
+  const proUnresolved = new Map();
   const seenKeys = new Set();
   const all = [];
 
@@ -724,8 +853,9 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
       const prefixes = prefixesOf(p);
       for (const u of p.f.uses) {
         for (let k = 0; k < u.mws.length; k++) {
-          const target = mountTarget(p.f, text(p.f, u.mws[k]));
-          if (!target) continue;
+          const target = mountTarget(p.f, text(p.f, u.mws[k]), pro);
+          if (target?.error) proUnresolved.set(`${p.file}:${u.line}`, { file: `server/routes/${p.file}`, line: u.line, arg: target.error });
+          if (!target?.file) continue;
           const before = u.mws.slice(0, k).some(x => isGuard(p.f, x, p.helpers));
           const parentGuarded = guardedByUse(p.f, p.helpers, u.router, u.at, u.prefix || '/');
           for (const par of prefixes[u.router] || []) {
@@ -745,7 +875,7 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
     for (const u of f.unreadable) unreadable.push({ file: shownFile, line: u.line, arg: u.arg });
     for (const u of f.uses) {
       if (!u.unknownPrefix) continue;
-      const mountsRouter = u.mws.some(x => { const t = text(f, x); return f.routers.has(t) || mountTarget(f, t); });
+      const mountsRouter = u.mws.some(x => { const t = text(f, x); return f.routers.has(t) || mountTarget(f, t, pro); });
       if (mountsRouter) unreadable.push({ file: shownFile, line: u.line, arg: `use(${u.unknownPrefix}, ...)` });
     }
     if (!isIndex) {
@@ -787,6 +917,7 @@ export function checkRouteAuthz({ root, allowlist = ALLOWLIST, idAllowlist = ID_
     }
   }
 
+  unreadable.push(...proUnresolved.values());
   const absentPro = absentOverlayRoutes(root);
   const staleAllowlist = [...Object.keys(allowlist), ...Object.keys(idAllowlist)]
     .filter(k => !seenKeys.has(k) && !all.some(a => a.key === k) && !absentPro.has(k.split(' ')[0]));

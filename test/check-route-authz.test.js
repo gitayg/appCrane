@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -15,7 +15,10 @@ import { checkRouteAuthz, prefixCovers } from '../scripts/check-route-authz.mjs'
 // v2.158.6 it also missed fail29-fail44 (paths through constants, templates
 // and loops, factory / namespace / cross-file mounts, unmounted routers,
 // unreadable paths, router aliases, a renamed Router import, :sourceSlug,
-// a mount prefix imported from another module or not readable at all).
+// a mount prefix imported from another module or not readable at all). Up to
+// v2.159.0 it did not follow proRouter() mounts into the AppCrane Pro overlay
+// (fail45, pass46b), so with the overlay installed every Pro route file was an
+// unmounted router checked at its bare path.
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'check-route-authz.mjs');
 const HEAD = `import { Router } from 'express';
@@ -190,6 +193,27 @@ sub.get('/x', requireAuth, (req, res) => res.json({}));
 router.use(MISSING_PREFIX, sub);
 export default router;
 `,
+  // AppCrane Pro: mounted through proRouter(feature, name), which the overlay
+  // entry module server/pro/features/<feature>.js (PRO_ENTRY below) exports.
+  'fail45_pro_router.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+const router = Router();
+router.get('/:slug/pro', requireAuth, (req, res) => res.json({}));
+export default router;
+`,
+  'pass46a_pro_mount_in_route_file.js': `import { Router } from 'express';
+import { requireAppAccess } from '../middleware/auth.js';
+import { proRouter as pr } from '../pro/index.js';
+const router = Router();
+router.use('/:slug/lazy', requireAppAccess, pr('demo', 'lazyRouter'));
+export default router;
+`,
+  'pass46b_pro_lazy_child.js': `import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
+const router = Router({ mergeParams: true });
+router.get('/x', requireAuth, (req, res) => res.json({}));
+export default router;
+`,
   'pass42_alias_use_guard.js': route(`const r2 = router;
 router.use(requireAppAccess);
 r2.get('/:slug/x', requireAuth, (req, res) => res.json({}));`),
@@ -200,12 +224,24 @@ r2.get('/:slug/x', requireAuth, (req, res) => res.json({}));`),
 const SPECIAL = new Set([
   'fail23_mounted_under_slug.js', 'pass24_mounted_under_slug_guarded_at_mount.js', 'fail31_factory_router.js',
   'fail32_namespace_mount.js', 'fail33b_cross_file_child.js', 'pass34b_cross_file_child.js', 'fail35_unmounted_router.js',
+  'fail45_pro_router.js', 'pass46b_pro_lazy_child.js',
 ]);
+const PRO_ENTRY = `import demo from '../../routes/fail45_pro_router.js';
+function lazy(load) {
+  const get = async () => (await load()).default;
+  return (req, res, next) => { get().then((r) => r(req, res, next), next); };
+}
+const routes = { kid: () => import('../../routes/pass46b_pro_lazy_child.js') };
+export const lazyRouter = lazy(routes.kid);
+export const directRouter = lazy(() => import('../../routes/pass46b_pro_lazy_child.js'));
+export { demo as demoRouter };
+`;
 const plain = Object.entries(FIXTURES).filter(([n]) => !SPECIAL.has(n));
 const INDEX = `import express from 'express';
 import mounted from './routes/fail23_mounted_under_slug.js';
 import factory from './routes/fail31_factory_router.js';
 import { requireAppAccess } from './middleware/auth.js';
+import { getSync, proRouter } from './pro/index.js';
 ${plain.map(([n, src], k) => {
     const named = /export const (\w+) = Router/.exec(src);
     return named ? `import { ${named[1]} as m${k} } from './routes/${n}';` : `import m${k} from './routes/${n}';`;
@@ -218,6 +254,11 @@ app.use('/api/apps/:slug/other', requireAppAccess, (await import('./routes/pass2
 app.use('/api/apps/:slug/factory', factory);
 const ns = await import('./routes/fail32_namespace_mount.js');
 app.use('/api/apps/:slug/ns', ns.nsRouter);
+app.use('/api/apps', proRouter('demo', 'demoRouter'));
+app.use('/api/direct/:slug', requireAppAccess, (await import('./pro/index.js')).proRouter('demo', 'directRouter'));
+app.use('/api/absent', proRouter('absent', 'someRouter'));
+app.use('/api/absent2', (await import('./pro/index.js')).proRouter('absent', 'otherRouter'));
+app.use('/api/broken', proRouter('demo', 'missingRouter'));
 ${plain.map((_, k) => `app.use('/', m${k});`).join('\n')}
 app.get('/api/apps/:slug/icon', (req, res) => res.end());
 `;
@@ -231,6 +272,8 @@ function tree() {
   writeFileSync(join(root, 'server', 'index.js'), INDEX);
   mkdirSync(join(root, 'server', 'services'), { recursive: true });
   writeFileSync(join(root, 'server', 'services', 'paths.js'), "export const APP_PREFIX = '/:slug';\n");
+  mkdirSync(join(root, 'server', 'pro', 'features'), { recursive: true });
+  writeFileSync(join(root, 'server', 'pro', 'features', 'demo.js'), PRO_ENTRY);
   writeFileSync(join(root, 'server', 'migrations', '001-test.sql'), `CREATE TABLE promotion_requests (
   id INTEGER PRIMARY KEY,
   app_id INTEGER NOT NULL
@@ -308,7 +351,26 @@ test('factory, namespace and cross-file mounts are checked at their full path; u
   assert.deepEqual(unmounted.map(u => u.key), ['fail35_unmounted_router.js router lostRouter']);
   assert.deepEqual(pathOf('fail43_imported_const_prefix.js'), ['/:slug/x']);
   assert.deepEqual(unreadable.map(u => `${u.file.split('/').pop()} ${u.arg}`).sort(),
-    ["fail36_unreadable_path.js pathFor('x')", 'fail44_unknown_const_prefix.js use(MISSING_PREFIX, ...)']);
+    ["fail36_unreadable_path.js pathFor('x')", 'fail44_unknown_const_prefix.js use(MISSING_PREFIX, ...)',
+      "index.js server/pro/features/demo.js exports no 'missingRouter'"]);
+});
+
+test('a proRouter() mount reaches the route file the Pro entry module exports, with its prefix and guards', () => {
+  const { findings, routes, unmounted } = checkRouteAuthz({ root: ROOT, allowlist: {}, idAllowlist: {} });
+  assert.deepEqual(findings.filter(f => f.file.endsWith('fail45_pro_router.js')).map(f => f.path), ['/api/apps/:slug/pro']);
+  const lazy = routes.filter(r => r.file === 'pass46b_pro_lazy_child.js').map(r => `${r.full} ${r.guard}`).sort();
+  assert.deepEqual(lazy, ['/:slug/lazy/x mount', '/api/direct/:slug/x mount']);
+  assert.ok(!unmounted.some(u => /fail45|pass46/.test(u.key)));
+});
+
+test('a proRouter() mount whose Pro entry module is not installed resolves to nothing and is no error', () => {
+  const root = tree();
+  for (const f of ['pro/features/demo.js', 'routes/fail45_pro_router.js', 'routes/pass46b_pro_lazy_child.js']) rmSync(join(root, 'server', f));
+  const { findings, unmounted, unreadable, routes } = checkRouteAuthz({ root, allowlist: {}, idAllowlist: {} });
+  assert.ok(!routes.some(r => /fail45|pass46b/.test(r.file)));
+  assert.ok(!unreadable.some(u => /pro|demo|absent/.test(u.arg)), JSON.stringify(unreadable));
+  assert.ok(!unmounted.some(u => /pass46/.test(u.key)));
+  assert.ok(!findings.some(f => /pass46/.test(f.file)));
 });
 
 test('use() prefixes cover by express prefix rules', () => {
