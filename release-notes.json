@@ -1,4 +1,8 @@
 {
+  "2.159.1": [
+    "Updating AppCrane from the command line as a regular user now finishes the restart itself when that user may use sudo without a password, and otherwise tells you the exact command to run, including sudo.",
+    "Asking for a trial key now emails a confirmation link; opening it shows the key to paste into the licence card."
+  ],
   "2.159.0": [
     "Every AppCrane feature is now free, including audit streams, gVisor sandboxes, outbound access control and the coder. Without a licence a server can have up to 5 apps; a licence key removes that limit. Servers that already have more than 5 apps keep every app running and deploying; only adding another app is refused until a licence is installed.",
     "Settings > Security has a new AppCrane licence card: it shows how many apps the server has against its limit, takes a licence key, and can email a 30-day trial key with unlimited apps. The Add Application, Adopt and Catalogue screens warn when one free app is left and explain how to add more at the limit.",

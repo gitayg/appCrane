@@ -378,13 +378,8 @@ program
       if (native.rebuilt) out.ok('Rebuilt better-sqlite3 for this Node');
 
       out.info('Restarting AppCrane...');
-      try {
-        execFileSync('systemctl', ['restart', 'appcrane'], { stdio: 'pipe' });
-        out.ok(`AppCrane v${toVersion} restarted!`);
-      } catch (e) {
-        out.warn('systemctl restart failed: ' + e.message);
-        out.dim('Try manually: systemctl restart appcrane');
-      }
+      const { restartService } = await import('./restartService.js');
+      restartService('appcrane', { log: out, version: toVersion });
     } catch (e) {
       out.err(`Update failed: ${e.message}`);
       process.exit(1);

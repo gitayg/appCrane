@@ -1022,7 +1022,7 @@ limit. Apps above the limit keep running and deploying; only adding a new app is
 
 A platform admin manages the licence on Settings > Security > AppCrane licence: paste or remove
 a key, copy the server's install ID (a key is issued for one install ID), or start a **30-day
-trial** with unlimited apps, which is emailed to the address given. A licensed server shows a
+trial** with unlimited apps: the address given gets a link, and opening it shows the key. A licensed server shows a
 "Pro" badge next to the logo ("Pro trial" during a trial). To request a key:
 https://appcrane.dev/contact.html#pro-licence
 
@@ -1032,7 +1032,7 @@ https://appcrane.dev/contact.html#pro-licence
 | `GET /api/pro` | platform admin | licence status (licensee, expiry, grace, trial), the app limit, the install ID. Never the licence text. |
 | `PUT /api/pro/licence` `{ licence }` | platform admin, step-up | checks the key before storing it; an invalid key is refused with the reason (400) and the current one is kept. Audited `pro-licence-set`. |
 | `DELETE /api/pro/licence` | platform admin, step-up | removes it. Audited `pro-licence-removed`. |
-| `POST /api/pro/trial` `{ email }` | platform admin, step-up | asks the trial service (`APPCRANE_TRIAL_URL`, default `https://trial.appcrane.dev/v1/trial`) to email a 30-day key for this install ID. One trial per install. |
+| `POST /api/pro/trial` `{ email }` | platform admin, step-up | asks the trial service (`APPCRANE_TRIAL_URL`, default `https://trial.appcrane.dev/v1/trial`) to email a confirmation link; opening it issues a 30-day key for this install ID. |
 
 Licences are verified offline (Ed25519). A licence key may carry an app limit (`max_apps`);
 without one it is unlimited, and it keeps working for 14 days after it expires. A trial key is

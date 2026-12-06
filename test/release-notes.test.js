@@ -11,7 +11,11 @@ import { execFileSync } from 'child_process';
 
 const { gitVersionNotes, parseVersionSubjects } = await import('../server/services/releaseNotes.js');
 
-const git = (cwd, ...args) => execFileSync('git', args, {
+// No automatic maintenance: after a commit, git (2.54 here) starts a detached
+// `git repack -d --cruft` in the repo, which raced the next add/commit in the
+// 60-commit loop ("invalid object ... for 'f.txt'", "Error building trees").
+const NO_AUTO_GC = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'receive.autogc=false'];
+const git = (cwd, ...args) => execFileSync('git', [...NO_AUTO_GC, ...args], {
   cwd, stdio: 'pipe',
   env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.test' },
 }).toString();

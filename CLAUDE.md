@@ -14,7 +14,9 @@ channel.
 fix to it applies from the update after the one that ships it. Since v2.150.1 it applies
 the Node floor before `git reset` and rebuilds better-sqlite3 when it does not load;
 older CLIs need `npm rebuild better-sqlite3` by hand after a Node major change.
-Since v2.151.4 it reads `appcrane.service` first: it refuses to update any checkout
+Since v2.159.1 an operator who is not root has its refused restart retried with
+`sudo -n systemctl restart` (run `crane update` as the checkout's owner, never under sudo:
+that leaves root-owned files in the checkout). Since v2.151.4 it reads `appcrane.service` first: it refuses to update any checkout
 other than the one the unit runs (a retired copy with `crane` still on PATH was
 reset instead of the live one on 2026-12-01), and it uses the running server's own
 Node binary rather than the first `node` on the shell's PATH.

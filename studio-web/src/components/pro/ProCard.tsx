@@ -112,7 +112,7 @@ export function ProCard() {
         <form onSubmit={startTrial} style={{ margin: '10px 0', fontSize: '.85rem' }}>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>Start a 30-day trial</div>
           <div style={{ color: 'var(--dim)', marginBottom: 6 }}>
-            A trial key allows any number of apps for 30 days. AppCrane emails it to the address you enter.
+            A trial key allows any number of apps for 30 days. We email a link to the address you enter; open it to get the key.
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <FocusInput
@@ -125,10 +125,10 @@ export function ProCard() {
               style={{ flex: '1 1 220px', maxWidth: 320 }}
             />
             <button type="submit" className="btn" disabled={trialBusy || !email.trim()}>
-              {trialBusy ? 'Sending...' : 'Email me a trial key'}
+              {trialBusy ? 'Sending...' : 'Email me a trial link'}
             </button>
           </div>
-          {trialSent && <div style={{ color: 'var(--green, #22c55e)', marginTop: 6 }}>Key sent to {trialSent}. Paste it below when it arrives.</div>}
+          {trialSent && <div style={{ color: 'var(--green, #22c55e)', marginTop: 6 }}>Link sent to {trialSent}. Open it, copy the key and paste it below.</div>}
           {trialError && <div style={{ color: 'var(--red)', marginTop: 6 }}>{trialError}</div>}
         </form>
       )}
