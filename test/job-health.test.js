@@ -70,6 +70,31 @@ test('a started job with no run yet is never-run, then late once its window pass
   assert.equal(find('request-digest', Date.now() + 40 * HOUR).status, 'late');
 });
 
+test('a restart does not make an hourly job late: the window counts from this process start when that is newer than the last run', () => {
+  // app.opswat.com 2026-12-06: last run 13:39, restarted 14:37, "late" mail at 15:07.
+  const last = { ok: true, finished_at: '2026-12-06T13:39:05.819Z' };
+  const startedAt = Date.parse('2026-12-06T14:37:00Z');
+  const status = (at) => jh.computeStatus({ cadenceMs: HOUR, startedAt, enabled: null, last, running: false }, Date.parse(at));
+  assert.equal(status('2026-12-06T15:07:02Z'), 'ok');
+  assert.equal(status('2026-12-06T15:51:00Z'), 'ok');
+  assert.equal(status('2026-12-06T15:53:00Z'), 'late');
+  // A process that started before the last run still measures from the run.
+  const early = Date.parse('2026-12-06T10:00:00Z');
+  assert.equal(jh.computeStatus({ cadenceMs: HOUR, startedAt: early, enabled: null, last, running: false }, Date.parse('2026-12-06T15:07:02Z')), 'late');
+});
+
+test('after a restart, next expected run and late-after count from the process start', () => {
+  const prev = new Date(Date.now() - 3 * HOUR).toISOString();
+  db.prepare('INSERT INTO job_runs (job, started_at, finished_at, ok, duration_ms, error) VALUES (?, ?, ?, 1, 0, NULL)')
+    .run('disk-quota', prev, prev);
+  jh.jobStarted('disk-quota');
+  const j = find('disk-quota');
+  assert.equal(j.last_run.finished_at, prev);
+  assert.equal(j.status, 'ok');
+  assert.ok(Date.parse(j.next_expected_run) > Date.now(), `next_expected_run ${j.next_expected_run} counts from process start`);
+  assert.ok(Date.parse(j.late_after) > Date.now(), `late_after ${j.late_after} counts from process start`);
+});
+
 test('a job not started in this process, or turned off, is disabled', () => {
   assert.equal(find('offsite-backup').status, 'disabled');
   jh.jobStarted('offsite-backup', { enabled: () => false });
