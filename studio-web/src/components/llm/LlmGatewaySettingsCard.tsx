@@ -108,13 +108,13 @@ export function LlmGatewaySettingsCard() {
       </p>
 
       {PROVIDERS.map(p => (
-        <fieldset key={p} style={{ marginBottom: 10 }}>
+        <fieldset key={p} style={{ marginBottom: 10, minWidth: 0 }}>
           <legend>{p === 'anthropic' ? 'Anthropic' : 'OpenAI or OpenAI-compatible'}</legend>
           <label><input type="checkbox" checked={draft.enabled[p]} onChange={e => set(d => { d.enabled[p] = e.target.checked })} /> Enabled</label>
           <div style={{ marginTop: 6 }}>
             <label>API key{' '}
               <PasswordInput label="API key" autoComplete="off" placeholder={cfg.providers[p].key_configured ? `Saved ${cfg.providers[p].key_preview}` : 'Not set'}
-                value={draft.keys[p]} onChange={e => set(d => { d.keys[p] = e.target.value })} style={{ width: 280 }} />
+                value={draft.keys[p]} onChange={e => set(d => { d.keys[p] = e.target.value })} style={{ width: 280, maxWidth: '100%' }} />
             </label>{' '}
             {cfg.providers[p].key_configured && (
               <button className="btn" disabled={busy} onClick={() => void save({ providers: { [p]: { api_key: '' } } })}>Remove key</button>
@@ -122,7 +122,7 @@ export function LlmGatewaySettingsCard() {
           </div>
           <div style={{ marginTop: 6 }}>
             <label>Base URL{' '}
-              <input value={draft.baseUrl[p]} onChange={e => set(d => { d.baseUrl[p] = e.target.value })} style={{ width: 320 }} />
+              <input value={draft.baseUrl[p]} onChange={e => set(d => { d.baseUrl[p] = e.target.value })} style={{ width: 320, maxWidth: '100%' }} />
             </label>
             {p === 'openai' && (
               <label style={{ marginLeft: 10 }}>Auth header{' '}
@@ -135,7 +135,7 @@ export function LlmGatewaySettingsCard() {
           </div>
           <div style={{ marginTop: 6 }}>
             <label>Allowed models (comma separated, * suffix allowed, empty = any){' '}
-              <input value={draft.allowed[p]} onChange={e => set(d => { d.allowed[p] = e.target.value })} style={{ width: 360 }} />
+              <input value={draft.allowed[p]} onChange={e => set(d => { d.allowed[p] = e.target.value })} style={{ width: 360, maxWidth: '100%' }} />
             </label>
           </div>
         </fieldset>
@@ -143,7 +143,7 @@ export function LlmGatewaySettingsCard() {
 
       <div style={{ marginBottom: 8 }}>
         <label>Private hosts the gateway may call (an on-prem server; every other host must be public https){' '}
-          <input value={draft.privateHosts} onChange={e => set(d => { d.privateHosts = e.target.value })} style={{ width: 320 }} />
+          <input value={draft.privateHosts} onChange={e => set(d => { d.privateHosts = e.target.value })} style={{ width: 320, maxWidth: '100%' }} />
         </label>
       </div>
 

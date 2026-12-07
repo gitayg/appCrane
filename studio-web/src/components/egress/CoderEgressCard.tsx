@@ -56,9 +56,9 @@ export function CoderEgressCard() {
         egress proxy and blocks nothing; a tool that ignores the proxy settings is not seen. <b>Enforce</b> removes
         the direct route, so only the list below and each app's own egress grants are reachable.
       </p>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
         <label htmlFor="coder-egress-mode" style={{ fontSize: '.82rem', color: 'var(--dim)', minWidth: 150 }}>Mode</label>
-        <select id="coder-egress-mode" value={choice} onChange={e => setChoice(e.target.value as Mode)}>
+        <select style={{ maxWidth: '100%' }} id="coder-egress-mode" value={choice} onChange={e => setChoice(e.target.value as Mode)}>
           {(Object.keys(LABELS) as Mode[]).map(m => <option key={m} value={m}>{LABELS[m]}</option>)}
         </select>
         <button className="btn btn-accent" onClick={save} disabled={busy || !view || choice === view.mode}>{busy ? 'Saving...' : 'Save'}</button>
@@ -74,7 +74,7 @@ export function CoderEgressCard() {
       ))}
       {view && (
         <p style={{ fontSize: '.78rem', color: 'var(--dim)' }}>
-          Allowed in enforce: {view.allowlist.map(h => <code key={h} style={{ marginRight: 6 }}>{h}</code>)}
+          Allowed in enforce: {view.allowlist.map(h => <code key={h} style={{ marginRight: 6, display: 'inline-block', maxWidth: '100%', overflowWrap: 'anywhere' }}>{h}</code>)}
         </p>
       )}
       {view && (
@@ -89,6 +89,7 @@ export function CoderEgressCard() {
                 <code>{g.kind}</code> {g.app ? <code>{g.app}</code> : <span style={{ color: 'var(--dim)' }}>(no app)</span>}
                 {' '}{g.allowed} allowed{g.refused > 0 && <span style={{ color: 'var(--red)' }}>, {g.refused} refused</span>}
               </summary>
+              <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', fontSize: '.78rem', marginTop: 4 }}>
                 <thead><tr><th align="left">Destination</th><th align="left">Verdict</th><th align="right">Hits</th><th align="left">Last seen</th></tr></thead>
                 <tbody>
@@ -102,6 +103,7 @@ export function CoderEgressCard() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </details>
           ))}
         </div>

@@ -1284,7 +1284,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
 
   return (
     <div className="container">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>Manage</h2>
         {mayCreateApp && (
           <button className="btn btn-accent" onClick={generateAgentKey}>+ Add Application</button>
@@ -1298,7 +1298,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
           onChange={e => setFilter(f => ({ ...f, name: e.target.value }))}
           style={{
             marginLeft: 'auto',
-            minWidth: 280,
+            minWidth: 'min(280px, 100%)',
             padding: '8px 12px',
             border: '1px solid var(--border)',
             borderRadius: 7,

@@ -1,4 +1,8 @@
 {
+  "2.159.4": [
+    "A server whose licence sets an app limit now says it has reached its licence's limit, and suggests asking for a higher one, instead of calling it the free limit.",
+    "On a phone, the Applications page, the Add Application dialog and Settings > Security no longer run off the right edge of the screen."
+  ],
   "2.159.3": [
     "The licence card in Settings links to the AppCrane licence key terms, which apply to licence and trial keys; the software itself stays under the Elastic License 2.0."
   ],

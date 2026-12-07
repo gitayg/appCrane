@@ -75,9 +75,9 @@ export function ContainerRuntimeCard() {
           until host hardening installs gVisor (<code>sudo bash scripts/host-hardening.sh</code>).
         </p>
       )}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
         <label htmlFor="rt-default" style={{ fontSize: '.82rem', color: 'var(--dim)', minWidth: 150 }}>Default for all apps</label>
-        <select id="rt-default" value={choice} onChange={e => setChoice(e.target.value as Runtime)}>
+        <select style={{ maxWidth: '100%' }} id="rt-default" value={choice} onChange={e => setChoice(e.target.value as Runtime)}>
           <option value="runc">runc (standard Docker)</option>
           <option value="runsc" disabled={!!s && !s.host.runsc}>runsc (gVisor)</option>
         </select>

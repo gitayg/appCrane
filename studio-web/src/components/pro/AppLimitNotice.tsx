@@ -7,13 +7,15 @@ const boxStyle: React.CSSProperties = {
   borderRadius: 6, padding: 12, lineHeight: 1.5, fontSize: '.85rem',
 }
 
-function NextSteps({ contactUrl }: { contactUrl: string }) {
+function NextSteps({ contactUrl, licensed = false }: { contactUrl: string; licensed?: boolean }) {
   const me = useMe()
   const isPlatformAdmin = me?.user?.role === 'platform_admin'
   return (
     <div style={{ display: 'flex', gap: 12, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       <span>To add more:</span>
-      {isPlatformAdmin
+      {licensed
+        ? <span style={{ color: 'var(--dim)' }}>ask for a licence with a higher limit:</span>
+        : isPlatformAdmin
         ? <Link to={PRO_CARD_PATH}>Start a 30-day trial</Link>
         : <span style={{ color: 'var(--dim)' }}>ask a platform admin to start a 30-day trial, or</span>}
       <a href={contactUrl} target="_blank" rel="noopener noreferrer">Request a licence</a>
@@ -27,19 +29,20 @@ function NextSteps({ contactUrl }: { contactUrl: string }) {
  */
 export function AppLimitNotice({ limit }: { limit: AppsLimit | null }) {
   if (!limit || limit.unlimited || limit.limit == null) return null
+  const licensed = limit.source !== 'free'
   if (limit.at_limit) {
     return (
       <div role="alert" style={boxStyle}>
-        <div style={{ fontWeight: 700, marginBottom: 4 }}>This server has reached its free app limit</div>
-        This server has {limit.count} apps. Without a licence AppCrane allows {limit.limit}; existing apps keep running.
-        <NextSteps contactUrl={LICENCE_CONTACT_URL} />
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>{licensed ? "This server has reached its licence's app limit" : 'This server has reached its free app limit'}</div>
+        This server has {limit.count} apps. {licensed ? "This server's licence allows" : 'Without a licence AppCrane allows'} {limit.limit}; existing apps keep running.
+        <NextSteps contactUrl={LICENCE_CONTACT_URL} licensed={licensed} />
       </div>
     )
   }
   if (limit.near_limit) {
     return (
       <div style={{ fontSize: '.78rem', color: 'var(--dim)' }}>
-        {limit.count} of {limit.limit} free apps used.
+        {limit.count} of {limit.limit} {licensed ? 'licensed' : 'free'} apps used.
       </div>
     )
   }
@@ -52,7 +55,7 @@ export function AppLimitError({ message, contactUrl }: { message: string; contac
     <div role="alert" style={boxStyle}>
       {/* The server's message ends with the same two ways out as a URL; the links below replace it. */}
       {message.split(' To add more')[0]}
-      <NextSteps contactUrl={contactUrl || LICENCE_CONTACT_URL} />
+      <NextSteps contactUrl={contactUrl || LICENCE_CONTACT_URL} licensed={message.includes("server's licence allows")} />
     </div>
   )
 }
