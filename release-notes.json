@@ -1,4 +1,7 @@
 {
+  "2.159.5": [
+    "The coder no longer fails to start with \"Could not build the coder's agent image\" right after a deploy: building that image now waits while AppCrane cleans up old images, instead of running beside the cleanup that deleted its base image mid-download."
+  ],
   "2.159.4": [
     "A server whose licence sets an app limit now says it has reached its licence's limit, and suggests asking for a higher one, instead of calling it the free limit.",
     "On a phone, the Applications page, the Add Application dialog and Settings > Security no longer run off the right edge of the screen."

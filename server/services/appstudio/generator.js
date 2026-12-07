@@ -5,6 +5,7 @@ import { writeFileInside } from '../../utils/paths.js';
 import { decrypt } from '../encryption.js';
 import { tokenGitEnv, scrubToken } from '../githubGitAuth.js';
 import { assertCapacity } from '../containerLimit.js';
+import { withBuild } from '../buildGate.js';
 import { runAgentNew } from '../llm/runAgent.js';
 import { syncDeployhubVersionInWorkspace } from './workspacePush.js';
 import { writeSnapshot } from '../github/snapshot.js';
@@ -140,7 +141,10 @@ export async function ensureStudioImage(onLog) {
     ].join('\n'));
   }
 
-  await new Promise((res, rej) => {
+  // Never beside an image prune (services/buildGate.js): this build starts the moment a deploy
+  // completes, while that deploy's `docker image prune` runs, and the prune deleted the base
+  // image's blobs mid-pull ("failed commit on ref ... rename ... no such file or directory").
+  await withBuild(() => new Promise((res, rej) => {
     const build = spawn('docker', [
       'build',
       '--build-arg', `STUDIO_IMAGE_VERSION=${STUDIO_IMAGE_VERSION}`,
@@ -170,7 +174,7 @@ export async function ensureStudioImage(onLog) {
         + (why ? `\nLast output:\n${why}` : ' Docker produced no output.'),
       ));
     });
-  });
+  }));
 
   onLog?.('[studio] Studio image ready');
 }
