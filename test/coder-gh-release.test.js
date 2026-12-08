@@ -260,6 +260,7 @@ let session;
 let ws;
 let branchN;
 let savedTs;
+let savedStart;
 
 test('session start clones the GitHub repo with the token in git env only', async () => {
   const { status, body } = await json(await call('POST', `/api/coder/${SLUG}/session`));
@@ -668,6 +669,42 @@ test('evict saves unreleased work as a bundle (no push) and the next workspace h
   // The workspace holds it now, so the bundle is gone.
   assert.deepEqual(savedBundles(), [], 'an imported bundle was kept');
   savedTs = ts;
+  savedStart = body;
+});
+
+test('the next session of the same user has the saved work back as uncommitted changes, and the start says so', async () => {
+  const s = newestSession(SLUG);
+  assert.equal(savedStart.restored_work?.restored, true, JSON.stringify(savedStart.restored_work));
+  assert.equal(savedStart.restored_work.branch, `agent/saved-${savedTs}`);
+  assert.ok(savedStart.restored_work.files >= 1, JSON.stringify(savedStart.restored_work));
+  const ws2 = s.workspace_dir;
+  assert.equal(readFileSync(join(ws2, 'WIP.txt'), 'utf8'), 'not released\n');
+  // Not committed: HEAD is GitHub's tip and the index holds nothing.
+  assert.equal(wsGit(ws2, 'rev-parse', 'HEAD'), bare('rev-parse', 'refs/heads/main'));
+  assert.equal(wsGit(ws2, 'diff', '--cached', '--name-only'), '');
+  const { status, body } = await json(await call('GET', `/api/coder/${SLUG}/session/${s.id}/changes`));
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body.files.filter((f) => f.path === 'WIP.txt').map((f) => f.status), ['added']);
+  assert.equal(body.files.length, savedStart.restored_work.files, JSON.stringify(body.files.map((f) => f.path)));
+});
+
+test('a saved bundle of another user\'s session is not restored into this user\'s workspace', async () => {
+  const c = appContainer.getContainer(SLUG);
+  assert.ok(c?.ready, 'fixture: no live container');
+  writeFileSync(join(c.workspaceDir, 'BOB.txt'), 'bob only\n');
+  const bobSession = `sess-bob-${Date.now()}`;
+  db.prepare("INSERT INTO coder_sessions (id, app_slug, user_id, branch_name, status) VALUES (?,?,?,?, 'paused')")
+    .run(bobSession, SLUG, nomailId, `builder/${SLUG}`);
+  appContainer.preserveThenEvict(SLUG, { id: bobSession, user_id: nomailId }, 'test');
+  assert.ok(savedBundles().some((n) => n.endsWith(`-${bobSession}.bundle`)), `fixture: no bundle for Bob: ${savedBundles()}`);
+
+  const { status, body } = await json(await call('POST', `/api/coder/${SLUG}/session`));
+  assert.equal(status, 201, JSON.stringify(body));
+  assert.equal(body.restored_work, null, JSON.stringify(body.restored_work));
+  const ws3 = newestSession(SLUG).workspace_dir;
+  assert.equal(existsSync(join(ws3, 'BOB.txt')), false, 'Bob\'s work is in another user\'s workspace');
+  const dirty = wsGit(ws3, '-c', 'core.fileMode=false', 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l && !l.includes('.appcrane/'));
+  assert.deepEqual(dirty, []);
 });
 
 test('restart sweep saves a GitHub workspace before deleting it, with the saved branch it had imported', async () => {
@@ -751,4 +788,41 @@ test('a push to a coder/* branch never passes the auto-deploy gate', () => {
   assert.equal(evaluatePush(config, `coder/${SLUG}-abc-1`).action, 'skipped_branch');
   assert.equal(evaluatePush({ ...config, branch_filter: 'main' }, `coder/${SLUG}-abc-1`).action, 'skipped_branch');
   assert.equal(evaluatePush(config, 'main').action, 'deploy');
+});
+
+test('a saved bundle that conflicts with GitHub\'s current code leaves a clean clone and is kept on disk', async () => {
+  await settle();
+  // getOrCreate as builderSession calls it, not the route: a route start also
+  // builds the codebase summary in the background, which would outlive the file.
+  const startAs = async (userId) => {
+    let restored;
+    const c = await appContainer.getOrCreate(freshApp(), null, { userId, restore: true, onRestore: (r) => { restored = r; } });
+    return { ws: c.workspaceDir, restored };
+  };
+  const wsA = (await startAs(adminId)).ws;
+  writeFileSync(join(wsA, 'package.json'), '{"name":"widget","version":"1.0.1-wip"}\n');
+  appContainer.evict(SLUG, 'idle');
+  const mine = savedBundles();
+  assert.equal(mine.length, 1, `fixture: ${mine}`);
+  const ts = /^(\d+)-/.exec(mine[0])[1];
+
+  // Someone changes the same line on GitHub.
+  const work = mkdtempSync(join(ROOT, 'clash-'));
+  const g = (...a) => execFileSync(REAL_GIT, ['-C', work, ...a], { stdio: 'pipe', env: { ...CLEAN, ...IDENT } });
+  execFileSync(REAL_GIT, ['clone', '-q', BARE, work], { env: CLEAN });
+  writeFileSync(join(work, 'package.json'), '{"name":"widget","version":"2.0.0"}\n');
+  g('commit', '-qam', 'clash');
+  g('push', '-q', 'origin', 'HEAD:main');
+
+  const { ws: wsB, restored } = await startAs(adminId);
+  assert.equal(restored?.restored, false, JSON.stringify(restored));
+  assert.equal(restored.reason, 'conflict');
+  assert.equal(restored.branch, `agent/saved-${ts}`);
+  assert.equal(readFileSync(join(wsB, 'package.json'), 'utf8'), '{"name":"widget","version":"2.0.0"}\n');
+  const dirty = wsGit(wsB, '-c', 'core.fileMode=false', 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l && !l.includes('.appcrane/'));
+  assert.deepEqual(dirty, []);
+  // The work is nowhere in the workspace's changes, so its bundle must stay.
+  assert.deepEqual(savedBundles(), mine, 'the bundle of a save that did not apply was deleted');
+  assert.equal(wsGit(wsB, 'show', `agent/saved-${ts}:package.json`), '{"name":"widget","version":"1.0.1-wip"}');
+  try { appContainer.evict(SLUG, 'test'); } catch (_) {}
 });

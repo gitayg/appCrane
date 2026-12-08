@@ -1,4 +1,7 @@
 {
+  "2.163.0": [
+    "Unreleased coder work now comes back by itself. When the coder stops after sitting idle, or is cleared by a restart or a take-over, your unreleased changes were already saved, but the next session started from a fresh copy of the code and they seemed lost. Now, when you start or resume a coder session on an app, your most recent saved changes are put back as unreleased changes: they show in the Changes tab as before, and you release them as usual. Only your own saved work comes back, never someone else's, and each save comes back once. If the app's code has changed in a way that clashes with your changes, the session starts clean instead and the coder panel tells you which branch still holds your work."
+  ],
   "2.162.0": [
     "The coder now runs the newest Claude Code. Its agent image used to keep the Claude Code it was first built with; AppCrane now removes that image once nothing has used it for 10 minutes, and the next coder, Ask or Plan start rebuilds it with the current Claude Code (the first start after a quiet spell takes about two minutes longer). A running coder session is never affected. STUDIO_IMAGE_IDLE_MS changes the idle time; 0 keeps the image."
   ],

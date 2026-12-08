@@ -6,6 +6,7 @@ import { CoderChanges } from './CoderChanges'
 import { CoderRefusal } from './CoderRefusal'
 import { CoderUnavailable } from './CoderUnavailable'
 import { CoderPinNote, type PinKind } from './CoderPinNote'
+import { CoderRestoredNote } from './CoderRestoredNote'
 import { CoderRequests } from './CoderRequests'
 import { referencedRequestIds, useCoderRequests } from './useCoderRequests'
 import { isLiveStatus, type CoderAvailability } from './api'
@@ -241,6 +242,7 @@ export function CoderPanel(props: Props) {
           )}
           <div className="coder-body" ref={scrollRef}>
             {pinKind && pinKind !== 'other_user' && <CoderPinNote kind={pinKind} onUnpin={s.unpin} />}
+            {s.restored && <CoderRestoredNote restored={s.restored} onDismiss={s.dismissRestored} />}
             {otherUser && isLiveStatus(s.status) && (
               <div className="coder-paused coder-other-user" role="status">
                 This session belongs to <strong>{s.session?.user_name || 'another user'}</strong>. Only they can

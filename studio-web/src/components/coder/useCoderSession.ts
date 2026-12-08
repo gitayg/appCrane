@@ -4,7 +4,7 @@ import { sessionStillValid } from '../../sessionExpiry'
 import {
   coderApi, isLiveStatus,
   type CoderEvent, type CoderFollowup, type CoderMode, type CoderModel, type CoderSession,
-  type CoderStatus, type StreamEvent,
+  type CoderStatus, type RestoredWork, type StreamEvent,
 } from './api'
 
 export interface Entry {
@@ -78,6 +78,9 @@ export function useCoderSession(slug: string, open: boolean, pinnedSessionId?: s
   const [resumingSince, setResumingSince] = useState<number | null>(null)
   const [error,     setError]     = useState<ApiError | Error | null>(null)
   const [startLog,  setStartLog]  = useState<string[]>([])
+  // Saved work from the user's last session that this start or resume put back
+  // (or could not); shown once above the conversation until dismissed.
+  const [restored,  setRestored]  = useState<RestoredWork | null>(null)
   const [models,    setModels]    = useState<CoderModel[]>([])
   const [model,     setModel]     = useState<string>('')
   const [modes,     setModes]     = useState<CoderMode[]>([])
@@ -302,6 +305,7 @@ export function useCoderSession(slug: string, open: boolean, pinnedSessionId?: s
     try {
       const r = await coderApi.startSession(slug, takeOver)
       setStartLog(r.log || [])
+      setRestored(r.restored_work ?? null)
       setHistory([])
       setLive([])
       setSession(null)
@@ -339,6 +343,7 @@ export function useCoderSession(slug: string, open: boolean, pinnedSessionId?: s
         )), 10 * 60 * 1000)),
       ])
       setStartLog(r.log || [])
+      if (r.restored_work) setRestored(r.restored_work)
       setStatus('idle')
       return true
     } catch (e) {
@@ -469,6 +474,7 @@ export function useCoderSession(slug: string, open: boolean, pinnedSessionId?: s
     phase, session, sessionId, status, streaming, queueAhead, costCents,
     entries: [...history, ...live],
     starting, error, startLog, resumingSince,
+    restored, dismissRestored: () => setRestored(null),
     models, model, setModel,
     modes, mode, setMode,
     deploys,

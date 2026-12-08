@@ -80,6 +80,16 @@ export interface CoderFollowup {
   created_at: string
 }
 
+/**
+ * What a session start or resume did with the user's saved, unreleased work
+ * from an earlier session: put back as uncommitted changes (`restored`), or not,
+ * because it conflicts with the current code or could not be applied. `branch`
+ * keeps the work either way. Null when there was nothing to restore.
+ */
+export type RestoredWork =
+  | { restored: true; files: number; branch: string; older: string[] }
+  | { restored: false; reason: 'conflict' | 'error'; branch: string; message: string }
+
 export interface ChangedFile {
   path:   string
   status: 'added' | 'modified' | 'deleted'
@@ -245,7 +255,7 @@ export const coderApi = {
    * and with takeOver, BUILDER_BUSY (a turn is running) / TAKEOVER_FAILED (their work could not be saved).
    */
   startSession: (slug: string, takeOver = false) =>
-    adminApi.post<{ session_id: string; log: string[] }>(`${base(slug)}/session`, takeOver ? { take_over: true } : undefined),
+    adminApi.post<{ session_id: string; log: string[]; restored_work?: RestoredWork | null }>(`${base(slug)}/session`, takeOver ? { take_over: true } : undefined),
 
   session: (slug: string, id: string) =>
     adminApi.get<{ session: CoderSession; messages: CoderMessage[]; followups: CoderFollowup[] }>(
@@ -284,7 +294,7 @@ export const coderApi = {
     adminApi.post<{ message: string }>(`${base(slug)}/session/${enc(id)}/stop`),
 
   resume: (slug: string, id: string, takeOver = false) =>
-    adminApi.post<{ message: string; log: string[] }>(`${base(slug)}/session/${enc(id)}/resume`, takeOver ? { take_over: true } : undefined),
+    adminApi.post<{ message: string; log: string[]; restored_work?: RestoredWork | null }>(`${base(slug)}/session/${enc(id)}/resume`, takeOver ? { take_over: true } : undefined),
 
   changes: (slug: string, id: string) =>
     adminApi.get<{ files: ChangedFile[] }>(`${base(slug)}/session/${enc(id)}/changes`),

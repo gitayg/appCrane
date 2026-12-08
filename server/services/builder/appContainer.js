@@ -21,6 +21,7 @@ import { helperSandboxArgs, fitHelperArgv, releaseHelperSandboxFor } from './hel
 import { NPM_CACHE_MOUNT } from '../appstudio/workspacePush.js';
 import { isolatedGitArgs, isolatedGitEnv } from '../localGit.js';
 import { isGitHubCoderApp, githubCoderToken, cleanGithubRepo, githubHostGit, fetchGithubCommit } from './githubRelease.js';
+import { restoreSavedWork } from './restoreSavedWork.js';
 
 const STUDIO_IMAGE  = process.env.APPSTUDIO_IMAGE || 'appcrane-studio:latest';
 const IDLE_EVICT_MS = parseInt(process.env.CODER_IDLE_MS || '1800000', 10); // 30 min
@@ -262,39 +263,42 @@ function bundlePrerequisites(file) {
 /**
  * Bring every saved bundle into a fresh workspace: its HEAD as
  * agent/saved-<ts>, and any agent/saved-* branch it carries under its own
- * name. Returns the bundle files that were imported; the caller deletes them
- * once the workspace is in use, since from then on the workspace holds the
- * work and its own rescue saves it again.
+ * name. Returns one entry per bundle that was imported ({ file, ts, sessionId,
+ * branch, commit, prerequisites }); the caller deletes those files once the
+ * workspace is in use, since from then on the workspace holds the work and its
+ * own rescue saves it again.
  */
 async function importSavedWork(app, workspaceDir, remote, onLog) {
   const dir = savedWorkDirFor(app.slug);
   if (!existsSync(dir)) return [];
   const imported = [];
-  const files = [];
+  const saves = [];
   for (const name of readdirSync(dir).filter((n) => SAVED_BUNDLE_RE.test(n)).sort()) {
-    const ts = SAVED_BUNDLE_RE.exec(name)[1];
+    const [, ts, sessionId] = SAVED_BUNDLE_RE.exec(name);
     const file = join(dir, name);
     try {
       const refspecs = [];
+      let commit = null;
       for (const line of hostGitSync(workspaceDir, ['bundle', 'list-heads', file]).split('\n')) {
-        const ref = line.trim().split(/\s+/)[1];
-        if (ref === 'HEAD') refspecs.push(`HEAD:refs/heads/agent/saved-${ts}`);
+        const [sha, ref] = line.trim().split(/\s+/);
+        if (ref === 'HEAD') { refspecs.push(`HEAD:refs/heads/agent/saved-${ts}`); commit = sha; }
         else if (SAVED_REF_RE.test(ref || '')) refspecs.push(`${ref}:${ref}`);
       }
       if (!refspecs.length) throw new Error('the bundle carries no branch to import');
-      const missing = bundlePrerequisites(file).filter((sha) => {
+      const prerequisites = bundlePrerequisites(file);
+      const missing = prerequisites.filter((sha) => {
         try { hostGitSync(workspaceDir, ['cat-file', '-e', `${sha}^{commit}`]); return false; } catch (_) { return true; }
       });
       for (const sha of missing) await fetchGithubCommit(join(workspaceDir, '.git'), sha, { ...remote, branch: app.branch || 'main' });
       hostGitSync(workspaceDir, ['fetch', '--quiet', '--no-tags', '--', file, ...refspecs], ['-c', 'protocol.file.allow=always']);
       imported.push(...refspecs.map((r) => r.split(':')[1].replace(/^refs\/heads\//, '')));
-      files.push(file);
+      saves.push({ file, ts, sessionId, branch: `agent/saved-${ts}`, commit, prerequisites });
     } catch (err) {
       log.warn(`appContainer: could not bring saved work ${name} into ${app.slug}'s workspace (kept at ${file}): ${err.message}`);
     }
   }
   if (imported.length) onLog?.(`[appContainer:git] Unreleased work saved from earlier sessions is on ${imported.join(', ')}`);
-  return files;
+  return saves;
 }
 
 // A GitHub-connected app: a host-side clone with the app's PAT in git's
@@ -337,7 +341,7 @@ function rescueThenRemove(slug, workspaceDir, why) {
   return preserved;
 }
 
-async function cloneWorkspace(app, branchName, onLog) {
+async function cloneWorkspace(app, branchName, onLog, { restoreFor = null } = {}) {
   const workspaceDir = workspaceDirFor(app.slug);
   // No workspace caching — start fresh every time the container is created,
   // but never at the cost of work a leftover workspace still holds.
@@ -350,9 +354,9 @@ async function cloneWorkspace(app, branchName, onLog) {
   // /api/coder/:slug/session and .../resume) run assertCodable first; this is
   // the second check, not the first.
   rmSync(workspaceBaseFile(app.slug), { force: true });
-  let importedBundles = [];
+  let importedSaves = [];
   if (isGitHubCoderApp(app)) {
-    importedBundles = await cloneGitHubWorkspace(app, workspaceDir, onLog);
+    importedSaves = await cloneGitHubWorkspace(app, workspaceDir, onLog);
   } else if (!usesLocalRepo(app)) {
     throw new Error(`The coder works on Crane-hosted and GitHub-connected apps only, and ${app.slug} is neither.`);
   } else {
@@ -381,6 +385,14 @@ async function cloneWorkspace(app, branchName, onLog) {
     log.warn(`appContainer: failed to create branch ${branchName}: ${err.message}`);
   }
 
+  // The starting user's own saved work, as uncommitted changes. Here, between
+  // the clone and the chown, for the same reason as the git above: no container
+  // mounts the workspace yet. It never fails the start for a save that does
+  // not apply (restoreSavedWork.js).
+  const restore = restoreFor == null ? null : restoreSavedWork({
+    app, workspaceDir, userId: restoreFor, github: isGitHubCoderApp(app), imported: importedSaves, onLog,
+  });
+
   try { execFileSync('chmod', ['-R', '777', workspaceDir], { stdio: 'pipe' }); } catch (_) {}
   // To the uid the agent and every workspace helper run as (STUDIO_UID, as the
   // transcripts are since v2.90.4), not 1000: the studio image calls uid 1000
@@ -388,7 +400,7 @@ async function cloneWorkspace(app, branchName, onLog) {
   // user it could not write there.
   try { execFileSync('chown', ['-R', `${STUDIO_UID}:${STUDIO_GID}`, workspaceDir], { stdio: 'pipe' }); } catch (_) {}
 
-  return { workspaceDir, importedBundles };
+  return { workspaceDir, importedBundles: importedSaves.map((s) => s.file), restore };
 }
 
 // The --memory=2g below, in MB, for memory admission.
@@ -485,7 +497,7 @@ async function startContainer(slug, workspaceDir, onLog) {
  * Returns the live AppContainer for `app.slug`, creating it if necessary.
  * Concurrent calls during creation share the same in-flight promise.
  */
-export async function getOrCreate(app, onLog, { userId = null } = {}) {
+export async function getOrCreate(app, onLog, { userId = null, restore: restoreWork = false, onRestore = null } = {}) {
   const slug = app.slug;
 
   // Live + healthy → return as-is
@@ -514,7 +526,7 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
       what: 'coder session', subject: `the coder for ${slug}`,
     });
     await ensureStudioImage(onLog);
-    const { workspaceDir, importedBundles } = await cloneWorkspace(app, branchName, onLog);
+    const { workspaceDir, importedBundles, restore } = await cloneWorkspace(app, branchName, onLog, { restoreFor: restoreWork ? userId : null });
     try {
       await writeSnapshot(app, workspaceDir, onLog);
     } catch (err) {
@@ -545,7 +557,10 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
       credsCleanup,
     };
     containers.set(slug, c);
-    for (const file of importedBundles) { try { rmSync(file, { force: true }); } catch (_) {} }
+    const keep = new Set(restore?.keepBundles || []);
+    for (const file of importedBundles) { if (!keep.has(file)) { try { rmSync(file, { force: true }); } catch (_) {} } }
+    restore?.record();
+    onRestore?.(restore?.result || null);
     log.info(`appContainer: created for ${slug} (container ${containerId.slice(0, 12)}, branch ${branchName})`);
     return c;
   })();

@@ -237,7 +237,7 @@ function claimFrom(slug, userId, blocking, takeOver, message) {
   });
 }
 
-export async function createSession(app, userId, onLog, { takeOver = false } = {}) {
+export async function createSession(app, userId, onLog, { takeOver = false, onRestore = null } = {}) {
   // The SECOND gate, and the one that made the per-user subscription unusable.
   //
   // v2.81.0 relaxed the route gates (coder.js, ask.js, appstudio.js) to "any
@@ -276,7 +276,7 @@ export async function createSession(app, userId, onLog, { takeOver = false } = {
   `).run(sessionId, app.slug, userId, `builder/${app.slug}`);
 
   try {
-    const c = await ensureAppContainer(app, onLog, { userId });
+    const c = await ensureAppContainer(app, onLog, { userId, restore: true, onRestore });
 
     sessions.set(sessionId, {
       appSlug: app.slug,
@@ -312,7 +312,7 @@ export async function createSession(app, userId, onLog, { takeOver = false } = {
   }
 }
 
-export async function resumeSession(sessionId, onLog, { takeOver = false } = {}) {
+export async function resumeSession(sessionId, onLog, { takeOver = false, onRestore = null } = {}) {
   const db = getDb();
   const row = db.prepare('SELECT * FROM coder_sessions WHERE id = ?').get(sessionId);
   if (!row) throw new Error('Session not found');
@@ -324,7 +324,7 @@ export async function resumeSession(sessionId, onLog, { takeOver = false } = {})
   const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(row.app_slug);
   if (!app) throw new Error(`App ${row.app_slug} no longer exists`);
 
-  const c = await ensureAppContainer(app, onLog, { userId: row.user_id });
+  const c = await ensureAppContainer(app, onLog, { userId: row.user_id, restore: true, onRestore });
 
   sessions.set(sessionId, {
     appSlug: row.app_slug,

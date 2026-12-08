@@ -362,8 +362,11 @@ router.post('/:slug/session', auditMiddleware('coder.start'), async (req, res) =
   };
 
   try {
-    const sessionId = await createSession(app, req.user.id, onLog, { takeOver: req.body?.take_over === true });
-    res.status(201).json({ session_id: sessionId, log: logs });
+    let restored = null;
+    const sessionId = await createSession(app, req.user.id, onLog, {
+      takeOver: req.body?.take_over === true, onRestore: (r) => { restored = r; },
+    });
+    res.status(201).json({ session_id: sessionId, log: logs, restored_work: restored });
   } catch (err) {
     throwOccupancy(err);
     throw err;
@@ -633,14 +636,15 @@ router.post('/:slug/session/:id/resume', auditMiddleware('coder.resume'), async 
   }
 
   const logs = [];
+  let restored = null;
   try {
     await resumeSession(req.params.id, (msg) => { logs.push(msg); log.info(`[builder:resume] ${msg}`); },
-      { takeOver: req.body?.take_over === true });
+      { takeOver: req.body?.take_over === true, onRestore: (r) => { restored = r; } });
   } catch (err) {
     throwOccupancy(err);
     throw err;
   }
-  res.json({ message: 'Session resumed', log: logs });
+  res.json({ message: 'Session resumed', log: logs, restored_work: restored });
 });
 
 // POST /:slug/session/:id/ship is GONE (Crane-hosted-only coder).

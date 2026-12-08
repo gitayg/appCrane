@@ -76,6 +76,7 @@ const SCANNED = [
  */
 const ALLOWED_HOST_GIT = {
   'server/services/builder/appContainer.js': 4,     // pre-mount: config user.* + checkout -B on a fresh clone, and hostGitSync (base sha, saved-work import)
+  'server/services/builder/restoreSavedWork.js': 1, // pre-mount: saved work into a fresh clone, and the managed bare repo it is read from
   'server/services/builder/githubRelease.js': 1,    // githubHostGit: the release's scratch bare repo, or the pre-mount GitHub clone
   'server/services/builder/workspaceGitGuard.js': 1, // `git config --file` of the config file, no repository
   'server/services/appstudio/generator.js': 6,       // ls-remote, pre-mount clone/config/checkout, the build clone
