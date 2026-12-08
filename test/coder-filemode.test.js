@@ -187,3 +187,14 @@ test('no git helper in the coder/builder files can read status without core.file
   }
   assert.deepEqual(offenders, [], `git invocation(s) that read worktree state with the default fileMode:\n${offenders.join('\n')}`);
 });
+
+test('the change list marks agent instruction files (CLAUDE.md, AGENTS.md, .claude/)', async () => {
+  const c = await appContainer.getOrCreate(app, () => {});
+  mkdirSync(join(c.workspaceDir, '.claude'), { recursive: true });
+  writeFileSync(join(c.workspaceDir, 'CLAUDE.md'), '# notes\n');
+  writeFileSync(join(c.workspaceDir, '.claude', 'settings.json'), '{}\n');
+  writeFileSync(join(c.workspaceDir, 'src', 'b.js'), 'export const b = 2;\n');
+  const flags = Object.fromEntries(listWorkspaceChanges(c.workspaceDir).map((x) => [x.path, x.instructions]));
+  assert.deepEqual(flags, { '.claude/settings.json': true, 'CLAUDE.md': true, 'src/b.js': false });
+  appContainer.evict(SLUG, 'test');
+});

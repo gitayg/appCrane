@@ -84,6 +84,8 @@ export interface ChangedFile {
   path:   string
   status: 'added' | 'modified' | 'deleted'
   diff:   string
+  /** CLAUDE.md, AGENTS.md, .claude/ and the like: instructions an agent trusts on every later session. */
+  instructions?: boolean
 }
 
 export interface DeployInfo {

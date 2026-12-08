@@ -1998,6 +1998,7 @@ input[type='email'], select, textarea {
 .coder-file-st-added { color: #3fb950; }
 .coder-file-st-modified { color: #f59e0b; }
 .coder-file-st-deleted { color: #ef4444; }
+.coder-file-instr { flex-shrink: 0; font-size: .7rem; font-weight: 600; color: #f59e0b; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 .coder-file-path { font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
 .coder-file-row button { margin-left: auto; flex-shrink: 0; }
 .coder-diff { margin: 6px 0 0; font-size: .68rem; line-height: 1.5; overflow-x: auto; background: var(--surface); border: 1px solid var(--border); padding: 8px; border-radius: 5px; max-height: 300px; white-space: pre; color: var(--text); }

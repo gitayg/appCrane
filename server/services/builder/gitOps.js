@@ -5,6 +5,7 @@ import { runWorkspaceGit, runWorkspaceScript } from './workspaceRunner.js';
 import { readWorkspaceFiles } from './workspaceReader.js';
 import { liveContainerNameFor } from './appContainer.js';
 import { symlinkTargetRefusal } from './githubRelease.js';
+import { isAgentInstructionFile } from './instructionFiles.js';
 
 // ---------------------------------------------------------------------------
 // Releasing selected workspace changes (Phase 4a)
@@ -192,7 +193,7 @@ export function listWorkspaceChanges(workspaceDir, { symlinks = false } = {}) {
   }
 
   const diffs = found.length ? batchDiffs(git, found) : new Map();
-  const out = found.map(({ path, status }) => ({ path, status, diff: diffs.get(path) || '' }));
+  const out = found.map(({ path, status }) => ({ path, status, diff: diffs.get(path) || '', instructions: isAgentInstructionFile(path) }));
   out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return out;
 }

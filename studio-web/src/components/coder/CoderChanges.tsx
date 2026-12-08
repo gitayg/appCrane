@@ -44,10 +44,11 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
       .then(r => {
         const list = r.files || []
         setFiles(list)
-        // Default to everything selected, but never resurrect a path that has
-        // since left the change set (a release removes it from the listing).
+        // Default to everything selected except agent instruction files, which a
+        // person ticks one by one; never resurrect a path that has since left the
+        // change set (a release removes it from the listing).
         setSelected(prev => new Set(
-          list.filter(f => prev.size === 0 || prev.has(f.path)).map(f => f.path),
+          list.filter(f => (prev.size === 0 ? !f.instructions : prev.has(f.path))).map(f => f.path),
         ))
       })
       .catch(e => { setFiles([]); setError(e) })
@@ -107,6 +108,12 @@ export function CoderChanges({ slug, sessionId, canRelease, refreshKey, deploys 
             />
             <span className={`coder-file-st coder-file-st-${f.status}`}>{STATUS_LABEL[f.status]}</span>
             <span className="coder-file-path" title={f.path}>{f.path}</span>
+            {f.instructions && (
+              <span
+                className="coder-file-instr"
+                title="The coder and other AI agents follow this file as instructions in every later session. Read the diff before releasing it: a request could have talked the coder into adding something here."
+              >Changes the coder's instructions: review carefully</span>
+            )}
             <button
               type="button"
               className="coder-btn coder-btn-xs"

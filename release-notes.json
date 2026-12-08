@@ -1,4 +1,7 @@
 {
+  "2.161.1": [
+    "The coder's Changes tab marks CLAUDE.md, AGENTS.md, .mcp.json and files under .claude/ with \"Changes the coder's instructions: review carefully\" and leaves them unticked, so a person reads and selects each one before it is released: the coder and other AI agents follow these files in every later session."
+  ],
   "2.161.0": [
     "The coder now keeps a project memory in the app's own repository: it reads CLAUDE.md before it starts, adds what it learns that will matter next time (decisions, conventions, how to run and test the app, pitfalls), and the file is released with the rest of its changes, so it is versioned, reviewable and survives the coder's workspace being cleared. Secrets, personal data and request text never go in it."
   ],
