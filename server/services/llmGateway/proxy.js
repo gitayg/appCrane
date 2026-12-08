@@ -1,6 +1,8 @@
 import express from 'express';
 import { pipeline } from 'stream';
 import log from '../../utils/logger.js';
+import { getDb } from '../../db.js';
+import { verifyPassedIdentity, IDENTITY_SIG_HEADERS } from '../passedIdentity.js';
 import {
   getConfig, getAppSettings, providerReady, providerKey, effectiveLimits, modelAllowed, mapModel,
   estimateCost, appClassification, DEFAULT_MAX_BODY_KB,
@@ -19,6 +21,10 @@ export const ROUTES = Object.freeze({
   'openai /v1/responses': { maxField: 'max_output_tokens', counts: true },
   'openai /v1/embeddings': { maxField: null, counts: true },
 });
+
+// Any of these on a call means the app passed on a user's identity: it must
+// then verify, so an unsigned or forged user id is refused, never recorded.
+const IDENTITY_TRIGGERS = [...IDENTITY_SIG_HEADERS, 'X-AppCrane-Identity-Ts', 'X-AppCrane-User-Id'];
 
 const MAX_ERROR_BODY = 64 * 1024;
 const MAX_JSON_BODY = 32 * 1024 * 1024;
@@ -86,11 +92,19 @@ function forward(req, res, ctx) {
   const started = Date.now();
   const model = mapModel(cfg, provider, typeof body.model === 'string' ? body.model : null);
   const stream = body.stream === true;
-  const base = { appId: app.id, env, provider, endpoint: path, model, stream };
+  const base = { appId: app.id, env, provider, endpoint: path, model, stream, userId: null };
   const refuse = (status, code, message) => {
     recordUsage({ ...base, status, outcome: 'refused', latencyMs: Date.now() - started });
     return send(res, provider, status, code, message);
   };
+
+  // Attribution only: the user is recorded on the usage row, and no limit reads it.
+  // The token fixes the env, so only that env's identity secret is accepted.
+  const who = verifyPassedIdentity(getDb(), app.id, req.headers, { envs: [env], triggerHeaders: IDENTITY_TRIGGERS });
+  if (who === false) {
+    return refuse(403, 'LLM_IDENTITY_INVALID', `The X-AppCrane identity headers passed on are not ones AppCrane signed for this app's ${env} environment, or are older than five minutes.`);
+  }
+  if (who) base.userId = Number(who.userId);
 
   if (!model) return refuse(400, 'invalid_request_error', 'model is required.');
   body.model = model;

@@ -1,4 +1,7 @@
 {
+  "2.160.0": [
+    "LLM gateway usage now shows which AppCrane user each call was made for. An app passes on, as extra headers on its SDK call, the signed X-AppCrane identity headers AppCrane gave it on that user's request; the app's and the platform's usage views add a By user table, with calls that named no user in an Unattributed row. Identity headers AppCrane did not sign for that app and environment, or older than five minutes, are refused, and they are never sent on to the provider. This is for tracking, not billing: the app could name any user for its own calls."
+  ],
   "2.159.5": [
     "The coder no longer fails to start with \"Could not build the coder's agent image\" right after a deploy: building that image now waits while AppCrane cleans up old images, instead of running beside the cleanup that deleted its base image mid-download."
   ],

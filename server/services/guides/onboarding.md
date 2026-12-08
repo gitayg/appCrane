@@ -1305,6 +1305,38 @@ Use headless mode when the WHOLE app is public (status page, telemetry
 ingest). Use `auth_bypass_paths` when most of the app is SSO'd but one
 endpoint takes its own token.
 
+## LLM gateway — recording which user a call was made for
+
+When the app's LLM gateway is on, the deploy sets `ANTHROPIC_BASE_URL` /
+`OPENAI_BASE_URL` and a gateway token as `ANTHROPIC_API_KEY` /
+`OPENAI_API_KEY`, so the official SDKs work unchanged. Usage is shown per app,
+model and day, and per AppCrane user when the app says who the call is for.
+
+To attribute a call, copy the signed `X-AppCrane-*` identity headers AppCrane
+put on that user's request onto the SDK call, unchanged (`X-AppCrane-User-Id`,
+`X-AppCrane-User-Email`, `X-AppCrane-User`, `X-AppCrane-Auth-Via`,
+`X-AppCrane-Auth-Time`, `X-AppCrane-Auth-Mfa`, `X-AppCrane-Identity-Ts` and the
+`X-AppCrane-Identity-Sig*` signatures; copying every `x-appcrane-*` header is
+simplest):
+
+```js
+const identity = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('x-appcrane-')));
+// Anthropic SDK: per request (or defaultHeaders on a client made per request)
+await anthropic.messages.create({ model, max_tokens, messages }, { headers: identity });
+// OpenAI SDK: the same second argument
+await openai.chat.completions.create({ model, messages }, { headers: identity });
+```
+
+- No identity headers: the call goes through and is recorded as unattributed.
+- Identity headers that AppCrane did not sign for this app's environment, or
+  older than five minutes: the call is refused with 403 `LLM_IDENTITY_INVALID`
+  (in the provider's error shape). Pass them on while handling the user's
+  request, not from a background job later.
+- The gateway never forwards the `X-AppCrane-*` headers to the provider.
+- This is tracking, not billing: the app holds `APPCRANE_IDENTITY_SECRET`, so it
+  could sign any user id for its own calls. The per-user figures are as
+  trustworthy as the app, and are not a basis for charging a user.
+
 ## Sending email from an app
 
 AppCrane can send email on an app's behalf — server-side only, async, and

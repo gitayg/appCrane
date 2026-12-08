@@ -11,13 +11,13 @@ let insertsSincePrune = 0;
 
 export function recordUsage(row, db = getDb()) {
   db.prepare(`
-    INSERT INTO llm_gateway_usage (app_id, env, provider, endpoint, model, status, outcome, stream, input_tokens, output_tokens, cost_usd, latency_ms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO llm_gateway_usage (app_id, env, provider, endpoint, model, status, outcome, stream, input_tokens, output_tokens, cost_usd, latency_ms, user_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     row.appId, row.env, row.provider, row.endpoint, row.model ? String(row.model).slice(0, 200) : null,
     row.status ?? null, row.outcome, row.stream ? 1 : 0,
     Math.max(0, Math.floor(row.inputTokens || 0)), Math.max(0, Math.floor(row.outputTokens || 0)),
-    row.costUsd ?? null, row.latencyMs ?? null,
+    row.costUsd ?? null, row.latencyMs ?? null, row.userId ?? null,
   );
   if (++insertsSincePrune >= PRUNE_EVERY) {
     insertsSincePrune = 0;
@@ -101,5 +101,33 @@ export function usageSummary({ appId = null, days = 30 } = {}, db = getDb()) {
     ORDER BY day DESC, requests DESC
     LIMIT 2000
   `).all(...[`-${d - 1} days`, ...(appId ? [appId] : [])]);
-  return { days: d, rows };
+  return { days: d, rows, users: usageByUser({ appId, days: d }, db) };
+}
+
+/**
+ * Per AppCrane user the calls were made for, over the same window. Calls an app
+ * made without passing on a user's identity form one bucket with user_id null
+ * and unattributed true. Attribution is only as trustworthy as the app: it holds
+ * the identity secret, so it can sign any user id for its own calls. Per app, a
+ * user's name and e-mail are shown only when they are a member of that app, so
+ * signing arbitrary ids cannot list the platform's users.
+ */
+export function usageByUser({ appId = null, days = 30 } = {}, db = getDb()) {
+  const d = Math.min(Math.max(Number(days) || 30, 1), 90);
+  return db.prepare(`
+    SELECT u.user_id, us.name AS user_name, us.email AS user_email,
+           COUNT(*) AS requests,
+           SUM(CASE WHEN u.outcome = 'ok' THEN 0 ELSE 1 END) AS failed,
+           SUM(CASE WHEN u.outcome = 'refused' THEN 1 ELSE 0 END) AS refused,
+           SUM(u.input_tokens) AS input_tokens, SUM(u.output_tokens) AS output_tokens,
+           SUM(u.cost_usd) AS cost_usd
+    FROM llm_gateway_usage u
+    LEFT JOIN users us ON us.id = u.user_id
+      ${appId ? 'AND EXISTS (SELECT 1 FROM app_users au WHERE au.app_id = u.app_id AND au.user_id = u.user_id)' : ''}
+    WHERE u.created_at >= date('now', ?) ${appId ? 'AND u.app_id = ?' : ''}
+    GROUP BY u.user_id
+    ORDER BY COALESCE(SUM(u.cost_usd), 0) DESC, requests DESC
+    LIMIT 1000
+  `).all(...[`-${d - 1} days`, ...(appId ? [appId] : [])])
+    .map((r) => ({ ...r, unattributed: r.user_id == null }));
 }

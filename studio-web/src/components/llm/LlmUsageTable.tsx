@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
-import type { UsageRow } from './llmTypes'
+import type { UsageRow, UserUsageRow } from './llmTypes'
+import { LlmUserUsageTable } from './LlmUserUsageTable'
 
 // LLM gateway usage per day, app, environment and model. Metadata only: the
 // gateway never stores prompts or responses.
@@ -17,12 +18,13 @@ const usd = (n: number | null | undefined) => (n == null ? '—' : `$${n.toFixed
 export function LlmUsageTable({ url, showApp = false, reload = 0 }: Props) {
   const [days, setDays] = useState(30)
   const [rows, setRows] = useState<UsageRow[] | null>(null)
+  const [users, setUsers] = useState<UserUsageRow[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setError(null)
-    adminApi.get<{ rows: UsageRow[] }>(`${url}?days=${days}`)
-      .then(d => setRows(d.rows))
+    adminApi.get<{ rows: UsageRow[]; users?: UserUsageRow[] }>(`${url}?days=${days}`)
+      .then(d => { setRows(d.rows); setUsers(d.users || []) })
       .catch(e => setError((e as Error).message))
   }, [url, days, reload])
 
@@ -75,6 +77,7 @@ export function LlmUsageTable({ url, showApp = false, reload = 0 }: Props) {
           </tbody>
         </table>
       )}
+      {rows.length > 0 && <LlmUserUsageTable users={users} />}
     </div>
   )
 }

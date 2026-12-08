@@ -12,8 +12,7 @@ import { createHmac } from 'crypto';
 import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
 import { appForServiceToken } from '../appServiceToken.js';
-import { identitySecretFor } from '../identitySignature.js';
-import { verifyIdentity } from '../../../packages/tenant/index.js';
+import { verifyPassedIdentity } from '../passedIdentity.js';
 import { activeScopes, approvalRequiredError, pendingRequest } from '../capabilities/store.js';
 import { capabilityOf, CONNECTION_PREFIX } from '../capabilities/registry.js';
 import { getConnectionRow, credentialsFor, identitySecretOf } from './store.js';
@@ -83,14 +82,7 @@ function forwardHeaders(incoming, conn) {
 
 /** The acting user, when the app passed on the identity AppCrane signed for it; null when it passed none. */
 function actingUser(db, app, headers) {
-  if (!IDENTITY_SIGNED.some((h) => headers[h.toLowerCase()])) return null;
-  for (const env of ['production', 'sandbox']) {
-    try {
-      const who = verifyIdentity({ headers }, { secret: identitySecretFor(db, app.id, env) });
-      if (who.userId) return { ...who, env };
-    } catch (_) { /* try the other environment's secret */ }
-  }
-  return false;
+  return verifyPassedIdentity(db, app.id, headers, { envs: ['production', 'sandbox'], triggerHeaders: IDENTITY_SIGNED });
 }
 
 export function signActing(secret, { ts, app, userId, email }) {

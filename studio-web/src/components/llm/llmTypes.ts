@@ -44,6 +44,21 @@ export interface UsageRow {
   avg_latency_ms: number | null
 }
 
+// Usage per AppCrane user the calls were made for. user_id null is the
+// unattributed bucket: calls the app made without passing on a user's identity.
+export interface UserUsageRow {
+  user_id: number | null
+  user_name: string | null
+  user_email: string | null
+  unattributed: boolean
+  requests: number
+  failed: number
+  refused: number
+  input_tokens: number
+  output_tokens: number
+  cost_usd: number | null
+}
+
 export interface AppOverrides {
   allowed_models?: Partial<Record<Provider, string[]>>
   limits?: Limits
