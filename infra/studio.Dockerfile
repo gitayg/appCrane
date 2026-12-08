@@ -29,6 +29,12 @@ LABEL appcrane.studio.version="${STUDIO_IMAGE_VERSION}"
 # could still read and edit files, so the session looked like it was working.
 # Measured in this exact image before the fix.
 RUN apk add --no-cache git bash
+# Claude Code is installed unpinned, so each build takes the newest. BuildKit
+# would still reuse this layer from its build cache after the image is removed
+# (measured: "#6 CACHED", an older CLI), so ensureStudioImage passes the build
+# time here and the layer is rebuilt every time. The classic builder rebuilt it
+# without this, because `docker rmi` deleted its intermediate images.
+ARG CLAUDE_CODE_FRESH=
 RUN npm install -g @anthropic-ai/claude-code
 # uid/gid pinned: appContainer.js chowns the mounted transcripts to exactly
 # this pair (STUDIO_UID/STUDIO_GID), so they cannot drift apart.

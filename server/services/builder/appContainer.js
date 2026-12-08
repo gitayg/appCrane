@@ -521,6 +521,8 @@ export async function getOrCreate(app, onLog, { userId = null } = {}) {
       log.warn(`appContainer snapshot write failed for ${slug}: ${err.message}`);
     }
 
+    // Again, right before the run: the clone above can outlast the image's idle window.
+    await ensureStudioImage(onLog);
     const release = reserveMemory(name, CODER_MEMORY_MB * 1024 * 1024);
     let started;
     try {

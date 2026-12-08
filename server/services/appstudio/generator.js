@@ -6,6 +6,7 @@ import { decrypt } from '../encryption.js';
 import { tokenGitEnv, scrubToken } from '../githubGitAuth.js';
 import { assertCapacity } from '../containerLimit.js';
 import { withBuild } from '../buildGate.js';
+import { touchStudioImage, studioImageRemoval } from './studioImageReaper.js';
 import { runAgentNew } from '../llm/runAgent.js';
 import { syncDeployhubVersionInWorkspace } from './workspacePush.js';
 import { writeSnapshot } from '../github/snapshot.js';
@@ -107,9 +108,13 @@ const STUDIO_IMAGE_VERSION = '7'; // bump to force image rebuild (4: bash — th
 // Falls back to writing the recipe inline if the checked-in file is somehow
 // missing — keeps dev hosts running before they pull the latest tree.
 export async function ensureStudioImage(onLog) {
+  // Before the inspect: the idle reaper (studioImageReaper.js) either sees this
+  // touch and keeps the image, or is already removing it and we wait, then build.
+  touchStudioImage();
+  await studioImageRemoval();
   try {
     const info = execFileSync('docker', ['image', 'inspect', '--format', '{{index .Config.Labels "appcrane.studio.version"}}', STUDIO_IMAGE], { stdio: 'pipe', timeout: 10000 });
-    if (info.toString().trim() === STUDIO_IMAGE_VERSION) return;
+    if (info.toString().trim() === STUDIO_IMAGE_VERSION) { touchStudioImage(); return; }
     onLog?.('[studio] Studio image outdated, rebuilding…');
   } catch (_) {
     onLog?.('[studio] Building studio image (one-time setup, ~2 min)…');
@@ -133,6 +138,7 @@ export async function ensureStudioImage(onLog) {
       'LABEL appcrane.studio.version="${STUDIO_IMAGE_VERSION}"',
       // bash: alpine has none, and Claude Code's Bash tool spawns bash.
       'RUN apk add --no-cache git bash',
+      'ARG CLAUDE_CODE_FRESH=',
       'RUN npm install -g @anthropic-ai/claude-code',
       'RUN addgroup -S -g 101 studio && adduser -S -u 100 -G studio studio \\',
       '    && mkdir -p /home/studio/.claude /workspace \\',
@@ -148,6 +154,8 @@ export async function ensureStudioImage(onLog) {
     const build = spawn('docker', [
       'build',
       '--build-arg', `STUDIO_IMAGE_VERSION=${STUDIO_IMAGE_VERSION}`,
+      // A new value every build, so BuildKit never reuses a cached Claude Code layer.
+      '--build-arg', `CLAUDE_CODE_FRESH=${Date.now()}`,
       '-t', STUDIO_IMAGE,
       buildDir,
     ], { stdio: 'pipe' });
@@ -176,6 +184,7 @@ export async function ensureStudioImage(onLog) {
     });
   }));
 
+  touchStudioImage();
   onLog?.('[studio] Studio image ready');
 }
 
@@ -412,6 +421,8 @@ export async function generateCode({ jobId, app, enhancementId, plan, summary, a
   onLog?.(`[studio] Starting container ${containerName} (git credentials stay on host)`);
   log.info(`AppStudio: running container ${containerName}`);
 
+  // Again, right before the run: the clone above can outlast the image's idle window.
+  await ensureStudioImage(onLog);
   const runner = runAgentNew({
     image:         STUDIO_IMAGE,
     containerName,

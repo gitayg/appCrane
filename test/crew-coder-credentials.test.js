@@ -53,6 +53,7 @@ function harness() {
     admit: async () => { calls.admitted += 1; return { allowed: true }; },
     reserveMemory: () => { calls.reserved += 1; return () => { calls.released += 1; }; },
     removeContainer: () => {},
+    ensureImage: async () => {},
     // The real argv, from the options the runner hands over.
     runAgentNew: (opts) => {
       calls.opts.push(opts);

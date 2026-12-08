@@ -36,11 +36,12 @@ echo "building ${TAG} (version=${VERSION:-dockerfile-default}) from ${DOCKERFILE
 if [[ -n "${VERSION:-}" ]]; then
   docker build \
     --build-arg "STUDIO_IMAGE_VERSION=${VERSION}" \
+    --build-arg "CLAUDE_CODE_FRESH=$(date +%s)" \
     -t "${TAG}" \
     -f "${DOCKERFILE}" \
     "${ROOT}/infra"
 else
-  docker build -t "${TAG}" -f "${DOCKERFILE}" "${ROOT}/infra"
+  docker build --build-arg "CLAUDE_CODE_FRESH=$(date +%s)" -t "${TAG}" -f "${DOCKERFILE}" "${ROOT}/infra"
 fi
 
 echo

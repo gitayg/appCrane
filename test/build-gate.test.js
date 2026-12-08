@@ -67,4 +67,7 @@ test('every image build and every image prune goes through the gate', () => {
   // The coder's agent image: built right after a deploy, beside that deploy's prune.
   const studio = readFileSync(new URL('../server/services/appstudio/generator.js', import.meta.url), 'utf8');
   assert.match(studio, /await withBuild\(\(\) => new Promise\(\(res, rej\) => \{\s*const build = spawn\('docker', \[\s*'build'/);
+  // ...and its removal when idle (studioImageReaper.js).
+  const reaper = readFileSync(new URL('../server/services/appstudio/studioImageReaper.js', import.meta.url), 'utf8');
+  assert.match(reaper, /withPrune\('studio-image', async \(\) => \{[\s\S]*?run\(\['rmi', STUDIO_IMAGE\]\)/);
 });

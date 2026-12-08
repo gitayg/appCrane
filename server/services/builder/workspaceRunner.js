@@ -4,6 +4,7 @@ import { isAbsolute } from 'path';
 import { assertSafeWorkspaceGit, HARDENED_GIT_ARGS } from './workspaceGitGuard.js';
 import { OOM_APP_FLAG } from '../oomPriority.js';
 import { CPU_APP_FLAG } from '../cpuPriority.js';
+import { touchStudioImage } from '../appstudio/studioImageReaper.js';
 
 // ---------------------------------------------------------------------------
 // Running git (and npm) in an agent-writable workspace — never on the host
@@ -200,6 +201,7 @@ export function runInWorkspace(workspaceDir, argv, {
     }
   }
   const name = `appcrane-wshelper-${randomBytes(6).toString('hex')}`;
+  touchStudioImage();
   try {
     return execFileSync('docker', helperRunArgs({ workspaceDir, name, argv, env, network, sandbox, mounts, memory }), opts);
   } catch (err) {
@@ -222,6 +224,7 @@ export function runInWorkspaceAsync(workspaceDir, argv, {
 } = {}) {
   const name = `appcrane-wshelper-${randomBytes(6).toString('hex')}`;
   const args = helperRunArgs({ workspaceDir, name, argv, env, network, sandbox, mounts, memory });
+  touchStudioImage();
   return new Promise((resolveP, reject) => {
     const child = execFile('docker', args, { timeout, maxBuffer, encoding: 'buffer' }, (err, stdout, stderr) => {
       if (!err) return resolveP(stdout);

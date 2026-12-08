@@ -193,6 +193,7 @@ async function ensureSessionContainer(sessionId, app, onLog) {
   const dockerArgs = askContainerArgs({ containerName, sandbox, credsFile: credsMount?.tmpFile, skillsDir: skillsMount?.dir });
 
   try {
+    await ensureStudioImage(onLog);
     execFileSync('docker', dockerArgs, { stdio: 'pipe', timeout: 15000 });
     await cloneInContainer(containerName, app, branch, onLog);
   } catch (err) {

@@ -134,6 +134,7 @@ async function realDeps() {
     setContainerBusy: appContainer.setBusy,
     enqueue: (slug, item) => appQueue.enqueue(slug, { ...item, priority: appQueue.PRIORITY.BUILDER }),
     runAgentNew: runAgent.runAgentNew,
+    ensureImage: (await import('./appstudio/generator.js')).ensureStudioImage,
     prepareHome: prepareCrewTaskHome,
     admit: admission.admitContainer,
     reserveMemory: admission.reserveMemory,
@@ -199,6 +200,12 @@ async function runTurn(d, { app, c, userId, prompt, taskId, resumeId, signal }) 
     return { ok: false, reason: `The coder could not start: ${err.message}` };
   }
   if (signal?.aborted) return { ok: false, reason: 'The task was canceled before the coder started.' };
+  // Nothing awaited between this and runAgentNew below (pull: 'never').
+  try {
+    await d.ensureImage();
+  } catch (err) {
+    return { ok: false, reason: `The coder could not start: ${err.message}` };
+  }
   let claudeHomeDir;
   try {
     claudeHomeDir = d.prepareHome(taskId, { slug: app.slug, resumeId });

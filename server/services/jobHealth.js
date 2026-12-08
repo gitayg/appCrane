@@ -47,6 +47,7 @@ export const JOBS = {
   'platform-backup-offsite': { label: 'Platform backup off-site copy', cadenceMs: DAY },
   'deploy-log-retention': { label: 'Deploy log retention',          cadenceMs: DAY },
   'build-cache-prune': { label: 'Docker build cache prune',         cadenceMs: 7 * DAY },
+  'studio-image-reaper': { label: "Coder agent image removal when idle (fresh Claude Code)", cadenceMs: MIN },
   'mfa-trusted-device-purge': { label: 'Expired MFA remembered-device cleanup', cadenceMs: DAY },
   'signin-stale-sweep': { label: 'Stale account sweep and sign-in risk cleanup', cadenceMs: DAY },
   'host-vulns':       { label: 'Host security updates check',      cadenceMs: DAY },

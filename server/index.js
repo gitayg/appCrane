@@ -1978,6 +1978,7 @@ app.listen(PORT, HOST, async () => {
     try { const { startManagedDbLoginsCheck } = await import('./services/managedDbPasswordOnly.js'); startManagedDbLoginsCheck(); } catch (e) { log.error('Managed DB logins check failed to start: ' + e.message); }
     try { const { startDeployLogRetention } = await import('./services/deployLogRetention.js'); startDeployLogRetention(); } catch (e) { log.error('Deploy log retention job failed to start: ' + e.message); }
     try { const { startBuildCachePrune } = await import('./services/buildCachePrune.js'); startBuildCachePrune(); } catch (e) { log.error('Build cache prune job failed to start: ' + e.message); }
+    try { const { startStudioImageReaper } = await import('./services/appstudio/studioImageReaper.js'); await startStudioImageReaper(); } catch (e) { log.error('Coder agent image reaper failed to start: ' + e.message); }
     try { const { startTrustedDevicePurge } = await import('./services/trustedDevicePurge.js'); startTrustedDevicePurge(); } catch (e) { log.error('Trusted device purge failed to start: ' + e.message); }
     try { const { startStaleSweep } = await import('./services/signinRisk/stale.js'); startStaleSweep(); } catch (e) { log.error('Stale account sweep failed to start: ' + e.message); }
     try { const { startAuditChain } = await import('./services/auditChain.js'); startAuditChain(); } catch (e) { log.error('Audit chain job failed to start: ' + e.message); }

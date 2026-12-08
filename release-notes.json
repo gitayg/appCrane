@@ -1,4 +1,7 @@
 {
+  "2.162.0": [
+    "The coder now runs the newest Claude Code. Its agent image used to keep the Claude Code it was first built with; AppCrane now removes that image once nothing has used it for 10 minutes, and the next coder, Ask or Plan start rebuilds it with the current Claude Code (the first start after a quiet spell takes about two minutes longer). A running coder session is never affected. STUDIO_IMAGE_IDLE_MS changes the idle time; 0 keeps the image."
+  ],
   "2.161.1": [
     "The coder's Changes tab marks CLAUDE.md, AGENTS.md, .mcp.json and files under .claude/ with \"Changes the coder's instructions: review carefully\" and leaves them unticked, so a person reads and selects each one before it is released: the coder and other AI agents follow these files in every later session."
   ],

@@ -60,6 +60,7 @@ function fakes({ script, kind = 'user_oauth', failure = null, admit = async () =
     admit: async (a) => { calls.admitted.push(a); return admit(a); },
     reserveMemory: (name, bytes) => { calls.reserved.push({ name, bytes }); return () => { calls.released += 1; }; },
     removeContainer: (name) => calls.removed.push(name),
+    ensureImage: async () => {},
     runAgentNew: (args) => {
       calls.exec.push(args);
       const r = new EventEmitter();
