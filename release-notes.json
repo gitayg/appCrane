@@ -1,4 +1,7 @@
 {
+  "2.161.0": [
+    "The coder now keeps a project memory in the app's own repository: it reads CLAUDE.md before it starts, adds what it learns that will matter next time (decisions, conventions, how to run and test the app, pitfalls), and the file is released with the rest of its changes, so it is versioned, reviewable and survives the coder's workspace being cleared. Secrets, personal data and request text never go in it."
+  ],
   "2.160.0": [
     "LLM gateway usage now shows which AppCrane user each call was made for. An app passes on, as extra headers on its SDK call, the signed X-AppCrane identity headers AppCrane gave it on that user's request; the app's and the platform's usage views add a By user table, with calls that named no user in an Unattributed row. Identity headers AppCrane did not sign for that app and environment, or older than five minutes, are refused, and they are never sent on to the provider. This is for tracking, not billing: the app could name any user for its own calls."
   ],
