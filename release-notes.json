@@ -1,4 +1,7 @@
 {
+  "2.163.1": [
+    "The Ownership card now names its two boxes above them, \"New owner's e-mail address\" and \"Note for them (optional)\", so an address typed into the note box is easy to spot. Before, each box was named only by placeholder text that disappears as you type, and the buttons stayed greyed out with no visible reason."
+  ],
   "2.163.0": [
     "Unreleased coder work now comes back by itself. When the coder stops after sitting idle, or is cleared by a restart or a take-over, your unreleased changes were already saved, but the next session started from a fresh copy of the code and they seemed lost. Now, when you start or resume a coder session on an app, your most recent saved changes are put back as unreleased changes: they show in the Changes tab as before, and you release them as usual. Only your own saved work comes back, never someone else's, and each save comes back once. If the app's code has changed in a way that clashes with your changes, the session starts clean instead and the coder panel tells you which branch still holds your work."
   ],

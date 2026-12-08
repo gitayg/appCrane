@@ -75,11 +75,17 @@ export function OwnershipCard({ slug, reload = 0, onMsg }: Props) {
 
       {(data.can_nominate || data.can_assign) && !pending && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <input className="input" type="email" placeholder="New owner's e-mail address" value={email}
-            onChange={e => setEmail(e.target.value)} disabled={busy} />
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '.85rem' }}>
+            New owner's e-mail address
+            <input className="input" type="email" placeholder="name@example.com" value={email}
+              onChange={e => setEmail(e.target.value)} disabled={busy} />
+          </label>
           {data.can_nominate && (
-            <input className="input" placeholder="Note for them (optional)" value={note} maxLength={500}
-              onChange={e => setNote(e.target.value)} disabled={busy} />
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '.85rem' }}>
+              Note for them (optional)
+              <input className="input" placeholder="Why you are nominating them" value={note} maxLength={500}
+                onChange={e => setNote(e.target.value)} disabled={busy} />
+            </label>
           )}
           {isOwner && (
             <label style={{ fontSize: '.85rem' }}>
