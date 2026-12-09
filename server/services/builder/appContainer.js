@@ -261,20 +261,23 @@ function bundlePrerequisites(file) {
 }
 
 /**
- * Bring every saved bundle into a fresh workspace: its HEAD as
+ * Bring the starting user's saved bundles into a fresh workspace: its HEAD as
  * agent/saved-<ts>, and any agent/saved-* branch it carries under its own
- * name. Returns one entry per bundle that was imported ({ file, ts, sessionId,
- * branch, commit, prerequisites }); the caller deletes those files once the
- * workspace is in use, since from then on the workspace holds the work and its
- * own rescue saves it again.
+ * name. A bundle saved from another user's session stays on disk for that user,
+ * and with no starting user none is imported. Returns one entry per bundle that
+ * was imported ({ file, ts, sessionId, branch, commit, prerequisites }); the
+ * caller deletes those files once the workspace is in use, since from then on
+ * the workspace holds the work and its own rescue saves it again.
  */
-async function importSavedWork(app, workspaceDir, remote, onLog) {
+async function importSavedWork(app, workspaceDir, remote, onLog, userId) {
   const dir = savedWorkDirFor(app.slug);
-  if (!existsSync(dir)) return [];
+  if (userId == null || !existsSync(dir)) return [];
+  const ownerOf = getDb().prepare('SELECT user_id FROM coder_sessions WHERE id = ?');
   const imported = [];
   const saves = [];
   for (const name of readdirSync(dir).filter((n) => SAVED_BUNDLE_RE.test(n)).sort()) {
     const [, ts, sessionId] = SAVED_BUNDLE_RE.exec(name);
+    if (String(ownerOf.get(sessionId)?.user_id ?? '') !== String(userId)) continue;
     const file = join(dir, name);
     try {
       const refspecs = [];
@@ -305,7 +308,7 @@ async function importSavedWork(app, workspaceDir, remote, onLog) {
 // environment only. The origin URL git records carries no credential, and
 // refs/remotes/origin/<branch> is there for the eviction rescue to bundle
 // against.
-async function cloneGitHubWorkspace(app, workspaceDir, onLog) {
+async function cloneGitHubWorkspace(app, workspaceDir, onLog, userId) {
   const token = await githubCoderToken(app);
   const { url } = cleanGithubRepo(app);
   const branch = app.branch || 'main';
@@ -317,7 +320,7 @@ async function cloneGitHubWorkspace(app, workspaceDir, onLog) {
   const sha = hostGitSync(workspaceDir, ['rev-parse', 'HEAD']).trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`the fresh clone of ${app.slug} has no commit at HEAD`);
   writeFileSync(workspaceBaseFile(app.slug), JSON.stringify({ workspaceDir, sha }), { mode: 0o600 });
-  return importSavedWork(app, workspaceDir, { url, token }, onLog);
+  return importSavedWork(app, workspaceDir, { url, token }, onLog, userId);
 }
 
 /**
@@ -341,7 +344,7 @@ function rescueThenRemove(slug, workspaceDir, why) {
   return preserved;
 }
 
-async function cloneWorkspace(app, branchName, onLog, { restoreFor = null } = {}) {
+async function cloneWorkspace(app, branchName, onLog, { userId = null, restoreFor = null } = {}) {
   const workspaceDir = workspaceDirFor(app.slug);
   // No workspace caching — start fresh every time the container is created,
   // but never at the cost of work a leftover workspace still holds.
@@ -356,7 +359,7 @@ async function cloneWorkspace(app, branchName, onLog, { restoreFor = null } = {}
   rmSync(workspaceBaseFile(app.slug), { force: true });
   let importedSaves = [];
   if (isGitHubCoderApp(app)) {
-    importedSaves = await cloneGitHubWorkspace(app, workspaceDir, onLog);
+    importedSaves = await cloneGitHubWorkspace(app, workspaceDir, onLog, userId);
   } else if (!usesLocalRepo(app)) {
     throw new Error(`The coder works on Crane-hosted and GitHub-connected apps only, and ${app.slug} is neither.`);
   } else {
@@ -526,7 +529,7 @@ export async function getOrCreate(app, onLog, { userId = null, restore: restoreW
       what: 'coder session', subject: `the coder for ${slug}`,
     });
     await ensureStudioImage(onLog);
-    const { workspaceDir, importedBundles, restore } = await cloneWorkspace(app, branchName, onLog, { restoreFor: restoreWork ? userId : null });
+    const { workspaceDir, importedBundles, restore } = await cloneWorkspace(app, branchName, onLog, { userId, restoreFor: restoreWork ? userId : null });
     try {
       await writeSnapshot(app, workspaceDir, onLog);
     } catch (err) {

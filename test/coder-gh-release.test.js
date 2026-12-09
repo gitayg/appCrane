@@ -261,6 +261,7 @@ let ws;
 let branchN;
 let savedTs;
 let savedStart;
+let bobSaved;
 
 test('session start clones the GitHub repo with the token in git env only', async () => {
   const { status, body } = await json(await call('POST', `/api/coder/${SLUG}/session`));
@@ -688,23 +689,38 @@ test('the next session of the same user has the saved work back as uncommitted c
   assert.equal(body.files.length, savedStart.restored_work.files, JSON.stringify(body.files.map((f) => f.path)));
 });
 
-test('a saved bundle of another user\'s session is not restored into this user\'s workspace', async () => {
-  const c = appContainer.getContainer(SLUG);
-  assert.ok(c?.ready, 'fixture: no live container');
-  writeFileSync(join(c.workspaceDir, 'BOB.txt'), 'bob only\n');
+test('a saved bundle of another user\'s session is not imported into this user\'s workspace, either way round', async () => {
+  assert.ok(appContainer.getContainer(SLUG)?.ready, 'fixture: no live container');
+  // The admin's workspace (WIP.txt restored, agent/saved-<ts> imported) is saved for the admin.
+  appContainer.evict(SLUG, 'idle');
+  const adminBundles = savedBundles();
+  assert.equal(adminBundles.length, 1, `fixture: ${adminBundles}`);
+
+  // Bob starts the coder next: none of the admin's saved work comes into his workspace.
   const bobSession = `sess-bob-${Date.now()}`;
   db.prepare("INSERT INTO coder_sessions (id, app_slug, user_id, branch_name, status) VALUES (?,?,?,?, 'paused')")
     .run(bobSession, SLUG, nomailId, `builder/${SLUG}`);
+  let bobRestored;
+  const bob = await appContainer.getOrCreate(freshApp(), null, { userId: nomailId, restore: true, onRestore: (r) => { bobRestored = r; } });
+  assert.equal(bobRestored, null, JSON.stringify(bobRestored));
+  assert.equal(wsGit(bob.workspaceDir, 'for-each-ref', '--format=%(refname)', 'refs/heads/agent/'), '', 'the admin\'s saved work was imported into Bob\'s workspace');
+  assert.equal(existsSync(join(bob.workspaceDir, 'WIP.txt')), false);
+  assert.deepEqual(savedBundles(), adminBundles, 'Bob\'s start consumed the admin\'s bundle');
+  writeFileSync(join(bob.workspaceDir, 'BOB.txt'), 'bob only\n');
   appContainer.preserveThenEvict(SLUG, { id: bobSession, user_id: nomailId }, 'test');
   assert.ok(savedBundles().some((n) => n.endsWith(`-${bobSession}.bundle`)), `fixture: no bundle for Bob: ${savedBundles()}`);
 
+  // The admin starts again: their own work comes back, Bob's does not, not even as a branch.
   const { status, body } = await json(await call('POST', `/api/coder/${SLUG}/session`));
   assert.equal(status, 201, JSON.stringify(body));
-  assert.equal(body.restored_work, null, JSON.stringify(body.restored_work));
+  assert.equal(body.restored_work?.restored, true, JSON.stringify(body.restored_work));
   const ws3 = newestSession(SLUG).workspace_dir;
+  assert.equal(readFileSync(join(ws3, 'WIP.txt'), 'utf8'), 'not released\n');
   assert.equal(existsSync(join(ws3, 'BOB.txt')), false, 'Bob\'s work is in another user\'s workspace');
-  const dirty = wsGit(ws3, '-c', 'core.fileMode=false', 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l && !l.includes('.appcrane/'));
-  assert.deepEqual(dirty, []);
+  assert.equal(wsGit(ws3, 'log', '--all', '--format=%H', '--', 'BOB.txt'), '', 'Bob\'s saved work was imported into another user\'s workspace');
+  assert.deepEqual(savedBundles().filter((n) => !n.endsWith(`-${bobSession}.bundle`)), [], 'the admin\'s imported bundle was kept');
+  assert.equal(savedBundles().length, 1, `Bob's bundle was consumed: ${savedBundles()}`);
+  bobSaved = bobSession;
 });
 
 test('restart sweep saves a GitHub workspace before deleting it, with the saved branch it had imported', async () => {
@@ -725,7 +741,22 @@ test('restart sweep saves a GitHub workspace before deleting it, with the saved 
   const ws4 = newestSession(SLUG).workspace_dir;
   assert.equal(wsGit(ws4, 'show', `agent/saved-${savedTs}:WIP.txt`), 'not released');
   assert.match(wsGit(ws4, 'for-each-ref', '--format=%(refname)', 'refs/heads/agent/'), /saved-\d+\n?.*saved-\d+/s);
-  assert.deepEqual(savedBundles(), []);
+  assert.deepEqual(savedBundles().filter((n) => !n.endsWith(`-${bobSaved}.bundle`)), []);
+  try { appContainer.evict(SLUG, 'test'); } catch (_) {}
+});
+
+test('the user whose session saved a bundle gets it back in their own workspace', async () => {
+  const bundles = () => savedBundles().filter((n) => n.endsWith(`-${bobSaved}.bundle`));
+  assert.equal(bundles().length, 1, `fixture: ${savedBundles()}`);
+  let restored;
+  const c = await appContainer.getOrCreate(freshApp(), null, { userId: nomailId, restore: true, onRestore: (r) => { restored = r; } });
+  assert.equal(restored?.restored, true, JSON.stringify(restored));
+  assert.equal(readFileSync(join(c.workspaceDir, 'BOB.txt'), 'utf8'), 'bob only\n');
+  assert.deepEqual(bundles(), [], 'an imported bundle was kept');
+  appContainer.preserveThenEvict(SLUG, { id: bobSaved, user_id: nomailId }, 'test');
+  for (const n of bundles()) rmSync(join(appContainer.savedWorkDirFor(SLUG), n), { force: true });
+  // The admin's coder is running again for the tests that follow.
+  assert.equal((await call('POST', `/api/coder/${SLUG}/session`)).status, 201);
 });
 
 test('a coder container that vanished: its workspace is saved before the fresh clone, and the session hears about it', async () => {
@@ -737,7 +768,7 @@ test('a coder container that vanished: its workspace is saved before the fresh c
   writeFileSync(VANISHED, '');
   let c2;
   try {
-    c2 = await appContainer.getOrCreate(freshApp());
+    c2 = await appContainer.getOrCreate(freshApp(), null, { userId: adminId });
   } finally {
     rmSync(VANISHED, { force: true });
   }

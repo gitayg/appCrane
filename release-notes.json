@@ -1,4 +1,7 @@
 {
+  "2.163.2": [
+    "On a GitHub-connected app, a new coder session now brings in only your own saved work. Before, every saved bundle on the app, from anyone's session, was fetched into the new workspace as an agent/saved-<ts> branch, so other people's unreleased work was readable there and was saved again under your session. Their saved work now waits on the server until they start the coder themselves."
+  ],
   "2.163.1": [
     "The Ownership card now names its two boxes above them, \"New owner's e-mail address\" and \"Note for them (optional)\", so an address typed into the note box is easy to spot. Before, each box was named only by placeholder text that disappears as you type, and the buttons stayed greyed out with no visible reason."
   ],
