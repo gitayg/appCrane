@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useLocation } from 'react-router-dom'
 import { adminApi, ApiError } from '../adminApi'
 import { useMe } from '../hooks/useMe'
 import { ClassificationBadge } from './intake/ClassificationBadge'
@@ -114,6 +115,16 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
       document.removeEventListener('keydown', onKey)
     }
   }, [menuFor])
+
+  // The search box takes the keyboard whenever /launch is the page on screen.
+  // Not autoFocus: the picker stays mounted (hidden) on other pages, and the
+  // box only renders once the apps have loaded.
+  const searchRef = useRef<HTMLInputElement>(null)
+  const onHome = useLocation().pathname === '/launch'
+  const loaded = apps !== null
+  useEffect(() => {
+    if (onHome && loaded) searchRef.current?.focus({ preventScroll: true })
+  }, [onHome, loaded])
 
   // Render nothing while loading rather than flashing "no apps" at someone who
   // has plenty.
@@ -319,6 +330,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
 
         <div className="picker-controls">
           <input
+            ref={searchRef}
             className="picker-search"
             type="search"
             value={query}

@@ -1,4 +1,7 @@
 {
+  "2.163.3": [
+    "The app launcher (/launch) puts the keyboard in its search box when you arrive, so you can start typing an app's name straight away, with no click first. It does so again each time you come back to the launcher from another page."
+  ],
   "2.163.2": [
     "On a GitHub-connected app, a new coder session now brings in only your own saved work. Before, every saved bundle on the app, from anyone's session, was fetched into the new workspace as an agent/saved-<ts> branch, so other people's unreleased work was readable there and was saved again under your session. Their saved work now waits on the server until they start the coder themselves."
   ],
