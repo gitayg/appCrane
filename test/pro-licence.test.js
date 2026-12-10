@@ -202,6 +202,158 @@ test('a trial is checked against the install ID like any licence', () => {
   assert.match(v.reason, /different server/);
 });
 
+// ── v2: hybrid Ed25519 + ML-DSA-65 ──────────────────────────────────────────
+
+function hybridPair() {
+  const ed = crypto.generateKeyPairSync('ed25519');
+  const ml = crypto.generateKeyPairSync('ml-dsa-65');
+  return {
+    edPriv: ed.privateKey, mlPriv: ml.privateKey,
+    entry: {
+      ed25519: ed.publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64'),
+      mldsa65: ml.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+    },
+  };
+}
+const HA = hybridPair();
+const HB = hybridPair();
+const HT = hybridPair();
+
+function sign2(payload, edPriv = HA.edPriv, mlPriv = HA.mlPriv) {
+  const bytes = Buffer.from(JSON.stringify(payload));
+  const e = crypto.sign(null, bytes, edPriv).toString('base64url');
+  const m = crypto.sign(null, bytes, mlPriv).toString('base64url');
+  return `appcrane-pro-2.${bytes.toString('base64url')}.${e}.${m}`;
+}
+const opts2 = (over = {}) => opts({ hybridKeys: [HA.entry], trialHybridKeys: [HT.entry], ...over });
+
+test('the built-in hybrid keys parse and never share an Ed25519 key with a v1 list', () => {
+  const v1 = [...L.LICENCE_PUBLIC_KEYS, ...L.TRIAL_PUBLIC_KEYS].map((k) => Buffer.from(k, 'base64'));
+  for (const e of [...L.LICENCE_HYBRID_KEYS, ...L.TRIAL_HYBRID_KEYS]) {
+    assert.ok(L.publicKeyFromBase64(e.ed25519), 'ed25519 half parses');
+    assert.ok(L.mldsaKeyFromBase64(e.mldsa65), 'mldsa65 half parses');
+    assert.ok(!v1.some((b) => b.equals(Buffer.from(e.ed25519, 'base64'))), 'hybrid Ed25519 key is not a v1 key');
+  }
+  assert.equal(L.LICENCE_HYBRID_KEYS.length, 1);
+  assert.equal(L.TRIAL_HYBRID_KEYS.length, 1);
+});
+
+test('a valid v2 licence verifies with both signatures from one configured entry', () => {
+  const v = L.verifyLicence(sign2(base({ max_apps: 7 })), opts2());
+  assert.equal(v.valid, true, v.reason);
+  assert.equal(v.licensee, 'Example Co');
+  assert.equal(v.trial, false);
+  assert.equal(v.max_apps, 7);
+  assert.equal(v.format, 2);
+  assert.equal(L.verifyLicence(sign(base()), opts2()).format, 1);
+  const noHybrid = L.verifyLicence(sign2(base()), opts({ hybridKeys: [], trialHybridKeys: [] }));
+  assert.equal(noHybrid.valid, false, 'v1 keys alone never accept a v2 licence');
+});
+
+test('v2 with a tampered payload is refused', () => {
+  const [pre, p, e, m] = sign2(base()).split('.');
+  const bytes = Buffer.from(p, 'base64url'); bytes[5] ^= 1;
+  const v = L.verifyLicence(`${pre}.${bytes.toString('base64url')}.${e}.${m}`, opts2());
+  assert.equal(v.valid, false);
+  assert.match(v.reason, /signature does not match/);
+  assert.deepEqual(v.features, []);
+});
+
+test('v2 with only the Ed25519 signature valid is refused', () => {
+  const other = crypto.generateKeyPairSync('ml-dsa-65').privateKey;
+  const v = L.verifyLicence(sign2(base(), HA.edPriv, other), opts2());
+  assert.equal(v.valid, false);
+  assert.match(v.reason, /signature does not match/);
+  const otherEd = crypto.generateKeyPairSync('ed25519').privateKey;
+  assert.equal(L.verifyLicence(sign2(base(), otherEd, HA.mlPriv), opts2()).valid, false, 'only the ML-DSA signature valid');
+});
+
+test('v2 signatures from two different configured entries are refused', () => {
+  const both = opts2({ hybridKeys: [HA.entry, HB.entry] });
+  assert.equal(L.verifyLicence(sign2(base(), HB.edPriv, HB.mlPriv), both).valid, true, 'any configured entry may sign');
+  const mixed = L.verifyLicence(sign2(base(), HA.edPriv, HB.mlPriv), both);
+  assert.equal(mixed.valid, false);
+  assert.match(mixed.reason, /signature does not match/);
+  assert.equal(L.verifyLicence(sign2(base(), HB.edPriv, HA.mlPriv), both).valid, false);
+});
+
+test('v2 trial entries follow the trial rules', () => {
+  const ok = L.verifyLicence(sign2(trialPayload(), HT.edPriv, HT.mlPriv), opts2());
+  assert.equal(ok.valid, true, ok.reason);
+  assert.equal(ok.trial, true);
+  const notMarked = L.verifyLicence(sign2(trialPayload({ trial: undefined }), HT.edPriv, HT.mlPriv), opts2());
+  assert.match(notMarked.reason, /signed with a trial key but not marked as a trial/);
+  const long = L.verifyLicence(sign2(base({ trial: true }), HT.edPriv, HT.mlPriv), opts2());
+  assert.match(long.reason, /trial may last at most 31 days/);
+  const exp = Date.parse('2026-06-19T00:00:00Z');
+  const late = L.verifyLicence(sign2(trialPayload(), HT.edPriv, HT.mlPriv), opts2({ now: new Date(exp + 1000) }));
+  assert.match(late.reason, /the trial expired on 2026-06-19/);
+  assert.equal(L.verifyLicence(sign2(trialPayload()), opts2()).trial, false, 'a main entry is not a trial');
+  const mixed = L.verifyLicence(sign2(trialPayload(), HT.edPriv, HA.mlPriv), opts2());
+  assert.equal(mixed.valid, false, 'trial Ed25519 + main ML-DSA');
+});
+
+test('v1 stays valid alongside hybrid keys; v2 fails closed without ML-DSA support', () => {
+  const v1 = L.verifyLicence(sign(base()), opts2());
+  assert.equal(v1.valid, true, v1.reason);
+  const off = L.verifyLicence(sign2(base()), opts2({ mldsaSupported: false }));
+  assert.equal(off.valid, false);
+  assert.match(off.reason, /cannot verify ML-DSA-65/);
+  assert.equal(L.verifyLicence(sign(base()), opts2({ mldsaSupported: false })).valid, true, 'v1 unaffected');
+});
+
+test('malformed v2 input returns a reason and never throws', () => {
+  const [, p, e, m] = sign2(base()).split('.');
+  const bad = [`appcrane-pro-2.${p}.${e}`, `appcrane-pro-2.${p}.${e}.${m}.x`, `appcrane-pro-2.${p}.AAAA.${m}`,
+    `appcrane-pro-2.${p}.${e}.AAAA`, `appcrane-pro-1.${p}.${e}.${m}`, `appcrane-pro-2.${p}.${e}.${m}!`];
+  for (const c of bad) {
+    const v = L.verifyLicence(c, opts2());
+    assert.equal(v.valid, false, c.slice(0, 60));
+    assert.equal(typeof v.reason, 'string');
+  }
+  for (const entry of [{}, { ed25519: HA.entry.ed25519 }, { ed25519: HA.entry.ed25519, mldsa65: HA.entry.ed25519 }, { ed25519: 'x', mldsa65: HA.entry.mldsa65 }, null, 'str']) {
+    const v = L.verifyLicence(sign2(base()), opts2({ hybridKeys: [entry], trialHybridKeys: [] }));
+    assert.equal(v.valid, false, JSON.stringify(entry));
+    assert.match(v.reason, /no hybrid licence public key/);
+  }
+});
+
+test('a v2 licence stripped of its ML-DSA part and relabelled v1 is refused', () => {
+  const [, p, e] = sign2(base()).split('.');
+  const stripped = `appcrane-pro-1.${p}.${e}`;
+  const unpadded = { ...HA.entry, ed25519: HA.entry.ed25519.replace(/=+$/, '') };
+  assert.notEqual(unpadded.ed25519, HA.entry.ed25519, 'same key bytes, different string');
+  const v = L.verifyLicence(stripped, opts2({ publicKeys: [K.pub, HA.entry.ed25519], hybridKeys: [unpadded] }));
+  assert.equal(v.valid, false);
+  assert.match(v.reason, /hybrid/);
+  const [, tp, te] = sign2(trialPayload(), HT.edPriv, HT.mlPriv).split('.');
+  const t = L.verifyLicence(`appcrane-pro-1.${tp}.${te}`, opts2({ trialKeys: [T.pub, HT.entry.ed25519] }));
+  assert.equal(t.valid, false, 'the same holds for a trial hybrid entry');
+  const cross = L.verifyLicence(`appcrane-pro-1.${tp}.${te}`, opts2({ publicKeys: [K.pub, HT.entry.ed25519] }));
+  assert.equal(cross.valid, false, 'a trial hybrid Ed25519 key in the main v1 list is excluded too');
+});
+
+test('a v1 licence under a v1-only key still verifies with hybrid entries configured', () => {
+  const v = L.verifyLicence(sign(base()), opts2({ publicKeys: [K.pub, HA.entry.ed25519] }));
+  assert.equal(v.valid, true, v.reason);
+  assert.equal(v.format, 1);
+  const t = L.verifyLicence(sign(trialPayload(), T.privateKey), opts2({ trialKeys: [T.pub, HT.entry.ed25519] }));
+  assert.equal(t.valid, true, t.reason);
+  assert.equal(t.trial, true);
+});
+
+test('whitespace inside a pasted licence (e-mail wrapping) is ignored', () => {
+  const v2 = sign2(base());
+  assert.ok(v2.length > 4000 && v2.length < L.MAX_TEXT, `v2 length ${v2.length}`);
+  const wrapped = v2.match(/.{1,76}/g).join('\r\n');
+  assert.ok(wrapped.includes('\r\n'));
+  const v = L.verifyLicence(wrapped, opts2());
+  assert.equal(v.valid, true, v.reason);
+  assert.equal(v.format, 2);
+  const messy = sign(base()).match(/.{1,20}/g).join(' \t\n');
+  assert.equal(L.verifyLicence(messy, opts2()).valid, true, 'v1 with spaces, tabs and newlines');
+});
+
 // ── registry ────────────────────────────────────────────────────────────────
 
 const db = getDb();

@@ -123,6 +123,19 @@ test('a valid licence is saved, audited without its text, and reported; GET neve
   assert.ok(!r.text.includes(sig), 'the PUT answer carries no part of the text');
 });
 
+test('a 5 KB licence wrapped by an e-mail client (CRLF every 76 chars) is accepted and stays valid', async () => {
+  const fresh = session(ADMIN);
+  const text = sign({ licensee: `Example Co ${'x'.repeat(3400)}` });
+  const wrapped = text.match(/.{1,76}/g).join('\r\n');
+  const body = JSON.stringify({ licence: wrapped });
+  assert.ok(body.length > 5 * 1024, `body is ${body.length} bytes`);
+  const r = await call(fresh, 'PUT', '/api/pro/licence', { licence: wrapped });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.body.licence.valid, true, r.body.licence.reason);
+  await pro.loadPro();
+  assert.equal((await call(fresh, 'GET', '/api/pro')).body.licence.valid, true, 'the stored wrapped text verifies on reload');
+});
+
 test('an invalid licence is refused with the reason and the working one is kept', async () => {
   const fresh = session(ADMIN);
   const good = sign();

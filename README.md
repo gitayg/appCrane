@@ -1040,7 +1040,15 @@ https://appcrane.dev/contact.html#pro-licence
 | `DELETE /api/pro/licence` | platform admin, step-up | removes it. Audited `pro-licence-removed`. |
 | `POST /api/pro/trial` `{ email }` | platform admin, step-up | asks the trial service (`APPCRANE_TRIAL_URL`, default `https://trial.appcrane.dev/v1/trial`) to email a confirmation link; opening it issues a 30-day key for this install ID. |
 
-Licences are verified offline (Ed25519). A licence key may carry an app limit (`max_apps`);
+Licences are verified offline. A v1 key (`appcrane-pro-1.<payload>.<Ed25519 sig>`) carries one Ed25519 signature; a v2
+key (`appcrane-pro-2.<payload>.<Ed25519 sig>.<ML-DSA-65 sig>`) is post-quantum hybrid and is valid
+only when both signatures verify against the two halves of the same configured key pair. v1 keys
+stay valid. A v2 key's Ed25519 key is never also a v1 key: a v1 signature from a key that is the
+Ed25519 half of any v2 key pair is refused, so a v2 key with its ML-DSA part cut off does not
+pass as v1. Whitespace inside a pasted key (line breaks added by an e-mail client) is ignored;
+a v2 key is about 4.7 KB. Checking a v2 key needs ML-DSA in `node:crypto` (Node.js 24.6.0 or later, OpenSSL 3.5
+or later); on a Node.js without it a v2 key is refused with that reason and v1 keys keep working.
+A licence key may carry an app limit (`max_apps`);
 without one it is unlimited, and it keeps working for 14 days after it expires. A trial key is
 signed with a separate key, lasts at most 31 days and has no grace period.
 

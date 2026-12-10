@@ -1,4 +1,7 @@
 {
+  "2.165.0": [
+    "AppCrane Pro licence keys can now be post-quantum. A new licence format (appcrane-pro-2) carries two signatures over the same text, Ed25519 and ML-DSA-65, and is accepted only when both match the same built-in key pair, so forging one needs both a classical and a quantum-safe break. Existing appcrane-pro-1 keys keep working; a v2 key relabelled as v1 is refused. Line breaks a mail client adds to the longer (about 4.7 KB) key are ignored when you paste it. Checking a v2 key needs Node.js 24.6 or later with OpenSSL 3.5; an older runtime refuses it with a clear reason and still accepts v1 keys."
+  ],
   "2.164.0": [
     "You now choose which operational alert e-mails you get, app by app. A new \"My alerts\" card in Settings > Account lists every app you can hear about: all apps for a platform admin, otherwise the apps you own or administer. For each app, turn Outages (container down or recovered, restart loops, paused cron jobs), Disk (disk and container-layer limits) and Capacity (memory and CPU admission) on or off, or leave it following your \"All my apps\" setting. Platform admins also get two server switches: Server resources and Background jobs (failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures). Nothing changes until you change a setting: with no setting, every alert is sent as before."
   ],
