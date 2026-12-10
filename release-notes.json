@@ -1,4 +1,7 @@
 {
+  "2.164.0": [
+    "You now choose which operational alert e-mails you get, app by app. A new \"My alerts\" card in Settings > Account lists every app you can hear about: all apps for a platform admin, otherwise the apps you own or administer. For each app, turn Outages (container down or recovered, restart loops, paused cron jobs), Disk (disk and container-layer limits) and Capacity (memory and CPU admission) on or off, or leave it following your \"All my apps\" setting. Platform admins also get two server switches: Server resources and Background jobs (failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures). Nothing changes until you change a setting: with no setting, every alert is sent as before."
+  ],
   "2.163.3": [
     "The app launcher (/launch) puts the keyboard in its search box when you arrive, so you can start typing an app's name straight away, with no click first. It does so again each time you come back to the launcher from another page."
   ],

@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'fs';
 import { randomBytes } from 'crypto';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 import { dataDir, backupsDir, freeBytes, repoRoot } from './backupFiles.js';
 import { listLocalBackups, localBackupsDir } from './localBackup.js';
 import { listLocalRepoSlugs, reposRoot } from './localGit.js';
@@ -288,7 +289,7 @@ async function alertFailure(db, runId, rows) {
   });
   const { enqueueEmail } = await import('./emailQueue.js');
   const day = new Date().toISOString().slice(0, 10);
-  for (const to of platformAdminEmails(db)) {
+  for (const to of filterRecipients(db, platformAdminEmails(db), null, 'jobs')) {
     try {
       enqueueEmail({
         to, appId: null, source: 'restore-drill', idempotencyKey: `restore-drill:${day}:${to}`,

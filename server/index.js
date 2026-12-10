@@ -1293,6 +1293,7 @@ app.use('/api', userMcpKeysRoutes);      // /api/me/mcp-keys — personal MCP ke
 app.use('/api/files/staged', stagedFilesRoutes);   // chunked staged uploads: POST /chunked, PUT /:handle?offset=N, POST /:handle/finalize
 app.use('/api/me/app-keys', userAppKeysRoutes); // personal app sign-in keys (dhk_uak_*), v2.124.0
 app.use('/api/me/sessions', meSessionsRouter); // the caller's own sign-in sessions: list, revoke
+app.use('/api/me/alert-prefs', (await import('./routes/alertPrefs.js')).default); // which operational alert mail the caller gets, per app
 app.use('/api/apps', widgetSettingsRoutes); // /api/apps/:slug/widget-scopes: per-app opt-in for the members/app-keys widgets
 app.use('/api/files', filesRoutes);      // /api/files/staged — staged uploads for MCP-E
 app.use('/api/github-service', githubServiceRoutes); // service-account config + verify (admin)

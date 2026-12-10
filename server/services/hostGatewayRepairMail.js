@@ -24,6 +24,8 @@ export async function notifyHostGatewayRepair({ db, appId, env, outcome, lineBef
     log.warn(`[host-gateway] repair of ${app.slug}/${env} not mailed: no owner and no platform admin has an email address`);
     return [];
   }
+  const { filterRecipients } = await import('./alertPrefs.js');
+  const wanted = filterRecipients(db, people, appId, 'outage');
   const fixed = outcome === 'fixed';
   const when = new Date(at).toISOString().replace('T', ' ').slice(0, 19);
   const subject = `[AppCrane] ${app.slug} (${env}) was restarted to repair host.docker.internal`;
@@ -35,7 +37,7 @@ export async function notifyHostGatewayRepair({ db, appId, env, outcome, lineBef
     : `Result: still broken${error ? ` (${error})` : ''}. Restart it from the app page, or ask a platform administrator to look at the Job Health page.\n`;
   body += `\nApp page: ${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}\n`;
   const sent = [];
-  for (const u of people) {
+  for (const u of wanted) {
     try {
       enqueueEmail({
         appId, env, to: u.email, source: HOST_GATEWAY_REPAIR_MAIL_SOURCE, fromName: 'AppCrane',

@@ -1,5 +1,6 @@
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 import { stripUrlCredentials } from './gitCredentialScrub.js';
 import { recordJobEvent } from './eventStore.js';
 
@@ -312,7 +313,7 @@ export function alertAdmins(id, status, error) {
     const text = status === 'failing'
       ? `The background job "${label}" failed its last run.\n\nError: ${error || '(none)'}\n\nSee Settings > Job Health.`
       : `The background job "${label}" has not run within its expected window.\n\nSee Settings > Job Health.`;
-    for (const to of platformAdminEmails(db)) {
+    for (const to of filterRecipients(db, platformAdminEmails(db), null, 'jobs')) {
       try {
         enqueueEmail({ to, subject, text, appId: null, source: 'job-health',
           idempotencyKey: `job-health:${id}:${status}:${day}:${to}` });

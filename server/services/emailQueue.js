@@ -16,6 +16,7 @@
 import { getDb } from '../db.js';
 import { sendEmail } from './emailService.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 import { jobStarted, trackJob, noteJobFailure } from './jobHealth.js';
 
 const TICK_MS = 5_000;
@@ -237,7 +238,7 @@ async function deadLetter(db, row) {
     `Queue id: ${row.id}\nApp id: ${row.app_id ?? '(platform)'}  env: ${row.env ?? '-'}\n` +
     `To: ${row.to_email}\nSubject: ${row.subject}\nSource: ${row.source}\n` +
     `Last error: ${row.error || '(none recorded)'}\n`;
-  for (const a of admins) {
+  for (const a of filterRecipients(db, admins, null, 'jobs')) {
     // Send directly (not via the queue) so a queue/transport fault can't
     // swallow its own alarm.
     await sendEmail({ to: a.email, subject, text }).catch(e =>

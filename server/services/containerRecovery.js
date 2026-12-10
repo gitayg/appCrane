@@ -331,13 +331,14 @@ export function stopContainerRecovery() {
 export async function notifyRecovery(db, t, outcome, detail) {
   const { enqueueEmail } = await import('./emailQueue.js');
   const { appOwners, platformAdmins } = await import('./memoryAdmissionMail.js');
+  const { filterRecipients } = await import('./alertPrefs.js');
   const seen = new Set();
-  const people = [...appOwners(db, t.app_id), ...platformAdmins(db)].filter(u => {
+  const people = filterRecipients(db, [...appOwners(db, t.app_id), ...platformAdmins(db)].filter(u => {
     const k = u.email.trim().toLowerCase();
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
-  });
+  }), t.app_id, 'outage');
   const what = outcome === 'recovered'
     ? `AppCrane found no running container for ${t.slug} (${t.env}, container ${t.state}) and started live deployment #${t.live_id} again as deployment #${detail.deployment_id}.`
     : `AppCrane found no running container for ${t.slug} (${t.env}, container ${t.state}) and could not start live deployment #${t.live_id} again: ${detail.error}. It will try again after ${detail.next_attempt_at}, backing off up to every ${BACKOFF_CAP_MS / 3600000} hours.`;

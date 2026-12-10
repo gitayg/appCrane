@@ -27,6 +27,7 @@ import { probeServiceAccount } from './githubService.js';
 import { probeGitHubApp } from './githubApp.js';
 import { repoBackendOf, REPO_BACKEND_LOCAL } from './managedRepo.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 import { jobStarted, trackJob } from './jobHealth.js';
 
 const CHECK_INTERVAL_MS = 15 * 60_000;
@@ -189,7 +190,7 @@ function platformAdminEmails(db) {
 async function alertAdmins(db, subject, body) {
   const admins = platformAdminEmails(db);
   if (admins.length === 0) { log.warn(`[credcheck] no platform admins to alert: ${subject}`); return; }
-  for (const to of admins) {
+  for (const to of filterRecipients(db, admins, null, 'jobs')) {
     // Send directly (not via the queue) so a broken mail credential surfaces
     // synchronously here rather than dead-lettering silently.
     await sendEmail({ to, subject, text: body, fromName: 'AppCrane' }).catch(e =>

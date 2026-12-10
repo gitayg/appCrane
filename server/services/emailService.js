@@ -233,7 +233,8 @@ export async function notifyDiskLimit(app, env, kind, detail) {
     SELECT email FROM users
     WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL AND email != ''
   `).all().map(r => r.email);
-  const recipients = [...new Set([...securityRecipients(db, app.id), ...admins])];
+  const { filterRecipients } = await import('./alertPrefs.js');
+  const recipients = filterRecipients(db, [...new Set([...securityRecipients(db, app.id), ...admins])], app.id, 'disk');
   if (!recipients.length) return;
 
   const { subject, text } = diskLimitMail(app, env, kind, detail);
@@ -286,10 +287,11 @@ export async function notifyHealthChange(appId, env, status) {
 
   const eventCol = status === 'down' ? 'on_app_down' : 'on_app_recovered';
 
-  const configs = db.prepare(`
+  const { filterRecipients } = await import('./alertPrefs.js');
+  const configs = filterRecipients(db, db.prepare(`
     SELECT nc.email FROM notification_configs nc
     WHERE nc.app_id = ? AND nc.${eventCol} = 1
-  `).all(appId);
+  `).all(appId), appId, 'outage');
 
   const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(appId);
   if (!app) return;
@@ -345,6 +347,8 @@ export async function notifyRestartLoop({ db, appId, env, episode, rule, restart
     log.error(`RESTART LOOP on ${app.slug}/${env} could not be notified: no owner and no platform admin has an email address`);
     return [];
   }
+  const { filterRecipients } = await import('./alertPrefs.js');
+  const wanted = filterRecipients(db, people, appId, 'outage');
   const subject = `[AppCrane] ${app.slug} (${env}) is restarting in a loop`;
   let body = `AppCrane restarted ${app.name} (${app.slug}, ${env}) ${restarts} times recently, which trips the rule "${rule}".\n\n`;
   body += `Last restart: ${lastAt || 'unknown'} UTC\n`;
@@ -353,7 +357,7 @@ export async function notifyRestartLoop({ db, appId, env, episode, rule, restart
   body += `A deploy or a manual restart clears this, and so does an hour with the app healthy and no restarts.\n\n`;
   body += `Restart history with memory, exit state and the last log lines: ${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}\n`;
   const sent = [];
-  for (const u of people) {
+  for (const u of wanted) {
     try {
       enqueueEmail({
         appId, env, to: u.email, source: RESTART_LOOP_MAIL_SOURCE, fromName: 'AppCrane',

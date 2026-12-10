@@ -13,6 +13,7 @@
 import { execFile } from 'child_process';
 import { enqueueEmail } from './emailQueue.js';
 import { appUpgradeRecipients } from './appWhatsNewMail.js';
+import { filterRecipients } from './alertPrefs.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
 import { BRAND, bulletList, renderBrandedEmail } from './mail/brandedLayout.js';
 import log from '../utils/logger.js';
@@ -72,7 +73,7 @@ function mailOutage(db, job, app, reason, since) {
   const subject = `[AppCrane] Cron jobs paused: ${where} has no running container`;
   const intro = `AppCrane is skipping the scheduled cron jobs of ${where} because ${reason}.`;
   const after = 'They resume on their own once the container runs again; redeploy or restart the app to bring it back.';
-  for (const to of recipients(db, job.app_id)) {
+  for (const to of filterRecipients(db, recipients(db, job.app_id), job.app_id, 'outage')) {
     try {
       enqueueEmail({
         to, subject, appId: job.app_id, env: job.env, source: CRON_MAIL_SOURCE,

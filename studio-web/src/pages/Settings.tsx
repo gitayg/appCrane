@@ -20,6 +20,7 @@ import { GithubAppCard } from '../components/GithubAppCard'
 import { ClaudeTokenCard } from '../components/ClaudeTokenCard'
 import { ChangePasswordCard } from '../components/ChangePasswordCard'
 import { MySessionsCard } from '../components/sessions/MySessionsCard'
+import { MyAlertsCard } from '../components/alerts/MyAlertsCard'
 import { serverDate } from '../utils/serverDate'
 import { TwoFactorCard } from '../components/mfa/TwoFactorCard'
 import { RestoreDrillsCard } from '../components/backup/RestoreDrillsCard'
@@ -1445,6 +1446,7 @@ function AccountTab() {
       <ChangePasswordCard />
       <TwoFactorCard />
       <MySessionsCard />
+      <MyAlertsCard />
       <ClaudeTokenCard />
       <ApiKeyCard />
     </>

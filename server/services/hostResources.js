@@ -35,6 +35,7 @@ import { AppError } from '../utils/errors.js';
 import { maybePruneForDisk } from './buildCachePrune.js';
 import { dockerInfo } from './dockerSnapshot.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 
 export const HOST_MAIL_SOURCE = 'host-resources';
 export const SAMPLE_MS = 5 * 60_000;
@@ -259,7 +260,7 @@ function mail(db, r, level, now) {
     ? `${r.label} is back to normal.`
     : `${r.label} on this AppCrane server is ${level}.`;
   const sent = [];
-  for (const to of admins(db)) {
+  for (const to of filterRecipients(db, admins(db), null, 'server')) {
     try {
       enqueueEmail({
         to, subject, appId: null, source: HOST_MAIL_SOURCE,

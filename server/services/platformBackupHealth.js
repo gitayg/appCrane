@@ -22,6 +22,7 @@ import { noteKeyFingerprint, RECOVERY_KEY_NOT_DOWNLOADED } from './recoveryKey.j
 import { enqueueEmail } from './emailQueue.js';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { filterRecipients } from './alertPrefs.js';
 
 export const JOB_ID = 'platform-backup-offsite';
 const CHECK_MS = 60 * 60 * 1000;
@@ -72,7 +73,7 @@ function mailAdmins(health, now) {
     : 'AppCrane background job failing: Platform backup off-site copy';
   const text = mailText(health);
   const admins = db.prepare("SELECT email FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL").all();
-  for (const { email } of admins) {
+  for (const { email } of filterRecipients(db, admins, null, 'jobs')) {
     try {
       enqueueEmail({ to: email, subject, text, appId: null, source: 'job-health', idempotencyKey: `job-health:${JOB_ID}:failing:${day}:${email}` });
     } catch (e) {

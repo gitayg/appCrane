@@ -150,13 +150,15 @@ export function cpuMessage({ outcome, subject, what, verdict }) {
     : `CPU warning: this ${what} takes the server past its CPU capacity. ${nums} Started anyway (CPU admission is set to warn only).`;
 }
 
-async function defaultNotify({ db, outcome, message, subject }) {
+async function defaultNotify({ db, outcome, message, subject, appId = null, slug = null }) {
   const { enqueueEmail } = await import('./emailQueue.js');
+  const { filterRecipients } = await import('./alertPrefs.js');
   const hour = new Date().toISOString().slice(0, 13);
   const admins = db.prepare(`SELECT email FROM users WHERE role = 'platform_admin' AND active = 1
                              AND email IS NOT NULL AND trim(email) != ''`).all();
   const sent = [];
-  for (const { email } of admins) {
+  const alertAppId = appId ?? (slug ? db.prepare('SELECT id FROM apps WHERE slug = ?').get(slug)?.id ?? null : null);
+  for (const { email } of filterRecipients(db, admins, alertAppId, 'capacity')) {
     try {
       enqueueEmail({
         to: email, appId: null, source: 'host-resources',
@@ -194,7 +196,7 @@ export async function admitCpu({ name, cpus, ...ctx }) {
   const message = cpuMessage({ outcome, subject, what, verdict });
   const notify = ctx.notifyCpu || defaultNotify;
   if (outcome === 'refused' || ctx.onWarn !== 'silent') {
-    try { await notify({ db, outcome, message, verdict, subject, what }); } catch (e) { log.warn(`[cpu-admission] notify failed: ${e.message}`); }
+    try { await notify({ db, outcome, message, verdict, subject, what, appId: ctx.appId ?? null, slug: ctx.slug ?? null }); } catch (e) { log.warn(`[cpu-admission] notify failed: ${e.message}`); }
   }
   try {
     recordEvent({

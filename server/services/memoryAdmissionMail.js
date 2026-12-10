@@ -15,6 +15,7 @@ import { dashboardBaseUrl } from './vulnRequests.js';
 import { BRAND, esc, bulletList, renderBrandedEmail } from './mail/brandedLayout.js';
 import { readUsage, toMb, needText } from './memoryAdmission.js';
 import { logAudit } from '../middleware/audit.js';
+import { filterRecipients } from './alertPrefs.js';
 import log from '../utils/logger.js';
 
 export const MEMORY_MAIL_SOURCE = 'memory-admission';
@@ -102,9 +103,11 @@ export async function notifyMemoryAdmission({
   const server = serverName();
   const sent = { users: [], admins: [] };
   const refused = outcome === 'refused';
+  // A start through docker.startApp without an admission context carries the slug only.
+  const alertAppId = appId ?? (slug ? db.prepare('SELECT id FROM apps WHERE slug = ?').get(slug)?.id ?? null : null);
 
   if (refused) {
-    for (const u of userRecipients(db, { userId, automatic, appId })) {
+    for (const u of filterRecipients(db, userRecipients(db, { userId, automatic, appId }), alertAppId, 'capacity')) {
       const ok = send({
         to: u.email,
         subject: `[AppCrane: ${server}] ${subject}: ${what} refused, not enough server memory`,
@@ -137,7 +140,7 @@ export async function notifyMemoryAdmission({
   const adminText = `${message}\n\n${numbers.join('\n')}\n\nContainers holding the most memory:\n`
     + `${top.map((c) => `- ${containerLine(c)}`).join('\n') || '- (none running)'}\n\n`
     + 'Lower a container\'s memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.\n';
-  for (const a of platformAdmins(db)) {
+  for (const a of filterRecipients(db, platformAdmins(db), alertAppId, 'capacity')) {
     const ok = send({
       to: a.email,
       subject: `[AppCrane: ${server}] Memory admission ${refused ? 'refused' : 'warning'}: ${subject}`,
