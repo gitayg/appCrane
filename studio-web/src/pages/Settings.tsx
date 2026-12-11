@@ -17,6 +17,7 @@ import { SkillsTab } from '../components/SkillsTab'
 import { ScimGroupMapping } from '../components/ScimGroupMapping'
 import { useMe, isAdmin } from '../hooks/useMe'
 import { GithubAppCard } from '../components/GithubAppCard'
+import { RepoMigrationCard } from '../components/RepoMigrationCard'
 import { ClaudeTokenCard } from '../components/ClaudeTokenCard'
 import { ChangePasswordCard } from '../components/ChangePasswordCard'
 import { MySessionsCard } from '../components/sessions/MySessionsCard'
@@ -943,10 +944,11 @@ function GithubTab() {
       <div className="setting-card">
         <h3>Service-account — AppCrane-managed repos</h3>
         <p>
-          Configure a single GitHub user or org that AppCrane uses to host per-app repositories. End users who don't have
-          their own GitHub PAT can opt into "AppCrane manages my code" — AppCrane creates the repo, holds the credential,
-          and proxies all reads and writes. The user never sees github.com.
+          New managed apps keep their code on this server, not on GitHub, and need no token. This token is used only to
+          move managed apps created before that (their <code style={{ fontFamily: 'monospace', fontSize: '.78rem' }}>AMC_*</code> repos)
+          onto this server, and to export an app to GitHub. An app that has moved no longer uses it.
         </p>
+        <RepoMigrationCard />
         <p style={{ color: 'var(--dim)', fontSize: '.8rem', marginTop: -4 }}>
           The PAT stays encrypted at rest (AES-256-GCM, same envelope as the SSO secrets). It's never returned to the browser.
         </p>
@@ -997,7 +999,7 @@ function GithubTab() {
             check the <code style={{ fontFamily: 'monospace', fontSize: '.78rem' }}>repo</code> scope, set an expiration, generate, copy, paste below.
           </div>
           <p style={{ margin: '8px 0 0', color: 'var(--dim)' }}>
-            Set the <strong>Owner</strong> field below to that same org/user. Then the New-App flow's "AppCrane manages my code" option creates and deploys repos under it.
+            Set the <strong>Owner</strong> field below to the org/user that owns the <code style={{ fontFamily: 'monospace', fontSize: '.78rem' }}>AMC_*</code> repos.
           </p>
         </div>
 
