@@ -23,7 +23,9 @@ function nextSteps(f) {
     if (open.length) lines.push(`A request is open in the app's queue (${open.join(', ')}).`);
     if (closed.length) lines.push(`The earlier request (${closed.join(', ')}) was already closed; it is not reopened, so check it or open a new one.`);
   }
-  if (f.autoPatch.will) {
+  if (f.autoPatch.will && f.autoPatch.sandboxOnly) {
+    lines.push('Auto-patch will try this fix by itself, in sandbox only: this app has no live production release. You will get an e-mail with the outcome. If any of its checks fails, the request comes back to a person.');
+  } else if (f.autoPatch.will) {
     lines.push('Auto-patch will try this fix by itself: sandbox first, then the release check, then production, with automatic rollback. You will get an e-mail with the outcome. If any of its checks fails, the request comes back to a person.');
   } else if (f.rce) {
     lines.push(`This advisory allows remote code execution, but auto-patch will not handle it (${f.autoPatch.why}). A person needs to act.`);

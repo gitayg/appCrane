@@ -9,6 +9,10 @@
 // nothing further happens. A guardrail that only time can satisfy (cooldown,
 // an unreachable OSV or registry) defers the request instead.
 //
+// An app with no live production release is fixed in sandbox only
+// (sandboxOnly.js): the branch tip must be exactly the commit live in sandbox,
+// and the run ends 'applied_sandbox', never a promote or a promotion request.
+//
 // One run per app at a time: a partial unique index on auto_patch_runs allows
 // one 'running' row per app, so the lock holds across processes too.
 
@@ -22,7 +26,8 @@ import { verifyNpmBump, NPM_HELPER_MEMORY_MB } from './npmBump.js';
 import { lockingNpmProjects } from './npmProjects.js';
 import { sendAutoPatchMail, runLockfiles, runClassification } from './mail.js';
 import { deploymentCommit, isFullSha } from './commits.js';
-import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
+import { AUTO_PATCH_DELTA, preExistingFindings, compareSandboxScans } from '../releaseCheck.js';
+import { NO_PRODUCTION, liveDeployment, productionAppeared } from './sandboxOnly.js';
 
 export const ACTOR = 'AppCrane auto-patch';
 export const SWEEP_MS = 15 * 60 * 1000;
@@ -48,6 +53,7 @@ const defaults = {
   rollbackApp: async (...a) => (await import('../deployer.js')).rollbackApp(...a),
   runReleaseCheck: async (ctx) => (await import('../releaseCheck.js')).runReleaseCheck(ctx),
   productionBaseline: async (db, app) => (await import('../releaseCheck.js')).productionBaseline(db, app),
+  sandboxBaseline: async (db, app) => (await import('../releaseCheck.js')).sandboxBaseline(db, app),
   admitHelper: async (ctx) => (await import('../memoryAdmission.js')).admitContainer(ctx),
   refuseDeployForMemory: async (ctx) => (await import('../deployer.js')).refuseDeployForMemory(ctx),
   assessRisk: async (ctx) => (await import('../redeployRisk.js')).assessRedeployRisk(ctx),
@@ -98,14 +104,14 @@ export function candidateRequests(db, now = Date.now()) {
   `).all(sqlTime(now));
 }
 
-function findFinding(db, appId, ecosystem, name, advisoryId) {
+function findFinding(db, appId, ecosystem, name, advisoryId, firstEnv) {
   const rows = db.prepare(`
     SELECT s.env, s.findings_json FROM app_vuln_scans s
     WHERE s.app_id = ? AND s.id = (
       SELECT id FROM app_vuln_scans WHERE app_id = s.app_id AND env = s.env AND status IN ('ok', 'findings')
       ORDER BY scanned_at DESC, id DESC LIMIT 1)
-    ORDER BY CASE s.env WHEN 'production' THEN 0 ELSE 1 END
-  `).all(appId);
+    ORDER BY CASE s.env WHEN ? THEN 0 ELSE 1 END
+  `).all(appId, firstEnv);
   for (const r of rows) {
     for (const f of r.findings_json ? JSON.parse(r.findings_json) : []) {
       if (f.ecosystem === ecosystem && f.name === name && (f.ids || []).includes(advisoryId)) return { ...f, env: r.env };
@@ -189,6 +195,8 @@ function finish(db, app, run, outcome, now = Date.now()) {
 
   if (status === 'applied' || status === 'rolled_back') {
     logAudit(null, app.id, 'change.auto_approved', approvalDetail(db, run, status), 'system');
+  } else if (status === 'applied_sandbox') {
+    logAudit(null, app.id, 'change.auto_patch_sandbox_only', approvalDetail(db, run, status), 'system');
   } else if (status === 'awaiting_approval') {
     logAudit(null, app.id, 'change.auto_patch_awaiting_approval', { ...approvalDetail(db, run, status), promotion_request_id: run.promotion_request_id }, 'system');
   } else {
@@ -196,12 +204,14 @@ function finish(db, app, run, outcome, now = Date.now()) {
   }
   const head = status === 'applied'
     ? `${ACTOR} applied ${run.package} ${run.from_version} → ${run.to_version}${runLockfiles(run).length ? ` in ${runLockfiles(run).join(', ')}` : ''} under "${POLICY_NAME}" (commit ${String(run.commit_sha).slice(0, 12)}, sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}). This request closes itself when the next scan no longer finds the advisory.`
+    : status === 'applied_sandbox'
+    ? `${ACTOR} applied ${run.package} ${run.from_version} → ${run.to_version}${runLockfiles(run).length ? ` in ${runLockfiles(run).join(', ')}` : ''} in sandbox only under "${POLICY_NAME}" (commit ${String(run.commit_sha).slice(0, 12)}, sandbox #${run.sandbox_deployment_id}): ${run.reason} This request closes itself when no environment's latest scan finds the advisory.`
     : status === 'rolled_back'
       ? `${ACTOR} promoted ${run.package} ${run.from_version} → ${run.to_version} to production (#${run.production_deployment_id}); it failed its health check and production was rolled back. ${run.reason || ''} Over to a person.`
       : status === 'awaiting_approval'
         ? `${ACTOR} prepared ${run.package} ${run.from_version} → ${run.to_version} (commit ${String(run.commit_sha).slice(0, 12)}): ${run.reason} Production changes when both have approved on the app's page.`
         : `${ACTOR} did not apply this fix: ${run.reason} The request is back on the human flow.`;
-  addNote(db, run.request_id, head, status === 'applied');
+  addNote(db, run.request_id, head, status === 'applied' || status === 'applied_sandbox');
   sendAutoPatchMail(db, app, run);
   return run;
 }
@@ -237,12 +247,6 @@ async function productionHealthy(db, app, deployment, d) {
   }
 }
 
-/** The live production deployment, or null. Its commit is what production runs. */
-function liveProduction(db, appId) {
-  return db.prepare(`SELECT id, commit_hash, commit_sha FROM deployments WHERE app_id = ? AND env = 'production' AND status = 'live'
-    ORDER BY id DESC LIMIT 1`).get(appId) || null;
-}
-
 /**
  * Null when the run may still act on production; otherwise why not. Read
  * again right before a promote or a rollback, because a person can turn the
@@ -256,19 +260,52 @@ async function stillAllowed(db, app, d) {
 }
 
 async function revertCommit(d, app, branch, commit, files, run, why = 'sandbox deploy failed') {
+  return (await pushRevert(d, app, branch, commit, files, run, why)).note;
+}
+
+async function pushRevert(d, app, branch, commit, files, run, why) {
   try {
-    await d.push(app, files, {
+    const r = await d.push(app, files, {
       branch, expectParent: commit, deployOnPush: false,
       message: `${ACTOR}: revert ${run.package} ${run.to_version} (${why})`,
     });
-    return 'the bump commit was reverted';
+    return { sha: r.commit.sha, note: 'the bump commit was reverted' };
   } catch (e) {
-    return `the bump commit could not be reverted (${e.message}); it is still on the branch`;
+    return { sha: null, note: `the bump commit could not be reverted (${e.message}); it is still on the branch` };
   }
 }
 
+async function deploySandbox(db, d, app, run, commit, message, opts) {
+  const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, commit_message, deployed_by, log)
+    VALUES (?, 'sandbox', 'pending', ?, ?, NULL, ?)`).run(app.id, commit, message, `${ACTOR}: ${run.advisory_id}`).lastInsertRowid);
+  if (!opts) update(db, run, { sandbox_deployment_id: id });
+  const { getPortsForSlot } = await import('../portAllocator.js');
+  const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
+  await Promise.resolve(d.deployApp(id, fresh, 'sandbox', getPortsForSlot(fresh.slot), opts)).catch((e) => log.warn(`[auto-patch] sandbox deploy ${id}: ${e.message}`));
+  const row = await waitForDeployment(db, id, d);
+  const down = !!db.prepare("SELECT is_down FROM health_state WHERE app_id = ? AND env = 'sandbox'").get(app.id)?.is_down;
+  return { id, row, fresh, healthy: row.status === 'live' && !down };
+}
+
+/**
+ * The undo of a sandbox-only run. Sandbox is the only place the app runs, so
+ * the reverted commit is deployed there too, which also leaves the branch tip
+ * and sandbox on the same commit for the next fix.
+ */
+async function revertAndRedeploy(db, d, app, branch, commit, files, run) {
+  const { sha, note } = await pushRevert(d, app, branch, commit, files, run, 'the fix did not pass in sandbox');
+  if (!sha) return `${note}, so sandbox was not redeployed; a person must check sandbox`;
+  if (await d.restoreInProgress(app.slug)) return `${note}, but sandbox was not redeployed because a database restore is running; a person must redeploy sandbox`;
+  const back = await deploySandbox(db, d, app, run, sha, `revert ${run.package} to ${run.from_version}`, { targetCommit: sha });
+  return back.healthy
+    ? `${note} and sandbox was redeployed without it (#${back.id})`
+    : `${note}, but redeploying sandbox without it (#${back.id}) ${back.row.status === 'live' ? 'is failing its health check' : `ended ${back.row.status}`}; a person must check sandbox`;
+}
+
 async function execute(db, app, req, run, key, d) {
-  const finding = findFinding(db, app.id, key.ecosystem, key.name, key.advisoryId);
+  const prodLive = liveDeployment(db, app.id, 'production');
+  const sandboxOnly = !prodLive;
+  const finding = findFinding(db, app.id, key.ecosystem, key.name, key.advisoryId, sandboxOnly ? 'sandbox' : 'production');
   if (!finding) throw ineligible('no environment\'s latest scan still reports this advisory');
   update(db, run, { from_version: finding.version, to_version: finding.fixed || null });
 
@@ -326,16 +363,23 @@ async function execute(db, app, req, run, key, d) {
   // reaches production with it. Only a tip that IS production may be patched:
   // a commit a person released to sandbox but never promoted is unreviewed for
   // production, and auto-patch must not be the thing that ships it.
-  const prodLive = liveProduction(db, app.id);
-  if (!prodLive || !(prodLive.commit_sha || prodLive.commit_hash)) {
-    throw fallback('production has no live release with a recorded commit, so there is nothing auto-patch may build on; a person must deploy production first.');
+  // With no production release the same holds for sandbox: only a tip sandbox
+  // already runs, so nothing undeployed rides along with the bump.
+  const baseEnv = sandboxOnly ? 'sandbox' : 'production';
+  const base = prodLive || liveDeployment(db, app.id, 'sandbox');
+  if (!base) throw fallback(`${NO_PRODUCTION} and no live sandbox release either, so there is nothing auto-patch may build on; a person must deploy the app first.`);
+  if (!(base.commit_sha || base.commit_hash)) {
+    throw fallback(`${baseEnv} deployment #${base.id} is live but has no commit recorded, so auto-patch cannot prove what ${baseEnv} runs${sandboxOnly ? ` (${NO_PRODUCTION})` : ''}; a person must redeploy ${baseEnv} first.`);
   }
-  const prodSha = await deploymentCommit(app.slug, prodLive, d.resolveCommit);
-  if (!prodSha) {
-    throw fallback(`production deployment #${prodLive.id} records commit ${prodLive.commit_hash}, which does not name exactly one commit in the repository (missing or ambiguous); a person must check production.`);
+  const baseSha = await deploymentCommit(app.slug, base, d.resolveCommit);
+  if (!baseSha) {
+    throw fallback(`${baseEnv} deployment #${base.id} records commit ${base.commit_hash}, which does not name exactly one commit in the repository (missing or ambiguous); a person must check ${baseEnv}.`);
   }
-  if (!exactCommit(tip, prodSha)) {
-    throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production deployment #${prodLive.id} runs ${prodSha.slice(0, 12)}); a person must promote them first.`);
+  if (sandboxOnly && !exactCommit(tip, baseSha)) {
+    throw fallback(`the branch has changes that are not live in sandbox (${branch} is at ${String(tip).slice(0, 12)}, sandbox deployment #${base.id} runs ${baseSha.slice(0, 12)}); a person must deploy them to sandbox first.`);
+  }
+  if (!exactCommit(tip, baseSha)) {
+    throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production deployment #${base.id} runs ${baseSha.slice(0, 12)}); a person must promote them first.`);
   }
   const found = await lockingNpmProjects({
     name: key.name, version: finding.version,
@@ -345,6 +389,9 @@ async function execute(db, app, req, run, key, d) {
   if (!found.ok) throw fallback(found.reason);
   const projects = found.projects;
   update(db, run, { lockfiles_json: JSON.stringify(projects.map((p) => p.lockPath)) });
+
+  const before = sandboxOnly ? await d.sandboxBaseline(db, app) : null;
+  if (before && !before.ok) throw defer(`sandbox could not be scanned before the fix (${before.error}); will retry`, RETRY_SOON_MS);
 
   const bumped = [];
   for (const p of projects) {
@@ -366,9 +413,16 @@ async function execute(db, app, req, run, key, d) {
 
   const late = await transientBlock(db, app, d);
   if (late) throw defer(`${late}; will retry`, RETRY_SOON_MS);
-  for (const env of ['sandbox', 'production']) {
+  for (const env of sandboxOnly ? ['sandbox'] : ['sandbox', 'production']) {
     const risk = await d.assessRisk({ db, app, env });
     if (risk?.at_risk) throw fallback(`a redeploy of ${env} would lose data (${risk.summary}); that needs a person to acknowledge it.`);
+  }
+
+  // Sandbox is where this run ends, so the switch, the opt-out and a restore
+  // are read again before it rather than before a promote.
+  if (sandboxOnly) {
+    const stop = await stillAllowed(db, app, d);
+    if (stop) throw fallback(`${stop}; nothing was changed.`);
   }
 
   const files = [];
@@ -400,24 +454,27 @@ async function execute(db, app, req, run, key, d) {
     const note = await revertCommit(d, app, branch, commit, original, run);
     throw fallback(`the sandbox deploy was refused (${e.message}); ${note}.`);
   }
-  const sandboxId = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, commit_message, deployed_by, log)
-    VALUES (?, 'sandbox', 'pending', ?, ?, NULL, ?)`).run(app.id, commit, `bump ${key.name} to ${target}`, `${ACTOR}: ${key.advisoryId}`).lastInsertRowid);
-  update(db, run, { sandbox_deployment_id: sandboxId });
-  const { getPortsForSlot } = await import('../portAllocator.js');
-  const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
-  await Promise.resolve(d.deployApp(sandboxId, fresh, 'sandbox', getPortsForSlot(fresh.slot))).catch((e) => log.warn(`[auto-patch] sandbox deploy ${sandboxId}: ${e.message}`));
-  const sb = await waitForDeployment(db, sandboxId, d);
-  const sbHealth = db.prepare("SELECT is_down FROM health_state WHERE app_id = ? AND env = 'sandbox'").get(app.id);
-  if (sb.status !== 'live' || sbHealth?.is_down) {
-    const note = await revertCommit(d, app, branch, commit, original, run);
-    throw fallback(`sandbox deployment #${sandboxId} ${sb.status === 'live' ? 'is failing its health check' : `ended ${sb.status}`}; production was not touched and ${note}.`);
+  const untouched = sandboxOnly ? NO_PRODUCTION : 'production was not touched';
+  const { id: sandboxId, row: sb, fresh, healthy } = await deploySandbox(db, d, app, run, commit, `bump ${key.name} to ${target}`);
+  if (!healthy) {
+    const note = sandboxOnly ? await revertAndRedeploy(db, d, app, branch, commit, original, run) : await revertCommit(d, app, branch, commit, original, run);
+    throw fallback(`sandbox deployment #${sandboxId} ${sb.status === 'live' ? 'is failing its health check' : `ended ${sb.status}`}; ${untouched} and ${note}.`);
   }
-  if (!exactCommit(await deploymentCommit(app.slug, sb, d.resolveCommit), commit)) throw fallback(`sandbox deployment #${sandboxId} built ${sb.commit_hash}, not the bump commit ${commit.slice(0, 12)} (another push landed); production was not touched.`);
+  if (!exactCommit(await deploymentCommit(app.slug, sb, d.resolveCommit), commit)) throw fallback(`sandbox deployment #${sandboxId} built ${sb.commit_hash}, not the bump commit ${commit.slice(0, 12)} (another push landed); ${untouched}.`);
 
-  const delta = {
-    baseline: await d.productionBaseline(db, fresh),
-    target: { kind: 'npm', ecosystem: key.ecosystem, name: key.name, advisory: key.advisoryId },
-  };
+  const fixTarget = { kind: 'npm', ecosystem: key.ecosystem, name: key.name, advisory: key.advisoryId };
+  if (sandboxOnly) {
+    const verdict = await compareSandboxScans(before, await d.sandboxBaseline(db, fresh), fixTarget);
+    if (!verdict.ok) {
+      const note = await revertAndRedeploy(db, d, app, branch, commit, original, run);
+      throw fallback(`the scan of sandbox #${sandboxId} after the fix did not pass (${verdict.why}); ${untouched} and ${note}.`);
+    }
+    const prod = productionAppeared(db, app.id);
+    if (prod) throw fallback(`production deployment #${prod.id} (${prod.status}) appeared while this run was in progress; nothing was promoted. The fix is live in sandbox #${sandboxId} and on ${branch}; a person must promote it.`);
+    return new Outcome('applied_sandbox', `fixed in sandbox #${sandboxId}; ${NO_PRODUCTION}.`);
+  }
+
+  const delta = { baseline: await d.productionBaseline(db, fresh), target: fixTarget };
   const rc = await d.runReleaseCheck({ db, app: fresh, userId: null, trigger: 'auto-patch', mode: AUTO_PATCH_DELTA, delta });
   update(db, run, { release_check_id: rc.id });
   if (rc.blocked || rc.result === 'fail') {
@@ -426,7 +483,7 @@ async function execute(db, app, req, run, key, d) {
   }
 
   const stop = await stillAllowed(db, app, d);
-  const prodNow = liveProduction(db, app.id);
+  const prodNow = liveDeployment(db, app.id, 'production');
   const why = stop || (!prodNow || !exactCommit(await deploymentCommit(app.slug, prodNow, d.resolveCommit), tip)
     ? `production changed while this run was in progress (it now runs deployment #${prodNow?.id ?? 'none'})` : null);
   if (why) {

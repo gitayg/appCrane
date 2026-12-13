@@ -23,6 +23,7 @@ import { enqueueEmail } from './emailQueue.js';
 import { recordEvent } from './eventStore.js';
 import { stillFound, vulnKey, vulnRequestIdFor } from './vulnRequests.js';
 import { renderVulnAlert } from './vulnAlertMail.js';
+import { liveDeployment } from './autoPatch/sandboxOnly.js';
 
 export const VULN_ALERT_SOURCE = 'vuln-alert';
 export const VULN_ALERTS_SETTING = 'vuln_alerts_immediate';
@@ -144,7 +145,7 @@ async function describe(db, app, findings, d) {
     else if (f.ecosystem !== 'npm') autoPatch = { will: false, why: `auto-patch only fixes npm packages, and this is ${f.ecosystem}` };
     else if (!f.fixed) autoPatch = { will: false, why: 'no fixed version has been published yet' };
     else if (!local) autoPatch = { will: false, why: 'auto-patch only works on apps whose repository AppCrane hosts' };
-    else autoPatch = { will: true, why: null };
+    else autoPatch = { will: true, why: null, sandboxOnly: !liveDeployment(db, app.id, 'production') };
 
     let releaseCheck = 'unknown';
     if (gate) {

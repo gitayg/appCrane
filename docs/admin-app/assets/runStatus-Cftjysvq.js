@@ -1,0 +1,1 @@
+function e(e){return e===`applied_sandbox`?`fixed in sandbox only`:e.replace(/_/g,` `)}export{e as t};

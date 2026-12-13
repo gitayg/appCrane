@@ -41,7 +41,7 @@ export function supplySection(db, { nowMs }) {
     }),
     item({
       id: 'supply.patch_runs', label: `Automatic patch runs, last ${WINDOW_DAYS} days`, source: 'governance/patch.patchSection (auto_patch_runs, runtime_patch_runs)',
-      value: `${c.applied.total} applied, ${c.awaiting_approval.total} awaiting approval, ${c.rolled_back.total} rolled back, ${c.fallback.total} fallback`,
+      value: `${c.applied.total} applied, ${c.applied_sandbox.total} applied in sandbox only, ${c.awaiting_approval.total} awaiting approval, ${c.rolled_back.total} rolled back, ${c.fallback.total} fallback`,
       status: 'info',
     }),
   ];

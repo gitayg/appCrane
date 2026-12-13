@@ -172,28 +172,53 @@ const findingKeys = (f) => (f.ids || []).map((id) => `${f.ecosystem}|${f.name}|$
 const findingName = (f) => `${f.name}@${f.version} (${(f.ids || []).join(', ')})`;
 
 /**
- * What production runs now, scanned: the baseline an auto-patch run's release
- * check is compared against. Never throws; { ok: false, error } when there is
- * no usable scan, which makes the delta check fail closed.
+ * What an environment runs now, scanned. Never throws; { ok: false, error }
+ * when there is no usable scan, which makes a comparison against it fail closed.
  */
-export async function productionBaseline(db, app) {
+async function liveBaseline(db, app, env) {
   try {
-    const prod = db.prepare(`SELECT id, finished_at, started_at FROM deployments WHERE app_id = ? AND env = 'production' AND status = 'live'
-      ORDER BY id DESC LIMIT 1`).get(app.id);
-    if (!prod) return { ok: false, error: 'production has no live release' };
+    const live = db.prepare(`SELECT id, finished_at, started_at FROM deployments WHERE app_id = ? AND env = ? AND status = 'live'
+      ORDER BY id DESC LIMIT 1`).get(app.id, env);
+    if (!live) return { ok: false, error: `${env} has no live release` };
     const { latestScan } = await import('./appScan.js');
-    const since = prod.finished_at || prod.started_at;
-    let row = latestScan(db, app.id, 'production');
+    const since = live.finished_at || live.started_at;
+    let row = latestScan(db, app.id, env);
     const fresh = row && ['ok', 'findings', 'skipped'].includes(row.status) && (!since || row.scanned_at >= since);
     if (!fresh) {
       const runScanApp = deps?.scanApp || (async (...a) => (await import('./appScan.js')).scanApp(...a));
-      row = await withTimeout(Promise.resolve(runScanApp(db, app, 'production', 'release-check')), scanTimeoutMs(), 'The production scan');
+      row = await withTimeout(Promise.resolve(runScanApp(db, app, env, 'release-check')), scanTimeoutMs(), `The ${env} scan`);
     }
-    if (!row || !['ok', 'findings', 'skipped'].includes(row.status)) return { ok: false, error: `the production scan could not complete (${row?.error || 'no result'})` };
-    return { ok: true, scan_id: row.id ?? null, findings: row.findings_json ? JSON.parse(row.findings_json) : [] };
+    if (!row || !['ok', 'findings', 'skipped'].includes(row.status)) return { ok: false, error: `the ${env} scan could not complete (${row?.error || 'no result'})` };
+    return { ok: true, scan_id: row.id ?? null, scanned: row.status !== 'skipped', findings: row.findings_json ? JSON.parse(row.findings_json) : [] };
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+/** The baseline an auto-patch run's release check is compared against. */
+export const productionBaseline = (db, app) => liveBaseline(db, app, 'production');
+export const sandboxBaseline = (db, app) => liveBaseline(db, app, 'sandbox');
+
+/**
+ * Auto-patch on an app with no production release: the sandbox scan after the
+ * fix against the one before it. Passes when the target advisory is gone and no
+ * fixable finding was added. The release check itself is not run there: it
+ * answers "may this go to production" (intake, access rules, SSO), which is
+ * not being asked, and would record a production check that never happened.
+ */
+export async function compareSandboxScans(before, after, target) {
+  if (!after.ok) return { ok: false, why: after.error };
+  if (!after.scanned) return { ok: false, why: 'the patched sandbox release has nothing the scan can read' };
+  const gone = await targetGone(target, after.findings);
+  if (!gone.ok) return gone;
+  const added = addedFixable(before.findings, after.findings);
+  if (added.length) return { ok: false, why: `${added.length} fixable finding(s) sandbox did not have before: ${added.slice(0, 5).map(findingName).join('; ')}` };
+  return gone;
+}
+
+function addedFixable(baseFindings, findings) {
+  const known = new Set(baseFindings.flatMap(findingKeys));
+  return findings.filter((f) => f.fixed && findingKeys(f).some((k) => !known.has(k)));
 }
 
 async function targetGone(target, findings) {
@@ -222,9 +247,8 @@ async function judgeDelta(normal, row, delta, label) {
   if (!base?.ok || !Array.isArray(base.findings)) return refuse(`no production baseline to compare with (${base?.error || 'none given'})`);
   const gone = await targetGone(delta.target, findings);
   if (!gone.ok) return refuse(gone.why);
-  const known = new Set(base.findings.flatMap(findingKeys));
   const fixable = findings.filter((f) => f.fixed);
-  const added = fixable.filter((f) => findingKeys(f).some((k) => !known.has(k)));
+  const added = addedFixable(base.findings, findings);
   if (added.length) return refuse(`${added.length} fixable finding(s) production does not have: ${added.slice(0, 5).map(findingName).join('; ')}`);
   const preExisting = fixable.map(findingName);
   return check('dependencies', 'warn', [

@@ -13,7 +13,7 @@ import { ageDays, isoOf, toSql } from './time.js';
 
 const OLDEST = 10;
 const RECENT_RUNS = 20;
-export const RUN_STATUSES = Object.freeze(['applied', 'awaiting_approval', 'fallback', 'rolled_back', 'deferred', 'running', 'ineligible']);
+export const RUN_STATUSES = Object.freeze(['applied', 'applied_sandbox', 'awaiting_approval', 'fallback', 'rolled_back', 'deferred', 'running', 'ineligible']);
 export const SEVERITY_NOTE = 'Severity is not recorded: the scanners store the package, its advisories and the fixed version, not a severity.';
 
 function scanState(db) {
@@ -73,12 +73,12 @@ function runs(db, since, until) {
       SELECT 'dependency' AS kind, p.id, p.status, p.package AS subject, p.advisory_id AS advisory, p.from_version, p.to_version,
              p.reason, p.started_at, p.finished_at, a.slug, a.name
         FROM auto_patch_runs p JOIN apps a ON a.id = p.app_id
-       WHERE p.started_at >= ? AND p.started_at <= ? AND p.status IN ('applied', 'awaiting_approval', 'fallback', 'rolled_back')
+       WHERE p.started_at >= ? AND p.started_at <= ? AND p.status IN ('applied', 'applied_sandbox', 'awaiting_approval', 'fallback', 'rolled_back')
       UNION ALL
       SELECT 'runtime', r.id, r.status, r.runtime, r.advisory_key, r.from_version, r.to_version,
              r.reason, r.started_at, r.finished_at, a.slug, a.name
         FROM runtime_patch_runs r JOIN apps a ON a.id = r.app_id
-       WHERE r.started_at >= ? AND r.started_at <= ? AND r.status IN ('applied', 'awaiting_approval', 'fallback', 'rolled_back')
+       WHERE r.started_at >= ? AND r.started_at <= ? AND r.status IN ('applied', 'applied_sandbox', 'awaiting_approval', 'fallback', 'rolled_back')
     ) ORDER BY started_at DESC, id DESC LIMIT ?`).all(since, until, since, until, RECENT_RUNS);
   return {
     counts,

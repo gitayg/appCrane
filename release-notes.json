@@ -1,4 +1,8 @@
 {
+  "2.169.0": [
+    "Apps that run only in sandbox now get automatic security fixes too. Vulnerable npm packages and outdated Node or PHP versions are fixed in sandbox, checked, and undone if a check fails. Nothing is sent to production, and the e-mail to owners says so.",
+    "Apps that were passed over earlier because they had no production release are looked at again once. If production is running but AppCrane does not know which version of the code it came from, a person is still asked."
+  ],
   "2.168.1": [
     "No change in what you see: the short check the update runs after changing Docker's settings now starts its test container with the same memory and processor priority as every other container AppCrane starts, so 2.168.0 can be installed."
   ],

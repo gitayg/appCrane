@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { runStatusLabel } from './runStatus'
 
 interface Policy { name: string; enabled: boolean; cooldown_hours: number; security_releases: boolean }
 interface Run { id: number; app_slug: string; package: string; from_version: string | null; to_version: string | null; advisory_id: string; status: string; reason: string | null; why?: string | null }
@@ -45,8 +46,9 @@ export function AutoPatchPolicyCard() {
         AppCrane hosts. Medium and low advisories stay with a person. It bumps only the vulnerable npm
         package to the fixed version, deploys to sandbox, and promotes to production only if sandbox is healthy,
         the fixed version has no advisory of its own and has been published for the cooldown, and the release
-        check passes. Production is rolled back if it fails its health check. Each run is audited as
-        change.auto_approved and owners get an e-mail. Every other fix keeps the human approval step. App owners
+        check passes. Production is rolled back if it fails its health check. An app with no live production
+        release is fixed in sandbox only, and nothing is promoted. Each run is audited as change.auto_approved
+        (change.auto_patch_sandbox_only for sandbox-only fixes) and owners get an e-mail. Every other fix keeps the human approval step. App owners
         can opt their app out on its Manage page.
       </p>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -67,7 +69,7 @@ export function AutoPatchPolicyCard() {
         <>
           <h4 style={{ margin: '10px 0 4px' }}>Recent runs</h4>
           <ul style={{ ...dim, margin: 0 }}>
-            {recent.map(r => <li key={r.id}>{r.app_slug}: {r.status.replace('_', ' ')} {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id}{r.why ? `: ${r.why}` : ''}){r.reason ? ` — ${r.reason}` : ''}</li>)}
+            {recent.map(r => <li key={r.id}>{r.app_slug}: {runStatusLabel(r.status)} {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id}{r.why ? `: ${r.why}` : ''}){r.reason ? ` — ${r.reason}` : ''}</li>)}
           </ul>
         </>
       )}

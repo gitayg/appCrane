@@ -20,6 +20,11 @@
 // rebuilt over it. Image-source apps (prebuilt images) and uploads are never
 // rebuilt: they are listed for a person.
 //
+// An app with no live production release is rebuilt in sandbox only
+// (sandboxOnly.js): the commit live in sandbox, on a fresh base, under the same
+// checks read against sandbox. The run ends 'applied_sandbox'; nothing is
+// promoted and no promotion request is filed.
+//
 // Every guardrail must hold; the first that does not hands the app to a person
 // with the reason, and nothing further happens. One run per app at a time
 // (partial unique index), and one run per (app, advisories, production image),
@@ -35,6 +40,7 @@ import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
 import { compareVersions, branchOf, RUNTIMES, runKind } from './runtimeAdvisories.js';
 import { UnsupportedRegistry } from './runtimeRegistry.js';
 import { sendRuntimePatchMail, notifyAdminsOfAdvisories } from './runtimeMail.js';
+import { NO_PRODUCTION, liveDeployment, productionAppeared } from './sandboxOnly.js';
 
 export const ACTOR = 'AppCrane runtime patch';
 export const SWEEP_MS = 60 * 60 * 1000;
@@ -94,10 +100,6 @@ class Outcome extends Error {
 const fallback = (reason) => new Outcome('fallback', reason);
 const defer = (reason, retryAfterMs = RETRY_SOON_MS) => new Outcome('deferred', reason, { retryAfterMs });
 
-function liveDeployment(db, appId, env) {
-  return db.prepare(`SELECT * FROM deployments WHERE app_id = ? AND env = ? AND status = 'live' ORDER BY id DESC LIMIT 1`).get(appId, env) || null;
-}
-
 function sourceKind(app, local) {
   if (app.source_type === 'image') return 'image';
   if (local) return 'local';
@@ -134,7 +136,7 @@ async function stillAllowed(db, app, d, run) {
   return null;
 }
 
-/** Why a person must act for this production row, or null when the policy may rebuild it. */
+/** Why a person must act for this row, or null when the policy may rebuild it. */
 function personReason(db, app, row, kind) {
   if (kind === 'image') return 'deployed from a prebuilt image: rebuild that image on a patched base and redeploy it';
   if (kind === 'other') return `a ${app.source_type || 'unknown'} app is not rebuilt automatically: redeploy it on a patched base`;
@@ -151,7 +153,7 @@ function personReason(db, app, row, kind) {
  * Every running container whose runtime is affected by a known RCE or
  * high/critical advisory, or is older than its line's security release.
  * Rows: { app_id, slug, env, source, runtime, version, advisories, fixed_version,
- *   unsupported_branch, base_image, base_digest, image_id, handling: 'auto'|'person', why }.
+ *   unsupported_branch, base_image, base_digest, image_id, sandbox_only?, handling: 'auto'|'person', why }.
  */
 export async function surveyRuntimes(db = getDb(), d = dep(), stats = {}) {
   stats.checked = 0;
@@ -194,7 +196,10 @@ export async function surveyRuntimes(db = getDb(), d = dep(), stats = {}) {
       const why = personReason(db, app, envRows.production, kind);
       rows.push({ ...envRows.production, handling: why ? 'person' : 'auto', why: why || 'AppCrane rebuilds sandbox and production on the patched base' });
     }
-    if (envRows.sandbox) {
+    if (envRows.sandbox && !liveDeployment(db, app.id, 'production')) {
+      const why = personReason(db, app, envRows.sandbox, kind);
+      rows.push({ ...envRows.sandbox, sandbox_only: true, handling: why ? 'person' : 'auto', why: why || `AppCrane rebuilds sandbox on the patched base; ${NO_PRODUCTION}` });
+    } else if (envRows.sandbox) {
       const why = envRows.production ? rows[rows.length - 1].why : 'only sandbox runs the affected runtime: rebuild sandbox on a patched base';
       rows.push({ ...envRows.sandbox, handling: envRows.production ? rows[rows.length - 1].handling : 'person', why });
     }
@@ -288,19 +293,22 @@ function finish(db, app, run, outcome, now = Date.now()) {
   update(db, run, { status, reason: outcome.reason || null, finished_at: sqlTime(Date.now()) });
   if (status === 'ineligible') return run;
   ensureRequest(db, app, run);
-  logAudit(null, app.id, status === 'applied' || status === 'rolled_back' ? 'change.auto_approved' : status === 'awaiting_approval' ? 'change.auto_patch_awaiting_approval' : 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
+  logAudit(null, app.id, status === 'applied' || status === 'rolled_back' ? 'change.auto_approved' : status === 'applied_sandbox' ? 'change.auto_patch_sandbox_only' : status === 'awaiting_approval' ? 'change.auto_patch_awaiting_approval' : 'change.auto_patch_fallback', approvalDetail(db, run, status), 'system');
   const rt = rtLabel(run.runtime);
   const head = status === 'applied'
     ? `${ACTOR} rebuilt commit ${String(run.commit_sha).slice(0, 12)} on ${run.base_image} (${rt} ${run.from_version} → ${run.to_version}) under "${POLICY_NAME}" (sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}).`
+    : status === 'applied_sandbox'
+    ? `${ACTOR} rebuilt commit ${String(run.commit_sha).slice(0, 12)} on ${run.base_image} (${rt} ${run.from_version} → ${run.to_version}) in sandbox only under "${POLICY_NAME}": ${run.reason}`
     : status === 'rolled_back'
       ? `${ACTOR} promoted the rebuild on patched ${rt} to production (#${run.production_deployment_id}); it failed its health check and production was rolled back. ${run.reason || ''} Over to a person.`
       : status === 'awaiting_approval'
         ? `${ACTOR} rebuilt commit ${String(run.commit_sha).slice(0, 12)} on ${run.base_image} (${rt} ${run.from_version} → ${run.to_version}): ${run.reason} Production changes when both have approved on the app's page.`
         : `${ACTOR} did not rebuild this app: ${run.reason} A person must act.`;
-  addNote(db, run.request_id, head, status === 'applied');
-  if (status === 'applied') {
+  const done = status === 'applied' || status === 'applied_sandbox';
+  addNote(db, run.request_id, head, done);
+  if (done) {
     db.prepare("UPDATE enhancement_requests SET status = 'done', done_note = ? WHERE id = ? AND status != 'done'")
-      .run(`Closed automatically: production now runs ${rt} ${run.to_version}.`, run.request_id);
+      .run(`Closed automatically: ${status === 'applied' ? 'production' : 'sandbox'} now runs ${rt} ${run.to_version}${status === 'applied' ? '' : `; ${NO_PRODUCTION}`}.`, run.request_id);
   }
   sendRuntimePatchMail(db, app, run);
   return run;
@@ -352,26 +360,61 @@ async function runtimeOf(d, slug, env, runtime) {
 
 const atLeast = (v, fixed) => { try { return !!v && compareVersions(v, fixed) >= 0; } catch (_) { return false; } };
 
+async function retagPatched(d, ref) {
+  if (!ref || !RT_SUFFIX.test(ref)) return;
+  try { await d.retag(ref, ref.replace(RT_SUFFIX, '')); } catch (e) { log.warn(`[runtime-patch] retag ${ref}: ${e.message}`); }
+}
+
+/** The commit a sandbox-only rebuild pins: what sandbox runs now. */
+async function sandboxCommit(app, sbLive, kind, d) {
+  if (kind !== 'local') {
+    const sha = String(sbLive.commit_sha || '').toLowerCase();
+    if (!isFullSha(sha)) throw fallback(`sandbox deployment #${sbLive.id} has no full commit recorded, so a rebuild cannot be pinned to it (${NO_PRODUCTION}); a person must redeploy sandbox once.`);
+    return sha;
+  }
+  const sha = await deploymentCommit(app.slug, sbLive, d.resolveCommit);
+  if (!sha) throw fallback(`sandbox deployment #${sbLive.id} records commit ${sbLive.commit_hash}, which does not name exactly one commit in the repository (${NO_PRODUCTION}); a person must check sandbox.`);
+  const branch = app.branch || 'main';
+  const tip = await d.branchHead(app, branch);
+  if (!exactCommit(tip, sha)) throw fallback(`the branch has changes that are not live in sandbox (${branch} is at ${String(tip).slice(0, 12)}, sandbox deployment #${sbLive.id} runs ${sha.slice(0, 12)}); a person must deploy them to sandbox first.`);
+  return sha;
+}
+
+/** Puts a sandbox-only app back on the release it ran before a rebuild that is live but unhealthy. */
+async function restoreSandbox(d, app) {
+  if (await d.restoreInProgress(app.slug)) return 'sandbox was not rolled back because a database restore is running; a person must check sandbox';
+  try {
+    const r = await d.rollbackApp(app, 'sandbox', null, null);
+    return `sandbox was rolled back to deployment #${r.rollback_to} (#${r.deployment_id})`;
+  } catch (e) {
+    return `the sandbox rollback failed (${e.message}); a person must check sandbox`;
+  }
+}
+
 async function execute(db, app, row, run, kind, d) {
   const rt = rtLabel(row.runtime);
-  const prodLive = liveDeployment(db, app.id, 'production');
-  if (!prodLive) throw fallback('production has no live release to rebuild.');
-  let prodSha;
-  if (kind === 'local') {
-    prodSha = await deploymentCommit(app.slug, prodLive, d.resolveCommit);
-    if (!prodSha) throw fallback(`production deployment #${prodLive.id} records commit ${prodLive.commit_hash}, which does not name exactly one commit in the repository; a person must check production.`);
+  const sandboxOnly = !!row.sandbox_only;
+  const base = liveDeployment(db, app.id, sandboxOnly ? 'sandbox' : 'production');
+  if (!base) throw fallback(`${sandboxOnly ? 'sandbox' : 'production'} has no live release to rebuild.`);
+  const untouched = sandboxOnly ? NO_PRODUCTION : 'production was not touched';
+  let sha;
+  if (sandboxOnly) {
+    sha = await sandboxCommit(app, base, kind, d);
+  } else if (kind === 'local') {
+    sha = await deploymentCommit(app.slug, base, d.resolveCommit);
+    if (!sha) throw fallback(`production deployment #${base.id} records commit ${base.commit_hash}, which does not name exactly one commit in the repository; a person must check production.`);
     const branch = app.branch || 'main';
     const tip = await d.branchHead(app, branch);
-    if (!exactCommit(tip, prodSha)) throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production runs ${prodSha.slice(0, 12)}); a person must promote them first.`);
+    if (!exactCommit(tip, sha)) throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production runs ${sha.slice(0, 12)}); a person must promote them first.`);
   } else {
-    prodSha = String(prodLive.commit_sha || '').toLowerCase();
-    if (!isFullSha(prodSha)) throw fallback(`production deployment #${prodLive.id} has no full commit recorded, so a rebuild cannot be pinned to it; a person must redeploy production once.`);
+    sha = String(base.commit_sha || '').toLowerCase();
+    if (!isFullSha(sha)) throw fallback(`production deployment #${base.id} has no full commit recorded, so a rebuild cannot be pinned to it; a person must redeploy production once.`);
     const sbLive = liveDeployment(db, app.id, 'sandbox');
-    if (!sbLive || !exactCommit(String(sbLive.commit_sha || '').toLowerCase(), prodSha)) {
-      throw fallback(`sandbox does not run production's commit ${prodSha.slice(0, 12)} (it runs ${sbLive?.commit_sha ? String(sbLive.commit_sha).slice(0, 12) : 'nothing recorded'}), and a rebuild would replace it; a person must act.`);
+    if (!sbLive || !exactCommit(String(sbLive.commit_sha || '').toLowerCase(), sha)) {
+      throw fallback(`sandbox does not run production's commit ${sha.slice(0, 12)} (it runs ${sbLive?.commit_sha ? String(sbLive.commit_sha).slice(0, 12) : 'nothing recorded'}), and a rebuild would replace it; a person must act.`);
     }
   }
-  update(db, run, { commit_sha: prodSha });
+  update(db, run, { commit_sha: sha });
 
   let digest;
   try {
@@ -387,7 +430,7 @@ async function execute(db, app, row, run, kind, d) {
 
   const late = await transientBlock(db, app, d);
   if (late) throw defer(`${late}; will retry`);
-  for (const env of ['sandbox', 'production']) {
+  for (const env of sandboxOnly ? ['sandbox'] : ['sandbox', 'production']) {
     const risk = await d.assessRisk({ db, app, env });
     if (risk?.at_risk) throw fallback(`a redeploy of ${env} would lose data (${risk.summary}); that needs a person to acknowledge it.`);
   }
@@ -397,25 +440,42 @@ async function execute(db, app, row, run, kind, d) {
     throw fallback(`the sandbox deploy was refused (${e.message}).`);
   }
 
+  // Sandbox is where this run ends, so the switch, the opt-out and a restore
+  // are read again before it rather than before a promote.
+  if (sandboxOnly) {
+    const stop = await stillAllowed(db, app, d, run);
+    if (stop) throw fallback(`${stop}; nothing was changed.`);
+  }
+
   const sandboxId = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, commit_sha, commit_message, deployed_by, log)
-    VALUES (?, 'sandbox', 'pending', ?, ?, ?, NULL, ?)`).run(app.id, prodLive.commit_hash || prodSha, prodSha,
+    VALUES (?, 'sandbox', 'pending', ?, ?, ?, NULL, ?)`).run(app.id, base.commit_hash || sha, sha,
     `rebuild on patched ${rt}`, `${ACTOR}: rebuild on a fresh ${row.base_image} (${run.advisory_key})`).lastInsertRowid);
   update(db, run, { sandbox_deployment_id: sandboxId });
   const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
-  await Promise.resolve(d.deployApp(sandboxId, fresh, 'sandbox', await d.ports(fresh.slot), { targetCommit: prodSha, freshBase: true }))
+  await Promise.resolve(d.deployApp(sandboxId, fresh, 'sandbox', await d.ports(fresh.slot), { targetCommit: sha, freshBase: true }))
     .catch((e) => log.warn(`[runtime-patch] sandbox deploy ${sandboxId}: ${e.message}`));
   const sb = await waitForDeployment(db, sandboxId, d);
   const sbHealth = db.prepare("SELECT is_down FROM health_state WHERE app_id = ? AND env = 'sandbox'").get(app.id);
   if (sb.status !== 'live' || sbHealth?.is_down) {
-    throw fallback(`sandbox deployment #${sandboxId} ${sb.status === 'live' ? 'is failing its health check' : `ended ${sb.status}`}; production was not touched.`);
+    const back = sandboxOnly && sb.status === 'live' ? ` and ${await restoreSandbox(d, fresh)}` : '';
+    throw fallback(`sandbox deployment #${sandboxId} ${sb.status === 'live' ? 'is failing its health check' : `ended ${sb.status}`}; ${untouched}${back}.`);
   }
-  if (!exactCommit(await deploymentCommit(app.slug, sb, d.resolveCommit), prodSha)) throw fallback(`sandbox deployment #${sandboxId} built ${sb.commit_hash}, not production's commit ${prodSha.slice(0, 12)}; production was not touched.`);
+  if (!exactCommit(await deploymentCommit(app.slug, sb, d.resolveCommit), sha)) throw fallback(`sandbox deployment #${sandboxId} built ${sb.commit_hash}, not ${sandboxOnly ? 'the commit sandbox ran' : "production's commit"} ${sha.slice(0, 12)}; ${untouched}.`);
   await recordBase(db, d, app.slug, 'sandbox', sandboxId);
   const sbRt = await runtimeOf(d, app.slug, 'sandbox', row.runtime);
   if (!atLeast(sbRt.version, row.fixed_version)) {
-    throw defer(`the rebuilt sandbox (#${sandboxId}) runs ${rt} ${sbRt.version || 'unknown'}, not ${row.fixed_version} or later: ${row.base_image} has no fixed image yet; production was not touched`, WAIT_FOR_BASE_MS);
+    throw defer(`the rebuilt sandbox (#${sandboxId}) runs ${rt} ${sbRt.version || 'unknown'}, not ${row.fixed_version} or later: ${row.base_image} has no fixed image yet; ${untouched}`, WAIT_FOR_BASE_MS);
   }
   update(db, run, { to_version: sbRt.version });
+
+  // Same commit, so the same dependencies: the runtime version read above is
+  // the whole check. The release check is about entering production.
+  if (sandboxOnly) {
+    await retagPatched(d, sbRt.ref);
+    const prod = productionAppeared(db, app.id);
+    if (prod) throw fallback(`production deployment #${prod.id} (${prod.status}) appeared while this run was in progress; nothing was promoted. The rebuild is live in sandbox #${sandboxId}; a person must check production.`);
+    return new Outcome('applied_sandbox', `fixed in sandbox #${sandboxId}; ${NO_PRODUCTION}.`);
+  }
 
   const delta = {
     baseline: await d.productionBaseline(db, fresh),
@@ -430,7 +490,7 @@ async function execute(db, app, row, run, kind, d) {
 
   const stop = await stillAllowed(db, app, d, run);
   const prodNow = liveDeployment(db, app.id, 'production');
-  const why = stop || (!prodNow || prodNow.id !== prodLive.id ? `production changed while this run was in progress (it now runs deployment #${prodNow?.id ?? 'none'})` : null);
+  const why = stop || (!prodNow || prodNow.id !== base.id ? `production changed while this run was in progress (it now runs deployment #${prodNow?.id ?? 'none'})` : null);
   if (why) throw fallback(`${why}; nothing was promoted (the rebuild is live in sandbox #${sandboxId}).`);
 
   // Dual approval for production: the rebuild waits in sandbox for an app
@@ -484,9 +544,7 @@ async function afterPromote(db, app, run, prodId, d, { fresh = app, sandboxRef =
   }
   // Later plain redeploys of this commit reuse the commit's image tag, so it
   // must name the patched image, not the one it replaced.
-  for (const r of [sandboxRef, prodRt.ref]) {
-    if (r && RT_SUFFIX.test(r)) { try { await d.retag(r, r.replace(RT_SUFFIX, '')); } catch (e) { log.warn(`[runtime-patch] retag ${r}: ${e.message}`); } }
-  }
+  for (const r of [sandboxRef, prodRt.ref]) await retagPatched(d, r);
   return new Outcome('applied', null);
 }
 
@@ -516,7 +574,7 @@ export async function settleApprovedRun(db, runId, request) {
   return outcome;
 }
 
-/** Act on one affected production row. Returns { action, reason, run_id? }. Never throws. */
+/** Act on one affected row: production's, or sandbox's when the app has no production release. Returns { action, reason, run_id? }. Never throws. */
 export async function processApp(db, row) {
   const d = dep();
   let app, kind;
@@ -528,6 +586,7 @@ export async function processApp(db, row) {
     kind = sourceKind(app, local);
     const why = personReason(db, app, row, kind);
     if (why) return { action: 'skip', reason: why };
+    if (row.sandbox_only && liveDeployment(db, app.id, 'production')) return { action: 'skip', reason: 'the app has a production release since the check; looked at again on the next sweep' };
     const blocked = await transientBlock(db, app, d);
     if (blocked) return { action: 'skip', reason: blocked };
   } catch (e) {
@@ -574,7 +633,7 @@ export async function runRuntimePatchSweep(db = getDb()) {
     lastSurvey = { at: new Date(d.now()).toISOString(), rows };
     try { notifyAdminsOfAdvisories(db, rows); } catch (e) { log.warn(`[runtime-patch] admin notice failed: ${e.message}`); }
     const results = [];
-    for (const row of rows.filter((r) => r.env === 'production' && r.handling === 'auto')) {
+    for (const row of rows.filter((r) => (r.env === 'production' || r.sandbox_only) && r.handling === 'auto')) {
       if (results.filter((r) => r.action !== 'skip').length >= MAX_PER_SWEEP) break;
       results.push({ app: row.slug, ...(await processApp(db, row)) });
     }

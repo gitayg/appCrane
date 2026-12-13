@@ -107,6 +107,7 @@ function auditSummary(action, d) {
     return `Revealed ${n == null ? 'secret values' : `${n} secret value(s)`}${d?.env ? ` (${d.env})` : ''}`;
   }
   if (action === 'change.auto_approved') return `Change approved by ${d?.policy || 'policy'}: ${d?.package} ${d?.from_version} → ${d?.to_version} (${d?.advisory}), ${d?.outcome}`;
+  if (action === 'change.auto_patch_sandbox_only') return `Auto-patch fixed ${d?.package || d?.runtime} ${d?.from_version} → ${d?.to_version} (${d?.advisory}) in sandbox; no live production release`;
   if (action === 'change.auto_patch_fallback') return `Auto-patch handed back to a person: ${d?.package} (${d?.advisory})`;
   return `Audit: ${action.replace(/[-_.]+/g, ' ')}`;
 }

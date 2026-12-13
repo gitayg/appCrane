@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { runStatusLabel } from './runStatus'
 
 interface Run {
   id: number
@@ -66,7 +67,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
         critical severity, with a published fix,
         AppCrane bumps only that package in package-lock.json, deploys it to sandbox, runs the release check
         and promotes it to production without waiting for a person. Production is rolled back if its health
-        check fails. Medium and low advisories, and any fix where a guardrail does not hold, stay with a person.
+        check fails. An app with no live production release is fixed in sandbox only, and nothing is promoted. Medium and low advisories, and any fix where a guardrail does not hold, stay with a person.
         Owners get an e-mail for each one.
       </p>
       {!d.in_scope ? (
@@ -88,7 +89,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
             <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {d.runs.map(r => (
                 <li key={r.id} style={{ fontSize: '.78rem' }}>
-                  <b>{r.status.replace('_', ' ')}</b> {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id}{r.why ? `: ${r.why}` : ''})
+                  <b>{runStatusLabel(r.status)}</b> {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id}{r.why ? `: ${r.why}` : ''})
                   {r.reason && <div style={dim}>{r.reason}</div>}
                 </li>
               ))}

@@ -164,3 +164,6 @@ security release, so a test without it fails later rather than now.
 
 ## Host update and Docker (server/services/hostDocker.js)
 The server process never upgrades docker.io or docker-ce: appcrane.service has Requires=docker.service, so restarting dockerd restarts AppCrane, and apt in its cgroup with it. The docker.io package never restarts dockerd itself (debconf docker.io/restart defaults to false); only `crane host-update` / `crane update` do. Never reload Docker 28.x or 29.0-29.2: a reload empties host-gateway for new containers (measured on all three production hosts on 2026-12-13, fixed with `systemctl restart docker`, which live-restore makes safe for running apps). Check a container survived with `docker top`, not `docker ps`.
+
+## Auto-patch on apps with no production release
+`services/autoPatch/sandboxOnly.js`: no live production deployment means the run ends in sandbox as `applied_sandbox`. Never record that as `applied` (it means production runs the fix) and never promote from that path. A new run status needs a table rebuild (CHECK), `RUN_STATUSES` in governance/patch.js, both mail HEADLINEs and `runStatus.ts`. Several deployments of one app and env can be `live` at once; the newest id is the running one.

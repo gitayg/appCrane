@@ -1,8 +1,10 @@
 import { AppLink, CountApps, Marker, Section, To, age, tableWrap, when } from './parts'
 import type { Patch } from './types'
+import { runStatusLabel } from '../autoPatch/runStatus'
 
 const RUN_ROWS: { key: string; label: string; level: 'ok' | 'warn' | 'bad' | 'none' }[] = [
   { key: 'applied', label: 'Applied to production', level: 'ok' },
+  { key: 'applied_sandbox', label: 'Fixed in sandbox only (no production release)', level: 'ok' },
   { key: 'awaiting_approval', label: 'Waiting for production approval', level: 'warn' },
   { key: 'fallback', label: 'Handed back to a person', level: 'warn' },
   { key: 'rolled_back', label: 'Rolled back after a failed health check', level: 'bad' },
@@ -10,7 +12,7 @@ const RUN_ROWS: { key: string; label: string; level: 'ok' | 'warn' | 'bad' | 'no
   { key: 'running', label: 'Running', level: 'none' },
 ]
 
-const STATUS_LEVEL: Record<string, 'ok' | 'warn' | 'bad'> = { applied: 'ok', awaiting_approval: 'warn', fallback: 'warn', rolled_back: 'bad' }
+const STATUS_LEVEL: Record<string, 'ok' | 'warn' | 'bad'> = { applied: 'ok', applied_sandbox: 'ok', awaiting_approval: 'warn', fallback: 'warn', rolled_back: 'bad' }
 
 export function PatchSection({ patch, days }: { patch: Patch; days: number }) {
   const adv = patch.open_advisories
@@ -93,7 +95,7 @@ export function PatchSection({ patch, days }: { patch: Patch; days: number }) {
                       <div style={{ color: 'var(--dim)', fontSize: '.8rem' }}>{r.advisory}</div>
                     </td>
                     <td>
-                      <To href={r.link}><Marker level={STATUS_LEVEL[r.status] || 'none'}>{r.status.replace(/_/g, ' ')}</Marker></To>
+                      <To href={r.link}><Marker level={STATUS_LEVEL[r.status] || 'none'}>{runStatusLabel(r.status)}</Marker></To>
                       {r.reason && <div style={{ color: 'var(--dim)', fontSize: '.8rem' }}>{r.reason}</div>}
                     </td>
                   </tr>

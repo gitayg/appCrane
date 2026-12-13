@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { runStatusLabel } from './runStatus'
 
 interface RuntimePolicy { auto_patch_enabled: boolean; policy: string; pull_app_dockerfiles: boolean }
 interface Exposure {
   slug: string; env: string; runtime: string; version: string; fixed_version: string | null
-  advisories: string[]; handling: 'auto' | 'person'; why: string
+  advisories: string[]; handling: 'auto' | 'person'; why: string; sandbox_only?: boolean
   kind?: 'rce' | 'high-severity' | 'security-release' | null; release_url?: string | null
   no_fix_yet?: string[]
   flaws?: { id: string; rce: boolean; why: string | null }[]
@@ -70,7 +71,7 @@ export function RuntimePatchCard() {
         language runtime with a remote-code-execution flaw or a flaw rated high or critical severity, or a Node or PHP
         version older than the latest security release of its line, and a fixed base image exists, AppCrane rebuilds the same code on it, sandbox first, then
         production, under {v.policy.policy}
-        {v.policy.auto_patch_enabled ? '' : ' (currently off)'}. Apps deployed from a prebuilt image, and runtimes with
+        {v.policy.auto_patch_enabled ? '' : ' (currently off)'}. An app with no live production release is rebuilt in sandbox only. Apps deployed from a prebuilt image, and runtimes with
         no fix on their branch, are listed for a person.
       </p>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -91,7 +92,7 @@ export function RuntimePatchCard() {
                   <td>{label(r.runtime)} {r.version}</td>
                   <td>{r.fixed_version || 'no fix on this branch'}</td>
                   <td><Why r={r} /></td>
-                  <td title={r.why}>{r.handling === 'auto' ? 'AppCrane' : `A person: ${r.why}`}</td>
+                  <td title={r.why}>{r.handling === 'auto' ? (r.sandbox_only ? 'AppCrane, sandbox only' : 'AppCrane') : `A person: ${r.why}`}</td>
                 </tr>
               ))}
             </tbody>
@@ -101,7 +102,7 @@ export function RuntimePatchCard() {
         <>
           <h4 style={{ margin: '10px 0 4px' }}>Recent rebuilds</h4>
           <ul style={{ ...dim, margin: 0 }}>
-            {v.recent.map(r => <li key={r.id}>{r.app_slug}: {r.status.replace('_', ' ')} {label(r.runtime)} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_kind === 'high-severity' ? 'high or critical severity: ' : r.advisory_kind === 'rce' ? 'remote code execution: ' : ''}{r.advisory_key}){r.reason ? ` — ${r.reason}` : ''}</li>)}
+            {v.recent.map(r => <li key={r.id}>{r.app_slug}: {runStatusLabel(r.status)} {label(r.runtime)} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_kind === 'high-severity' ? 'high or critical severity: ' : r.advisory_kind === 'rce' ? 'remote code execution: ' : ''}{r.advisory_key}){r.reason ? ` — ${r.reason}` : ''}</li>)}
           </ul>
         </>
       )}

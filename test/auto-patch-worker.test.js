@@ -341,11 +341,11 @@ test('the branch has a commit production does not run: back to a person, nothing
   assert.equal(prodRows(), 1);
 });
 
-test('production has no live release: back to a person, nothing pushed', async () => {
+test('neither production nor sandbox has a live release: back to a person, nothing pushed', async () => {
   db.prepare("DELETE FROM deployments WHERE env = 'production'").run();
   const r = await run();
   assert.equal(r.action, 'fallback');
-  assert.match(r.reason, /production has no live release/);
+  assert.match(r.reason, /no live production release and no live sandbox release either/);
   assert.equal(calls.push.length + calls.promote.length, 0);
 });
 
