@@ -186,6 +186,14 @@ const MEMBER_B = mkUser('Member B', 'member-b@example.test', 'user', KEY_MEMBER_
 assign(ORPHAN_ID, MEMBER_B, 'user');
 setVar(ORPHAN_ID, 'sandbox', 'ORPHAN_TOKEN', 'orphan-secret');
 
+// (1c) reveal notice through the MCP door.
+const MCPMAIL_ID = mkApp('Mcp Mail App', 'sn-mcpmail', 599);
+const MCPMAIL_OWNER = mkUser('Mcp Owner', 'mcp-owner@example.test', 'user', null);
+const MCPMAIL_ADMIN = mkUser('Mcp App Admin', 'mcp-admin@example.test', 'user', null);
+assign(MCPMAIL_ID, MCPMAIL_OWNER, 'owner');
+assign(MCPMAIL_ID, MCPMAIL_ADMIN, 'admin');
+setVar(MCPMAIL_ID, 'sandbox', 'MCP_TOKEN', 'mcp-secret');
+
 // (2) throttle.
 const THROTTLE_ID = mkApp('Throttle App', 'sn-throttle', 503);
 const KEY_THROTTLE = 'dhk_user_sn_throttle';
@@ -405,6 +413,21 @@ test('an app with no owner falls back to the platform admins rather than telling
   assert.deepEqual(notices[0].envelope.to, [PADMIN_EMAIL],
     'an app with no active owner produced no notice at all — silence is the one outcome the ' +
     'fallback exists to prevent');
+});
+
+test('an MCP reveal mails the app owners too, like the env route', async () => {
+  const { callTool } = await import('../server/services/mcpTools.js');
+  const before = inbox.length;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(MCPMAIL_ADMIN);
+  const r = await callTool(user, 'appcrane_reveal_secret', { slug: 'sn-mcpmail', env: 'sandbox', key: 'MCP_TOKEN' });
+  assert.match(JSON.stringify(r), /mcp-secret/);
+  const notices = await waitFor(
+    () => inbox.slice(before).filter(m => header(m.raw, 'Subject').includes('SECRET REVEAL') && header(m.raw, 'Subject').includes('sn-mcpmail')),
+    'the MCP reveal notice',
+  );
+  await settle();
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].envelope.to, ['mcp-owner@example.test']);
 });
 
 // ═════════════════════════════════════════════════════════════════════════════

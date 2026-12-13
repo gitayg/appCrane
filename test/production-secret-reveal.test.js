@@ -28,6 +28,7 @@ const OWNER = mk('owner', 'user', 'owner');
 const APPADMIN = mk('appadmin', 'user', 'admin');
 const MEMBER = mk('member', 'user', 'user');
 const PLATFORM = mk('platform', 'platform_admin', 'user');
+const OUTSIDER = mk('outsider', 'platform_admin', null);
 for (const env of ['production', 'sandbox']) db.prepare('INSERT INTO env_vars (app_id, env, key, value_encrypted) VALUES (?,?,?,?)').run(APP, env, 'API_TOKEN', encrypt(`secret-${env}`));
 
 const envRoutes = (await import('../server/routes/envVars.js')).default;
@@ -71,4 +72,16 @@ test('MCP: appcrane_get_secret hides a production value\'s length and tail from 
   assert.equal(v.fingerprint, undefined, 'an app admin got a production fingerprint to match against sandbox');
   const owner = unwrap(await callTool(OWNER.row, 'appcrane_get_secret', { slug: 'reveal', env: 'production' }));
   assert.equal(owner.vars.find((x) => x.key === 'API_TOKEN').length, 'secret-production'.length);
+});
+
+test('MCP: a platform admin not assigned to the app reads neither its secrets nor its container files', async () => {
+  createGrant(db, OUTSIDER.id, 'reveal_production_secret', APP);
+  for (const env of ['sandbox', 'production']) {
+    await assert.rejects(callTool(OUTSIDER.row, 'appcrane_reveal_secret', { slug: 'reveal', env, key: 'API_TOKEN' }), /needs you assigned to the app/);
+    await assert.rejects(callTool(OUTSIDER.row, 'appcrane_cat', { slug: 'reveal', env, path: '/app/.env' }), /needs you assigned to the app/);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND action = 'secret-reveal'").get(OUTSIDER.id).n, 0);
+  db.prepare('INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,?)').run(APP, OUTSIDER.id, 'user');
+  const r = await callTool(OUTSIDER.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'production', key: 'API_TOKEN' });
+  assert.match(JSON.stringify(r), /secret-production/);
 });

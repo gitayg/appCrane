@@ -414,6 +414,14 @@ function canWriteAgentContext(user, slug) {
   try { return isAppAdmin(user, getAppForUser(user, slug)); } catch (_) { return false; }
 }
 
+// Plaintext secrets and container files need an assignment to the app for
+// every role, platform admins included: the rule requireAppUser applies to the
+// env routes. An admin who needs one assigns themselves, which is audited.
+function assertAssignedForSecrets(user, app) {
+  const assigned = getDb().prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?').get(app.id, user.id);
+  if (!assigned) throw new Error(`Forbidden: reading ${app.slug}'s secrets or files needs you assigned to the app, platform admins included. Assign yourself to the app (audited) and retry.`);
+}
+
 function isAppAdmin(user, app) {
   // MCP scope only restricts WHICH apps; if the user has the slug in scope
   // and is a platform admin, they're still an
@@ -1203,6 +1211,7 @@ const TOOLS = [
     handler: async (user, args) => {
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
+      assertAssignedForSecrets(user, app);
       if (!isAppAdmin(user, app)) throw new Error('Forbidden: revealing a secret requires admin or app-admin role');
       // Operator decision (v2.107.5): a PRODUCTION secret's value is the app
       // owner's or a platform admin's to read. App admins still manage the
@@ -1221,12 +1230,9 @@ const TOOLS = [
       let value;
       try { value = decrypt(row.value_encrypted); } catch (_) { throw new Error(`Failed to decrypt '${args.key}'.`); }
 
-      // A plaintext read is sensitive — record who revealed what, when.
-      try {
-        const { logAudit } = await import('../middleware/audit.js');
-        logAudit(user.id, app.id, 'secret-reveal', { env, key: args.key });
-      } catch (_) { /* audit is best-effort */ }
-      log.warn(`MCP: SECRET REVEAL ${app.slug}/${env}/${args.key} by user ${user.id}`);
+      // The env route's throttle, audit row and owner notice, so this door is no quieter.
+      const { recordSecretReveal } = await import('./secretReveal.js');
+      recordSecretReveal({ user, app, env, keys: [args.key], action: 'secret-reveal' });
       return { app: app.slug, env, key: args.key, value, ...(isSecretRef(value) && { source: refSource(value) }), updated_at: row.updated_at };
     },
   },
@@ -1658,6 +1664,7 @@ const TOOLS = [
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
       const safePath = validateContainerPath(args.path);
+      assertAssignedForSecrets(user, app);
       // A production container's files hold its secrets (an .env, a config):
       // the same owner check and step-up as appcrane_reveal_secret.
       if (env === 'production' && !isAppOwnerOrPlatformAdmin(user, app)) {
