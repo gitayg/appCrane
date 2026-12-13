@@ -1,4 +1,7 @@
 {
+  "2.166.2": [
+    "Mail sending and the AWS Secrets Manager connection use their latest library releases. When a mail server refuses a recipient and then drops the connection, the error now names the refusal instead of a lost connection."
+  ],
   "2.166.1": [
     "No change in what you see: this release corrects the wording of the 2.166.0 notes, so the update that keeps the web server, Node and pending reboots in order can be installed."
   ],
