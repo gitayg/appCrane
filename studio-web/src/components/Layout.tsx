@@ -143,6 +143,8 @@ interface Props {
   activeSub?: string
 }
 
+interface VersionCheck { current: string; latest: string | null; update_available: boolean; reboot?: { required: boolean; packages: string[] } }
+
 export function Layout({ children, subItems, activeSub }: Props) {
   const { isAuthed, signOut } = useAuth()
   const location = useLocation()
@@ -206,7 +208,9 @@ export function Layout({ children, subItems, activeSub }: Props) {
   // them. We hit /api/version-check on mount + every 30 min so the pill
   // can render "↑ v2.5.7 available" without user action. Click still does
   // the self-update flow (uses updateInfo state, not DOM manipulation).
-  const [updateInfo, setUpdateInfo] = useState<{ current: string; latest: string | null; update_available: boolean } | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<VersionCheck | null>(null)
+  // Whether this update may reboot the server afterwards (asked when one is needed).
+  const rebootAfterUpdate = useRef(false)
   const [updating, setUpdating] = useState(false)
   // What the pill says while an update is under way, and the deployments a
   // BUILDS_IN_FLIGHT refusal is waiting on (drives UpdateBlockedDialog).
@@ -254,7 +258,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
     let cancelled = false
     const check = async () => {
       try {
-        const data = await adminApi.get<{ current: string; latest: string | null; update_available: boolean }>('/api/version-check')
+        const data = await adminApi.get<VersionCheck>('/api/version-check')
         if (!cancelled) setUpdateInfo(data)
       } catch (_) { /* keep last good state */ }
     }
@@ -278,7 +282,8 @@ export function Layout({ children, subItems, activeSub }: Props) {
     setUpdating(true)
     setUpdatePhase('running')
     try {
-      await adminApi.post(`/api/self-update${force ? '?force=1' : ''}`, {})
+      const q = [force ? 'force=1' : '', rebootAfterUpdate.current ? 'reboot=1' : ''].filter(Boolean).join('&')
+      await adminApi.post(`/api/self-update${q ? `?${q}` : ''}`, {})
     } catch (err) {
       const blocked = buildsInFlightOf(err)
       if (blocked) {
@@ -310,6 +315,11 @@ export function Layout({ children, subItems, activeSub }: Props) {
   async function runSelfUpdate(skipConfirm = false) {
     if (!updateInfo?.update_available || updating) return
     if (!skipConfirm && !confirm(`Update AppCrane from v${updateInfo.current} to v${updateInfo.latest}?\n\nThe server will rebuild the SPA and restart. Active deploys are checked first; you can wait for them or force the update.`)) return
+    const rb = updateInfo.reboot
+    rebootAfterUpdate.current = !!rb?.required && confirm(
+      `This server also needs a reboot to finish installed system updates${rb.packages.length ? ` (${rb.packages.join(', ')})` : ''}.\n\n`
+      + 'OK: reboot it once the update is confirmed healthy (after running deployments finish). Every app is down for a few minutes.\n'
+      + 'Cancel: update without rebooting.')
     if (await attemptSelfUpdate(false) === 'blocked') setUpdating(false)
   }
 
@@ -748,7 +758,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
                   title="Click to re-check for AppCrane updates"
                   onClick={async () => {
                     try {
-                      const data = await adminApi.get<{ current: string; latest: string | null; update_available: boolean }>('/api/version-check?force=1')
+                      const data = await adminApi.get<VersionCheck>('/api/version-check?force=1')
                       setUpdateInfo(data)
                       if (!data.update_available) {
                         alert(`AppCrane v${data.current} — already up to date${data.latest ? ` (latest is v${data.latest})` : ''}.`)
@@ -760,6 +770,12 @@ export function Layout({ children, subItems, activeSub }: Props) {
                 </span>
               )}
               <LastUpdateNotice />
+              {updateInfo?.reboot?.required && (
+                <div className="sidebar-update-notice sidebar-update-notice-bad"
+                  title="Installed system updates take effect after a reboot. Updating AppCrane offers to do it; on the server, crane host-update or sudo reboot.">
+                  Server reboot needed{updateInfo.reboot.packages.length ? ` (${updateInfo.reboot.packages.join(', ')})` : ''}
+                </div>
+              )}
             </div>
           )}
         </div>

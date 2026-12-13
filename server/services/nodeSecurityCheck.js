@@ -4,14 +4,14 @@
 
 import log from '../utils/logger.js';
 import { jobStarted, trackJob, setJobDetail } from './jobHealth.js';
-import { nodeSecurityStatus } from './nodeSecurity.js';
+import { nodeSecurityStatus, latestSecurityRelease } from './nodeSecurity.js';
 
 export const JOB_ID = 'node-runtime';
 const CHECK_MS = 6 * 60 * 60_000;
 let timer = null;
 
-export function runNodeSecurityCheck(version = process.versions.node) {
-  const s = nodeSecurityStatus(version);
+export function runNodeSecurityCheck(version = process.versions.node, securityRelease = null) {
+  const s = nodeSecurityStatus(version, undefined, securityRelease);
   const detail = {
     status: s.status, version: s.version, minimum: s.minimum, advisories: s.advisories,
     ...(s.status === 'ok' ? {} : { severity: 'warning' }),
@@ -37,7 +37,7 @@ export function bootSecurityWarnings(version = process.versions.node) {
 export function startNodeSecurityCheck() {
   if (timer) return;
   jobStarted(JOB_ID, { cadenceMs: CHECK_MS });
-  const tick = () => trackJob(JOB_ID, () => runNodeSecurityCheck()).catch((e) => log.warn(`[node-runtime] ${e.message}`));
+  const tick = () => trackJob(JOB_ID, async () => runNodeSecurityCheck(process.versions.node, await latestSecurityRelease(Number(process.versions.node.split('.')[0])))).catch((e) => log.warn(`[node-runtime] ${e.message}`));
   tick();
   timer = setInterval(tick, CHECK_MS);
   timer.unref?.();

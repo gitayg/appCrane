@@ -19,7 +19,7 @@ test('the unit\'s directory and Node come from systemd, the Node from the runnin
   assert.equal(parseUnit('LoadState=not-found\nWorkingDirectory=\nExecStart=\nMainPID=0'), null);
   assert.deepEqual(parseUnit('ExecStart={ path=/opt/x/scripts/safe-boot.sh ; argv[]=/opt/x/scripts/safe-boot.sh }\nMainPID=0\nLoadState=loaded\nWorkingDirectory=[not set]').dir, '/opt/x');
   const svc = serviceInstall({ show: () => FLYBOX, children: (pid) => (pid === 4242 ? [4300] : []), exe: (pid) => ({ 4242: '/usr/bin/bash', 4300: '/usr/bin/node' })[pid] });
-  assert.deepEqual(svc, { dir: '/root/appCrane', node: '/usr/bin/node' });
+  assert.deepEqual(svc, { dir: '/root/appCrane', node: '/usr/bin/node', safeBoot: true });
   assert.equal(serviceInstall({ show: () => { throw new Error('no systemctl'); } }), null, 'no systemd: nothing to compare');
 });
 

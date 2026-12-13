@@ -318,6 +318,13 @@ node_security() {
   "${1:-node}" "$APPCRANE_DIR/server/services/nodeSecurity.js" ${2:-} 2>/dev/null | head -1 || echo ""
 }
 
+bundled_is_newer() {
+  local sys own
+  sys="$(node -v 2>/dev/null)"; own="$("$BUNDLED_BIN/node" -v 2>/dev/null)"
+  [ -n "$sys" ] && [ -n "$own" ] && [ "$sys" != "$own" ] \
+    && [ "$(printf '%s\n%s\n' "$sys" "$own" | sort -V | tail -1)" = "$own" ]
+}
+
 # Put the bundled Node first on PATH when the system one is below the floor
 # and the bundled one meets it. Returns 0 when it did.
 use_bundled_node() {
@@ -327,8 +334,10 @@ use_bundled_node() {
   [ "$bundled" -ge "$want" ] || return 1
   if [ -n "$have" ] && [ "$have" -ge "$want" ] && [ "$BUNDLED_BIN/node" != "$(command -v node)" ]; then
     # The system Node meets the floor: the bundled one wins only when it has a
-    # security fix the system one lacks.
-    [ "$(node_security node)" != "ok" ] && [ "$(node_security "$BUNDLED_BIN/node")" = "ok" ] || return 1
+    # security fix the system one lacks, or is a newer release of the same major
+    # (a security release newer than the built-in list in nodeSecurity.js).
+    { [ "$(node_security node)" != "ok" ] && [ "$(node_security "$BUNDLED_BIN/node")" = "ok" ]; } \
+      || { [ "$have" = "$bundled" ] && bundled_is_newer; } || return 1
   fi
   case ":$PATH:" in *":$BUNDLED_BIN:"*) ;; *) export PATH="$BUNDLED_BIN:$PATH" ;; esac
   return 0

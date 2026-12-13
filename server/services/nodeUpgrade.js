@@ -45,6 +45,8 @@ export const SKIP = {
  *   underSafeBoot {boolean=} started by scripts/safe-boot.sh (APPCRANE_SAFE_BOOT=1)
  *   currentVersion {string=} process.versions.node; when given, a runtime at or
  *     above the floor is also checked against services/nodeSecurity.js
+ *   securityRelease {string=} nodeSecurity.js latestSecurityRelease() for this major
+ *   hasSudo {boolean=} not root, but `sudo -n` works: a security upgrade may use apt
  * @returns {{ upgrade: boolean, blocking: boolean, reason: string, message: string, commands?: string[][] }}
  *   `blocking` means: do NOT continue the update. Installing dependencies that
  *   declare a newer engine onto this runtime is how a working platform becomes
@@ -53,11 +55,11 @@ export const SKIP = {
  */
 export function planNodeUpgrade({
   currentMajor, floor, platform, isRoot, hasApt, nodePath = '', skipEnv,
-  arch = null, underSafeBoot = false, currentVersion = null,
+  arch = null, underSafeBoot = false, currentVersion = null, securityRelease = null, hasSudo = false,
 }) {
   if (currentMajor >= floor) {
     if (currentVersion) {
-      const sec = planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, nodePath, skipEnv, arch, underSafeBoot });
+      const sec = planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, nodePath, skipEnv, arch, underSafeBoot, securityRelease, hasSudo });
       if (sec) return sec;
     }
     return { upgrade: false, blocking: false, reason: SKIP.AT_FLOOR,
@@ -141,8 +143,8 @@ export function planNodeUpgrade({
  * Never blocking: the host is already running this runtime, and refusing the
  * AppCrane update would not make it any safer. Null when there is nothing to do.
  */
-export function planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, nodePath = '', skipEnv, arch = null, underSafeBoot = false }) {
-  const sec = nodeSecurityStatus(currentVersion);
+export function planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, nodePath = '', skipEnv, arch = null, underSafeBoot = false, securityRelease = null, hasSudo = false }) {
+  const sec = nodeSecurityStatus(currentVersion, undefined, securityRelease);
   if (sec.status === 'unsupported') {
     return { upgrade: false, blocking: false, security: true, reason: SKIP.UNSUPPORTED_LINE, message: sec.message };
   }
@@ -158,7 +160,7 @@ export function planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, 
     }
     return leave(reason, `${why}, and AppCrane cannot bring its own Node here: upgrade the runtime yourself.`);
   };
-  if (!isRoot) return bundled(SKIP.NOT_ROOT, 'This process is not root');
+  if (!isRoot && !hasSudo) return bundled(SKIP.NOT_ROOT, 'This process is not root');
   if (!hasApt) return bundled(SKIP.NO_APT, 'apt-get is unavailable');
   if (nodePath && !/^\/usr\/(bin|local\/bin)\/node$/.test(nodePath)) {
     return bundled(SKIP.NOT_SYSTEM, `Its binary is at ${nodePath}, not a system package path`);
@@ -166,16 +168,19 @@ export function planSecurityUpgrade({ currentVersion, platform, isRoot, hasApt, 
   return {
     ...base, upgrade: true, reason: 'upgrading',
     message: `${sec.message} Installing the latest Node ${sec.major}.x before dependencies.`,
-    commands: [
+    commands: isRoot ? [
       ['bash', ['-c', `set -o pipefail; curl -fsSL https://deb.nodesource.com/setup_${sec.major}.x | bash -`]],
       ['apt-get', ['install', '-y', 'nodejs']],
+    ] : [
+      ['bash', ['-c', `set -o pipefail; curl -fsSL https://deb.nodesource.com/setup_${sec.major}.x | sudo -n bash -`]],
+      ['sudo', ['-n', 'env', 'DEBIAN_FRONTEND=noninteractive', 'NEEDRESTART_MODE=l', 'apt-get', 'install', '-y', 'nodejs']],
     ],
   };
 }
 
 /** Did a security upgrade take? Asked with the version the `node` now on PATH reports. */
-export function verifySecurityUpgrade(installedVersion) {
-  const sec = nodeSecurityStatus(installedVersion);
+export function verifySecurityUpgrade(installedVersion, securityRelease = null) {
+  const sec = nodeSecurityStatus(installedVersion, undefined, securityRelease);
   return sec.status === 'ok'
     ? { ok: true, message: `Node ${installedVersion} is now installed and has the security fixes; the restart will pick it up.` }
     : { ok: false, message: `After the upgrade the runtime on PATH is still ${installedVersion || 'unreadable'}: ${sec.message}` };

@@ -62,8 +62,10 @@ function supportedTargets(advisories) {
 /**
  * { status: 'ok'|'vulnerable'|'unsupported', version, major, minimum, advisories, message }.
  * `minimum` is the release to upgrade to on this major (null when the line gets no fix).
+ * `securityRelease` (latestSecurityRelease below) is the newest security release of
+ * this major; a runtime older than it is vulnerable whatever the built-in list says.
  */
-export function nodeSecurityStatus(version = process.versions.node, advisories = NODE_SECURITY_ADVISORIES) {
+export function nodeSecurityStatus(version = process.versions.node, advisories = NODE_SECURITY_ADVISORIES, securityRelease = null) {
   const v = parse(version);
   if (!v) return { status: 'unknown', version, major: null, minimum: null, advisories: [], message: `cannot read Node version ${version}` };
   const major = v[0];
@@ -80,11 +82,36 @@ export function nodeSecurityStatus(version = process.versions.node, advisories =
     const f = a.fixed[major];
     return f && below(v, parse(f));
   });
+  const release = parse(securityRelease);
+  if (release && release[0] === major && below(v, release) && (!open.length || below(parse(minimum), release))) {
+    return {
+      status: 'vulnerable', version, major, minimum: securityRelease, advisories: open.map((a) => a.id),
+      message: `Node ${version} is older than ${securityRelease}, the latest Node ${major} security release. Upgrade to ${securityRelease} or later.`,
+    };
+  }
   if (!open.length) return { status: 'ok', version, major, minimum, advisories: [], message: `Node ${version} has the fixes for ${ids}.` };
   return {
     status: 'vulnerable', version, major, minimum, advisories: open.map((a) => a.id),
     message: `Node ${version} is affected by ${open.map((a) => `${a.id} (${a.name}: ${a.summary})`).join('; ')}. Upgrade to ${minimum} or later.`,
   };
+}
+
+/**
+ * The newest release of `major` that nodejs.org marks as a security release, or
+ * null when it cannot be read (offline, blocked): the built-in list still applies.
+ */
+export async function latestSecurityRelease(major, { fetchImpl = globalThis.fetch, url = 'https://nodejs.org/dist/index.json', timeoutMs = 10000 } = {}) {
+  try {
+    const r = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!r.ok) return null;
+    let best = null;
+    for (const rel of await r.json()) {
+      if (rel?.security !== true || !/^v\d+\.\d+\.\d+$/.test(rel.version)) continue;
+      const p = parse(rel.version);
+      if (p[0] === major && (!best || below(best, p))) best = p;
+    }
+    return best ? best.join('.') : null;
+  } catch (_) { return null; }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

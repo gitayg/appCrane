@@ -16,7 +16,13 @@ the Node floor before `git reset` and rebuilds better-sqlite3 when it does not l
 older CLIs need `npm rebuild better-sqlite3` by hand after a Node major change.
 Since v2.159.1 an operator who is not root has its refused restart retried with
 `sudo -n systemctl restart` (run `crane update` as the checkout's owner, never under sudo:
-that leaves root-owned files in the checkout). Since v2.151.4 it reads `appcrane.service` first: it refuses to update any checkout
+that leaves root-owned files in the checkout).
+Since v2.166.0 both paths also patch the host after the update: Caddy from its apt
+repository (validated against the live Caddyfile first), Node to the newest security
+release nodejs.org lists for its line, and a reboot when `/run/reboot-required` is set,
+only when asked (dashboard question, or `crane update` without `--no-reboot`). As with
+everything else in `crane update`, a host gets this from the update after the one that
+ships it; `crane host-update` runs it at once. Since v2.151.4 it reads `appcrane.service` first: it refuses to update any checkout
 other than the one the unit runs (a retired copy with `crane` still on PATH was
 reset instead of the live one on 2026-12-01), and it uses the running server's own
 Node binary rather than the first `node` on the shell's PATH.

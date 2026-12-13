@@ -178,7 +178,7 @@ export function applyStagedRelease({ cwd, sha, previousSha, spaRebuilt }) {
 }
 
 /** What /api/self-update records for safe-boot.sh before the live tree moves. */
-export function buildPendingRecord({ cwd, previousVersion, previousSha, preflight, snapshot, healthUrl, dbPath, pid }) {
+export function buildPendingRecord({ cwd, previousVersion, previousSha, preflight, snapshot, healthUrl, dbPath, pid, hostReboot = false }) {
   return {
     previous_version: previousVersion,
     previous_sha: previousSha,
@@ -190,6 +190,7 @@ export function buildPendingRecord({ cwd, previousVersion, previousSha, prefligh
     previous_dir: workDirs(cwd).previous,
     db_path: dbPath,
     pending_migrations: preflight.pendingMigrations,
+    host_reboot: hostReboot,
     restore_db: !!snapshot.ok && preflight.pendingMigrations.length > 0,
     spa: preflight.spa,
     snapshot: snapshot.ok ? { id: snapshot.id, dir: snapshot.dir, files: snapshot.files } : null,
@@ -259,7 +260,7 @@ export function reconcilePendingUpdate({ file, version, underSafeBoot, audit, no
 }
 
 /** Poll for safe-boot.sh's health verdict and audit it. Returns a stop function. */
-export function watchUpdateOutcome({ file, audit, intervalMs = 2000, maxMs = 15 * 60 * 1000, now = () => new Date().toISOString() }) {
+export function watchUpdateOutcome({ file, audit, intervalMs = 2000, maxMs = 15 * 60 * 1000, now = () => new Date().toISOString(), onUpdated = () => {} }) {
   const started = Date.now();
   const timer = setInterval(() => {
     const info = readPending(file);
@@ -270,6 +271,7 @@ export function watchUpdateOutcome({ file, audit, intervalMs = 2000, maxMs = 15 
     audit('self-update-completed', {
       from: info.previous_version, to: info.target_version, health: 'passed', health_ok_at: info.health_ok_at,
     });
+    onUpdated();
   }, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);

@@ -560,6 +560,8 @@ let _cachedRemoteVersion = null;
 let _lastVersionCheck = 0;
 app.get('/api/version-check', requireAuth, requirePlatformAdmin, async (req, res) => {
   const now = Date.now();
+  const { rebootStatus } = await import('./services/hostUpdate.js');
+  const reboot = rebootStatus();
   // v2.6.10: `?force=1` bypasses the 5-min cache. The topbar pill's
   // manual click sends force=1 so a user-initiated check ALWAYS does
   // a real GitHub fetch — was hitting the cached old "latest" and
@@ -570,7 +572,7 @@ app.get('/api/version-check', requireAuth, requirePlatformAdmin, async (req, res
   const force = req.query.force === '1' || req.query.force === 'true';
   if (!force && _cachedRemoteVersion && now - _lastVersionCheck < 5 * 60 * 1000) {
     const isNewer = compareVersions(_cachedRemoteVersion, VERSION) > 0;
-    return res.json({ current: VERSION, latest: _cachedRemoteVersion, update_available: isNewer, cached: true });
+    return res.json({ reboot, current: VERSION, latest: _cachedRemoteVersion, update_available: isNewer, cached: true });
   }
   try {
     const response = await fetch('https://raw.githubusercontent.com/gitayg/appCrane/main/package.json', { signal: AbortSignal.timeout(5000) });
@@ -579,12 +581,12 @@ app.get('/api/version-check', requireAuth, requirePlatformAdmin, async (req, res
       _cachedRemoteVersion = remotePkg.version;
       _lastVersionCheck = now;
       const isNewer = compareVersions(remotePkg.version, VERSION) > 0;
-      res.json({ current: VERSION, latest: remotePkg.version, update_available: isNewer, cached: false });
+      res.json({ reboot, current: VERSION, latest: remotePkg.version, update_available: isNewer, cached: false });
     } else {
-      res.json({ current: VERSION, latest: null, update_available: false, error: 'Could not fetch remote version' });
+      res.json({ reboot, current: VERSION, latest: null, update_available: false, error: 'Could not fetch remote version' });
     }
   } catch (e) {
-    res.json({ current: VERSION, latest: null, update_available: false, error: e.message });
+    res.json({ reboot, current: VERSION, latest: null, update_available: false, error: e.message });
   }
 });
 
@@ -830,6 +832,10 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
       // second Node earlier on PATH (production: /usr/local/bin/node 22 ahead of
       // the unit's /usr/bin/node 24). safe-boot.sh picks Node through PATH itself.
       const runNode = process.env.APPCRANE_SAFE_BOOT === '1' ? 'node' : process.execPath;
+      const { latestSecurityRelease } = await import('./services/nodeSecurity.js');
+      const securityRelease = await latestSecurityRelease(Number(process.versions.node.split('.')[0]));
+      let hasSudo = false;
+      try { execFileSync('sudo', ['-n', 'true'], { stdio: 'pipe', timeout: 10000 }); hasSudo = true; } catch (_) {}
       const plan = planNodeUpgrade({
         currentMajor: Number(process.versions.node.split('.')[0]),
         floor: incomingFloor,
@@ -841,12 +847,14 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
         arch: process.arch,
         underSafeBoot: process.env.APPCRANE_SAFE_BOOT === '1',
         currentVersion: process.versions.node,
+        securityRelease,
+        hasSudo,
       });
       // A security upgrade stays on this major and never stops the update: the
       // host already runs this runtime, so a failed attempt is reported, not fatal.
       const targetMajor = plan.security ? plan.targetMajor : incomingFloor;
       const verdictFor = (installedVersion) => (plan.security
-        ? verifySecurityUpgrade(installedVersion)
+        ? verifySecurityUpgrade(installedVersion, securityRelease)
         : verifyUpgrade(Number(installedVersion.split('.')[0]), incomingFloor));
       const settle = (verdict) => {
         if (verdict.ok) return log.info(`[self-update] ${verdict.message}`);
@@ -883,7 +891,7 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
           for (const [bin, args] of plan.commands) {
             execFileSync(bin, args, {
               cwd, stdio: 'pipe', timeout: 300000,
-              env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' },
+              env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive', NEEDRESTART_MODE: 'l' },
             });
           }
         } catch (e) {
@@ -948,6 +956,7 @@ app.post('/api/self-update', requireAuth, requirePlatformAdmin, async (req, res)
       cwd, previousVersion: VERSION, previousSha, preflight, snapshot, pid: process.pid,
       healthUrl: `http://${HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST}:${PORT}/api/info`,
       dbPath: getDb().name,
+      hostReboot: req.query.reboot === '1',
     });
     writeFileSync(pendingUpdateFile(), JSON.stringify(pendingInfo, null, 2));
 
@@ -1700,7 +1709,11 @@ app.listen(PORT, HOST, async () => {
       file: pendingUpdateFile(), version: VERSION, underSafeBoot: process.env.APPCRANE_SAFE_BOOT === '1', audit,
     });
     if (outcome) log.info(`Self-update reconciled at v${VERSION}: ${outcome}`);
-    if (outcome === 'verifying') watchUpdateOutcome({ file: pendingUpdateFile(), audit });
+    // The host half (Caddy, a pending reboot) waits for the update to be confirmed.
+    const { afterSelfUpdate } = await import('./services/hostUpdateJob.js');
+    const hostUpdate = () => { void afterSelfUpdate({ file: pendingUpdateFile(), db: getDb(), audit }); };
+    if (outcome === 'verifying') watchUpdateOutcome({ file: pendingUpdateFile(), audit, onUpdated: hostUpdate });
+    if (outcome === 'updated') hostUpdate();
   } catch (e) {
     log.warn('Pending self-update reconcile failed: ' + e.message);
   }

@@ -288,13 +288,14 @@ sso
 // ── Update (git pull + systemctl restart) ──────────────────────────────
 program
   .command('update')
-  .description('Pull latest code from GitHub and restart AppCrane')
-  .action(async () => {
+  .description('Pull latest code from GitHub, patch Node and Caddy, restart AppCrane, and reboot the server if an installed update needs it')
+  .option('--no-reboot', 'Never reboot the server; only say when a reboot is needed')
+  .action(async (opts) => {
     try {
       const { execSync, execFileSync } = await import('child_process');
       const { dirname, join } = await import('path');
       const { fileURLToPath } = await import('url');
-      const { readFileSync } = await import('fs');
+      const { existsSync, readFileSync } = await import('fs');
       const __dirname = dirname(fileURLToPath(import.meta.url));
       const projectDir = join(__dirname, '..');
       const pkgPath = join(projectDir, 'package.json');
@@ -318,7 +319,7 @@ program
 
       // The runtime comes first, before the tree moves: a refusal here leaves
       // the host exactly as it was. Same policy and commands as self-update.
-      const { planNodeUpgrade, verifyUpgrade } = await import('../server/services/nodeUpgrade.js');
+      const { planNodeUpgrade, verifyUpgrade, verifySecurityUpgrade } = await import('../server/services/nodeUpgrade.js');
       const { serviceNode, pathFor, ensureNativeModules } = await import('../server/services/nativeModules.js');
       // The running server's own Node, so a second Node earlier on this shell's
       // PATH (a unit that starts safe-boot.sh picks one itself) is not used.
@@ -332,12 +333,37 @@ program
       if (floor) {
         const which = (bin) => { try { return execSync(`command -v ${bin}`, { stdio: 'pipe' }).toString().trim(); } catch (_) { return ''; } };
         const pathMajor = () => Number(execFileSync(svcNode, ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '').split('.')[0]);
+        const { latestSecurityRelease } = await import('../server/services/nodeSecurity.js');
+        const nodeVersion = () => execFileSync(svcNode, ['-v'], { stdio: 'pipe' }).toString().trim().replace(/^v/, '');
+        const securityRelease = await latestSecurityRelease(pathMajor());
+        let hasSudo = false;
+        try { execFileSync('sudo', ['-n', 'true'], { stdio: 'pipe', timeout: 10000 }); hasSudo = true; } catch (_) {}
         const plan = planNodeUpgrade({
+          currentVersion: nodeVersion(), securityRelease, hasSudo,
+          underSafeBoot: existsSync(join(projectDir, 'scripts', 'safe-boot.sh')) && !!svc?.safeBoot,
           currentMajor: pathMajor(), floor, platform: process.platform,
           isRoot: process.getuid?.() === 0, hasApt: !!which('apt-get'), nodePath: svcNode.includes('/') ? svcNode : which('node'),
           skipEnv: process.env.APPCRANE_SKIP_NODE_UPGRADE, arch: process.arch,
         });
-        if (plan.upgrade && !plan.security && plan.commands) {
+        if (plan.upgrade && plan.security) {
+          // Never fatal: the server already runs this Node, so a failed patch is reported.
+          out.info(plan.message);
+          try {
+            if (plan.method === 'bundled') {
+              const { installBundledNode } = await import('../server/services/bundledNode.js');
+              const { version } = await installBundledNode({ major: plan.targetMajor, appcraneDir: projectDir, log: (m) => out.dim(m) });
+              out.ok(`Node ${version} is installed; the restart picks it up.`);
+            } else {
+              for (const [bin, args] of plan.commands) {
+                execFileSync(bin, args, { stdio: 'pipe', timeout: 300000, env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive', NEEDRESTART_MODE: 'l' } });
+              }
+              const v = verifySecurityUpgrade(nodeVersion(), securityRelease);
+              (v.ok ? out.ok : out.warn)(v.message);
+            }
+          } catch (e) { out.warn(`Node was not patched: ${e.message}`); }
+        } else if (plan.security) {
+          out.warn(plan.message);
+        } else if (plan.upgrade && plan.commands) {
           out.info(plan.message);
           for (const [bin, args] of plan.commands) {
             execFileSync(bin, args, { stdio: 'pipe', timeout: 300000, env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } });
@@ -379,11 +405,26 @@ program
 
       out.info('Restarting AppCrane...');
       const { restartService } = await import('./restartService.js');
-      restartService('appcrane', { log: out, version: toVersion });
+      const restarted = restartService('appcrane', { log: out, version: toVersion });
+
+      const { updateHost } = await import('./hostUpdate.js');
+      await updateHost({ projectDir, allowReboot: restarted && opts.reboot });
     } catch (e) {
       out.err(`Update failed: ${e.message}`);
       process.exit(1);
     }
+  });
+
+program
+  .command('host-update')
+  .description('Upgrade Caddy to the latest in its package repository and reboot the server if an installed update needs it')
+  .option('--no-reboot', 'Never reboot the server; only say when a reboot is needed')
+  .action(async (opts) => {
+    const { dirname, join } = await import('path');
+    const { fileURLToPath } = await import('url');
+    const { updateHost } = await import('./hostUpdate.js');
+    const r = await updateHost({ projectDir: join(dirname(fileURLToPath(import.meta.url)), '..'), allowReboot: opts.reboot });
+    if (r.caddy.status === 'failed' || ['failed', 'refused'].includes(r.reboot.status)) process.exit(1);
   });
 
 // ── Caddy ──────────────────────────────

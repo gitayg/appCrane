@@ -33,7 +33,7 @@ function defaultChildren(pid) {
 
 const exeOf = (pid) => { try { return readlinkSync(`/proc/${pid}/exe`); } catch (_) { return null; } };
 
-/** {dir, node} for the unit, or null when there is no systemd or no such unit. node is null when it cannot be read. */
+/** {dir, node, safeBoot} for the unit, or null when there is no systemd or no such unit. node is null when it cannot be read. */
 export function serviceInstall({ unit = 'appcrane', show = defaultShow, children = defaultChildren, exe = exeOf } = {}) {
   let u;
   try { u = parseUnit(show(unit)); } catch (_) { return null; }
@@ -45,7 +45,7 @@ export function serviceInstall({ unit = 'appcrane', show = defaultShow, children
       if (e && /\/node$/.test(e)) { node = e; break; }
     }
   }
-  return { dir: u.dir, node };
+  return { dir: u.dir, node, safeBoot: /\/scripts\/safe-boot\.sh$/.test(u.exec || '') };
 }
 
 const real = (p) => { try { return realpathSync(p); } catch (_) { return p; } };

@@ -117,8 +117,12 @@ if ! command -v caddy >/dev/null 2>&1; then
     > /etc/apt/sources.list.d/caddy-stable.list
   apt-get update -y
   apt-get install -y caddy
+elif [[ -n "$(dpkg-divert --listpackage /usr/bin/caddy)" ]]; then
+  log "Caddy is the FIPS build; update it with scripts/fips-caddy.sh"
 else
-  log "Caddy already installed"
+  log "Caddy already installed; upgrading to the latest in its package repository"
+  apt-get install -y --only-upgrade -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold caddy \
+    || warn "Caddy could not be upgraded; continuing with the installed one"
 fi
 
 systemctl enable --now caddy

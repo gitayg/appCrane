@@ -193,6 +193,19 @@ the host does not permit an automatic upgrade (no apt, or no root and no
 passwordless sudo) the wrapper still boots and logs the two commands to run —
 check `journalctl -u appcrane | grep safe-boot`.
 
+### Caddy, Node security releases and reboots
+
+An update also patches the host: Caddy is upgraded to the latest in its package
+repository after the new binary validated the live Caddyfile (the FIPS build and
+`APPCRANE_SKIP_CADDY_UPGRADE=1` are left alone), Node moves to the newest security
+release of its line as listed on nodejs.org, and a reboot that apt asked for
+(`/run/reboot-required`, a kernel or libc6 update) is done when the admin allowed it:
+the dashboard asks during the update, `crane update` reboots unless `--no-reboot`
+or `APPCRANE_SKIP_HOST_REBOOT=1`. The reboot waits for running deployments (up to
+10 minutes), is scheduled one minute ahead (`sudo shutdown -c` cancels it) and is
+refused while docker, caddy or appcrane is not enabled at boot. `crane host-update`
+runs only this step. The result is audited as `host-update`.
+
 ### A crash loop after a Node upgrade
 
 ```

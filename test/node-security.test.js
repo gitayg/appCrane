@@ -93,21 +93,21 @@ test('Job Health: a vulnerable runtime is a warning row, a patched one is ok', a
 
 const SCRIPT = fileURLToPath(new URL('../scripts/safe-boot.sh', import.meta.url));
 const REAL_NODE = process.execPath;
-function fakeNode(dir, major, verdict) {
+function fakeNode(dir, major, verdict, version = null) {
   mkdirSync(dir, { recursive: true });
   const p = join(dir, 'node');
-  writeFileSync(p, `#!/bin/sh\ncase "$*" in *nodeSecurity.js*) echo ${verdict}; exit 0 ;; *process.versions.node*) echo ${major}; exit 0 ;; esac\nexec "${REAL_NODE}" "$@"\n`);
+  writeFileSync(p, `#!/bin/sh\ncase "$*" in ${version ? `-v) echo v${version}; exit 0 ;; ` : ''}*nodeSecurity.js*) echo ${verdict}; exit 0 ;; *process.versions.node*) echo ${major}; exit 0 ;; esac\nexec "${REAL_NODE}" "$@"\n`);
   chmodSync(p, 0o755);
   return p;
 }
-function check({ system, bundled }) {
+function check({ system, bundled, sysVersion = null, bundledVersion = null }) {
   const dir = mkdtempSync(join(tmpdir(), 'sb-sec-'));
   mkdirSync(join(dir, 'data'), { recursive: true });
   mkdirSync(join(dir, 'server', 'services'), { recursive: true });
   writeFileSync(join(dir, 'server', 'services', 'nodeSecurity.js'), '');
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'appcrane', version: '9.9.9', engines: { node: '>=22' } }));
-  const sys = fakeNode(join(dir, 'sysbin'), 22, system);
-  const b = bundled ? fakeNode(join(dir, '.runtime', 'current', 'bin'), 22, bundled) : null;
+  const sys = fakeNode(join(dir, 'sysbin'), 22, system, sysVersion);
+  const b = bundled ? fakeNode(join(dir, '.runtime', 'current', 'bin'), 22, bundled, bundledVersion) : null;
   const out = execFileSync('bash', [SCRIPT, '--check-runtime'], {
     env: { ...process.env, PATH: `${join(dir, 'sysbin')}:${process.env.PATH}`, APPCRANE_DIR: dir, DATA_DIR: join(dir, 'data') }, encoding: 'utf8',
   });
@@ -127,6 +127,15 @@ test('safe-boot: a patched system Node, or a bundled one that is no better, keep
   const b = check({ system: 'vulnerable', bundled: 'vulnerable' });
   assert.equal(b.node_path, b.sys);
   assert.equal(b.security, 'vulnerable');
+});
+
+// 2026-12-12: the December release (24.24.0) was newer than every entry in the
+// built-in list, so both Nodes read "ok" and a bundled 24.24.0 was never used.
+test('safe-boot: a newer bundled release of the same major wins even when the list calls both patched', () => {
+  const newer = check({ system: 'ok', bundled: 'ok', sysVersion: '22.23.4', bundledVersion: '22.24.0' });
+  assert.equal(newer.node_path, newer.b);
+  const older = check({ system: 'ok', bundled: 'ok', sysVersion: '22.24.0', bundledVersion: '22.23.4' });
+  assert.equal(older.node_path, older.sys);
 });
 
 test('safe-boot: the script-mode verdict of nodeSecurity.js matches the module', () => {
