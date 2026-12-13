@@ -164,7 +164,7 @@ test('one source: the host table is the Node entries of runtime-advisories.json'
   assert.deepEqual({ ...NODE_SECURITY_ADVISORIES[0].fixed }, { 22: '22.23.4', 24: '24.22.1', 26: '26.12.1' });
   const { runtimeAdvisories } = await import('../server/services/autoPatch/runtimeAdvisories.js');
   for (const v of ['22.22.0', '22.23.4', '24.22.0', '24.22.1', '25.3.0', '26.12.1']) {
-    const hosted = await runtimeAdvisories('node', v, { osvRecords: [] });
+    const hosted = await runtimeAdvisories('node', v, { osvRecords: [], releaseFn: async () => null });
     const host = nodeSecurityStatus(v).status;
     assert.equal(host === 'ok', !hosted.affected, `${v}: host says ${host}, hosted-app check says affected=${hosted.affected}`);
     assert.equal(host === 'unsupported', hosted.affected && hosted.unsupportedBranch, `${v}: unsupported disagrees`);

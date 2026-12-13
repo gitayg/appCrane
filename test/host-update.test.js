@@ -134,6 +134,8 @@ test('reboot: only when allowed, every service comes back by itself, and nothing
   assert.equal(none.calls.some((c) => c.includes('shutdown')), false);
 });
 
+const noSweep = async () => ({ rows: [], results: [], checked: 0 });
+
 test('a self-update reboots only when the admin who started it said so', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'host-update-job-'));
   const file = join(dir, 'pending.json');
@@ -145,7 +147,7 @@ test('a self-update reboots only when the admin who started it said so', async (
   for (const [record, want] of [[rec({ hostReboot: true }), true], [rec({}), false], [{ target_version: '9.9.9' }, false]]) {
     writeFileSync(file, JSON.stringify(record));
     const audits = [];
-    await afterSelfUpdate({ file, db, audit: (a, d) => audits.push([a, d]), run });
+    await afterSelfUpdate({ file, db, audit: (a, d) => audits.push([a, d]), run, sweep: noSweep });
     assert.equal(seen.at(-1), want, JSON.stringify(record).slice(0, 80));
     assert.equal(audits[0][0], 'host-update');
   }
@@ -159,7 +161,7 @@ test('a self-update holds the reboot while a deployment runs, and gives up after
   const db = { prepare: () => ({ all: () => [{ id: 1, status: 'building', age_seconds: 30 }] }) };
   let hold;
   await afterSelfUpdate({
-    file, db, audit() {}, waitMs: 30, pollMs: 10,
+    file, db, audit() {}, sweep: noSweep, waitMs: 30, pollMs: 10,
     run: async (o) => { hold = await o.beforeReboot(); return { caddy: { status: 'current', message: '' }, reboot: { status: 'held', message: '' } }; },
   });
   assert.equal(hold, 'a deployment is still running');

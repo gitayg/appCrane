@@ -19,6 +19,7 @@
 
 import { readFileSync } from 'fs';
 import { classifyAdvisory } from './classify.js';
+import { latestSecurityRelease } from './runtimeReleases.js';
 
 const OSV_QUERY = 'https://api.osv.dev/v1/query';
 const TIMEOUT_MS = 20_000;
@@ -102,14 +103,34 @@ export async function queryOsvRuntime(runtime, version, fetchFn = fetch) {
   return (await res.json())?.vulns || [];
 }
 
+export const SECURITY_RELEASE_ID = /^[a-z]+-security-release-/;
+export const isSecurityReleaseId = (id) => SECURITY_RELEASE_ID.test(String(id));
+
+/** 'security-release' when every id in an advisory key (or list) is a security release, else 'rce'. */
+export function kindOfAdvisories(ids) {
+  const list = Array.isArray(ids) ? ids : String(ids || '').split(', ');
+  return list.length && list.every(isSecurityReleaseId) ? 'security-release' : 'rce';
+}
+
+/** The release line runtimeReleases reads: a Node major (24) or a PHP branch ('8.3'). */
+export function releaseLine(version, runtime) {
+  const p = parseVersion(version);
+  return RUNTIMES[runtime]?.branch === 'major' ? p[0] : `${p[0]}.${p[1]}`;
+}
+
 /**
- * Every RCE advisory affecting `version`, from OSV and the bundled list.
- * Returns { runtime, version, affected, advisories: [{ id, aliases, summary, fixed, sameBranch, source }],
+ * Every RCE advisory affecting `version`, from OSV and the bundled list, plus
+ * one for the line's latest security release when `version` is older than it.
+ * Returns { runtime, version, affected, kind: 'rce'|'security-release'|null,
+ *   advisories: [{ id, aliases, summary, fixed, sameBranch, source, rce, url? }],
  *   fixedVersion, unsupportedBranch, osv: 'ok'|'unreachable' }.
  * fixedVersion is the lowest same-branch version that fixes every advisory;
  * unsupportedBranch is true when at least one has no fix on this branch.
  */
-export async function runtimeAdvisories(runtime, version, { osvRecords, fetchFn = fetch, bundled = loadBundled() } = {}) {
+export async function runtimeAdvisories(runtime, version, {
+  osvRecords, fetchFn = fetch, bundled = loadBundled(),
+  releaseFn = (rt, line) => latestSecurityRelease(rt, line, { fetchImpl: fetchFn }),
+} = {}) {
   const pkg = RUNTIMES[runtime]?.osv;
   if (!pkg || !parseVersion(version)) throw new Error(`cannot check ${runtime} ${version}`);
   let records = osvRecords;
@@ -123,13 +144,18 @@ export async function runtimeAdvisories(runtime, version, { osvRecords, fetchFn 
     const f = fixFor(version, osvEvents(r, pkg), runtime);
     if (!f.affected) continue;
     const id = cveOf(r.id, r.aliases);
-    found.set(id, { id, aliases: [r.id, ...(r.aliases || [])].filter((a) => a !== id), summary: r.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'osv' });
+    found.set(id, { id, aliases: [r.id, ...(r.aliases || [])].filter((a) => a !== id), summary: r.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'osv', rce: true });
   }
   for (const b of bundled.advisories || []) {
     if (b.runtime !== runtime || found.has(b.id)) continue;
     const f = fixFor(version, b.events, runtime);
     if (!f.affected) continue;
-    found.set(b.id, { id: b.id, aliases: b.aliases || [], summary: b.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'bundled', campaign: b.campaign || null });
+    found.set(b.id, { id: b.id, aliases: b.aliases || [], summary: b.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'bundled', campaign: b.campaign || null, rce: true });
+  }
+  const release = await releaseFn(runtime, releaseLine(version, runtime));
+  if (release?.version && parseVersion(release.version) && compareVersions(version, release.version) < 0) {
+    const id = `${runtime}-security-release-${release.version}`;
+    found.set(id, { id, aliases: [], summary: `${RUNTIMES[runtime].label} ${release.version} is a security release`, fixed: release.version, sameBranch: true, source: 'release', rce: false, url: release.url || null });
   }
   const advisories = [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
   const unsupportedBranch = advisories.some((a) => !a.sameBranch);
@@ -137,5 +163,6 @@ export async function runtimeAdvisories(runtime, version, { osvRecords, fetchFn 
   if (advisories.length && !unsupportedBranch) {
     fixedVersion = advisories.map((a) => a.fixed).reduce((m, v) => (compareVersions(v, m) > 0 ? v : m));
   }
-  return { runtime, version, affected: advisories.length > 0, advisories, fixedVersion, unsupportedBranch, osv };
+  const kind = !advisories.length ? null : advisories.some((a) => a.rce) ? 'rce' : 'security-release';
+  return { runtime, version, affected: advisories.length > 0, kind, advisories, fixedVersion, unsupportedBranch, osv };
 }

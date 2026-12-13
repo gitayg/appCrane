@@ -70,7 +70,7 @@ function reset() {
       if (!v) return null;
       return { image_id: `sha256:img-${slug}-${env}`, runtime: 'php', version: v, version_source: 'image', base_image: slug === 'wiki' ? null : 'php:8.3-apache', base_digest: slug === 'wiki' ? null : OLD_DIGEST };
     },
-    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: [] }),
+    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: [], releaseFn: async () => null }),
     currentDigest: async (ref) => { calls.registry++; if (S.registryError) throw S.registryError; return S.registry; },
     containerImage: async (slug, env) => S.images[`${slug}/${env}`] || `appcrane-${slug}-${env}:aaaaaaaa`,
     imageVersion: async (ref) => (ref.includes('-sandbox:') ? S.sandboxVersion : S.prodVersion),

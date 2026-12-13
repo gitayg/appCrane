@@ -13,6 +13,7 @@
 
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
+import { latestSecurityRelease as latestRuntimeSecurityRelease, NODE_INDEX_URL } from './autoPatch/runtimeReleases.js';
 
 // One source with the hosted-app runtime check: the Node entries of
 // autoPatch/runtime-advisories.json. Each `fixed` event names the first fixed
@@ -100,18 +101,8 @@ export function nodeSecurityStatus(version = process.versions.node, advisories =
  * The newest release of `major` that nodejs.org marks as a security release, or
  * null when it cannot be read (offline, blocked): the built-in list still applies.
  */
-export async function latestSecurityRelease(major, { fetchImpl = globalThis.fetch, url = 'https://nodejs.org/dist/index.json', timeoutMs = 10000 } = {}) {
-  try {
-    const r = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!r.ok) return null;
-    let best = null;
-    for (const rel of await r.json()) {
-      if (rel?.security !== true || !/^v\d+\.\d+\.\d+$/.test(rel.version)) continue;
-      const p = parse(rel.version);
-      if (p[0] === major && (!best || below(best, p))) best = p;
-    }
-    return best ? best.join('.') : null;
-  } catch (_) { return null; }
+export async function latestSecurityRelease(major, { fetchImpl = globalThis.fetch, url = NODE_INDEX_URL, timeoutMs = 10000 } = {}) {
+  return (await latestRuntimeSecurityRelease('node', major, { fetchImpl, url, timeoutMs, cache: null }))?.version ?? null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

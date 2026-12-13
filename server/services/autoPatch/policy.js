@@ -14,6 +14,11 @@
 // is long enough for most hijacked or broken releases to be noticed and
 // unpublished (npm allows unpublish within 72 hours) and short enough that an
 // RCE fix does not wait a working week.
+//
+// `auto_rebuild_security_releases` (default on, same storage as the switch
+// above): a hosted app whose Node or PHP is older than its line's latest
+// security release is rebuilt on a patched base like an RCE fix, under the
+// same switch and per-app opt-out. Off: those apps are listed for a person.
 
 import { AppError } from '../../utils/errors.js';
 import { isPlatformAdmin } from '../../utils/roles.js';
@@ -23,6 +28,7 @@ import { logAudit } from '../../middleware/audit.js';
 export const POLICY_NAME = 'AppCrane RCE auto-patch policy v1';
 export const ENABLED_KEY = 'auto_approve_rce_fixes';
 export const COOLDOWN_KEY = 'auto_patch_cooldown_hours';
+export const SECURITY_RELEASES_KEY = 'auto_rebuild_security_releases';
 export const DEFAULT_COOLDOWN_HOURS = 24;
 export const MAX_COOLDOWN_HOURS = 168;
 
@@ -42,7 +48,9 @@ export function getPolicy(db) {
   const c = Number(setting(db, COOLDOWN_KEY));
   const cooldownHours = setting(db, COOLDOWN_KEY) !== null && Number.isFinite(c) && c >= 0 && c <= MAX_COOLDOWN_HOURS
     ? c : DEFAULT_COOLDOWN_HOURS;
-  return { name: POLICY_NAME, enabled, cooldown_hours: cooldownHours, default_enabled: true };
+  const rawReleases = setting(db, SECURITY_RELEASES_KEY);
+  const securityReleases = rawReleases === null ? true : String(rawReleases).trim().toLowerCase() !== 'false';
+  return { name: POLICY_NAME, enabled, cooldown_hours: cooldownHours, security_releases: securityReleases, default_enabled: true };
 }
 
 export function setPolicy(db, patch, user) {
@@ -51,6 +59,10 @@ export function setPolicy(db, patch, user) {
   if (patch.enabled !== undefined) {
     if (typeof patch.enabled !== 'boolean') throw new AppError('enabled must be true or false', 400, 'VALIDATION');
     putSetting(db, ENABLED_KEY, patch.enabled ? 'true' : 'false', user.id);
+  }
+  if (patch.security_releases !== undefined) {
+    if (typeof patch.security_releases !== 'boolean') throw new AppError('security_releases must be true or false', 400, 'VALIDATION');
+    putSetting(db, SECURITY_RELEASES_KEY, patch.security_releases ? 'true' : 'false', user.id);
   }
   if (patch.cooldown_hours !== undefined) {
     const n = Number(patch.cooldown_hours);

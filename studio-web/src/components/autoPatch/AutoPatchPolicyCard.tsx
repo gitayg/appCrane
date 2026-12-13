@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 
-interface Policy { name: string; enabled: boolean; cooldown_hours: number }
+interface Policy { name: string; enabled: boolean; cooldown_hours: number; security_releases: boolean }
 interface Run { id: number; app_slug: string; package: string; from_version: string | null; to_version: string | null; advisory_id: string; status: string; reason: string | null }
 
 const dim = { color: 'var(--dim)', fontSize: '.82rem' }
@@ -51,6 +51,10 @@ export function AutoPatchPolicyCard() {
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <input type="checkbox" checked={p.enabled} disabled={busy} onChange={e => save({ enabled: e.target.checked })} />
         Auto-approve fixes needed to prevent remote code execution
+      </label>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <input type="checkbox" checked={p.security_releases} disabled={busy || !p.enabled} onChange={e => save({ security_releases: e.target.checked })} />
+        Also rebuild apps whose Node or PHP is older than the latest security release, the same way
       </label>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         Cooldown after the fixed version is published (hours)

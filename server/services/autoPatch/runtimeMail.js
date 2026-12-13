@@ -7,13 +7,19 @@ import { requestUrl, dashboardBaseUrl } from '../vulnRequests.js';
 import { bulletList, renderBrandedEmail } from '../mail/brandedLayout.js';
 import { POLICY_NAME } from './policy.js';
 import { preExistingFindings } from '../releaseCheck.js';
-import { RUNTIMES } from './runtimeAdvisories.js';
+import { RUNTIMES, kindOfAdvisories, isSecurityReleaseId } from './runtimeAdvisories.js';
 import log from '../../utils/logger.js';
 
 export const RUNTIME_MAIL_SOURCE = 'runtime-patch';
 export const ADVISORY_MAIL_SOURCE = 'runtime-advisory';
 
 const label = (run) => RUNTIMES[run.runtime]?.label || run.runtime;
+const SHORT = { node: 'Node', php: 'PHP' };
+const releaseOf = (runtime, fixed) => `a ${SHORT[runtime] || runtime} security release (${fixed}) fixes this version`;
+const describeId = (id) => {
+  const m = String(id).match(/^([a-z]+)-security-release-(.+)$/);
+  return m ? `${SHORT[m[1]] || m[1]} security release ${m[2]}` : id;
+};
 
 const HEADLINE = {
   applied: (r) => `Rebuilt on patched ${label(r)} ${r.to_version} in production`,
@@ -26,8 +32,9 @@ const HEADLINE = {
 
 export function runtimePatchMail(app, run, { preExisting = [] } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
+  const release = kindOfAdvisories(run.advisory_key) === 'security-release';
   const lines = [
-    `Advisories: ${run.advisory_key}`,
+    release ? `Security release: ${run.fixed_version}` : `Advisories: ${run.advisory_key}`,
     `${label(run)}: ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''}${run.fixed_version ? ` (fixed in ${run.fixed_version})` : ''}`,
     run.base_image ? `Base image: ${run.base_image}` : null,
     `Approved by: ${POLICY_NAME} (AppCrane runtime patch), not a person`,
@@ -37,15 +44,18 @@ export function runtimePatchMail(app, run, { preExisting = [] } = {}) {
     run.reason ? `${run.status === 'applied' ? 'Note' : run.status === 'awaiting_approval' ? 'Status' : 'Why'}: ${run.reason}` : null,
     preExisting.length ? `Already in production before this fix, unchanged by it (${preExisting.length}): ${preExisting.join('; ')}` : null,
   ].filter(Boolean);
+  const flaw = release
+    ? `The ${label(run)} version your app runs is out of date: ${releaseOf(run.runtime, run.fixed_version)}.`
+    : `The ${label(run)} runtime your app runs has a remote-code-execution flaw.`;
   const intro = run.status === 'awaiting_approval'
-    ? `The ${label(run)} runtime your app runs has a remote-code-execution flaw. AppCrane rebuilt the same code on the patched runtime and it is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app's page. Nothing has failed.`
+    ? `${flaw} AppCrane rebuilt the same code on the patched runtime and it is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app's page. Nothing has failed.`
     : run.status === 'applied'
-    ? `The ${label(run)} runtime your app ran had a remote-code-execution flaw. AppCrane rebuilt the same code on the patched runtime, checked it in sandbox, and shipped it to production without a person approving it.`
+    ? `${release ? `The ${label(run)} version your app ran was out of date: ${releaseOf(run.runtime, run.fixed_version)}.` : `The ${label(run)} runtime your app ran had a remote-code-execution flaw.`} AppCrane rebuilt the same code on the patched runtime, checked it in sandbox, and shipped it to production without a person approving it.`
     : run.status === 'rolled_back'
       ? 'The rebuild reached production, failed its health check there, and production was rolled back to the previous release. A person must act: the app still runs the vulnerable runtime.'
       : run.production_deployment_id
         ? 'The rebuild reached production and failed its health check there, and the automatic rollback did not run. A person must check production now.'
-        : 'A guardrail did not hold, so nothing was promoted to production. The app still runs the vulnerable runtime and a person must act.';
+        : `${release ? `${flaw} ` : ''}A guardrail did not hold, so nothing was promoted to production. The app still runs the vulnerable runtime and a person must act.`;
   const text = [intro, '', ...lines.map((l) => `- ${l}`), '', run.request_id ? requestUrl(run.request_id) : ''].join('\n');
   const html = renderBrandedEmail({
     preheader: HEADLINE[run.status](run), intro, bodyHtml: bulletList(lines),
@@ -93,8 +103,17 @@ export function notifyAdminsOfAdvisories(db, rows) {
   const affected = rows.filter((r) => r.advisories.some((id) => fresh.includes(id)));
   const lines = affected.map((r) => `${r.slug} (${r.env}): ${RUNTIMES[r.runtime]?.label || r.runtime} ${r.version}, fixed in ${r.fixed_version || 'no release on this branch'}; ${r.handling === 'auto' ? 'AppCrane will rebuild it' : `a person must act: ${r.why}`}`);
   const appCount = new Set(affected.map((r) => r.slug)).size;
-  const subject = `[AppCrane] ${appCount} app${appCount === 1 ? '' : 's'} run a runtime with a remote-code-execution flaw (${fresh.join(', ')})`;
-  const intro = `These apps run a language runtime affected by ${fresh.join(', ')}. Apps marked for AppCrane are rebuilt on the patched runtime automatically; the rest need a person.`;
+  const apps = `${appCount} app${appCount === 1 ? '' : 's'}`;
+  const rceIds = fresh.filter((id) => !isSecurityReleaseId(id));
+  const releases = fresh.filter(isSecurityReleaseId).map(describeId).join(', ');
+  const subject = `[AppCrane] ${apps} run a runtime ${[
+    rceIds.length ? `with a remote-code-execution flaw (${rceIds.join(', ')})` : null,
+    releases ? `that a newer security release fixes (${releases})` : null,
+  ].filter(Boolean).join(' or ')}`;
+  const intro = `These apps run a language runtime ${[
+    rceIds.length ? `affected by ${rceIds.join(', ')}` : null,
+    releases ? `older than ${releases}` : null,
+  ].filter(Boolean).join(' or ')}. Apps marked for AppCrane are rebuilt on the patched runtime automatically; the rest need a person.`;
   const url = `${dashboardBaseUrl()}/settings`;
   const text = [intro, '', ...lines.map((l) => `- ${l}`), '', `Settings > Job Health: ${url}`].join('\n');
   const html = renderBrandedEmail({ preheader: subject, intro, bodyHtml: bulletList(lines), cta: { label: 'Open Job Health', url }, footer: 'You receive this as a platform admin, once per advisory.' });

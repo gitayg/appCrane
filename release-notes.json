@@ -1,4 +1,8 @@
 {
+  "2.167.0": [
+    "Apps running Node or PHP are now checked against the newest security release of their version line, not only against known code-execution flaws. An app on an older version is listed under Runtime patching with a link to the release and is rebuilt on the patched version the same careful way: sandbox first, then production, or an approval request when production needs one.",
+    "This is on by default. A platform admin can turn it off under RCE auto-patch, and app owners can still opt their app out; then a person is told instead. Updating AppCrane now runs this check once at the end of the update and records how many apps were checked, how many were behind and how many rebuilds started."
+  ],
   "2.166.2": [
     "Mail sending and the AWS Secrets Manager connection use their latest library releases. When a mail server refuses a recipient and then drops the connection, the error now names the refusal instead of a lost connection."
   ],

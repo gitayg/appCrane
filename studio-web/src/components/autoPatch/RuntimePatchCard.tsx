@@ -5,12 +5,23 @@ interface RuntimePolicy { auto_patch_enabled: boolean; policy: string; pull_app_
 interface Exposure {
   slug: string; env: string; runtime: string; version: string; fixed_version: string | null
   advisories: string[]; handling: 'auto' | 'person'; why: string
+  kind?: 'rce' | 'security-release' | null; release_url?: string | null
 }
 interface Run { id: number; app_slug: string; runtime: string; advisory_key: string; from_version: string | null; to_version: string | null; status: string; reason: string | null }
 interface View { policy: RuntimePolicy; survey: { at: string | null; rows: Exposure[] }; recent: Run[] }
 
 const dim = { color: 'var(--dim)', fontSize: '.82rem' }
 const label = (rt: string) => (rt === 'php' ? 'PHP' : rt === 'node' ? 'Node.js' : rt)
+const isRelease = (id: string) => /^[a-z]+-security-release-/.test(id)
+
+function Why({ r }: { r: Exposure }) {
+  const flaws = r.advisories.filter(id => !isRelease(id))
+  const link = r.release_url
+    ? <a href={r.release_url} target="_blank" rel="noreferrer">{label(r.runtime)} {r.fixed_version} security release</a>
+    : null
+  if (r.kind === 'security-release') return <>Newer security release: {link || r.fixed_version}</>
+  return <>Remote code execution: {flaws.join(', ')}{link ? <>; also {link}</> : null}</>
+}
 
 /** Settings → Security: apps on a runtime with a remote-code-execution flaw, and fresh base images. */
 export function RuntimePatchCard() {
@@ -44,8 +55,9 @@ export function RuntimePatchCard() {
       <p style={{ ...dim, margin: '4px 0 10px' }}>
         Every build pulls a fresh copy of its base image, so a rebuild gets the latest security fixes of that tag; if the
         pull fails the build uses the copy already on this server and says so in the deploy log. When an app runs a
-        language runtime with a remote-code-execution flaw and a fixed base image exists, AppCrane rebuilds the same
-        code on it, sandbox first, then production, under {v.policy.policy}
+        language runtime with a remote-code-execution flaw, or a Node or PHP version older than the latest security
+        release of its line, and a fixed base image exists, AppCrane rebuilds the same code on it, sandbox first, then
+        production, under {v.policy.policy}
         {v.policy.auto_patch_enabled ? '' : ' (currently off)'}. Apps deployed from a prebuilt image, and runtimes with
         no fix on their branch, are listed for a person.
       </p>
@@ -59,14 +71,14 @@ export function RuntimePatchCard() {
         ? <p style={dim}>{v.survey.at ? 'None.' : 'Not checked yet since AppCrane started.'}</p>
         : (
           <table style={{ ...dim, width: '100%', borderCollapse: 'collapse' }}>
-            <thead><tr><th align="left">App</th><th align="left">Runtime</th><th align="left">Fixed in</th><th align="left">Advisories</th><th align="left">Who acts</th></tr></thead>
+            <thead><tr><th align="left">App</th><th align="left">Runtime</th><th align="left">Fixed in</th><th align="left">Why</th><th align="left">Who acts</th></tr></thead>
             <tbody>
               {rows.map(r => (
                 <tr key={`${r.slug}-${r.env}`}>
                   <td>{r.slug} ({r.env})</td>
                   <td>{label(r.runtime)} {r.version}</td>
                   <td>{r.fixed_version || 'no fix on this branch'}</td>
-                  <td>{r.advisories.join(', ')}</td>
+                  <td><Why r={r} /></td>
                   <td title={r.why}>{r.handling === 'auto' ? 'AppCrane' : `A person: ${r.why}`}</td>
                 </tr>
               ))}

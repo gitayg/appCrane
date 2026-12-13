@@ -5,6 +5,11 @@
 // the per-app opt-out). No repository write: the production commit is rebuilt
 // as it is, so the new deployments record the same commit on a new base.
 //
+// A runtime older than its line's latest security release (runtimeReleases.js)
+// takes the same path, with kind 'security-release', while the platform setting
+// auto_rebuild_security_releases is on; off, it is listed for a person.
+// Node is also asked inside the container when the image sets no NODE_VERSION.
+//
 // In scope: apps whose repository AppCrane hosts and GitHub-backed apps. Both
 // deploy from a repository AppCrane clones and pin to an exact commit, so a
 // rebuild needs no write to it. The guard that keeps a rebuild from shipping
@@ -27,7 +32,7 @@ import { trackJob, jobStarted, setJobDetail } from '../jobHealth.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
 import { deploymentCommit, isFullSha } from './commits.js';
 import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
-import { compareVersions, branchOf, RUNTIMES } from './runtimeAdvisories.js';
+import { compareVersions, branchOf, RUNTIMES, kindOfAdvisories } from './runtimeAdvisories.js';
 import { UnsupportedRegistry } from './runtimeRegistry.js';
 import { sendRuntimePatchMail, notifyAdminsOfAdvisories } from './runtimeMail.js';
 
@@ -121,9 +126,10 @@ async function transientBlock(db, app, d) {
   return null;
 }
 
-async function stillAllowed(db, app, d) {
+async function stillAllowed(db, app, d, run) {
   const eff = effectiveForApp(db, app);
   if (!eff.enabled) return `auto-patch was turned off while this run was in progress (${eff.reason})`;
+  if (run && kindOfAdvisories(run.advisory_key) === 'security-release' && !eff.policy.security_releases) return 'automatic rebuilds for security releases were turned off while this run was in progress';
   if (await d.restoreInProgress(app.slug)) return 'a database restore started while this run was in progress';
   return null;
 }
@@ -137,6 +143,7 @@ function personReason(db, app, row, kind) {
   if (!row.base_image) return 'AppCrane does not know which base image this release was built on: redeploy it so the base is recorded';
   const eff = effectiveForApp(db, app);
   if (!eff.enabled) return `auto-patch is off: ${eff.reason}`;
+  if (row.kind === 'security-release' && !eff.policy.security_releases) return `automatic rebuilds for security releases are off: rebuild the app on ${rtLabel(row.runtime)} ${row.fixed_version} or later`;
   return null;
 }
 
@@ -145,7 +152,8 @@ function personReason(db, app, row, kind) {
  * Rows: { app_id, slug, env, source, runtime, version, advisories, fixed_version,
  *   unsupported_branch, base_image, base_digest, image_id, handling: 'auto'|'person', why }.
  */
-export async function surveyRuntimes(db = getDb(), d = dep()) {
+export async function surveyRuntimes(db = getDb(), d = dep(), stats = {}) {
+  stats.checked = 0;
   const rows = [];
   const cache = new Map();
   const apps = db.prepare('SELECT * FROM apps ORDER BY id').all();
@@ -154,13 +162,15 @@ export async function surveyRuntimes(db = getDb(), d = dep()) {
     try { local = await d.usesLocalRepo(app); } catch (_) { local = false; }
     const kind = sourceKind(app, local);
     const envRows = {};
+    let checked = false;
     for (const env of ['production', 'sandbox']) {
       const dep_ = liveDeployment(db, app.id, env);
       if (!dep_) continue;
-      const probe = dep_.php_version || /php/i.test(dep_.base_image || '') ? ['php'] : [];
+      const probe = [...(dep_.php_version || /php/i.test(dep_.base_image || '') ? ['php'] : []), 'node'];
       let info;
       try { info = await d.inspect(app.slug, env, probe); } catch (_) { info = null; }
       if (!info?.runtime || !info.version) continue;
+      checked = true;
       const key = `${info.runtime}@${info.version}`;
       if (!cache.has(key)) {
         try { cache.set(key, await d.advisories(info.runtime, info.version)); } catch (e) { cache.set(key, null); log.warn(`[runtime-patch] advisories for ${key}: ${e.message}`); }
@@ -169,12 +179,14 @@ export async function surveyRuntimes(db = getDb(), d = dep()) {
       if (!adv?.affected) continue;
       const base = baseOf(info, dep_);
       envRows[env] = {
-        app_id: app.id, slug: app.slug, env, source: kind, runtime: info.runtime, version: info.version,
+        app_id: app.id, slug: app.slug, env, source: kind, kind: adv.kind, runtime: info.runtime, version: info.version,
         advisories: adv.advisories.map((a) => a.id), advisory_details: adv.advisories,
         fixed_version: adv.fixedVersion, unsupported_branch: adv.unsupportedBranch,
+        release_url: adv.advisories.find((a) => a.source === 'release')?.url || null,
         base_image: base?.image || null, base_digest: base?.digest || null, image_id: info.image_id, deployment_id: dep_.id,
       };
     }
+    if (checked) stats.checked++;
     if (envRows.production) {
       const why = personReason(db, app, envRows.production, kind);
       rows.push({ ...envRows.production, handling: why ? 'person' : 'auto', why: why || 'AppCrane rebuilds sandbox and production on the patched base' });
@@ -228,7 +240,9 @@ export function ensureRequest(db, app, run) {
   if (prior) return update(db, run, { request_id: prior.request_id }).request_id;
   const message = [
     requestTitle(run), '',
-    `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}, which has a remote-code-execution flaw (${run.advisory_key}).`,
+    kindOfAdvisories(run.advisory_key) === 'security-release'
+      ? `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}; a ${rtLabel(run.runtime)} security release (${run.fixed_version}) fixes this version.`
+      : `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}, which has a remote-code-execution flaw (${run.advisory_key}).`,
     run.fixed_version ? `- Fixed in: ${run.fixed_version}` : '- Fixed in: no release on this branch',
     run.base_image ? `- Base image: ${run.base_image}` : null,
     '- No code change is needed: the same commit is rebuilt on a patched runtime.',
@@ -251,7 +265,7 @@ function addNote(db, requestId, body, resolved) {
 function approvalDetail(db, run, outcome) {
   const preExisting = preExistingFindings(db, run.release_check_id);
   return {
-    actor: ACTOR, policy: POLICY_NAME, outcome, kind: 'runtime', advisory: run.advisory_key, runtime: run.runtime,
+    actor: ACTOR, policy: POLICY_NAME, outcome, kind: 'runtime', advisory_kind: kindOfAdvisories(run.advisory_key), advisory: run.advisory_key, runtime: run.runtime,
     from_version: run.from_version, to_version: run.to_version, fixed_version: run.fixed_version,
     base_image: run.base_image, from_digest: run.from_digest, to_digest: run.to_digest, commit: run.commit_sha,
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,
@@ -322,7 +336,13 @@ async function recordBase(db, d, slug, env, deploymentId) {
 async function runtimeOf(d, slug, env, runtime) {
   let ref = null;
   try { ref = await d.containerImage(slug, env); } catch (_) { ref = null; }
-  return { ref, version: ref ? await d.imageVersion(ref, runtime) : null };
+  let version = ref ? await d.imageVersion(ref, runtime) : null;
+  if (ref && !version) {
+    let info = null;
+    try { info = await d.inspect(slug, env, [runtime]); } catch (_) { info = null; }
+    if (info?.runtime === runtime) version = info.version;
+  }
+  return { ref, version };
 }
 
 const atLeast = (v, fixed) => { try { return !!v && compareVersions(v, fixed) >= 0; } catch (_) { return false; } };
@@ -403,7 +423,7 @@ async function execute(db, app, row, run, kind, d) {
     throw fallback(`release check #${rc.id} did not pass (${failing}); the rebuild is live in sandbox #${sandboxId} and production was not touched.`);
   }
 
-  const stop = await stillAllowed(db, app, d);
+  const stop = await stillAllowed(db, app, d, run);
   const prodNow = liveDeployment(db, app.id, 'production');
   const why = stop || (!prodNow || prodNow.id !== prodLive.id ? `production changed while this run was in progress (it now runs deployment #${prodNow?.id ?? 'none'})` : null);
   if (why) throw fallback(`${why}; nothing was promoted (the rebuild is live in sandbox #${sandboxId}).`);
@@ -544,7 +564,8 @@ export async function runRuntimePatchSweep(db = getDb()) {
   running = true;
   try {
     const d = dep();
-    const rows = await surveyRuntimes(db, d);
+    const stats = {};
+    const rows = await surveyRuntimes(db, d, stats);
     lastSurvey = { at: new Date(d.now()).toISOString(), rows };
     try { notifyAdminsOfAdvisories(db, rows); } catch (e) { log.warn(`[runtime-patch] admin notice failed: ${e.message}`); }
     const results = [];
@@ -557,7 +578,7 @@ export async function runRuntimePatchSweep(db = getDb()) {
       affected: rows.map(({ advisory_details, ...r }) => r),
       last: results.slice(-5),
     });
-    return { rows, results };
+    return { rows, results, checked: stats.checked };
   } finally {
     running = false;
   }

@@ -48,7 +48,7 @@ test('PHP2Shell matching table (OSV records)', async () => {
     ['7.4.33', true, null, true],
   ];
   for (const [v, affected, fixed, unsupported] of table) {
-    const r = await A.runtimeAdvisories('php', v, { osvRecords: OSV_PHP2SHELL, bundled: { advisories: [] } });
+    const r = await A.runtimeAdvisories('php', v, { osvRecords: OSV_PHP2SHELL, bundled: { advisories: [] }, releaseFn: async () => null });
     assert.equal(r.affected, affected, v);
     assert.equal(r.fixedVersion, fixed, v);
     assert.equal(r.unsupportedBranch, unsupported, v);

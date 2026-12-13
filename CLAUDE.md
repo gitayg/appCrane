@@ -151,3 +151,10 @@ the trial service. Tests generate throwaway pairs.
 - A migration file must match `^\d{3}-[a-z0-9-]+\.sql$` (`MIGRATION_NAME_RE` in server/db.js). Anything else in server/migrations is skipped with a warning at boot; `test/migration-filenames.test.js` fails if a shipped file does not match.
 - `scripts/check-route-authz.mjs --strict` (CI and the pre-commit hook): every route whose full path, mount prefix included, has `:slug`/`:appSlug`/`:app`/`:appId` needs `requireAppAccess`/`requireAppUser`/`requirePlatformAdmin` before its handler. An `:id` route whose handler SQL touches a table with `app_id`/`app_slug` needs a route-level guard or an `ID_ALLOWLIST` entry naming where the row's app is checked. Exceptions live in `ALLOWLIST`/`ID_ALLOWLIST` with a reason; stale entries fail. Since v2.158.7 it also fails on a router no mount can be traced to (mount it from server/index.js or a route file, or export it as a router variable or a local factory call) and on a route path or mount prefix it cannot read (write a literal, a file-level string constant, or an `export const` imported from a relative module); app params also include `:repo` and any `*Slug` / `*_slug` / `app_*` name.
 - Live egress tests give the Docker Desktop relay a per-process name (`_setRelayNameForTests` in services/egress/container.js); never `docker rm -f crane-egress-relay` from a test.
+
+## Runtime advisories read the release lists
+`runtimeAdvisories()` (server/services/autoPatch/) also asks nodejs.org / php.net for the
+line's latest security release (`runtimeReleases.js`, cached 1 h). A test that calls it
+with `osvRecords` still reaches the network unless it passes `releaseFn` (e.g.
+`async () => null`); a version that is not behind today will be behind after the next
+security release, so a test without it fails later rather than now.

@@ -49,7 +49,7 @@ function reset() {
     inspect: async (slug) => (S.containers[slug]
       ? { image_id: `sha256:img-${slug}`, runtime: 'node', version: S.containers[slug], version_source: 'image', base_image: BASES[slug], base_digest: OLD_DIGEST }
       : null),
-    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: [] }),
+    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: [], releaseFn: async () => null }),
     currentDigest: async () => NEW_DIGEST,
     containerImage: async (slug, env) => S.images[`${slug}/${env}`] || `appcrane-${slug}-${env}:aaaaaaaa`,
     imageVersion: async (_ref, runtime) => { assert.equal(runtime, 'node'); return S.rebuilt; },
@@ -84,7 +84,7 @@ function reset() {
 beforeEach(reset);
 
 test('advisory matching: a Node release line is its major, and EOL lines get no fix', async () => {
-  const at = async (v) => A.runtimeAdvisories('node', v, { osvRecords: [] });
+  const at = async (v) => A.runtimeAdvisories('node', v, { osvRecords: [], releaseFn: async () => null });
   assert.deepEqual(await at('22.22.0').then((r) => [r.affected, r.fixedVersion, r.unsupportedBranch]), [true, '22.23.4', false]);
   assert.deepEqual(await at('24.22.0').then((r) => [r.affected, r.fixedVersion, r.unsupportedBranch]), [true, '24.22.1', false]);
   assert.deepEqual(await at('26.12.0').then((r) => [r.affected, r.fixedVersion, r.unsupportedBranch]), [true, '26.12.1', false]);
