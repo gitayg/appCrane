@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
+import { PasswordInput } from '../secret/PasswordInput'
 import { errText } from './format'
 
 interface PullView {
@@ -109,7 +110,7 @@ export function GithubPullSettings({ slug }: { slug: string }) {
         <input className="am2-input" style={{ width: 160 }} value={branch} onChange={e => setBranch(e.target.value)} />
       </label>
       <label className="am2-row">Token
-        <input className="am2-input" type="password" autoComplete="off" style={{ flex: 1, minWidth: 220 }} value={token}
+        <PasswordInput label="GitHub token" className="am2-input" autoComplete="off" style={{ width: 360, maxWidth: '100%' }} value={token}
           placeholder={tokenAgain ? 'Token for the new repository' : v.has_token ? 'Saved (hidden). Type a new one to replace it' : 'GitHub token that can read the repository (optional for a public one)'}
           onChange={e => setToken(e.target.value)} />
         {v.has_token && <button className="btn btn-xs" disabled={busy} onClick={() => save({ token: null })}>Remove token</button>}

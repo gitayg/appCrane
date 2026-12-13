@@ -1,4 +1,7 @@
 {
+  "2.170.1": [
+    "The GitHub token box in an app's GitHub settings has the same show and hide button as every other password box."
+  ],
   "2.170.0": [
     "A platform admin can move an app whose code is still on GitHub onto this server, built from the version it is running now. It needs no GitHub token and no restart. AppCrane cannot tell whether GitHub has newer code, so it warns first, and the commit history is not kept.",
     "App owners can pull new code from GitHub with their own token, from any branch they choose, on demand or on a schedule. A pull goes to sandbox only and never overwrites work that exists only on AppCrane.",

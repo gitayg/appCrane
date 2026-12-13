@@ -54,7 +54,7 @@ test('the pull settings use the routes the server serves and never display a tok
   assert.match(pull, /adminApi\.get<PullView>\(`\/api\/apps\/\$\{encodeURIComponent\(slug\)\}\/github-pull\?check=1/);
   assert.match(pull, /adminApi\.put<PullView>\(`\/api\/apps\/\$\{encodeURIComponent\(slug\)\}\/github-pull`, body\)/);
   assert.match(pull, /adminApi\.post<PullResult>\(`\/api\/apps\/\$\{encodeURIComponent\(slug\)\}\/github-pull\/run`\)/);
-  assert.match(pull, /type="password"/);
+  assert.match(pull, /<PasswordInput label="GitHub token"/);
   assert.match(pull, /setToken\(''\)/);
   assert.doesNotMatch(pull, /v\.token\b|\.token\}/);
   assert.match(modal, /\{localRepo && \(isPlatformAdmin \|\| isOwner \|\| ctx\.canAdmin\) && \(/);
