@@ -130,7 +130,7 @@ interface PromptModal {
   limit?: AppsLimit | null
 }
 
-type SortKey = 'name' | 'visibility' | 'category' | 'ram' | 'cpu' | 'images' | 'storage'
+type SortKey = 'name' | 'code' | 'visibility' | 'category' | 'ram' | 'cpu' | 'images' | 'storage'
 
 type IngressType = 'http' | 'tcp' | 'dual'
 
@@ -391,7 +391,7 @@ export function Applications() {
   }, [metricsApp])
 
   // Filter / sort state for the table view (v1.27.41).
-  const [filter, setFilter] = useState({ vis: '', name: '', tag: '', ramMin: '', cpuMin: '' })
+  const [filter, setFilter] = useState({ vis: '', name: '', tag: '', code: '', ramMin: '', cpuMin: '' })
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' })
 
   // Tag editor: when user picks "+ New tag" in the Tag dropdown, switch
@@ -1150,8 +1150,9 @@ STEP 3 - In any terminal run \`claude\`, then paste:
       >{label}{sortArrow(key)}</th>
     )
   }
-  const filtersActive = !!(filter.vis || filter.tag || filter.name || filter.ramMin || filter.cpuMin)
-  function clearFilters() { setFilter({ vis: '', name: '', tag: '', ramMin: '', cpuMin: '' }) }
+  const codeLabel = (a: App) => (a.code_source && CODE_SOURCE_BADGE[a.code_source]?.label) || '~'
+  const filtersActive = !!(filter.code || filter.vis || filter.tag || filter.name || filter.ramMin || filter.cpuMin)
+  function clearFilters() { setFilter({ vis: '', name: '', tag: '', code: '', ramMin: '', cpuMin: '' }) }
 
   const filtered = apps.filter(a => {
     // v2.21.5: Manage is scoped to apps you actually own/admin. Global admins
@@ -1160,6 +1161,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
     if (!adminLike && a.app_role !== 'owner' && a.app_role !== 'admin') return false
     if (filter.vis  && visOf(a) !== filter.vis) return false
     if (filter.tag  && (a.category || '') !== filter.tag) return false
+    if (filter.code && (a.code_source || 'none') !== filter.code) return false
     if (filter.name && !(a.name || '').toLowerCase().includes(filter.name.toLowerCase())) return false
     if (filter.ramMin && ramOf(a) < Number(filter.ramMin)) return false
     if (filter.cpuMin && cpuOf(a) < Number(filter.cpuMin)) return false
@@ -1168,6 +1170,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
   const sorted = [...filtered].sort((x, y) => {
     let cmp = 0
     switch (sort.key) {
+      case 'code':       cmp = codeLabel(x).localeCompare(codeLabel(y)); break
       case 'name':       cmp = (x.name || '').toLowerCase().localeCompare((y.name || '').toLowerCase()); break
       case 'visibility': cmp = visOf(x).localeCompare(visOf(y)); break
       case 'category':   cmp = (x.category || '').localeCompare(y.category || ''); break
@@ -1356,6 +1359,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
               </th>
               <th></th>
               {sortTh('name', 'Name')}
+              {sortTh('code', 'Code')}
               <th className="apps-col-hideable">Description</th>
               {sortTh('visibility', 'Visibility', true)}
               {sortTh('category', 'Tag', true)}
@@ -1375,6 +1379,16 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                   type="text" placeholder="filter name…" aria-label="Filter by app name"
                   value={filter.name} onChange={e => setFilter(f => ({ ...f, name: e.target.value }))}
                 />
+              </th>
+              <th>
+                <select
+                  className="apps-filter-input" aria-label="Filter by where the code is stored"
+                  value={filter.code} onChange={e => setFilter(f => ({ ...f, code: e.target.value }))}
+                >
+                  <option value="">all</option>
+                  {(Object.keys(CODE_SOURCE_BADGE) as CodeSource[]).map(k => <option key={k} value={k}>{CODE_SOURCE_BADGE[k].label}</option>)}
+                  <option value="none">no repository</option>
+                </select>
               </th>
               <th className="apps-col-hideable"></th>
               <th className="apps-col-hideable">
@@ -1420,7 +1434,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
           <tbody>
             {!loaded && Array.from({ length: 6 }).map((_, i) => (
               <tr key={`skel-${i}`} aria-hidden="true">
-                <td colSpan={12}>
+                <td colSpan={13}>
                   <span className="apps-skel" style={{ width: `${70 - i * 6}%` }} />
                 </td>
               </tr>
@@ -1483,19 +1497,6 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                           onSave={v => saveName(app.slug, v)}
                           inputStyle={{ minWidth: 130, flex: 1 }}
                         />
-                        {app.code_source && CODE_SOURCE_BADGE[app.code_source] && (
-                          <span
-                            title={CODE_SOURCE_BADGE[app.code_source].title}
-                            style={{
-                              fontSize: '.65rem', fontWeight: 600, letterSpacing: '.3px',
-                              padding: '2px 6px', borderRadius: 3,
-                              color: CODE_SOURCE_BADGE[app.code_source].color,
-                              background: CODE_SOURCE_BADGE[app.code_source].bg,
-                              border: `1px solid ${CODE_SOURCE_BADGE[app.code_source].border}`,
-                              whiteSpace: 'nowrap',
-                            }}
-                          >{CODE_SOURCE_BADGE[app.code_source].label}</span>
-                        )}
                         {mcpActive[app.slug] && (
                           <span
                             title={`MCP active — ${mcpActive[app.slug].calls} call(s) in last 5min, latest ${serverDate(mcpActive[app.slug].last_at).toLocaleTimeString()}`}
@@ -1550,6 +1551,21 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                           >:{app.pending_port_release} still open ⚠</button>
                         )}
                       </div>
+                    </td>
+                    <td>
+                      {app.code_source && CODE_SOURCE_BADGE[app.code_source] ? (
+                          <span
+                            title={CODE_SOURCE_BADGE[app.code_source].title}
+                            style={{
+                              fontSize: '.65rem', fontWeight: 600, letterSpacing: '.3px',
+                              padding: '2px 6px', borderRadius: 3,
+                              color: CODE_SOURCE_BADGE[app.code_source].color,
+                              background: CODE_SOURCE_BADGE[app.code_source].bg,
+                              border: `1px solid ${CODE_SOURCE_BADGE[app.code_source].border}`,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >{CODE_SOURCE_BADGE[app.code_source].label}</span>
+                        ) : <span style={{ color: 'var(--dim)' }} title="No code repository: this app runs a container image">—</span>}
                     </td>
                     <td className="apps-col-hideable">
                       <EditableCell
@@ -1680,7 +1696,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                   </tr>
                   {isExpanded && (
                   <tr key={`${app.slug}-actions`} className="apps-row-actions">
-                    <td colSpan={12} style={{ borderTop: 'none', paddingTop: 0, paddingBottom: 8 }}>
+                    <td colSpan={13} style={{ borderTop: 'none', paddingTop: 0, paddingBottom: 8 }}>
                       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', paddingLeft: 8, alignItems: 'center' }}>
                         {(app.owners?.length ? app.owners : app.owner ? [app.owner] : []).length > 0 ? (
                           <span
@@ -1808,7 +1824,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                   )}
                   {isExpanded && (
                     <tr key={`${app.slug}-envs`} className="apps-row-drill">
-                      <td colSpan={12}>
+                      <td colSpan={13}>
                         <div className="apps-drill-envs">
                           {(['sandbox', 'production'] as const).map(env => {
                             const liveVer = versions[app.slug]?.[env === 'production' ? 'prod' : 'sand']
@@ -1893,7 +1909,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                   )}
                   {isExpanded && activeEnv && (
                     <tr key={`${app.slug}-evars`}>
-                      <td colSpan={12} className="evars-panel">
+                      <td colSpan={13} className="evars-panel">
                         <div style={{ fontWeight: 600, fontSize: '.78rem', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--dim)' }}>
                           {activeEnv === 'production' ? 'Production' : 'Sandbox'} Env Vars · {app.name}
                         </div>
@@ -1905,7 +1921,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
               )
             })}
             {loaded && sorted.length === 0 && (
-              <tr><td colSpan={12} style={{ textAlign: 'center', color: 'var(--dim)', padding: 24 }}>
+              <tr><td colSpan={13} style={{ textAlign: 'center', color: 'var(--dim)', padding: 24 }}>
                 {filtersActive ? (
                   <>No apps match the current filters. <button className="btn btn-xs" onClick={clearFilters} style={{ marginLeft: 6 }}>Clear filters</button></>
                 ) : 'No applications yet.'}

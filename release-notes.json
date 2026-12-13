@@ -1,4 +1,7 @@
 {
+  "2.170.3": [
+    "The Manage list has a Code column that shows where each app's code is kept (on this server, GitHub with a token, a GitHub App, public GitHub, or none for image apps). It can be sorted and filtered."
+  ],
   "2.170.2": [
     "Updating from the command line as root, on a server where another user owns AppCrane, is now refused with a clear message. Before, it left files that made the next update from the dashboard fail with a permission error."
   ],
