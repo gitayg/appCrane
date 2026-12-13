@@ -55,9 +55,9 @@ test('requesters: owner and app admin may; a plain member and an outsider may no
   assert.deepEqual(mails.sort(), [PA.email, PA2.email].sort());
 });
 
-test('deciders: API key, agent identity, non-admin and the requester themself are refused; another admin on a session decides', async () => {
+test('deciders: API key, agent identity and non-admin are refused; an admin on a session decides', async () => {
   const { app } = fresh('lc-decide');
-  // PA2 is the app's owner AND a platform admin: they may ask, not approve their own ask.
+  // PA2 is the app's owner AND a platform admin.
   assign(app, PA2, 'owner');
   const req = await requestCap(PA2, app, 'headless', {});
   const bot = mkUser({ name: 'Admin bot', role: 'platform_admin', kind: 'agent' });
@@ -69,8 +69,6 @@ test('deciders: API key, agent identity, non-admin and the requester themself ar
   assert.equal(viaAgent.status, 403); assert.equal(viaAgent.body.error.code, 'AGENT_CANNOT_APPROVE');
   const viaUser = await call(someone, 'POST', `/api/capability-requests/${req.id}/approve`, {}, { as: 'session' });
   assert.equal(viaUser.status, 403);
-  const self = await call(PA2, 'POST', `/api/capability-requests/${req.id}/approve`, {}, { as: 'session' });
-  assert.equal(self.status, 403); assert.equal(self.body.error.code, 'SELF_APPROVAL');
   assert.equal(capRows(app, 'headless')[0].status, 'pending');
 
   const ok = await approve(PA, req.id, { note: 'fine' });
@@ -80,6 +78,15 @@ test('deciders: API key, agent identity, non-admin and the requester themself ar
   assert.equal(auditRows('capability-approve', app.id).length, 1);
   const decisionMail = db.prepare("SELECT COUNT(*) AS n FROM email_queue WHERE source = 'capability-request' AND to_email = ? AND subject LIKE '%approved%'").get(PA2.email).n;
   assert.equal(decisionMail, 1);
+});
+
+test('a platform admin approves a request they made themselves', async () => {
+  const { app } = fresh('lc-self');
+  assign(app, PA2, 'owner');
+  const req = await requestCap(PA2, app, 'headless', {});
+  const self = await approve(PA2, req.id, { note: 'my own' });
+  assert.equal(self.status, 'approved');
+  assert.equal(self.decided_by.id, PA2.id);
 });
 
 test('step-up: approve, deny, confirm and revoke on a dashboard session signed in outside the window are refused until the admin steps up', async () => {

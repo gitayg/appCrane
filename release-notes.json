@@ -1,4 +1,7 @@
 {
+  "2.170.4": [
+    "A platform admin can approve a capability request they made themselves; no second admin is needed. Agents and API keys still cannot approve, and approving still asks you to confirm your sign-in."
+  ],
   "2.170.3": [
     "The Manage list has a Code column that shows where each app's code is kept (on this server, GitHub with a token, a GitHub App, public GitHub, or none for image apps). It can be sorted and filtered."
   ],

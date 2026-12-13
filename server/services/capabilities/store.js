@@ -194,8 +194,9 @@ export function cancelRequest(db, { app, user, id }) {
 }
 
 /**
- * The approver: a human platform admin signed in to the dashboard, never the
- * person who asked. `channel` is 'session' only for an identity-session
+ * The approver: a human platform admin signed in to the dashboard. A platform
+ * admin may approve a request they made themselves (operator decision, v2.170.4):
+ * they could set the capability directly anyway. `channel` is 'session' only for an identity-session
  * request; an API key is how a script or an agent acts as a person, and MCP
  * has no approve tool at all.
  */
@@ -204,7 +205,6 @@ export function assertApprover(user, row, { channel, viewAs = false } = {}) {
   if (user.kind === 'agent') throw forbidden('An agent identity can request a capability but never approve one.', 'AGENT_CANNOT_APPROVE');
   if (channel !== 'session') throw forbidden('Capability decisions are made signed in to the dashboard, not with an API key.', 'APPROVAL_REQUIRES_SESSION');
   if (viewAs) throw forbidden('Leave View as before deciding a capability request.', 'APPROVAL_REQUIRES_SESSION');
-  if (row && row.requested_by != null && row.requested_by === user.id) throw forbidden('Nobody approves their own capability request: another platform admin decides it.', 'SELF_APPROVAL');
 }
 
 export function decideRequest(db, { id, user, approve, scope, expiresInDays, note, channel, viewAs }) {
