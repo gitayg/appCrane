@@ -4,7 +4,7 @@
 // PATH pointing into it, an update reset that tree instead of the live one.
 // So the update compares the two and refuses when they differ.
 import { execFileSync } from 'child_process';
-import { readlinkSync, realpathSync } from 'fs';
+import { readlinkSync, realpathSync, statSync } from 'fs';
 import { dirname } from 'path';
 
 /** Parse `systemctl show -p LoadState -p WorkingDirectory -p ExecStart -p MainPID` output. */
@@ -56,4 +56,18 @@ export function wrongCheckout(projectDir, svc) {
   if (real(svc.dir) === real(projectDir)) return null;
   return `This crane CLI belongs to ${real(projectDir)}, but appcrane.service runs ${svc.dir}. Nothing was changed. ` +
     `Run the update from the live install (${svc.dir}/bin/deployhub.js update) and point the crane command there.`;
+}
+
+/**
+ * null, or the refusal text when root updates a checkout another user owns.
+ * git and npm then leave root-owned files in the checkout and in that user's
+ * npm cache, and the next self-update, which runs as that user, fails with
+ * EACCES (app.opswat.com, 2026-12-13).
+ */
+export function rootOnOthersCheckout(projectDir, { uid = process.getuid?.(), ownerOf = (p) => statSync(p).uid } = {}) {
+  if (uid !== 0) return null;
+  const owner = ownerOf(projectDir);
+  if (owner === 0) return null;
+  return `${projectDir} belongs to another user (uid ${owner}), and an update run as root leaves files that user cannot write, which breaks the next update from the dashboard. Nothing was changed. ` +
+    'Run crane update as that user, without sudo; the steps that need root use sudo by themselves.';
 }

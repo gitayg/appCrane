@@ -1,4 +1,7 @@
 {
+  "2.170.2": [
+    "Updating from the command line as root, on a server where another user owns AppCrane, is now refused with a clear message. Before, it left files that made the next update from the dashboard fail with a permission error."
+  ],
   "2.170.1": [
     "The GitHub token box in an app's GitHub settings has the same show and hide button as every other password box."
   ],

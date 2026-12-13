@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, symlinkSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseUnit, serviceInstall, wrongCheckout } from '../server/services/serviceInstall.js';
+import { parseUnit, serviceInstall, wrongCheckout, rootOnOthersCheckout } from '../server/services/serviceInstall.js';
 
 // 2026-12-01: `crane` on PATH still pointed into a retired checkout, and
 // `crane update` reset that tree to the new release instead of the live one.
@@ -41,4 +41,15 @@ test('crane update checks the checkout before it fetches, and uses the running s
   assert.ok(check > 0 && check < update.indexOf("execFileSync('git', ['fetch', 'origin']"), 'the check runs before anything changes');
   assert.match(update.slice(check, check + 200), /if \(wrong\) \{ out\.err\(wrong\); process\.exit\(1\); \}/);
   assert.match(update, /const svcNode = svc\?\.node \|\| serviceNode\(\);/);
+});
+
+test('root may not update a checkout another user owns; its owner and a root-owned install go ahead', () => {
+  assert.match(rootOnOthersCheckout('/home/ubuntu/appCrane', { uid: 0, ownerOf: () => 1000 }), /belongs to another user \(uid 1000\).*Nothing was changed\. Run crane update as that user, without sudo/);
+  assert.equal(rootOnOthersCheckout('/home/ubuntu/appCrane', { uid: 1000, ownerOf: () => 1000 }), null);
+  assert.equal(rootOnOthersCheckout('/root/appCrane', { uid: 0, ownerOf: () => 0 }), null);
+  const src = readFileSync(new URL('../cli/index.js', import.meta.url), 'utf8');
+  const update = src.slice(src.indexOf(".command('update')"), src.indexOf('// ── Caddy'));
+  const check = update.indexOf('rootOnOthersCheckout(projectDir)');
+  assert.ok(check > 0 && check < update.indexOf("execFileSync('git', ['fetch', 'origin']"), 'the check runs before anything changes');
+  assert.match(update.slice(check, check + 120), /if \(asRoot\) \{ out\.err\(asRoot\); process\.exit\(1\); \}/);
 });

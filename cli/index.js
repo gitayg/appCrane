@@ -306,10 +306,12 @@ program
 
       // Only the checkout appcrane.service runs may be updated: a retired copy
       // with the CLI still on PATH would otherwise be reset instead.
-      const { serviceInstall, wrongCheckout } = await import('../server/services/serviceInstall.js');
+      const { serviceInstall, wrongCheckout, rootOnOthersCheckout } = await import('../server/services/serviceInstall.js');
       const svc = serviceInstall();
       const wrong = wrongCheckout(projectDir, svc);
       if (wrong) { out.err(wrong); process.exit(1); }
+      const asRoot = rootOnOthersCheckout(projectDir);
+      if (asRoot) { out.err(asRoot); process.exit(1); }
 
       const fromVersion = readVersion();
       out.info(`Current version: v${fromVersion}`);
