@@ -134,7 +134,8 @@ test('the dashboard recognises BUILDS_IN_FLIGHT and shows the dialog', () => {
 
 test('Force update posts with ?force=1', () => {
   assert.match(LAYOUT, /function forceSelfUpdate\(\)[^]*?attemptSelfUpdate\(true\)/);
-  assert.match(LAYOUT, /adminApi\.post\(`\/api\/self-update\$\{force \? '\?force=1' : ''\}`/);
+  assert.match(LAYOUT, /const q = \[force \? 'force=1' : '', rebootAfterUpdate\.current \? 'reboot=1' : ''\]\.filter\(Boolean\)\.join\('&'\)/);
+  assert.match(LAYOUT, /adminApi\.post\(`\/api\/self-update\$\{q \? `\?\$\{q\}` : ''\}`/);
 });
 
 test('a dropped connection after the update starts means reconnecting, not failure', () => {

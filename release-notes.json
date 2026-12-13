@@ -1,6 +1,9 @@
 {
+  "2.166.1": [
+    "No change in what you see: this release corrects the wording of the 2.166.0 notes, so the update that keeps the web server, Node and pending reboots in order can be installed."
+  ],
   "2.166.0": [
-    "Updating AppCrane now also keeps the server's web server and Node.js up to date. Caddy is upgraded to the latest release in its package repository: before, it stayed on whatever version the server was installed with, and two servers were still on versions with fixed security flaws, including one in the sign-in check every app uses. The new Caddy must accept this server's configuration before it replaces the old one, and if it does not start, the previous version is put back.",
+    "Updating AppCrane now also keeps the server's web server and Node up to date. Caddy is upgraded to the latest release in its package repository: before, it stayed on whatever version the server was installed with, and two servers were still on versions with fixed security flaws, including one in the sign-in check every app uses. The new Caddy must accept this server's configuration before it replaces the old one, and if it does not start, the previous version is put back.",
     "Node is now compared with the newest security release that nodejs.org lists for its version line, so a security release AppCrane does not yet know about is still installed. Previously only a built-in list was checked, and it missed the 9 December 2026 release.",
     "When the server has a system update waiting for a reboot (a new kernel or C library), the dashboard shows \"Server reboot needed\" under the version. Updating AppCrane asks whether to reboot once the new version is confirmed healthy and no deployment is running; every app is down for a few minutes. On the server, crane update reboots on its own unless you pass --no-reboot, and crane host-update does only this step. The reboot is given a one-minute warning and is refused if Docker, Caddy or AppCrane would not start again by themselves."
   ],
