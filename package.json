@@ -1,6 +1,6 @@
 {
   "name": "appcrane",
-  "version": "2.171.2",
+  "version": "2.172.0",
   "engines": {
     "node": ">=24 <25"
   },

@@ -106,7 +106,8 @@ export function normalizeRef(ref) {
   if (at >= 0) { digest = rest.slice(at + 1); rest = rest.slice(0, at); }
   const parts = rest.split('/');
   let registry = 'docker.io';
-  if (parts.length > 1 && (parts[0].includes('.') || parts[0].includes(':') || parts[0] === 'localhost')) registry = parts.shift();
+  if (parts.length > 1 && (parts[0].includes('.') || parts[0].includes(':') || parts[0] === 'localhost')) registry = parts.shift().toLowerCase();
+  if (registry === 'index.docker.io') registry = 'docker.io';
   let last = parts.pop();
   let tag = null;
   const colon = last.lastIndexOf(':');

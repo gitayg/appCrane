@@ -84,6 +84,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { posix } from 'path';
 import { lstat } from 'fs/promises';
+import { HELPER_IMAGE } from './volumeHelper.js';
+import { OOM_APP_FLAG } from './oomPriority.js';
+import { CPU_APP_FLAG } from './cpuPriority.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -414,14 +417,85 @@ export function gvisorFilestoreCandidates({ key, upperDir, dockerRoot }) {
   return out;
 }
 
-async function measureFilestore(name, key) {
-  const fmt = async (args) => {
-    const { stdout } = await execFileAsync('docker', args, { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
-    return (stdout || '').trim();
-  };
+// The key the helper may put into a mount source: exactly what the containerd
+// snapshotter names the directory (64 lowercase hex, measured). GVISOR_FILESTORE_RE
+// accepts a wider range for recognising the diff entry; nothing that wide reaches
+// a docker argument. Hex only, so no '/', '..', ':' or ',' can ride along.
+export const GVISOR_HELPER_KEY_RE = /^[0-9a-f]{64}$/;
+
+const HELPER_MOUNT_POINT = '/m';
+
+/** A host directory the helper may bind read-only: absolute, normalised, and
+ *  free of the characters `-v` splits on. */
+function helperDirOk(dir) {
+  return typeof dir === 'string' && dir.startsWith('/') && posix.normalize(dir) === dir
+    && !dir.endsWith('/') && !/[:,\n\0]/.test(dir) && !dir.split('/').includes('..');
+}
+
+/**
+ * The docker argv that reads one filestore's allocated size through Docker, for
+ * a server that may talk to Docker but may not read /var/lib/docker (systemd
+ * User= in the docker group: lstat there is EACCES). No shell: busybox's own
+ * `stat` is the entrypoint and the file name a separate argument. Mounts only
+ * the directory that holds the file, read-only, on a read-only root, with no
+ * network and no capabilities but DAC_READ_SEARCH (stat needs only to search
+ * the directory). runc, not the host default: under gVisor the stat answer
+ * would be the sandbox's view of the file, not the host's block count.
+ * Returns null when the key or directory is not one the helper may touch.
+ */
+export function gvisorFilestoreHelperArgs({ dir, key, image = HELPER_IMAGE }) {
+  if (!GVISOR_HELPER_KEY_RE.test(String(key))) return null;
+  if (!helperDirOk(dir)) return null;
+  return [
+    'run', '--rm',
+    OOM_APP_FLAG,
+    CPU_APP_FLAG,
+    '--pull', 'never',
+    '--runtime', 'runc',
+    '--network', 'none',
+    '--read-only',
+    '--user', '0:0',
+    '--security-opt', 'no-new-privileges',
+    '--cap-drop', 'ALL',
+    '--cap-add', 'DAC_READ_SEARCH',
+    '--pids-limit', '8',
+    '--memory', '16m',
+    '--label', 'appcrane.filestore-probe=1',
+    '-v', `${dir}:${HELPER_MOUNT_POINT}:ro`,
+    '--entrypoint', 'stat',
+    image,
+    '-c', '%b %B %F', `${HELPER_MOUNT_POINT}/.gvisor.filestore.${key}`,
+  ];
+}
+
+/** `stat -c '%b %B %F'` -> allocated bytes, or an error. Units as the direct
+ *  path: blocks times the size stat says a block is (512 on Linux). */
+export function parseFilestoreStat(stdout) {
+  const m = /^(\d+) (\d+) (.+)$/.exec(String(stdout || '').trim());
+  if (!m) return { error: `unexpected stat output ${JSON.stringify(String(stdout || '').trim().slice(0, 80))}` };
+  if (!/^regular (empty )?file$/.test(m[3])) return { error: 'not a regular file' };
+  return { bytes: Number(m[1]) * Number(m[2]) };
+}
+
+const firstLine = (e) => String(e?.stderr || e?.message || e).trim().split('\n')[0].slice(0, 200);
+
+async function defaultDockerExec(args, opts) {
+  const { stdout } = await execFileAsync('docker', args, opts);
+  return stdout || '';
+}
+
+// The helper runs with --pull never; the image is the pinned one the volume
+// helper already uses, pulled by digest when this host does not have it yet.
+async function defaultEnsureImage() {
+  const { ensureHelperImage } = await import('./docker.js');
+  await ensureHelperImage();
+}
+
+export async function measureFilestore(name, key, { exec = defaultDockerExec, lstatFn = lstat, ensureImage = defaultEnsureImage } = {}) {
+  const fmt = async (args) => String(await exec(args, { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 1024 * 1024 })).trim();
   let runtime = '';
   try { runtime = await fmt(['inspect', name, '--format', '{{.HostConfig.Runtime}}']); } catch (e) {
-    return { error: `could not read the container runtime (${String(e.stderr || e.message || e).trim().split('\n')[0].slice(0, 200)})` };
+    return { error: `could not read the container runtime (${firstLine(e)})` };
   }
   // Only runsc writes a filestore. Under any other runtime an entry with this
   // name is the app's own file (possibly a symlink to a host path), so it is
@@ -433,14 +507,38 @@ async function measureFilestore(name, key) {
   let dockerRoot = '';
   try { dockerRoot = await fmt(['info', '--format', '{{.DockerRootDir}}']); } catch (_) { dockerRoot = ''; }
   let lastErr = 'no candidate path';
+  const denied = [];
   for (const p of gvisorFilestoreCandidates({ key, upperDir, dockerRoot })) {
     try {
-      const st = await lstat(p);
+      const st = await lstatFn(p);
       if (!st.isFile()) { lastErr = 'not a regular file'; continue; }
       return { bytes: Number(st.blocks) * 512 };
     } catch (e) {
       lastErr = e.code || e.message;
+      if (e.code === 'EACCES' || e.code === 'EPERM') denied.push(posix.dirname(p));
     }
+  }
+  // Only when this process may not read the path: a root server keeps the
+  // direct read, and a missing file is not retried through Docker.
+  if (denied.length) {
+    let helperErr = '';
+    let imageErr = '';
+    try { await ensureImage(); } catch (e) { imageErr = `the helper image is not available (${firstLine(e)})`; }
+    if (imageErr) helperErr = imageErr;
+    else for (const dir of denied) {
+      const args = gvisorFilestoreHelperArgs({ dir, key });
+      if (!args) { helperErr = 'the filestore key or directory is not one AppCrane will mount'; continue; }
+      try {
+        const r = parseFilestoreStat(await exec(args, { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 64 * 1024 }));
+        if (r.error) { helperErr = r.error; continue; }
+        return { bytes: r.bytes };
+      } catch (e) {
+        helperErr = e?.killed && e?.signal
+          ? `the helper did not finish within ${Math.round(INSPECT_TIMEOUT_MS / 1000)} s`
+          : firstLine(e);
+      }
+    }
+    lastErr = `${lastErr}; reading it through Docker also failed: ${helperErr}`;
   }
   return { error: `gVisor keeps this container's root-filesystem writes in one file, and AppCrane could not read its size (${lastErr})` };
 }

@@ -28,6 +28,7 @@ import { sendAutoPatchMail, runLockfiles, runClassification } from './mail.js';
 import { deploymentCommit, isFullSha } from './commits.js';
 import { AUTO_PATCH_DELTA, preExistingFindings, compareSandboxScans } from '../releaseCheck.js';
 import { NO_PRODUCTION, liveDeployment, productionAppeared } from './sandboxOnly.js';
+import { unsupportedEcosystem, registryName, bareVersion, toolVersion, locateProjects, bumpProjects, describeMoved } from './ecosystemPlan.js';
 
 export const ACTOR = 'AppCrane auto-patch';
 export const SWEEP_MS = 15 * 60 * 1000;
@@ -41,9 +42,15 @@ const defaults = {
   healthSettleMs: 5 * 60 * 1000,
   fetchAdvisories: async (ids) => (await import('../appScan.js')).fetchAdvisories(ids),
   queryOsv: async (pkgs) => (await import('../appScan.js')).queryOsv(pkgs),
-  versionInfo: async (name, version) => (await import('./registry.js')).npmVersionInfo(name, version),
-  versionList: async (name) => (await import('./registry.js')).npmVersionList(name),
+  versionInfo: async (name, version, ecosystem = 'npm') => (ecosystem === 'npm'
+    ? (await import('./registry.js')).npmVersionInfo(name, version)
+    : (await import('./ecoRegistry.js')).versionInfoFor(ecosystem, name, version)),
+  versionList: async (name, ecosystem = 'npm', opts = {}) => (ecosystem === 'npm'
+    ? (await import('./registry.js')).npmVersionList(name)
+    : (await import('./ecoRegistry.js')).versionListFor(ecosystem, name, opts)),
   runBump: async (a) => (await import('./npmBump.js')).runNpmBump(a),
+  runGoBump: async (a) => (await import('./goBump.js')).runGoBump(a),
+  runCargoBump: async (a) => (await import('./cargoBump.js')).runCargoBump(a),
   branchHead: async (app, branch) => (await import('../managedRepo.js')).localBranchHeadSha(app, branch),
   readFile: async (app, path, branch) => (await import('../managedRepo.js')).readManagedRepoFile(app, path, { branch }),
   listDir: async (app, dir, branch) => (await import('../managedRepo.js')).listManagedRepoDir(app, dir, { branch }),
@@ -178,6 +185,7 @@ function approvalDetail(db, run, outcome) {
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,
     release_check_id: run.release_check_id, request_id: run.request_id, run_id: run.id, reason: run.reason || null,
     ...(runLockfiles(run).length ? { lockfiles: runLockfiles(run) } : {}),
+    ...(run.also_moved ? { also_moved: run.also_moved } : {}),
     ...(preExisting.length ? { pre_existing_findings: preExisting } : {}),
   };
 }
@@ -211,7 +219,8 @@ function finish(db, app, run, outcome, now = Date.now()) {
       : status === 'awaiting_approval'
         ? `${ACTOR} prepared ${run.package} ${run.from_version} → ${run.to_version} (commit ${String(run.commit_sha).slice(0, 12)}): ${run.reason} Production changes when both have approved on the app's page.`
         : `${ACTOR} did not apply this fix: ${run.reason} The request is back on the human flow.`;
-  addNote(db, run.request_id, head, status === 'applied' || status === 'applied_sandbox');
+  const moved = run.also_moved && run.commit_sha ? ` The resolver also moved what the fixed version requires: ${run.also_moved}.` : '';
+  addNote(db, run.request_id, head + moved, status === 'applied' || status === 'applied_sandbox');
   sendAutoPatchMail(db, app, run);
   return run;
 }
@@ -315,19 +324,32 @@ async function execute(db, app, req, run, key, d) {
   update(db, run, { classification_json: JSON.stringify(cls) });
   if (!cls.eligible) throw ineligible(cls.reason);
 
-  if (key.ecosystem !== 'npm') throw fallback(`${key.ecosystem} is not auto-patched; only npm (package-lock.json) is.`);
+  const eco = key.ecosystem;
+  const unsupported = unsupportedEcosystem(eco);
+  if (unsupported) throw fallback(unsupported);
   if (!finding.fixed) throw fallback('OSV publishes no fixed version for this advisory.');
+  if (eco === 'Go' && /\+incompatible$/.test(String(finding.version))) throw fallback(`${key.name} ${finding.version} is a +incompatible (pre-modules) version; a person must apply this fix.`);
+  // Versions in OSV's form for the registry and the pick (Go without "v"),
+  // in the tool's form for the bump, the scan and the record (Go "v1.2.3").
+  const bare = (v) => bareVersion(eco, v);
+  const tool = (v) => toolVersion(eco, v);
+  const fixed = bare(finding.fixed);
+  const registry = registryName(eco);
+  const queryOsv = async (pkgs) => {
+    const r = await d.queryOsv(pkgs.map((p) => ({ ...p, ecosystem: eco, version: tool(p.version) })));
+    return r?.ok ? { ...r, findings: r.findings.map((f) => ({ ...f, version: bare(f.version) })) } : r;
+  };
 
-  const q = await d.queryOsv([{ name: key.name, version: finding.fixed, ecosystem: 'npm' }]);
-  if (!q.ok) throw defer(`OSV could not be asked about ${key.name}@${finding.fixed}; will retry`, RETRY_SOON_MS);
+  const q = await queryOsv([{ name: key.name, version: fixed }]);
+  if (!q.ok) throw defer(`OSV could not be asked about ${key.name}@${tool(fixed)}; will retry`, RETRY_SOON_MS);
 
   const cooldownMs = effectiveForApp(db, app).policy.cooldown_hours * 3600_000;
   let published, deprecated;
-  try { ({ published, deprecated } = await d.versionInfo(key.name, finding.fixed)); } catch (e) {
-    if (/not on the npm registry/.test(e.message)) throw fallback(e.message);
-    throw defer(`the npm registry did not say when ${key.name}@${finding.fixed} was published; will retry`, RETRY_SOON_MS);
+  try { ({ published, deprecated } = await d.versionInfo(key.name, fixed, eco)); } catch (e) {
+    if (/not on the npm registry/.test(e.message) || e.notPublished) throw fallback(e.message);
+    throw defer(`${registry} did not say when ${key.name}@${tool(fixed)} was published; will retry`, RETRY_SOON_MS);
   }
-  let target = finding.fixed;
+  let target = fixed;
   // A fix its own maintainers withdrew is not shipped (lodash 4.18.0: "Bad
   // release. Please use lodash@4.17.21 instead."); the next clean release in
   // the same major is, when OSV and the cooldown allow it. The same goes for a
@@ -335,11 +357,12 @@ async function execute(db, app, req, run, key, d) {
   const advisories = [...new Set(q.findings.flatMap((f) => f.ids))];
   if (deprecated || q.findings.length) {
     let versions;
-    try { versions = await d.versionList(key.name); } catch (e) {
-      throw defer(`the npm registry did not list the releases of ${key.name}; will retry`, RETRY_SOON_MS);
+    try { versions = await d.versionList(key.name, eco, { fixed }); } catch (e) {
+      if (e.notPublished) throw fallback(e.message);
+      throw defer(`${registry} did not list the releases of ${key.name}; will retry`, RETRY_SOON_MS);
     }
     const { pickReplacementVersion } = await import('./pickVersion.js');
-    const pick = await pickReplacementVersion({ name: key.name, fixed: finding.fixed, deprecated, advisories, versions, queryOsv: d.queryOsv, cooldownMs, now: d.now() });
+    const pick = await pickReplacementVersion({ name: key.name, fixed, deprecated, advisories, versions, queryOsv, cooldownMs, now: d.now(), ecosystem: key.ecosystem });
     if (!pick.ok && pick.kind === 'person') throw fallback(pick.reason);
     if (!pick.ok) {
       const o = defer(pick.reason, pick.retryAfterMs || RETRY_SOON_MS);
@@ -348,8 +371,9 @@ async function execute(db, app, req, run, key, d) {
     }
     target = pick.version;
     published = pick.published;
-    update(db, run, { to_version: target });
   }
+  target = tool(target);
+  update(db, run, { to_version: target });
   const readyAt = published.getTime() + cooldownMs;
   if (d.now() < readyAt) {
     const o = defer(`${key.name}@${target} was published ${published.toISOString()}; the policy waits ${cooldownMs / 3600_000}h, so it is applied after ${new Date(readyAt).toISOString()}.`, readyAt - d.now());
@@ -381,7 +405,8 @@ async function execute(db, app, req, run, key, d) {
   if (!exactCommit(tip, baseSha)) {
     throw fallback(`the branch has changes that are not in production (${branch} is at ${String(tip).slice(0, 12)}, production deployment #${base.id} runs ${baseSha.slice(0, 12)}); a person must promote them first.`);
   }
-  const found = await lockingNpmProjects({
+  const locate = eco === 'npm' ? lockingNpmProjects : (a) => locateProjects({ ...a, ecosystem: eco, target });
+  const found = await locate({
     name: key.name, version: finding.version,
     read: (path) => readJson(d, app, path, branch),
     list: async (dir) => { try { return await d.listDir(app, dir, branch); } catch (e) { if (e.code === 'FILE_NOT_FOUND' || e.status === 404) return null; throw e; } },
@@ -393,22 +418,35 @@ async function execute(db, app, req, run, key, d) {
   const before = sandboxOnly ? await d.sandboxBaseline(db, app) : null;
   if (before && !before.ok) throw defer(`sandbox could not be scanned before the fix (${before.error}); will retry`, RETRY_SOON_MS);
 
+  const admit = async (memoryMb, tool = 'npm') => {
+    try {
+      await d.admitHelper({ name: 'appcrane-auto-patch', memoryMb, cpus: 1, kind: 'auto-patch', slug: app.slug, appId: app.id, automatic: true, what: 'auto-patch', onWarn: 'silent' });
+    } catch (e) {
+      throw defer(`the server has no room for the ${tool} helper right now (${e.message}); will retry`, RETRY_SOON_MS);
+    }
+  };
   const bumped = [];
-  for (const p of projects) {
-    try {
-      await d.admitHelper({ name: 'appcrane-auto-patch', memoryMb: NPM_HELPER_MEMORY_MB, cpus: 1, kind: 'auto-patch', slug: app.slug, appId: app.id, automatic: true, what: 'auto-patch', onWarn: 'silent' });
-    } catch (e) {
-      throw defer(`the server has no room for the npm helper right now (${e.message}); will retry`, RETRY_SOON_MS);
+  let other = null;
+  if (eco === 'npm') {
+    for (const p of projects) {
+      await admit(NPM_HELPER_MEMORY_MB);
+      let after;
+      try {
+        after = await d.runBump({ packageJson: p.pkgText, packageLock: p.lockText, name: key.name, version: target, mode: p.mode, workspace: p.workspace });
+      } catch (e) {
+        throw fallback(`${e.message} (in ${p.lockPath})`);
+      }
+      const verdict = verifyNpmBump({ before: { packageJson: p.pkgText, packageLock: p.lockText }, after, name: key.name, fromVersion: finding.version, toVersion: target, mode: p.mode, workspace: p.workspace });
+      if (!verdict.ok) throw fallback(`the bump of ${p.lockPath} changed more than ${key.name}: ${verdict.problems.slice(0, 5).join('; ')}.`);
+      bumped.push({ ...p, after });
     }
-    let after;
-    try {
-      after = await d.runBump({ packageJson: p.pkgText, packageLock: p.lockText, name: key.name, version: target, mode: p.mode });
-    } catch (e) {
-      throw fallback(`${e.message} (in ${p.lockPath})`);
-    }
-    const verdict = verifyNpmBump({ before: { packageJson: p.pkgText, packageLock: p.lockText }, after, name: key.name, fromVersion: finding.version, toVersion: target, mode: p.mode });
-    if (!verdict.ok) throw fallback(`the bump of ${p.lockPath} changed more than ${key.name}: ${verdict.problems.slice(0, 5).join('; ')}.`);
-    bumped.push({ ...p, after });
+  } else {
+    other = await bumpProjects({
+      ecosystem: eco, projects, name: key.name, from: finding.version, to: target,
+      admit: (mb) => admit(mb, eco === 'Go' ? 'Go' : 'Cargo'), runGoBump: d.runGoBump, runCargoBump: d.runCargoBump,
+    });
+    if (!other.ok) throw fallback(other.reason);
+    if (other.moved.length) run.also_moved = describeMoved(other.moved);
   }
 
   const late = await transientBlock(db, app, d);
@@ -425,21 +463,22 @@ async function execute(db, app, req, run, key, d) {
     if (stop) throw fallback(`${stop}; nothing was changed.`);
   }
 
-  const files = [];
-  const original = [];
+  const files = other ? other.files : [];
+  const original = other ? other.original : [];
   for (const p of bumped) {
     files.push({ path: p.lockPath, content: p.after.packageLock });
     original.push({ path: p.lockPath, content: p.lockText });
-    if (p.mode === 'direct') {
+    if (p.mode === 'direct' || p.after.packageJson !== p.pkgText) {
       files.push({ path: p.pkgPath, content: p.after.packageJson });
       original.push({ path: p.pkgPath, content: p.pkgText });
     }
+    for (const m of p.after.manifests || []) { files.push({ path: m.path, content: m.content }); original.push({ path: m.path, content: m.before }); }
   }
   let pushed;
   try {
     pushed = await d.push(app, files, {
       branch, expectParent: tip, deployOnPush: false, actorId: null,
-      message: `${ACTOR}: bump ${key.name} ${finding.version} -> ${target} (${key.advisoryId})\n\nIn ${runLockfiles(run).join(', ')}.\nApproved by ${POLICY_NAME}.`,
+      message: `${ACTOR}: bump ${key.name} ${finding.version} -> ${target} (${key.advisoryId})\n\nIn ${runLockfiles(run).join(', ')}.\n${run.also_moved ? `Also moved by the resolver: ${run.also_moved}.\n` : ''}Approved by ${POLICY_NAME}.`,
     });
   } catch (e) {
     if (e.code === 'BRANCH_MOVED') throw defer(`the branch moved while the bump was prepared (${e.message}); will retry`, 10 * 60 * 1000);

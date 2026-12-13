@@ -5,9 +5,14 @@
 //
 // Every folder that locks the version is patched in one commit, or none is:
 // the first guardrail a folder fails refuses the whole run, naming the folder.
+//
+// An npm workspace root is one project: its package-lock.json covers every
+// member, so a member's package.json goes to the helper with the root's, and a
+// member that declares the package has its range bumped there. A lockfile
+// inside a member is not one npm reads, so it is never patched on its own.
 
 import { walkManifests } from '../manifestWalk.js';
-import { dependencyMode, NPM_REGISTRY } from './npmBump.js';
+import { dependencyMode, pinnedExactly, validMember, NPM_REGISTRY } from './npmBump.js';
 import { workspacePatterns, workspaceMember } from './workspaceMatch.js';
 import { classifySpec, PLAIN_VERSION } from './depSpec.js';
 
@@ -31,14 +36,14 @@ const LOCAL_RESOLVED = /^(?:file:|link:|\.{1,2}(?:\/|$)|\/)/;
  * Every entry counts, not only the vulnerable one: npm re-reads the whole tree.
  * Returns 'name (spec) in path' or null.
  */
-function unreachableDependency(kind, pkg, lock, pkgPath, lockPath) {
+function unreachableDependency(kind, pkg, lock, pkgPath, lockPath, workspaceKeys = new Set()) {
   for (const sec of DEP_SECTIONS) {
     for (const [dep, spec] of Object.entries(pkg?.[sec] || {})) {
       if (typeof spec === 'string' && classifySpec(spec) === kind) return `${dep} (${spec}) in ${pkgPath}`;
     }
   }
   for (const [key, v] of Object.entries(lock?.packages || {})) {
-    if (key === '') continue;
+    if (key === '' || workspaceKeys.has(key)) continue;
     if (kind === 'local') {
       if (v?.link === true) return `${key} (a link to ${v.resolved ?? 'a local folder'}) in ${lockPath}`;
       if (!key.includes('node_modules/')) return `${key} (a local folder package) in ${lockPath}`;
@@ -60,6 +65,49 @@ function unreachableDependency(kind, pkg, lock, pkgPath, lockPath) {
     return null;
   };
   return legacy(lock?.dependencies, '');
+}
+
+const isModulesKey = (k) => k.startsWith('node_modules/') || k.includes('/node_modules/');
+
+/**
+ * The members of the workspace rooted at p.dir, as its lockfile records them,
+ * with each member's package.json, and the lockfile keys that are the
+ * workspace itself (member folders and the links npm makes to them).
+ * @returns {Promise<{ members: Array<{ rel, path, text, pkg }>, keys: Set<string> } | { reason: string }>}
+ */
+async function workspaceOf({ p, pkg, pkgPath, read }) {
+  const patterns = workspacePatterns(pkg.workspaces);
+  if (!patterns) return { reason: `${pkgPath} has a workspaces field auto-patch cannot read; a person must apply this fix.` };
+  const bad = workspaceMember(patterns, '');
+  if (bad.unsupported) return { reason: `${pkgPath} has the workspace pattern ${JSON.stringify(bad.unsupported)}, which auto-patch does not understand; a person must apply this fix.` };
+  const recorded = p.lock?.packages?.['']?.workspaces;
+  if (!p.lock?.packages || !same(workspacePatterns(recorded), patterns)) {
+    return { reason: `${where(p.dir)} uses npm workspaces (${pkgPath}), but ${p.lockPath} was not written for them (its root entry lists ${JSON.stringify(recorded ?? null)}); a person must run npm install there first.` };
+  }
+  const keys = new Set();
+  const members = [];
+  for (const key of Object.keys(p.lock.packages)) {
+    if (key === '' || isModulesKey(key)) continue;
+    // A folder package outside the workspace patterns is a local dependency:
+    // left to the local-path refusal.
+    if (!workspaceMember(patterns, key).member) continue;
+    if (!validMember(key)) return { reason: `${p.lockPath} has the workspace member ${JSON.stringify(key)}, whose path auto-patch does not accept; a person must apply this fix.` };
+    const path = at(p.dir, `${key}/package.json`);
+    const text = await read(path);
+    if (text == null) return { reason: `${key}/ is a workspace member in ${p.lockPath} but the repository has no ${path}; a person must run npm install there first.` };
+    let mpkg;
+    try { mpkg = JSON.parse(text); } catch (e) { return { reason: `${path} is not valid JSON (${e.message}).` }; }
+    keys.add(key);
+    members.push({ rel: key, path, text, pkg: mpkg });
+  }
+  for (const [key, v] of Object.entries(p.lock.packages)) {
+    if (v?.link === true && keys.has(v.resolved)) keys.add(key);
+  }
+  return { members, keys };
+}
+
+function same(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Each folder above `dir`, root first: 'a/b/c' -> ['', 'a', 'a/b']. */
@@ -108,7 +156,11 @@ export async function lockingNpmProjects({ list, read, name, version }) {
     }
     let pkg;
     try { pkg = JSON.parse(pkgText); } catch (e) { return no(`${pkgPath} is not valid JSON (${e.message}).`); }
-    if (pkg?.workspaces) return no(`${where(p.dir)} uses npm workspaces (${pkgPath}), which are not auto-patched.`);
+    let ws = null;
+    if (pkg?.workspaces) {
+      ws = await workspaceOf({ p, pkg, pkgPath, read });
+      if (ws.reason) return no(ws.reason);
+    }
     if (p.dir) {
       for (const up of ancestors(p.dir)) {
         const text = await read(at(up, 'package.json'));
@@ -121,19 +173,43 @@ export async function lockingNpmProjects({ list, read, name, version }) {
         if (!patterns) return no(`${upJson} has a workspaces field auto-patch cannot read, so it cannot tell whether ${p.dir}/ is a member; a person must apply this fix.`);
         const m = workspaceMember(patterns, up ? p.dir.slice(up.length + 1) : p.dir);
         if (m.unsupported) return no(`${upJson} has the workspace pattern ${JSON.stringify(m.unsupported)}, which auto-patch does not understand, so it cannot tell whether ${p.dir}/ is a member; a person must apply this fix.`);
-        if (m.member) return no(`${p.dir}/ is a member of the npm workspace declared in ${upJson} (pattern ${JSON.stringify(m.pattern)}); workspaces are not auto-patched.`);
+        if (m.member) return no(`${p.dir}/ is a member of the npm workspace declared in ${upJson} (pattern ${JSON.stringify(m.pattern)}); npm installs it from ${at(up, LOCK)} and never reads ${p.lockPath}, so a person must decide what to do with that lockfile.`);
       }
     }
-    const local = unreachableDependency('local', pkg, p.lock, pkgPath, p.lockPath);
+    const wsKeys = ws?.keys || new Set();
+    const local = unreachableDependency('local', pkg, p.lock, pkgPath, p.lockPath, wsKeys)
+      || (ws?.members || []).map((m) => unreachableDependency('local', m.pkg, null, m.path, p.lockPath)).find(Boolean);
     if (local) return no(`${where(p.dir)} depends on a local path: ${local}. The npm helper sees only package.json and package-lock.json, so a person must apply this fix.`);
     if (p.vulnerable.some(([, v]) => typeof v.resolved === 'string' && !v.resolved.startsWith(NPM_REGISTRY))) {
       return no(`${name} in ${p.lockPath} resolves from a registry other than the public npm registry.`);
     }
-    const remote = unreachableDependency('remote', pkg, p.lock, pkgPath, p.lockPath);
+    const remote = unreachableDependency('remote', pkg, p.lock, pkgPath, p.lockPath, wsKeys)
+      || (ws?.members || []).map((m) => unreachableDependency('remote', m.pkg, null, m.path, p.lockPath)).find(Boolean);
     if (remote) return no(`${where(p.dir)} depends on a package from outside the public npm registry: ${remote}. The npm helper can reach only registry.npmjs.org, so a person must apply this fix.`);
     const mode = dependencyMode(pkg, name);
     if (!mode) return no(`${name} is declared in more than one dependency section or only as a peer dependency in ${pkgPath}.`);
-    projects.push({ dir: p.dir, lockPath: p.lockPath, pkgPath, pkgText, lockText: p.lockText, mode });
+    if (!ws) {
+      projects.push({ dir: p.dir, lockPath: p.lockPath, pkgPath, pkgText, lockText: p.lockText, mode });
+      continue;
+    }
+    const declarers = mode === 'direct' ? [''] : [];
+    for (const m of ws.members) {
+      const mm = dependencyMode(m.pkg, name);
+      if (!mm) return no(`${name} is declared in more than one dependency section or only as a peer dependency in ${m.path}.`);
+      if (mm === 'direct') declarers.push(m.rel);
+    }
+    const pins = declarers.map((d) => pinnedExactly(d === '' ? pkg : ws.members.find((m) => m.rel === d).pkg, name));
+    if (pins.some(Boolean) && !pins.every(Boolean)) {
+      return no(`${name} is pinned to an exact version in some package.json files of the workspace in ${where(p.dir)} and given a range in others; npm saves one style per run, so a person must apply this fix.`);
+    }
+    if (declarers.some((d) => d !== '') && typeof pkg?.overrides?.[name] === 'string' && !pkg.overrides[name].startsWith('$')) {
+      return no(`${pkgPath} overrides ${name} while a workspace member declares it; a person must update that override.`);
+    }
+    projects.push({
+      dir: p.dir, lockPath: p.lockPath, pkgPath, pkgText, lockText: p.lockText,
+      mode: declarers.length ? 'direct' : 'transitive',
+      workspace: { members: ws.members.map(({ rel, path, text }) => ({ rel, path, text })), declarers },
+    });
   }
   return { ok: true, projects, checked };
 }

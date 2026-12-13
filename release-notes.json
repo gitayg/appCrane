@@ -1,4 +1,10 @@
 {
+  "2.172.0": [
+    "Auto-patch now fixes Go, Rust and Python dependencies too, and npm apps that use workspaces, the same way as npm: sandbox first, scanned before and after, and a person when anything is out of the ordinary.",
+    "Runtime patching checks base images on any public registry (GitHub, Quay, Microsoft, Amazon, Google, GitLab and others), not only Docker Hub.",
+    "Apps under gVisor are no longer wrongly reported as at risk of losing data on servers where AppCrane runs as a regular user, which had sent their automatic fixes to a person.",
+    "Vulnerability scan results older than 400 days are cleaned up; each app's latest scan and any scan an alert points to are kept."
+  ],
   "2.171.2": [
     "The Reconcile badge counts only findings that need action: notices such as a health check paused because its environment was never deployed are left out."
   ],

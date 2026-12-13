@@ -33,6 +33,16 @@
 // first install runs without the override, and the restored package.json
 // carries the final spec (the old one would pin an exact old version back).
 // An object-form override is refused for a person.
+//
+// npm workspaces (measured with npm 11.19, 2026-12-13): one package-lock.json at
+// the workspace root covers every member. The helper gets the root
+// package.json, every member's package.json at its own path, and that one
+// lockfile. A dependency declared by members is bumped with
+// `npm install --package-lock-only <name>@<fixed> --workspace=<member>...`
+// (plus --include-workspace-root when the root declares it too), which changes
+// the range in those members' package.json and in their lockfile entries, and
+// the package's node_modules entry. A transitive one runs exactly as above at
+// the root: the restored root package.json drops the edge again.
 
 import { execFile, execFileSync } from 'child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync, mkdirSync } from 'fs';
@@ -52,13 +62,19 @@ const TIMEOUT_MS = 180_000;
 const NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/i;
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?$/;
 const OVERRIDE_RANGE_RE = /^[0-9A-Za-z.^~<>=|*+ -]+$/;
+// A workspace member's folder relative to the workspace root: plain segments,
+// never '.', '..' or an absolute path. It becomes a path in the scratch folder
+// and a --workspace argument.
+const MEMBER_RE = /^[A-Za-z0-9_@~][A-Za-z0-9._@~-]*(?:\/[A-Za-z0-9_@~][A-Za-z0-9._@~-]*)*$/;
+export const validMember = (rel) => typeof rel === 'string' && MEMBER_RE.test(rel) && !rel.split('/').some((s) => s === '.' || s === '..');
 
 const SCRIPT = [
   'set -eu',
   'cd /work',
-  'EXACT=""; if [ "${4:-}" = exact ]; then EXACT=--save-exact; fi',
-  'npm install --package-lock-only --ignore-scripts --no-audit --no-fund $EXACT "$1@$2"',
-  'if [ "$3" = transitive ]; then',
+  'NAME="$1"; VERSION="$2"; MODE="$3"; SAVE="$4"; shift 4',
+  'EXACT=""; if [ "$SAVE" = exact ]; then EXACT=--save-exact; fi',
+  'npm install --package-lock-only --ignore-scripts --no-audit --no-fund $EXACT "$NAME@$VERSION" "$@"',
+  'if [ "$MODE" = transitive ]; then',
   '  cp /work/orig/package.json /work/package.json',
   '  npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
   'fi',
@@ -70,13 +86,15 @@ export function assertBumpTarget(name, version) {
 }
 
 /** The docker argv. Asserted by the tests: confinement must not drift. */
-export function npmHelperArgs({ workDir, name, version, mode, containerName, network, proxyUrl, save = 'prefix' }) {
+export function npmHelperArgs({ workDir, name, version, mode, containerName, network, proxyUrl, save = 'prefix', workspaces = [] }) {
   assertBumpTarget(name, version);
   if (typeof network !== 'string' || !network) throw new Error('the npm helper needs its internal network');
   if (typeof proxyUrl !== 'string' || !/^http:\/\/[a-z0-9-]+:[0-9]+$/.test(proxyUrl)) throw new Error('the npm helper needs its egress proxy');
   if (!['direct', 'transitive'].includes(mode)) throw new Error(`unknown bump mode ${mode}`);
   if (!['exact', 'prefix'].includes(save)) throw new Error(`unknown save style ${save}`);
   if (typeof workDir !== 'string' || !workDir.startsWith('/') || workDir.includes(':')) throw new Error('workDir must be an absolute path without ":"');
+  const wsFlags = workspaceFlags(workspaces);
+  if (wsFlags.length && mode !== 'direct') throw new Error('workspace flags are only for a direct dependency');
   return [
     'run', '--rm',
     '--name', containerName,
@@ -106,8 +124,21 @@ export function npmHelperArgs({ workDir, name, version, mode, containerName, net
     '-e', 'npm_config_update_notifier=false',
     '--entrypoint', 'sh',
     NPM_HELPER_IMAGE,
-    '-c', SCRIPT, 'appcrane-auto-patch', name, version, mode, save,
+    '-c', SCRIPT, 'appcrane-auto-patch', name, version, mode, save, ...wsFlags,
   ];
+}
+
+/**
+ * The npm flags that save the bump into the workspaces that declare it: one
+ * --workspace=<member> each, and --include-workspace-root for '' (the root).
+ * Only the root declaring it needs no flag at all.
+ */
+export function workspaceFlags(declarers) {
+  if (!Array.isArray(declarers)) throw new Error('workspaces must be a list');
+  const members = declarers.filter((d) => d !== '');
+  for (const m of members) if (!validMember(m)) throw new Error(`refusing the workspace ${JSON.stringify(m)}`);
+  if (!members.length) return [];
+  return [...members.map((m) => `--workspace=${m}`), ...(declarers.includes('') ? ['--include-workspace-root'] : [])];
 }
 
 /**
@@ -131,12 +162,16 @@ function scratchRoot() {
  * What the helper gets: the save style, the package.json npm runs on, the one
  * put back in transitive mode, and how the package.json npm wrote is finished.
  */
-export function prepareNpmBump({ packageJson, name, version, mode }) {
+export function prepareNpmBump({ packageJson, name, version, mode, workspace = null }) {
   const pkg = JSON.parse(packageJson);
-  const save = mode === 'direct' && pinnedExactly(pkg, name) ? 'exact' : 'prefix';
+  const save = mode === 'direct' && workspaceSave(pkg, name, workspace) === 'exact' ? 'exact' : 'prefix';
+  if (workspace && mode === 'direct' && workspace.declarers.some((d) => d !== '') && rewritable(pkg, name)) {
+    throw new Error(`the workspace root package.json overrides ${name} while a workspace member declares it; a person must update that override`);
+  }
   const override = overrideRewrite(pkg, name, version, mode, save);
   return {
     save,
+    workspaces: workspace && mode === 'direct' ? workspace.declarers : [],
     work: override ? withOverride(packageJson, name, override.during) : packageJson,
     orig: override ? withOverride(packageJson, name, override.final) : packageJson,
     finish: (written) => (override && mode === 'direct' ? withOverride(written, name, override.final) : written),
@@ -144,11 +179,30 @@ export function prepareNpmBump({ packageJson, name, version, mode }) {
 }
 
 /**
+ * 'exact' when every package.json that declares `name` pins it to one version,
+ * 'prefix' when none does; null when they disagree (npm has one save style
+ * per run). Without a workspace, that is the one package.json.
+ */
+export function workspaceSave(rootPkg, name, workspace) {
+  if (!workspace) return pinnedExactly(rootPkg, name) ? 'exact' : 'prefix';
+  const pins = workspace.declarers.map((d) => {
+    const pkg = d === '' ? rootPkg : JSON.parse(workspace.members.find((m) => m.rel === d)?.text ?? 'null');
+    return pinnedExactly(pkg, name);
+  });
+  if (pins.every(Boolean) && pins.length) return 'exact';
+  if (pins.some(Boolean)) return null;
+  return 'prefix';
+}
+
+/**
  * Run the bump. Returns { packageJson, packageLock } as the bytes npm wrote.
+ * In a workspace (`workspace`: { members: [{ rel, path, text }], declarers }
+ * from npmProjects.js) also `members` ({ rel: text }) and `manifests`, the
+ * member package.json files that changed: [{ path, before, content }].
  * Throws with the helper's stderr tail on failure.
  */
-export async function runNpmBump({ packageJson, packageLock, name, version, mode }) {
-  const prep = prepareNpmBump({ packageJson, name, version, mode });
+export async function runNpmBump({ packageJson, packageLock, name, version, mode, workspace = null }) {
+  const prep = prepareNpmBump({ packageJson, name, version, mode, workspace });
   const save = prep.save;
   const workDir = mkdtempSync(join(scratchRoot(), 'bump-'));
   const containerName = `appcrane-auto-patch-${randomBytes(6).toString('hex')}`;
@@ -161,7 +215,8 @@ export async function runNpmBump({ packageJson, packageLock, name, version, mode
     writeFileSync(join(workDir, 'orig', 'package.json'), prep.orig);
     chmodSync(workDir, 0o777);
     for (const f of ['package.json', 'package-lock.json']) chmodSync(join(workDir, f), 0o666);
-    const args = npmHelperArgs({ workDir, name, version, mode, containerName, network: proxy.network, proxyUrl: proxy.url, save });
+    writeMembers(workDir, workspace);
+    const args = npmHelperArgs({ workDir, name, version, mode, containerName, network: proxy.network, proxyUrl: proxy.url, save, workspaces: prep.workspaces });
     await new Promise((res, rej) => {
       execFile('docker', args, { timeout: TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (err, _stdout, stderr) => {
         if (!err) return res();
@@ -172,11 +227,45 @@ export async function runNpmBump({ packageJson, packageLock, name, version, mode
     return {
       packageJson: prep.finish(readFileSync(join(workDir, 'package.json'), 'utf8')),
       packageLock: readFileSync(join(workDir, 'package-lock.json'), 'utf8'),
+      ...readMembers(workDir, workspace),
     };
   } finally {
     if (proxy) await proxy.stop();
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+/** Each member's package.json at its folder under `workDir`, writable by the helper. */
+export function writeMembers(workDir, workspace) {
+  for (const m of workspace?.members || []) {
+    if (!validMember(m.rel)) throw new Error(`refusing the workspace ${JSON.stringify(m.rel)}`);
+    const parts = m.rel.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const d = join(workDir, ...parts.slice(0, i));
+      mkdirSync(d, { recursive: true });
+      chmodSync(d, 0o777);
+    }
+    const f = join(workDir, ...parts, 'package.json');
+    writeFileSync(f, m.text);
+    chmodSync(f, 0o666);
+  }
+}
+
+/**
+ * What npm left in each member's package.json: { members, manifests }, where
+ * manifests are the declaring members whose file changed (nothing without a
+ * workspace). verifyNpmBump checks every member, declaring or not.
+ */
+export function readMembers(workDir, workspace) {
+  if (!workspace) return {};
+  const members = {};
+  const manifests = [];
+  for (const m of workspace.members) {
+    const content = readFileSync(join(workDir, ...m.rel.split('/'), 'package.json'), 'utf8');
+    members[m.rel] = content;
+    if (content !== m.text && workspace.declarers.includes(m.rel)) manifests.push({ path: m.path, before: m.text, content });
+  }
+  return { members, manifests };
 }
 
 const SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies'];
@@ -283,11 +372,27 @@ function compareLegacy(before, after, name, path, problems) {
   }
 }
 
+/** What may differ in a package.json that declares `name`: its range there, and nothing else. */
+function declarerProblems(bPkg, aPkg, name, toVersion, label, ovMoved) {
+  const problems = [];
+  const sec = sectionOf(bPkg, name);
+  if (!sec || sectionOf(aPkg, name) !== sec) problems.push(`${name} moved out of ${label} ${sec || 'dependencies'}`);
+  const strip = (p) => withoutTarget(ovMoved ? withoutOverride(p, name) : p, name);
+  if (!same(strip(bPkg), strip(aPkg))) problems.push(`${label} changed beyond the range of ${name}`);
+  if (ovMoved && sec && aPkg?.overrides?.[name] !== aPkg?.[sec]?.[name]) problems.push(`the override of ${name} is ${JSON.stringify(aPkg?.overrides?.[name])}, not the dependency's ${JSON.stringify(aPkg?.[sec]?.[name])}`);
+  if (sec && pinnedExactly(bPkg, name) && aPkg?.[sec]?.[name] !== toVersion) problems.push(`${name} was pinned to an exact version and is now ${JSON.stringify(aPkg?.[sec]?.[name])}, not ${toVersion}`);
+  return problems;
+}
+
 /**
- * Accept the bump only if nothing but `name` moved.
+ * Accept the bump only if nothing but `name` moved. With `workspace` (as for
+ * runNpmBump), `after.members` holds every member's package.json after npm: a
+ * member that declares `name` may change only that range, any other member not
+ * at all, and the lockfile entries of the declaring packages ('' for the root,
+ * the member's folder otherwise) only in that range.
  * @returns {{ ok: boolean, problems: string[], changed: string[] }}
  */
-export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mode }) {
+export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mode, workspace = null }) {
   const problems = [];
   let bPkg, aPkg, bLock, aLock;
   try {
@@ -298,19 +403,28 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
   }
 
   const ovMoved = rewritable(bPkg, name);
-  if (mode === 'transitive') {
+  // The packages whose declared range may move: the root alone outside a
+  // workspace, the declaring ones inside it.
+  const declarers = mode !== 'direct' ? [] : workspace ? workspace.declarers : [''];
+  const rootMode = declarers.includes('') ? 'direct' : 'transitive';
+  if (workspace && mode === 'direct' && !declarers.length) problems.push(`no package.json of the workspace declares ${name}`);
+  if (rootMode === 'transitive') {
     if (before.packageJson !== after.packageJson) {
       const want = ovMoved && VERSION_RE.test(bPkg.overrides[name].trim()) ? toVersion : `^${toVersion}`;
-      const onlyOverride = ovMoved && aPkg?.overrides?.[name] === want && same(withoutOverride(bPkg, name), withoutOverride(aPkg, name));
-      if (!onlyOverride) problems.push('package.json changed for a transitive dependency');
+      const onlyOverride = ovMoved && mode === 'transitive' && aPkg?.overrides?.[name] === want && same(withoutOverride(bPkg, name), withoutOverride(aPkg, name));
+      if (!onlyOverride) problems.push(mode === 'transitive' ? 'package.json changed for a transitive dependency' : `the workspace root package.json changed, but it does not declare ${name}`);
     }
   } else {
-    const sec = sectionOf(bPkg, name);
-    if (!sec || sectionOf(aPkg, name) !== sec) problems.push(`${name} moved out of package.json ${sec || 'dependencies'}`);
-    const strip = (p) => withoutTarget(ovMoved ? withoutOverride(p, name) : p, name);
-    if (!same(strip(bPkg), strip(aPkg))) problems.push('package.json changed beyond the range of ' + name);
-    if (ovMoved && sec && aPkg?.overrides?.[name] !== aPkg?.[sec]?.[name]) problems.push(`the override of ${name} is ${JSON.stringify(aPkg?.overrides?.[name])}, not the dependency's ${JSON.stringify(aPkg?.[sec]?.[name])}`);
-    if (sec && pinnedExactly(bPkg, name) && aPkg?.[sec]?.[name] !== toVersion) problems.push(`${name} was pinned to an exact version and is now ${JSON.stringify(aPkg?.[sec]?.[name])}, not ${toVersion}`);
+    problems.push(...declarerProblems(bPkg, aPkg, name, toVersion, 'package.json', ovMoved));
+  }
+  for (const m of workspace?.members || []) {
+    const label = m.path || `${m.rel}/package.json`;
+    const text = after.members?.[m.rel];
+    if (typeof text !== 'string') { problems.push(`${label} is missing after the bump`); continue; }
+    let bm, am;
+    try { bm = JSON.parse(m.text); am = JSON.parse(text); } catch (e) { problems.push(`${label} is not valid JSON: ${e.message}`); continue; }
+    if (declarers.includes(m.rel)) problems.push(...declarerProblems(bm, am, name, toVersion, label, false));
+    else if (!same(bm, am)) problems.push(`${label} changed, but it does not declare ${name}`);
   }
 
   const { packages: bp = {}, dependencies: bd, ...bTop } = bLock;
@@ -326,8 +440,9 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
       if (!same(b, a)) changed.push(key);
       continue;
     }
-    if (key === '' && mode === 'direct') {
-      if (!same(withoutTarget(b, name), withoutTarget(a, name))) problems.push('the lockfile root changed beyond the range of ' + name);
+    if (declarers.includes(key)) {
+      if (!b || !a) { problems.push(`${key || '(root)'} was ${b ? 'removed' : 'added'}`); continue; }
+      if (!same(withoutTarget(b, name), withoutTarget(a, name))) problems.push(key === '' ? 'the lockfile root changed beyond the range of ' + name : `the lockfile entry of the workspace ${key} changed beyond the range of ${name}`);
       continue;
     }
     if (!b || !a) { problems.push(`${key || '(root)'} was ${b ? 'removed' : 'added'}: an unrelated dependency moved`); continue; }

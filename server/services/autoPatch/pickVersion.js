@@ -16,10 +16,10 @@ const majorOf = (v) => STABLE.exec(String(v))?.[1] ?? null;
  * @returns {Promise<{ ok: true, version: string, published: Date, skipped: string[] }
  *   | { ok: false, kind: 'person'|'defer', reason: string, retryAfterMs?: number }>}
  */
-export async function pickReplacementVersion({ name, fixed, deprecated, advisories = [], versions, queryOsv, cooldownMs, now }) {
+export async function pickReplacementVersion({ name, fixed, deprecated, advisories = [], versions, queryOsv, cooldownMs, now, ecosystem = 'npm' }) {
   const major = majorOf(fixed);
   const why = `${name}@${fixed} ${[
-    deprecated ? `is deprecated on npm ("${deprecated}")` : null,
+    deprecated ? (ecosystem === 'npm' ? `is deprecated on npm ("${deprecated}")` : `was withdrawn on ${ecosystem} (${deprecated})`) : null,
     advisories.length ? `has advisories of its own (${advisories.join(', ')})` : null,
   ].filter(Boolean).join(' and ')}`;
   if (major === null) return { ok: false, kind: 'person', reason: `${why}; a person must choose the version.` };

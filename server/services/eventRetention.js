@@ -80,7 +80,7 @@ let timers = [];
 export function startEventRetention() {
   if (timers.length) return;
   jobStarted('event-retention');
-  const run = () => trackJob('event-retention', () => pruneEvents()).catch(e => log.warn(`[events] retention failed: ${e.message}`));
+  const run = () => trackJob('event-retention', () => pruneEvents().then(async (r) => ({ ...r, vuln_scans: await (await import('./vulnScanPrune.js')).pruneVulnScans() }))).catch(e => log.warn(`[events] retention failed: ${e.message}`));
   const first = setTimeout(run, FIRST_RUN_DELAY_MS);
   const daily = setInterval(run, DAY);
   first.unref?.();

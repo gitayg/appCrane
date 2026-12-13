@@ -84,7 +84,7 @@ test('the bundled list carries sources for every advisory', () => {
   }
 });
 
-test('Docker Hub digest: token, then HEAD on the manifest; other registries are not checked', async () => {
+test('Docker Hub digest: token, then HEAD on the manifest; a digest-pinned base is not checked', async () => {
   const seen = [];
   const fetchFn = async (url, init = {}) => {
     seen.push([init.method || 'GET', url]);
@@ -98,7 +98,6 @@ test('Docker Hub digest: token, then HEAD on the manifest; other registries are 
     ['GET', 'https://auth.docker.io/token?service=registry.docker.io&scope=repository%3Alibrary%2Fphp%3Apull'],
     ['HEAD', 'https://registry-1.docker.io/v2/library/php/manifests/8.3-apache'],
   ]);
-  await assert.rejects(R.currentDigest('ghcr.io/acme/php:8.3', fetchFn), R.UnsupportedRegistry);
   await assert.rejects(R.currentDigest(`php@sha256:${'cd'.repeat(32)}`, fetchFn), R.UnsupportedRegistry);
 });
 
