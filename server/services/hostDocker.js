@@ -18,6 +18,8 @@
 // docker.service also restarts appcrane.service (Requires=docker.service), with
 // apt in its cgroup. So dockerd itself is replaced only by `crane host-update`
 // (`restartDocker`), which runs outside that service.
+import { OOM_APP_FLAG } from './oomPriority.js';
+import { CPU_APP_FLAG } from './cpuPriority.js';
 
 const DJSON = '/etc/docker/daemon.json';
 const RUNTIME_PACKAGES = ['docker.io', 'containerd', 'runc', 'docker-ce', 'docker-ce-cli', 'containerd.io'];
@@ -43,7 +45,7 @@ async function hostGatewayWorks(run) {
   const images = (await run('docker', ['images', '--format', '{{.Repository}}:{{.Tag}}'], { timeout: 20000 })).out.split('\n');
   const img = images.find((i) => /^([^/]+\/)*(busybox|alpine|ubuntu|debian):/.test(i) && !i.endsWith(':<none>'));
   if (!img) return { ok: null };
-  const r = await run('docker', ['run', '--rm', '--network', 'bridge', '--add-host', 'probe.test:host-gateway', '--entrypoint', 'cat', img, '/etc/hosts'], { timeout: 60000 });
+  const r = await run('docker', ['run', '--rm', OOM_APP_FLAG, CPU_APP_FLAG, '--network', 'bridge', '--add-host', 'probe.test:host-gateway', '--entrypoint', 'cat', img, '/etc/hosts'], { timeout: 60000 });
   const ip = r.out.split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f.at(-1) === 'probe.test')?.[0];
   return { ok: r.ok && /^\d{1,3}(\.\d{1,3}){3}$/.test(ip || ''), got: ip || lastLine(r.err) };
 }

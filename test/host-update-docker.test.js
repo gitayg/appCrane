@@ -75,7 +75,7 @@ test('live-restore: added to daemon.json with every other key kept, validated as
   const move = h.idx(/^sudo -n mv -f \/etc\/docker\/daemon\.json\.new \/etc\/docker\/daemon\.json$/);
   const reload = h.idx(/^sudo -n systemctl reload docker$/);
   assert.ok(write >= 0 && validate > write && backup > validate && move > backup && reload > move, h.calls.join('\n'));
-  assert.ok(h.idx(/docker run --rm --network bridge --add-host probe\.test:host-gateway/) > reload, 'host-gateway is probed after the reload');
+  assert.ok(h.idx(/docker run --rm .*--network bridge --add-host probe\.test:host-gateway/) > reload, 'host-gateway is probed after the reload');
   assert.equal(h.state.liveRestore, true);
 });
 

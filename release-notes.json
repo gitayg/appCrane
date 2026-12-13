@@ -1,4 +1,7 @@
 {
+  "2.168.1": [
+    "No change in what you see: the short check the update runs after changing Docker's settings now starts its test container with the same memory and processor priority as every other container AppCrane starts, so 2.168.0 can be installed."
+  ],
   "2.168.0": [
     "AppCrane now fixes high and critical security flaws in hosted apps by itself, not only flaws that allow remote code execution. The fix goes to sandbox first, must pass the release check, and still waits for approval where an app requires it. This covers npm packages and the Node or PHP version an app runs on, and every e-mail says why the fix was made. Medium and low flaws are still reported for a person.",
     "Apps are scanned for known flaws every 6 hours instead of once a day, and advisory data is refreshed every hour. The summary e-mail still comes once a day.",
