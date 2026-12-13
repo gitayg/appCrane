@@ -31,9 +31,11 @@
 //   Bitnami node/php (BIT-node-2026-111497, BIT-php-2026-109618): no top-level
 //     severity; database_specific.severity "Critical"/"High"/"Medium"/"Low"
 //     and the vector under affected[].severity[] (CVSS_V3 or CVSS_V4).
-// The label is read first. Without one, a CVSS v3 vector is scored (cvss.js)
-// and 7.0 or more is high. A v4-only record without a label has no severity
-// here, so it is not acted on for severity.
+// The label and the CVSS v3 score (cvss.js; 7.0 or more is high) are both read
+// and the higher one decides, because they can disagree: GHSA-p423-j2cm-9vmq
+// (PyPI cryptography) is labelled MODERATE with a v3 vector scoring 9.8. When
+// they differ the text states both. A v4-only record without a label has no
+// severity here, so it is not acted on for severity.
 
 import { cvss3BaseScore, ratingOf } from './cvss.js';
 
@@ -47,6 +49,7 @@ export const RCE_CWES = Object.freeze([
   'CWE-1336', // template engine injection (SSTI)
 ]);
 
+const RANK = ['none', 'low', 'medium', 'high', 'critical'];
 const LABELS = { critical: 'critical', high: 'high', moderate: 'medium', medium: 'medium', low: 'low' };
 export const HIGH_LEVELS = Object.freeze(['critical', 'high']);
 
@@ -57,20 +60,29 @@ function vectorsOf(record) {
   return out;
 }
 
-/** { level: 'critical'|'high'|'medium'|'low'|'none'|null, score: number|null, source: 'label'|'cvss'|null } */
+/**
+ * { level: 'critical'|'high'|'medium'|'low'|'none'|null, score: number|null,
+ *   source: 'label'|'cvss'|null, label: the stated level or null }.
+ * `level` is the higher of the label and the v3 rating; `source` says which.
+ */
 export function severityOf(record) {
   const scores = vectorsOf(record || {}).map(cvss3BaseScore).filter((x) => x !== null);
   const score = scores.length ? Math.max(...scores) : null;
   const raw = record?.database_specific?.severity;
-  const label = typeof raw === 'string' ? LABELS[raw.trim().toLowerCase()] : undefined;
-  if (label) return { level: label, score, source: 'label' };
-  if (score !== null) return { level: ratingOf(score), score, source: 'cvss' };
-  return { level: null, score: null, source: null };
+  const label = (typeof raw === 'string' && LABELS[raw.trim().toLowerCase()]) || null;
+  const rating = ratingOf(score);
+  if (rating && (!label || RANK.indexOf(rating) > RANK.indexOf(label))) return { level: rating, score, source: 'cvss', label };
+  return { level: label, score, source: label ? 'label' : null, label };
 }
 
-/** "high severity (CVSS 7.5)", "critical severity", or null when unknown. */
+/**
+ * "high severity (CVSS 7.5)", "critical severity", "medium severity by its
+ * label, critical by CVSS 9.8" when the two differ, or null when unknown.
+ */
 export function describeSeverity(sev) {
   if (!sev?.level) return null;
+  const rating = ratingOf(sev.score);
+  if (sev.label && rating && rating !== sev.label) return `${sev.label} severity by its label, ${rating} by CVSS ${sev.score.toFixed(1)}`;
   return `${sev.level} severity${sev.score !== null && sev.score !== undefined ? ` (CVSS ${sev.score.toFixed(1)})` : ''}`;
 }
 
@@ -86,7 +98,7 @@ export const RCE_TEXT = Object.freeze([
 /**
  * @param {object} record hydrated OSV advisory
  * @returns {{ rce: boolean, high: boolean, eligible: boolean, kind: 'rce'|'high-severity'|null,
- *   severity: { level, score, source }, cwe_hits: string[], text_hits: string[], withdrawn: boolean, why: string|null, reason: string }}
+ *   severity: { level, score, source, label }, cwe_hits: string[], text_hits: string[], withdrawn: boolean, why: string|null, reason: string }}
  */
 export function classifyAdvisory(record) {
   if (!record || typeof record !== 'object') {

@@ -97,7 +97,7 @@ function reset() {
       return { ok: true, findings: pkgs.filter((p) => bad(p.version)).map((p) => ({ ...FINDING, version: p.version, ids: ['GHSA-NEW1'] })) };
     },
     versionInfo: async () => ({ published: new Date(S.now - S.publishedAgoH * H), deprecated: S.deprecated || null }),
-    versionList: async () => (S.versions || []).map((v) => ({ version: v.v, deprecated: v.dep || null, published: new Date(S.now - (v.agoH ?? 48) * H) })),
+    versionList: async () => { if (S.listDown) throw new Error('down'); return (S.versions || []).map((v) => ({ version: v.v, deprecated: v.dep || null, published: new Date(S.now - (v.agoH ?? 48) * H) })); },
     productionBaseline: async () => S.baseline || { ok: true, scan_id: 1, findings: [FINDING, NOT_RCE] },
     branchHead: async () => S.tip,
     readFile: async (_a, path) => { if (path in repoFiles) return { content: repoFiles[path] }; throw notFound(); },
@@ -187,11 +187,13 @@ test('applied: every guardrail holds, production gets exactly the bump, one audi
   assert.equal(audits('change.auto_approved').length, 1);
 });
 
-test('fallback: the fixed version has an advisory of its own; nothing is committed', async () => {
+test('fallback: the fixed version has an advisory of its own and no later release in its major; nothing is committed', async () => {
   S.fixedHasAdvisory = true;
+  S.versions = [{ v: '1.2.6' }, { v: '2.0.0' }];
   const r = await run();
   assert.equal(r.action, 'fallback');
-  assert.match(r.reason, /advisories of its own/);
+  assert.match(r.reason, /^minimist@1\.2\.6 has advisories of its own \(GHSA-NEW1\) and no later 1\.x release/);
+  assert.doesNotMatch(r.reason, /deprecated on npm \(/);
   assert.equal(calls.push.length, 0);
   assert.equal(calls.promote.length, 0);
   const note = db.prepare('SELECT * FROM enhancement_comments').get();
@@ -497,6 +499,70 @@ test('a deprecated fix: OSV down while candidates are checked defers, nothing co
   const r = await run();
   assert.equal(r.action, 'deferred');
   assert.equal(calls.bump, 0);
+});
+
+test('a fix with advisories of its own: the next clean release in the same major is shipped', async () => {
+  S.fixedHasAdvisory = true;
+  S.flagged = ['1.2.8'];
+  S.versions = [{ v: '1.2.5' }, { v: '1.2.6' }, { v: '1.2.7', dep: 'bad' }, { v: '1.2.8' }, { v: '1.2.9' }, { v: '1.3.0' }, { v: '2.0.0' }];
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.deepEqual(calls.bumpTo, ['1.2.9']);
+  assert.equal(runRow().to_version, '1.2.9');
+  assert.equal(calls.promote.length, 1);
+});
+
+test('a fix with advisories of its own: every later release flagged → a person, with the advisories and not a deprecation as the cause', async () => {
+  S.fixedHasAdvisory = true;
+  S.flagged = ['1.2.7'];
+  S.versions = [{ v: '1.2.6' }, { v: '1.2.7' }, { v: '2.0.0' }];
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.match(r.reason, /^minimist@1\.2\.6 has advisories of its own \(GHSA-NEW1\) and every later 1\.x release is deprecated or has advisories of its own \(1\.2\.7 \(advisories GHSA-NEW1\)\)/);
+  assert.doesNotMatch(r.reason, /is deprecated on npm/);
+  assert.equal(calls.bump + calls.push.length, 0);
+});
+
+test('a fix with advisories of its own: a candidate inside the cooldown is waited for, with the cause named', async () => {
+  S.fixedHasAdvisory = true;
+  S.versions = [{ v: '1.2.6' }, { v: '1.2.7', agoH: 2 }];
+  const r = await run();
+  assert.equal(r.action, 'deferred');
+  assert.match(r.reason, /^minimist@1\.2\.6 has advisories of its own \(GHSA-NEW1\); minimist@1\.2\.7 is the first clean 1\.x release .* applied after/);
+  assert.equal(calls.bump, 0);
+});
+
+test('a fix with advisories of its own: OSV or the registry unreachable while choosing defers, nothing committed', async () => {
+  S.fixedHasAdvisory = true;
+  S.versions = [{ v: '1.2.6' }, { v: '1.2.7' }, { v: '1.2.8' }];
+  S.osvDown = true;
+  assert.equal((await run()).action, 'deferred');
+  reset();
+  S.fixedHasAdvisory = true;
+  S.listDown = true;
+  const r = await run();
+  assert.equal(r.action, 'deferred');
+  assert.match(r.reason, /did not list the releases/);
+  assert.equal(calls.bump, 0);
+});
+
+test('a fix both deprecated and flagged names both causes', async () => {
+  S.fixedHasAdvisory = true;
+  S.deprecated = 'Bad release.';
+  S.versions = [{ v: '1.2.6', dep: S.deprecated }];
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.match(r.reason, /^minimist@1\.2\.6 is deprecated on npm \("Bad release\."\) and has advisories of its own \(GHSA-NEW1\) and no later/);
+});
+
+test('a clean release more than 50 releases after the fix is still found', async () => {
+  S.fixedHasAdvisory = true;
+  const later = Array.from({ length: 60 }, (_, i) => `1.2.${7 + i}`);
+  S.versions = [{ v: '1.2.6' }, ...later.map((v) => ({ v }))];
+  S.flagged = later.slice(0, 59);
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.deepEqual(calls.bumpTo, ['1.2.66']);
 });
 
 test('delta mode: the release check gets the production baseline and the target; the promote carries the same delta', async () => {
@@ -954,6 +1020,18 @@ test('a high-severity advisory that is not RCE is applied, and everything says w
     assert.match(m.body_text, /A dependency fix for an advisory rated high severity \(CVSS 7\.5\)/);
     assert.match(m.body_text, /Why it qualifies: high severity \(CVSS 7\.5\)/);
     for (const t of [m.body_text, m.body_html]) assert.doesNotMatch(t, /remote.code.execution|\bRCE\b/i);
+  });
+});
+
+test('a medium label with a critical v3 score is applied, and the audit and e-mail state both', async () => {
+  const rec = { ...HIGH, database_specific: { cwe_ids: ['CWE-119'], severity: 'MODERATE' }, severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }] };
+  await withAdvisory(rec, async () => {
+    const r = await run();
+    assert.equal(r.action, 'applied', r.reason);
+    const both = 'medium severity by its label, critical by CVSS 9.8';
+    assert.equal(JSON.parse(audits('change.auto_approved')[0].detail).why, both);
+    const m = db.prepare("SELECT body_text FROM email_queue WHERE source = 'auto-patch'").get();
+    assert.ok(m.body_text.includes(`an advisory rated ${both} passed`), m.body_text);
   });
 });
 

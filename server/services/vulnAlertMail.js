@@ -61,7 +61,7 @@ export function renderVulnAlert({ app, env, source, findings, person }) {
   const footer = `You receive this as ${why}. Each finding is mailed once; the daily digest lists everything still open. A platform admin can turn these immediate e-mails off in Settings > Security.`;
   const listUrl = `${dashboardBaseUrl()}/requests`;
 
-  const advLabel = (a) => [a.id, a.severity ? `severity ${a.severity.toLowerCase()}` : null, a.rce ? 'remote code execution' : null]
+  const advLabel = (a) => [a.id, a.severity, a.rce ? 'remote code execution' : null]
     .filter(Boolean).join(', ');
 
   let text = `${intro}\n\n`;
@@ -80,7 +80,7 @@ export function renderVulnAlert({ app, env, source, findings, person }) {
     const advs = f.advisories.map((a) => {
       const url = advisoryUrl(a.id, app);
       const id = url ? `<a href="${esc(url)}" style="color:${BRAND.accentStrong};">${esc(a.id)}</a>` : esc(a.id);
-      const extra = [a.severity ? `severity ${esc(a.severity.toLowerCase())}` : null, a.rce ? '<strong>remote code execution</strong>' : null]
+      const extra = [a.severity ? esc(a.severity) : null, a.rce ? '<strong>remote code execution</strong>' : null]
         .filter(Boolean).join(', ');
       const req = a.requestId ? ` &middot; <a href="${esc(requestUrl(a.requestId))}" style="color:${BRAND.accentStrong};">request #${a.requestId}</a>` : '';
       return `<li style="margin:0 0 4px;">${id}${extra ? ` (${extra})` : ''}${req}</li>`;

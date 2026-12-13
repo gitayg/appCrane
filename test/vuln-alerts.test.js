@@ -34,6 +34,7 @@ globalThis.fetch = async (url, opts = {}) => {
       json: async () => ({
         id,
         summary: 'test advisory',
+        ...(osv.vectors?.[id] ? { severity: [{ type: 'CVSS_V3', score: osv.vectors[id] }] } : {}),
         database_specific: { cwe_ids: osv.cwes[id] || [], severity: osv.severities[id] || 'HIGH' },
         affected: fixed ? [{ package: { ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }] : [],
       }),
@@ -215,6 +216,15 @@ test('the mail says when auto-patch will act (RCE, high or critical), and when a
   const m3 = mails(app3).find((r) => r.to_email.startsWith('rex'));
   assert.match(m3.body_text, /A person needs to act: upgrade the package/);
   assert.doesNotMatch(m3.body_text, /auto-patch will/i);
+
+  const app6 = makeApp('va-split', [owner]);
+  writeLock('va-split', { lodash: '4.17.15' });
+  setOsv({ 'lodash@4.17.15': ['GHSA-ssss-0000-1111'] }, { 'GHSA-ssss-0000-1111': '4.17.21' }, {}, false, { 'GHSA-ssss-0000-1111': 'MODERATE' });
+  osv.vectors = { 'GHSA-ssss-0000-1111': 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' };
+  await scanApp(db, app6, 'production', 'deploy');
+  const m6 = mails(app6).find((r) => r.to_email.startsWith('rex'));
+  assert.match(m6.body_text, /medium severity by its label, critical by CVSS 9\.8/);
+  assert.match(m6.body_text, /rated high or critical severity/);
 
   const app4 = makeApp('va-high-github', [owner]);
   writeLock('va-high-github', { lodash: '4.17.15' });

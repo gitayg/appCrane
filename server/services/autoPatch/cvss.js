@@ -4,7 +4,7 @@
 // a complete v3 base vector, including every CVSS v4 vector: v4 scores come
 // from a lookup table of macro vectors, not a formula, and are not computed
 // here. The OSV records measured on 2026-12-13 that carry a v4 vector also
-// carry a severity label, which classify.js reads first.
+// carry a severity label, which classify.js reads too.
 
 const W = {
   AV: { N: 0.85, A: 0.62, L: 0.55, P: 0.2 },

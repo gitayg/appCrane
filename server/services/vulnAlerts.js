@@ -129,10 +129,10 @@ async function describe(db, app, findings, d) {
       if (rec) {
         try {
           const cls = await d.classifyAdvisory(rec);
-          rce = !!cls.rce; eligible = !!cls.eligible; level = cls.severity?.level || null;
+          rce = !!cls.rce; eligible = !!cls.eligible; level = (await import('./autoPatch/classify.js')).describeSeverity(cls.severity);
         } catch (_) { rce = null; eligible = null; }
       }
-      const severity = level || (typeof rec?.database_specific?.severity === 'string' ? rec.database_specific.severity : null);
+      const severity = level || (typeof rec?.database_specific?.severity === 'string' ? `${rec.database_specific.severity.toLowerCase()} severity` : null);
       const requestId = vulnRequestIdFor(db, app.id, f, id);
       const reqRow = requestId ? db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(requestId) : null;
       advisories.push({ id, rce, eligible, severity, requestId, requestOpen: !!reqRow && reqRow.status !== 'done' });

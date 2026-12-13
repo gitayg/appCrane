@@ -1,4 +1,9 @@
 {
+  "2.169.2": [
+    "When the version that fixes a security flaw has a known flaw of its own, automatic patching now looks for the next clean release in the same major version instead of giving up.",
+    "A flaw is now treated as high or critical if either its label or its severity score says so. Before, the label alone decided, so a flaw scored 9.8 but labelled medium was skipped. E-mails state both when they disagree.",
+    "Fixes that were passed over for either reason are looked at again after this update."
+  ],
   "2.169.1": [
     "No change in what you see: one of AppCrane's own checks, which proves a swapped container image is refused, sometimes failed because of its own setup and held back 2.169.0. The check is now reliable, so the automatic fixes for sandbox-only apps can be installed."
   ],

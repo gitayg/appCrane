@@ -330,14 +330,16 @@ async function execute(db, app, req, run, key, d) {
   let target = finding.fixed;
   // A fix its own maintainers withdrew is not shipped (lodash 4.18.0: "Bad
   // release. Please use lodash@4.17.21 instead."); the next clean release in
-  // the same major is, when OSV and the cooldown allow it.
-  if (deprecated) {
+  // the same major is, when OSV and the cooldown allow it. The same goes for a
+  // fix with advisories of its own (fastify 5.12.5, vite 6.4.4).
+  const advisories = [...new Set(q.findings.flatMap((f) => f.ids))];
+  if (deprecated || q.findings.length) {
     let versions;
     try { versions = await d.versionList(key.name); } catch (e) {
       throw defer(`the npm registry did not list the releases of ${key.name}; will retry`, RETRY_SOON_MS);
     }
     const { pickReplacementVersion } = await import('./pickVersion.js');
-    const pick = await pickReplacementVersion({ name: key.name, fixed: finding.fixed, deprecated, versions, queryOsv: d.queryOsv, cooldownMs, now: d.now() });
+    const pick = await pickReplacementVersion({ name: key.name, fixed: finding.fixed, deprecated, advisories, versions, queryOsv: d.queryOsv, cooldownMs, now: d.now() });
     if (!pick.ok && pick.kind === 'person') throw fallback(pick.reason);
     if (!pick.ok) {
       const o = defer(pick.reason, pick.retryAfterMs || RETRY_SOON_MS);
@@ -347,8 +349,6 @@ async function execute(db, app, req, run, key, d) {
     target = pick.version;
     published = pick.published;
     update(db, run, { to_version: target });
-  } else if (q.findings.length) {
-    throw fallback(`${key.name}@${finding.fixed} has advisories of its own (${q.findings.flatMap((f) => f.ids).join(', ')}).`);
   }
   const readyAt = published.getTime() + cooldownMs;
   if (d.now() < readyAt) {

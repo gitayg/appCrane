@@ -52,11 +52,11 @@ test('every measured Bitnami v3 vector scores into the rating its record states'
 });
 
 test('severity is read from where each database puts it', () => {
-  assert.deepEqual(severityOf(rec('GHSA-jf85-cpcp-j695')), { level: 'critical', score: 9.1, source: 'label' }, 'GitHub: label and top-level vector');
-  assert.deepEqual(severityOf(rec('BIT-node-2026-105482')), { level: 'high', score: 7.4, source: 'label' }, 'Bitnami: label and affected[].severity');
-  assert.deepEqual(severityOf(rec('BIT-php-2026-109618')), { level: 'critical', score: null, source: 'label' }, 'Bitnami v4 vector: the label decides');
-  assert.deepEqual(severityOf({ affected: rec('BIT-node-2026-105482').affected }), { level: 'high', score: 7.4, source: 'cvss' }, 'no label: the v3 vector decides');
-  assert.deepEqual(severityOf({ affected: rec('BIT-php-2026-109618').affected }), { level: null, score: null, source: null }, 'v4 only, no label: unknown');
+  assert.deepEqual(severityOf(rec('GHSA-jf85-cpcp-j695')), { level: 'critical', score: 9.1, source: 'label', label: 'critical' }, 'GitHub: label and top-level vector');
+  assert.deepEqual(severityOf(rec('BIT-node-2026-105482')), { level: 'high', score: 7.4, source: 'label', label: 'high' }, 'Bitnami: label and affected[].severity');
+  assert.deepEqual(severityOf(rec('BIT-php-2026-109618')), { level: 'critical', score: null, source: 'label', label: 'critical' }, 'Bitnami v4 vector: the label decides');
+  assert.deepEqual(severityOf({ affected: rec('BIT-node-2026-105482').affected }), { level: 'high', score: 7.4, source: 'cvss', label: null }, 'no label: the v3 vector decides');
+  assert.deepEqual(severityOf({ affected: rec('BIT-php-2026-109618').affected }), { level: null, score: null, source: null, label: null }, 'v4 only, no label: unknown');
   assert.equal(severityOf({ database_specific: { severity: 'MODERATE' } }).level, 'medium');
 });
 
@@ -77,6 +77,42 @@ test('high and critical advisories are acted on, medium and low are not, and the
   assert.equal(classifyAdvisory({ ...rec('GHSA-jf85-cpcp-j695'), withdrawn: '2026-12-01T00:00:00Z' }).eligible, false, 'withdrawn never acts');
 });
 
+// GHSA-p423-j2cm-9vmq (PyPI cryptography) as api.osv.dev returned it on 2026-12-13.
+const V3 = { high: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H', medium: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N', low: 'CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N' };
+const V4 = 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N';
+const CRYPTOGRAPHY = {
+  id: 'GHSA-p423-j2cm-9vmq',
+  database_specific: { cwe_ids: ['CWE-119', 'CWE-131'], severity: 'MODERATE' },
+  severity: [{ type: 'CVSS_V3', score: V3.high }, { type: 'CVSS_V4', score: V4 }],
+};
+const rated = (label, ...scores) => classifyAdvisory({ id: 'X', database_specific: label ? { severity: label } : {}, severity: scores.map((score) => ({ score })) });
+
+test('either the label or the v3 score makes an advisory eligible, and the reason states both when they differ', () => {
+  const c = classifyAdvisory(CRYPTOGRAPHY);
+  assert.equal(c.eligible, true);
+  assert.equal(c.rce, false);
+  assert.equal(c.kind, 'high-severity');
+  assert.deepEqual(c.severity, { level: 'critical', score: 9.8, source: 'cvss', label: 'medium' });
+  assert.equal(c.why, 'medium severity by its label, critical by CVSS 9.8');
+
+  const label = rated('HIGH', V3.medium);
+  assert.equal(label.eligible, true, 'a high label is enough when the score is medium');
+  assert.equal(label.severity.level, 'high');
+  assert.equal(label.why, 'high severity by its label, medium by CVSS 5.3');
+
+  const neither = rated('LOW', V3.medium);
+  assert.equal(neither.eligible, false);
+  assert.match(neither.reason, /low severity by its label, medium by CVSS 5\.3: only/);
+  assert.equal(rated('MODERATE', V3.low).eligible, false);
+});
+
+test('a v4 vector never lifts a medium label, and a withdrawn advisory stays out whatever its score', () => {
+  const v4 = rated('MODERATE', 'CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N');
+  assert.equal(v4.eligible, false);
+  assert.match(v4.reason, /and medium severity: only/);
+  assert.equal(classifyAdvisory({ ...CRYPTOGRAPHY, withdrawn: '2026-12-01T00:00:00Z' }).eligible, false);
+});
+
 const vuln = (id, severity, summary, fixed) => ({
   id, summary, database_specific: { severity },
   affected: [{ package: { ecosystem: 'Bitnami', name: 'node' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '22.0.0' }, { fixed }] }] }],
@@ -95,6 +131,12 @@ test('runtime: a high or critical advisory counts with kind high-severity, mediu
   const both = await survey([vuln('BIT-1', 'High', 'HTTP/2 denial of service', '22.23.0'), vuln('BIT-3', 'Low', 'Remote code execution in the loader', '22.24.0')]);
   assert.equal(both.kind, 'rce');
   assert.equal(both.fixedVersion, '22.24.0');
+});
+
+test('runtime: a medium label with a critical v3 score counts, and says both', async () => {
+  const r = await survey([{ ...vuln('BIT-1', 'Medium', 'Information disclosure', '22.23.0'), severity: [{ score: V3.high }] }]);
+  assert.equal(r.kind, 'high-severity');
+  assert.equal(r.advisories[0].why, 'medium severity by its label, critical by CVSS 9.8');
 });
 
 test('runtime: a high-severity advisory with no fix on the branch does not hold back another fix, an RCE one does', async () => {
