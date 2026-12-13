@@ -1,0 +1,27 @@
+// Sidebar badges: per nav item, how many things wait for the caller to act on,
+// each counted the way that item's page lists them. Platform-admin pages are
+// counted only for platform admins.
+
+import { isPlatformAdmin } from '../utils/roles.js';
+import { pendingReviewCountForUser } from './accessReviews/queries.js';
+import { overdueCampaignCount } from './accessReviews/campaigns.js';
+import { countRequests } from './capabilities/store.js';
+import { pendingIntakeCount } from './appIntake.js';
+import { openApprovalsCount } from './governance/approvals.js';
+import { ownershipSummary } from './ownership/report.js';
+import { openFindingsCount } from './reconcileState.js';
+
+export function navAttentionCounts(db, user) {
+  const counts = { 'access-reviews': pendingReviewCountForUser(db, user) };
+  if (!isPlatformAdmin(user)) return counts;
+  const own = ownershipSummary(db);
+  return {
+    ...counts,
+    governance: openApprovalsCount(db),
+    ownership: own.orphaned + own.dormant,
+    intake: pendingIntakeCount(db),
+    'capability-approvals': countRequests(db, { status: 'pending' }) + countRequests(db, { status: 'unreviewed' }),
+    'access-review-campaigns': overdueCampaignCount(db),
+    reconcile: openFindingsCount(db),
+  };
+}

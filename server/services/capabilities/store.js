@@ -348,7 +348,7 @@ export function expireDue(db) {
   return results;
 }
 
-export function listRequests(db, { status = 'pending', capability = null, appId = null, limit = 200 } = {}) {
+function requestFilter({ status, capability = null, appId = null }) {
   const where = [];
   const args = [];
   if (status === 'unreviewed') where.push("origin = 'grandfathered' AND reviewed_at IS NULL AND status = 'approved'");
@@ -357,7 +357,17 @@ export function listRequests(db, { status = 'pending', capability = null, appId 
   else if (status && status !== 'all') { where.push('status = ?'); args.push(status); }
   if (capability) { capabilityOf(capability); where.push('capability = ?'); args.push(capability); }
   if (appId != null) { where.push('app_id = ?'); args.push(appId); }
-  const sql = `SELECT * FROM capability_requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`;
+  return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+export function countRequests(db, { status = 'pending', capability = null, appId = null } = {}) {
+  const { where, args } = requestFilter({ status, capability, appId });
+  return db.prepare(`SELECT COUNT(*) AS n FROM capability_requests ${where}`).get(...args).n;
+}
+
+export function listRequests(db, { status = 'pending', capability = null, appId = null, limit = 200 } = {}) {
+  const { where, args } = requestFilter({ status, capability, appId });
+  const sql = `SELECT * FROM capability_requests ${where} ORDER BY id DESC LIMIT ?`;
   return db.prepare(sql).all(...args, Math.min(Math.max(Number(limit) || 200, 1), 500)).map((r) => publicRow(db, r));
 }
 

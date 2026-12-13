@@ -32,6 +32,15 @@ export function reviewsForUser(db, user, limit = 30) {
     .map(r => shape(db, user, r));
 }
 
+/** Reviews assigned to the caller that are still waiting for their decisions: open campaign, not completed, and theirs to decide. */
+export function pendingReviewCountForUser(db, user) {
+  return db.prepare(`SELECT r.id, r.kind, r.app_id FROM access_reviews r
+                       JOIN access_review_campaigns c ON c.id = r.campaign_id
+                       JOIN access_review_reviewers rv ON rv.review_id = r.id
+                      WHERE rv.user_id = ? AND c.status = 'open' AND r.status = 'pending'`).all(user.id)
+    .filter(r => canDecide(db, user, r)).length;
+}
+
 export function reviewDetail(db, id, user) {
   const r = db.prepare(`${SELECT} WHERE r.id = ?`).get(id);
   if (!r || !canView(db, user, r)) throw new AppError('Review not found', 404, 'NOT_FOUND');

@@ -466,6 +466,9 @@ export function listFindings(db, { status = 'active' } = {}) {
     .map(({ detail_json, ...r }) => ({ ...r, detail: JSON.parse(detail_json || '{}'), fix_label: r.fix ? FIXES[r.fix] : null }));
 }
 
+/** Findings waiting for a platform admin: open ones (auto_fixed were fixed by AppCrane itself). */
+export const openFindingsCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE status = 'open'").get().n;
+
 export function lastRun(db) {
   const r = db.prepare('SELECT * FROM reconcile_runs ORDER BY id DESC LIMIT 1').get();
   return r ? { ...r, counts: JSON.parse(r.counts_json || 'null'), counts_json: undefined } : null;

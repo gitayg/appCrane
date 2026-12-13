@@ -6,15 +6,26 @@ import { OPEN_STATUSES, viewRequest } from '../productionApproval.js';
 import { publicRow } from '../capabilities/store.js';
 import { getCampaign } from '../accessReviews/campaigns.js';
 import { campaignPath } from '../accessReviews/notify.js';
-import { listIntake } from '../appIntake.js';
+import { listIntake, pendingIntakeCount } from '../appIntake.js';
 import { ageDays, fromSql, isoOf } from './time.js';
 
 const ITEMS = 10;
 const appLink = (slug, tab = 'overview') => `/app?slug=${encodeURIComponent(slug)}&tab=${tab}`;
 
+const COUNTS = {
+  promotions: (db) => db.prepare(`SELECT COUNT(*) AS n FROM promotion_requests WHERE status IN (${OPEN_STATUSES.map(() => '?').join(',')})`).get(...OPEN_STATUSES).n,
+  capabilities: (db) => db.prepare("SELECT COUNT(*) AS n FROM capability_requests WHERE status = 'pending'").get().n,
+  access_reviews: (db) => db.prepare("SELECT COUNT(*) AS n FROM access_review_campaigns WHERE status = 'open'").get().n,
+  owner_transfers: (db) => db.prepare("SELECT COUNT(*) AS n FROM app_owner_transfers WHERE status = 'pending'").get().n,
+  intake: pendingIntakeCount,
+};
+
+/** The Open approvals total alone, without building the item lists. */
+export const openApprovalsCount = (db) => Object.values(COUNTS).reduce((s, f) => s + f(db), 0);
+
 function promotions(db, nowMs) {
   const marks = OPEN_STATUSES.map(() => '?').join(',');
-  const count = db.prepare(`SELECT COUNT(*) AS n FROM promotion_requests WHERE status IN (${marks})`).get(...OPEN_STATUSES).n;
+  const count = COUNTS.promotions(db);
   const rows = db.prepare(`
     SELECT r.*, a.slug, a.name FROM promotion_requests r JOIN apps a ON a.id = r.app_id
      WHERE r.status IN (${marks}) ORDER BY r.created_at ASC, r.id ASC LIMIT ?`).all(...OPEN_STATUSES, ITEMS);
@@ -35,7 +46,7 @@ function promotions(db, nowMs) {
 }
 
 function capabilities(db, nowMs) {
-  const count = db.prepare("SELECT COUNT(*) AS n FROM capability_requests WHERE status = 'pending'").get().n;
+  const count = COUNTS.capabilities(db);
   const rows = db.prepare("SELECT * FROM capability_requests WHERE status = 'pending' ORDER BY created_at ASC, id ASC LIMIT ?").all(ITEMS);
   const items = rows.map((r) => {
     const v = publicRow(db, r);
@@ -64,7 +75,7 @@ function accessReviews(db, nowMs) {
 }
 
 function ownerTransfers(db, nowMs) {
-  const count = db.prepare("SELECT COUNT(*) AS n FROM app_owner_transfers WHERE status = 'pending'").get().n;
+  const count = COUNTS.owner_transfers(db);
   const rows = db.prepare(`
     SELECT t.id, t.kind, t.created_at, t.expires_at, a.slug, a.name, u.name AS nominee
       FROM app_owner_transfers t JOIN apps a ON a.id = t.app_id LEFT JOIN users u ON u.id = t.nominee_user_id
@@ -83,7 +94,7 @@ function ownerTransfers(db, nowMs) {
 function intake(db, nowMs) {
   // listIntake is the approver queue (newest first, at most 500): the count is
   // taken on its own so it stays exact past that.
-  const count = db.prepare("SELECT COUNT(*) AS n FROM app_intake i JOIN apps a ON a.id = i.app_id WHERE i.status = 'pending'").get().n;
+  const count = COUNTS.intake(db);
   const pending = listIntake(db, { status: 'pending' });
   const items = [...pending].reverse().slice(0, ITEMS).map((r) => ({
     id: r.app_id, app: { slug: r.slug, name: r.name }, title: 'App intake review',

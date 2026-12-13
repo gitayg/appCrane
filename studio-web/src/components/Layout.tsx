@@ -184,6 +184,8 @@ export function Layout({ children, subItems, activeSub }: Props) {
   // Crew phase 3: questions and first contacts waiting for YOU (GET /api/crew/waiting).
   // The in-app notification for Crew; ongoing Crew work never e-mails.
   const [crewWaiting, setCrewWaiting] = useState(0)
+  // Things waiting for the caller on the other nav items, keyed by nav id (GET /api/nav/attention).
+  const [attention, setAttention] = useState<Record<string, number>>({})
   const taskCounts = useTaskCount()
   const taskBadge = Math.max(taskCounts.open_assigned, taskCounts.unread)
   // v2.13.0: AppCrane's own What's New, shown to platform admins post-login
@@ -387,6 +389,16 @@ export function Layout({ children, subItems, activeSub }: Props) {
         .catch(() => setCrewWaiting(0))
     fetchWaiting()
     return setVisibleInterval(fetchWaiting, 15000)
+  }, [isAuthed, location.pathname])
+
+  useEffect(() => {
+    if (!isAuthed) return
+    const fetchAttention = () =>
+      adminApi.get<{ counts: Record<string, number> }>('/api/nav/attention')
+        .then(r => setAttention(r?.counts || {}))
+        .catch(() => setAttention({}))
+    fetchAttention()
+    return setVisibleInterval(fetchAttention, 15000)
   }, [isAuthed, location.pathname])
 
   useEffect(() => {
@@ -671,16 +683,19 @@ export function Layout({ children, subItems, activeSub }: Props) {
           to={p.href}
           className={({ isActive }) => 'sidebar-link' + (isActive ? ' active' : '')}
           title={p.id === 'requests' && openRequests > 0 ? `${p.label} — ${openRequests} open`
-            : p.id === 'crew' && crewWaiting > 0 ? `${p.label}: ${crewWaiting} waiting for you` : p.label}
+            : p.id === 'crew' && crewWaiting > 0 ? `${p.label}: ${crewWaiting} waiting for you`
+            : (attention[p.id] || 0) > 0 ? `${p.label}: ${attention[p.id]} need your action` : p.label}
           aria-label={!collapsed ? undefined
             : p.id === 'requests' && openRequests > 0 ? `${p.label}, ${openRequests} open`
-            : p.id === 'crew' && crewWaiting > 0 ? `${p.label}, ${crewWaiting} waiting for you` : p.label}
+            : p.id === 'crew' && crewWaiting > 0 ? `${p.label}, ${crewWaiting} waiting for you`
+            : (attention[p.id] || 0) > 0 ? `${p.label}, ${attention[p.id]} need your action` : p.label}
         >
           <span className="sidebar-link-icon">{p.icon}</span>
           <span className="sidebar-link-text">{p.label}</span>
           {p.id === 'requests' && openRequests > 0 && <span className="sidebar-link-badge">{openRequests}</span>}
           {p.id === 'crew' && crewWaiting > 0 && <span className="sidebar-link-badge" aria-label={`${crewWaiting} waiting for you`}>{crewWaiting}</span>}
           {p.id === 'tasks' && taskBadge > 0 && <span className="sidebar-link-badge" aria-label={`${taskCounts.open_assigned} open, ${taskCounts.unread} unread`}>{taskBadge}</span>}
+          {(attention[p.id] || 0) > 0 && <span className="sidebar-link-badge" aria-label={`${attention[p.id]} need your action`}>{attention[p.id]}</span>}
         </NavLink>
       )}
       {activeNavId === p.id && subItems && subItems.length > 0 && !collapsed && (

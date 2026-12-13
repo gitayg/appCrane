@@ -120,6 +120,9 @@ export function listCampaigns(db, limit = 50) {
   return db.prepare('SELECT id FROM access_review_campaigns ORDER BY id DESC LIMIT ?').all(limit).map(r => getCampaign(db, r.id));
 }
 
+/** Open campaigns past their due date and escalated to platform admins (shown as "overdue" on the campaign list). */
+export const overdueCampaignCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM access_review_campaigns WHERE status = 'open' AND escalated_at IS NOT NULL").get().n;
+
 export function closeCampaign(db, id, { userId = null, reason = 'manual' } = {}) {
   const c = db.prepare('SELECT * FROM access_review_campaigns WHERE id = ?').get(id);
   if (!c) throw new AppError('Campaign not found', 404, 'NOT_FOUND');

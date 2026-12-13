@@ -171,6 +171,9 @@ export function reviewIntake(db, app, { decision, comment }, user) {
 }
 
 /** Approver queue. */
+/** Exact size of the listIntake queue for one status (listIntake stops at 500). */
+export const pendingIntakeCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM app_intake i JOIN apps a ON a.id = i.app_id WHERE i.status = 'pending'").get().n;
+
 export function listIntake(db, { status = 'pending' } = {}) {
   const where = status === 'all' ? '' : 'WHERE i.status = ?';
   const args = status === 'all' ? [] : [status];
