@@ -467,7 +467,8 @@ export function listFindings(db, { status = 'active' } = {}) {
 }
 
 /** Findings waiting for a platform admin: open ones (auto_fixed were fixed by AppCrane itself). */
-export const openFindingsCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE status = 'open'").get().n;
+// Info rows (a probe paused because its env was never deployed) are notices, not work.
+export const openFindingsCount = (db) => db.prepare("SELECT COUNT(*) AS n FROM reconcile_findings WHERE status = 'open' AND severity != 'info'").get().n;
 
 export function lastRun(db) {
   const r = db.prepare('SELECT * FROM reconcile_runs ORDER BY id DESC LIMIT 1').get();

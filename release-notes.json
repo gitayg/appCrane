@@ -1,4 +1,7 @@
 {
+  "2.171.2": [
+    "The Reconcile badge counts only findings that need action: notices such as a health check paused because its environment was never deployed are left out."
+  ],
   "2.171.1": [
     "Security: reading an app's secrets or container files through an agent (MCP) now needs you added to the app, platform admins included, as it already did in the dashboard. A secret read through an agent now also e-mails the app's owners, like one in the dashboard."
   ],

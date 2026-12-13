@@ -78,6 +78,7 @@ test('reconcile counts open findings only; intake counts pending reviews', async
   const base = await counts(PA);
   db.prepare("INSERT INTO reconcile_findings (fingerprint, kind, severity, status) VALUES ('nav-a', 'orphan_dir', 'warning', 'open')").run();
   db.prepare("INSERT INTO reconcile_findings (fingerprint, kind, severity, status) VALUES ('nav-b', 'orphan_dir', 'warning', 'auto_fixed')").run();
+  db.prepare("INSERT INTO reconcile_findings (fingerprint, kind, severity, status) VALUES ('nav-c', 'probe_paused', 'info', 'open')").run();
   const other = mkApp('nav-intake');
   db.prepare("INSERT OR REPLACE INTO app_intake (app_id, status) VALUES (?, 'pending')").run(other.id);
   const now = await counts(PA);
