@@ -1,4 +1,9 @@
 {
+  "2.168.0": [
+    "AppCrane now fixes high and critical security flaws in hosted apps by itself, not only flaws that allow remote code execution. The fix goes to sandbox first, must pass the release check, and still waits for approval where an app requires it. This covers npm packages and the Node or PHP version an app runs on, and every e-mail says why the fix was made. Medium and low flaws are still reported for a person.",
+    "Apps are scanned for known flaws every 6 hours instead of once a day, and advisory data is refreshed every hour. The summary e-mail still comes once a day.",
+    "Updates now turn on Docker live-restore, so running apps keep running when Docker restarts. They also install newer Docker, containerd and runc patch releases when Ubuntu or Docker publish them, and check afterwards that every app container is still running. Docker itself is replaced only by the command-line update, because restarting it also restarts AppCrane. On Docker 28 to 29.2 the setting waits for the next Docker restart, because a reload there breaks new containers' access to the server."
+  ],
   "2.167.0": [
     "Apps running Node or PHP are now checked against the newest security release of their version line, not only against known code-execution flaws. An app on an older version is listed under Runtime patching with a link to the release and is rebuilt on the patched version the same careful way: sandbox first, then production, or an approval request when production needs one.",
     "This is on by default. A platform admin can turn it off under RCE auto-patch, and app owners can still opt their app out; then a person is told instead. Updating AppCrane now runs this check once at the end of the update and records how many apps were checked, how many were behind and how many rebuilds started."

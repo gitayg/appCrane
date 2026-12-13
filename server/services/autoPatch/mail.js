@@ -28,10 +28,27 @@ export function runLockfiles(run) {
   } catch { return []; }
 }
 
+/** The classification a run recorded (auto_patch_runs.classification_json), or null. */
+export function runClassification(run) {
+  try {
+    const v = JSON.parse(run?.classification_json || 'null');
+    return v && typeof v === 'object' ? v : null;
+  } catch { return null; }
+}
+
+/** "a remote-code-execution advisory" or "an advisory rated high severity (CVSS 7.5)". */
+export function advisoryPhrase(cls) {
+  if (cls?.rce) return 'a remote-code-execution advisory';
+  if (cls?.kind === 'high-severity' && cls.why) return `an advisory rated ${cls.why}`;
+  return 'a security advisory';
+}
+
 export function autoPatchMail(app, run, { preExisting = [] } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
+  const cls = runClassification(run);
   const lines = [
     `Advisory: ${run.advisory_id}`,
+    cls?.eligible && cls.why ? `Why it qualifies: ${cls.why}` : null,
     `Package: ${run.package} ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''} (${run.ecosystem})`,
     runLockfiles(run).length ? `Lockfile${runLockfiles(run).length > 1 ? 's' : ''}: ${runLockfiles(run).join(', ')}` : null,
     `Approved by: ${POLICY_NAME} (AppCrane auto-patch), not a person`,
@@ -42,9 +59,9 @@ export function autoPatchMail(app, run, { preExisting = [] } = {}) {
     preExisting.length ? `Already in production before this fix, unchanged by it (${preExisting.length}): ${preExisting.join('; ')}` : null,
   ].filter(Boolean);
   const intro = run.status === 'awaiting_approval'
-    ? 'A dependency fix for a remote-code-execution advisory passed every guardrail and is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app\'s page. Nothing has failed.'
+    ? `A dependency fix for ${advisoryPhrase(cls)} passed every guardrail and is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app's page. Nothing has failed.`
     : run.status === 'applied'
-    ? 'A dependency fix for a remote-code-execution advisory passed every guardrail and was shipped without a person approving it. The request closes itself after the next clean scan.'
+    ? `A dependency fix for ${advisoryPhrase(cls)} passed every guardrail and was shipped without a person approving it. The request closes itself after the next clean scan.`
     : run.status === 'rolled_back'
       ? 'The fix reached production, failed its health check there, and production was rolled back to the previous release. The request is back in your queue.'
       : run.production_deployment_id

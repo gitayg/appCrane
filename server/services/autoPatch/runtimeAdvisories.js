@@ -1,12 +1,15 @@
 // Is this runtime version affected by a known remote-code-execution advisory,
-// and is there a fix on the same branch?
+// or one rated high or critical, and is there a fix on the same branch?
 //
 // Source of truth is OSV. OSV has no ecosystem for the PHP interpreter itself
 // (Packagist is Composer packages), but it carries PHP runtime advisories under
 // ecosystem "Bitnami", package "php", with SEMVER ranges (measured 2026-10-22:
 // POST /v1/query {php, Bitnami, 8.3.30} returned 24 advisories including
 // BIT-php-2026-109618 and BIT-php-2026-109619; /v1/vulns/CVE-2026-109618 itself
-// was a 404). Only advisories classifyAdvisory() calls code execution count.
+// was a 404). Only advisories classifyAdvisory() calls eligible count: code
+// execution, or high or critical severity. Measured 2026-12-13: Bitnami node
+// and php records state it in database_specific.severity ("High", "Critical")
+// and carry their CVSS vector under affected[].severity, not at the top.
 //
 // runtime-advisories.json is merged in, so a host that cannot reach OSV still
 // knows PHP2Shell. Node is added the same way: a RUNTIMES entry naming the
@@ -106,10 +109,29 @@ export async function queryOsvRuntime(runtime, version, fetchFn = fetch) {
 export const SECURITY_RELEASE_ID = /^[a-z]+-security-release-/;
 export const isSecurityReleaseId = (id) => SECURITY_RELEASE_ID.test(String(id));
 
-/** 'security-release' when every id in an advisory key (or list) is a security release, else 'rce'. */
+export const ADVISORY_KINDS = Object.freeze(['rce', 'high-severity', 'security-release']);
+
+/**
+ * 'security-release' when every id in an advisory key (or list) is a security
+ * release, else 'rce'. Ids alone cannot tell a high-severity advisory from an
+ * RCE one, so this is the fallback for runs recorded before runtime_patch_runs
+ * had advisory_kind (all of them RCE or security releases); use runKind(run).
+ */
 export function kindOfAdvisories(ids) {
   const list = Array.isArray(ids) ? ids : String(ids || '').split(', ');
   return list.length && list.every(isSecurityReleaseId) ? 'security-release' : 'rce';
+}
+
+/** The kind a runtime patch run was started for. */
+export function runKind(run) {
+  return ADVISORY_KINDS.includes(run?.advisory_kind) ? run.advisory_kind : kindOfAdvisories(run?.advisory_key);
+}
+
+/** 'rce' when any advisory is RCE, else 'high-severity' when any is not a security release, else 'security-release'. */
+export function kindOf(advisories) {
+  if (!advisories.length) return null;
+  if (advisories.some((a) => a.rce)) return 'rce';
+  return advisories.some((a) => a.source !== 'release') ? 'high-severity' : 'security-release';
 }
 
 /** The release line runtimeReleases reads: a Node major (24) or a PHP branch ('8.3'). */
@@ -119,13 +141,17 @@ export function releaseLine(version, runtime) {
 }
 
 /**
- * Every RCE advisory affecting `version`, from OSV and the bundled list, plus
- * one for the line's latest security release when `version` is older than it.
- * Returns { runtime, version, affected, kind: 'rce'|'security-release'|null,
- *   advisories: [{ id, aliases, summary, fixed, sameBranch, source, rce, url? }],
- *   fixedVersion, unsupportedBranch, osv: 'ok'|'unreachable' }.
+ * Every RCE or high/critical advisory affecting `version`, from OSV and the
+ * bundled list, plus one for the line's latest security release when `version`
+ * is older than it.
+ * Returns { runtime, version, affected, kind: 'rce'|'high-severity'|'security-release'|null,
+ *   advisories: [{ id, aliases, summary, fixed, sameBranch, source, rce, severity, why, url? }],
+ *   fixedVersion, unsupportedBranch, noFixYet, osv: 'ok'|'unreachable' }.
  * fixedVersion is the lowest same-branch version that fixes every advisory;
- * unsupportedBranch is true when at least one has no fix on this branch.
+ * unsupportedBranch is true when at least one has no fix on this branch. A
+ * high-severity advisory that is not RCE and has no fix on this branch goes to
+ * noFixYet instead while another one does, so it cannot hold back that fix;
+ * once it is the only one left it counts, and a person is told.
  */
 export async function runtimeAdvisories(runtime, version, {
   osvRecords, fetchFn = fetch, bundled = loadBundled(),
@@ -140,29 +166,33 @@ export async function runtimeAdvisories(runtime, version, {
   }
   const found = new Map();
   for (const r of records) {
-    if (!classifyAdvisory(r).rce) continue;
+    const cls = classifyAdvisory(r);
+    if (!cls.eligible) continue;
     const f = fixFor(version, osvEvents(r, pkg), runtime);
     if (!f.affected) continue;
     const id = cveOf(r.id, r.aliases);
-    found.set(id, { id, aliases: [r.id, ...(r.aliases || [])].filter((a) => a !== id), summary: r.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'osv', rce: true });
+    found.set(id, { id, aliases: [r.id, ...(r.aliases || [])].filter((a) => a !== id), summary: r.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'osv', rce: cls.rce, severity: cls.severity.level, why: cls.why });
   }
   for (const b of bundled.advisories || []) {
     if (b.runtime !== runtime || found.has(b.id)) continue;
     const f = fixFor(version, b.events, runtime);
     if (!f.affected) continue;
-    found.set(b.id, { id: b.id, aliases: b.aliases || [], summary: b.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'bundled', campaign: b.campaign || null, rce: true });
+    found.set(b.id, { id: b.id, aliases: b.aliases || [], summary: b.summary || '', fixed: f.fixed, sameBranch: f.sameBranch, source: 'bundled', campaign: b.campaign || null, rce: true, severity: null, why: 'remote code execution (bundled list)' });
   }
   const release = await releaseFn(runtime, releaseLine(version, runtime));
   if (release?.version && parseVersion(release.version) && compareVersions(version, release.version) < 0) {
     const id = `${runtime}-security-release-${release.version}`;
     found.set(id, { id, aliases: [], summary: `${RUNTIMES[runtime].label} ${release.version} is a security release`, fixed: release.version, sameBranch: true, source: 'release', rce: false, url: release.url || null });
   }
-  const advisories = [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const all = [...found.values()].sort((a, b) => a.id.localeCompare(b.id));
+  const waits = (a) => !a.rce && !a.sameBranch;
+  const noFixYet = all.some((a) => a.sameBranch) ? all.filter(waits) : [];
+  const advisories = all.filter((a) => !noFixYet.includes(a));
   const unsupportedBranch = advisories.some((a) => !a.sameBranch);
   let fixedVersion = null;
   if (advisories.length && !unsupportedBranch) {
     fixedVersion = advisories.map((a) => a.fixed).reduce((m, v) => (compareVersions(v, m) > 0 ? v : m));
   }
-  const kind = !advisories.length ? null : advisories.some((a) => a.rce) ? 'rce' : 'security-release';
-  return { runtime, version, affected: advisories.length > 0, kind, advisories, fixedVersion, unsupportedBranch, osv };
+  const kind = kindOf(advisories);
+  return { runtime, version, affected: advisories.length > 0, kind, advisories, fixedVersion, unsupportedBranch, noFixYet, osv };
 }

@@ -124,17 +124,23 @@ async function describe(db, app, findings, d) {
     const advisories = [];
     for (const id of f.ids) {
       const rec = records.get(id) || null;
-      let rce = null;
-      if (rec) { try { rce = !!(await d.classifyAdvisory(rec)).rce; } catch (_) { rce = null; } }
-      const severity = typeof rec?.database_specific?.severity === 'string' ? rec.database_specific.severity : null;
+      let rce = null, eligible = null, level = null;
+      if (rec) {
+        try {
+          const cls = await d.classifyAdvisory(rec);
+          rce = !!cls.rce; eligible = !!cls.eligible; level = cls.severity?.level || null;
+        } catch (_) { rce = null; eligible = null; }
+      }
+      const severity = level || (typeof rec?.database_specific?.severity === 'string' ? rec.database_specific.severity : null);
       const requestId = vulnRequestIdFor(db, app.id, f, id);
       const reqRow = requestId ? db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(requestId) : null;
-      advisories.push({ id, rce, severity, requestId, requestOpen: !!reqRow && reqRow.status !== 'done' });
+      advisories.push({ id, rce, eligible, severity, requestId, requestOpen: !!reqRow && reqRow.status !== 'done' });
     }
     const anyRce = advisories.some((a) => a.rce);
+    const anyEligible = advisories.some((a) => a.eligible);
     let autoPatch;
-    if (!anyRce) autoPatch = { will: false, why: null };
-    else if (!policy.enabled) autoPatch = { will: false, why: `RCE auto-patch is ${policy.reason}` };
+    if (!anyEligible) autoPatch = { will: false, why: null };
+    else if (!policy.enabled) autoPatch = { will: false, why: `auto-patch is ${policy.reason}` };
     else if (f.ecosystem !== 'npm') autoPatch = { will: false, why: `auto-patch only fixes npm packages, and this is ${f.ecosystem}` };
     else if (!f.fixed) autoPatch = { will: false, why: 'no fixed version has been published yet' };
     else if (!local) autoPatch = { will: false, why: 'auto-patch only works on apps whose repository AppCrane hosts' };
@@ -148,7 +154,7 @@ async function describe(db, app, findings, d) {
       else if (gate.excepted) releaseCheck = 'excepted';
       else releaseCheck = 'blocks';
     }
-    out.push({ ...f, advisories, rce: anyRce, autoPatch, releaseCheck });
+    out.push({ ...f, advisories, rce: anyRce, eligible: anyEligible, autoPatch, releaseCheck });
   }
   return out;
 }
@@ -184,7 +190,7 @@ export async function alertNewFindings(db, app, scan) {
     }
     if (sent) {
       recordEvent({
-        kind: 'vuln.alert', severity: findings.some((f) => f.rce) ? 'warning' : 'info', appId: app.id, appSlug: app.slug,
+        kind: 'vuln.alert', severity: findings.some((f) => f.eligible) ? 'warning' : 'info', appId: app.id, appSlug: app.slug,
         summary: `Vulnerability alert for ${scan.env}: ${findings.length} new vulnerable package(s), e-mailed to ${sent} recipient(s)`,
         refTable: 'app_vuln_scans', refId: scan.id,
         data: {

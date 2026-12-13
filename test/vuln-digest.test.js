@@ -27,7 +27,7 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-vuln-digest-'));
 process.env.ENCRYPTION_KEY = 'c'.repeat(64);
 
 const { initDb, getDb } = await import('../server/db.js');
-const { buildDigest, sendVulnDigest, startVulnScheduler, stopVulnScheduler } =
+const { buildDigest, sendVulnDigest, startVulnScheduler, stopVulnScheduler, schedulerDue, SCAN_INTERVAL_MS } =
   await import('../server/services/vulnDigest.js');
 const { assertFindings } = await import('../server/services/scanShapes.js');
 
@@ -436,4 +436,45 @@ test('an app with no recorded owner reports null rather than a blank name', () =
   assert.ok(app, 'the orphan app should still appear in the fleet digest');
   assert.equal(app.ownerId, null);
   assert.equal(app.ownerName, null);
+});
+
+test('the fleet is scanned every six hours while the digest still goes out once a day', async () => {
+  const put = (k, v) => db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(k, v);
+  const get = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
+  const H = 3600_000;
+  const ago = (h) => new Date(Date.now() - h * H).toISOString();
+  assert.equal(SCAN_INTERVAL_MS, 6 * H);
+  put('vuln_scan_hour', '0');
+
+  put('vuln_scan_last_run', today);
+  put('vuln_scan_last_scan_at', ago(5));
+  assert.deepEqual(schedulerDue(db), { scan: false, digest: false }, 'scanned five hours ago: nothing to do');
+  put('vuln_scan_last_scan_at', ago(6));
+  assert.deepEqual(schedulerDue(db), { scan: true, digest: false }, 'six hours: scan, no second digest today');
+  put('vuln_scan_last_run', '2000-01-01');
+  put('vuln_scan_last_scan_at', ago(1));
+  assert.deepEqual(schedulerDue(db), { scan: true, digest: true }, 'the daily digest brings its own scan');
+
+  // End to end, with a person who has an open finding and no digest yet today.
+  const sam = mkUser('Sam', 'sam@example.com', 'user');
+  mkScan(mkApp('Sam app', 'sam-app', sam), 'production', [
+    { name: 'axios', version: '0.21.0', ecosystem: 'npm', ids: ['GHSA-axios-1'], fixed: '0.21.2' },
+  ]);
+  const digests = () => db.prepare("SELECT COUNT(*) n FROM email_queue WHERE source = 'vuln-digest' AND to_email = 'sam@example.com'").get().n;
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+
+  put('vuln_scan_last_run', today);
+  put('vuln_scan_last_scan_at', ago(6));
+  startVulnScheduler();
+  assert.ok(Date.now() - Date.parse(get('vuln_scan_last_scan_at')) < 60_000, 'the scan is claimed before it runs');
+  await settle();
+  stopVulnScheduler();
+  assert.equal(digests(), 0, 'a scan between digests sends no digest');
+
+  put('vuln_scan_last_run', '2000-01-01');
+  startVulnScheduler();
+  await settle();
+  stopVulnScheduler();
+  assert.equal(digests(), 1);
+  assert.equal(get('vuln_scan_last_run'), today);
 });

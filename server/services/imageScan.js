@@ -65,6 +65,8 @@
 //   cache volume a cold run downloads the vulnerability database from ghcr.io:
 //                12.5s measured, against 2.1s once the cache is warm. Without
 //                the mount every scan on the box pays that download again.
+//                trivyDbFreshness.js makes a cache 6 h or older download the
+//                newest build (Trivy alone waits up to 24 h).
 //   --timeout    Trivy's own deadline, set just inside the execFile deadline so
 //                a slow scan ends as a Trivy error message rather than as a
 //                killed process with no explanation.
@@ -83,6 +85,7 @@ import { CPU_APP_FLAG } from './cpuPriority.js';
 import { noteJobFailure } from './jobHealth.js';
 import { withImageTar, trivySandboxArgs, SCAN_TAR_PATH } from './trivyImageTar.js';
 import { parseImageRef } from './imageSource.js';
+import { freshenTrivyDb } from './trivyDbFreshness.js';
 import log from '../utils/logger.js';
 
 const execFileAsync = promisify(execFile);
@@ -494,6 +497,8 @@ export async function ensureScanner({ allowPull = true } = {}) {
   };
 }
 
+let warnedUnwritableDb = false;
+
 /**
  * Run the scanner against one image reference.
  *
@@ -504,6 +509,10 @@ export async function ensureScanner({ allowPull = true } = {}) {
  */
 export async function runScanner(ref) {
   let stdout;
+  if (freshenTrivyDb(cacheDir()) === 'unwritable' && !warnedUnwritableDb) {
+    warnedUnwritableDb = true;
+    log.warn('[image-scan] the scanner database cache is not writable, so it refreshes only when Trivy decides (up to a day)');
+  }
   try {
     ({ stdout } = await withImageTar(ref, { timeoutMs: SCAN_TIMEOUT_MS }, (tarPath, network) => execFileAsync('docker', [
       'run', '--rm',

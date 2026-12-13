@@ -21,7 +21,7 @@ const { scanApp, clearAdvisoryCache } = await import('../server/services/appScan
 const { alertNewFindings, _setVulnAlertDepsForTests } = await import('../server/services/vulnAlerts.js');
 
 const realFetch = globalThis.fetch;
-let osv = { vulns: {}, fixes: {}, cwes: {}, down: false };
+let osv = { vulns: {}, fixes: {}, cwes: {}, severities: {}, down: false };
 globalThis.fetch = async (url, opts = {}) => {
   const u = String(url);
   if (!u.includes('osv.dev')) return realFetch(url, opts);
@@ -34,7 +34,7 @@ globalThis.fetch = async (url, opts = {}) => {
       json: async () => ({
         id,
         summary: 'test advisory',
-        database_specific: { cwe_ids: osv.cwes[id] || [], severity: 'HIGH' },
+        database_specific: { cwe_ids: osv.cwes[id] || [], severity: osv.severities[id] || 'HIGH' },
         affected: fixed ? [{ package: { ecosystem: 'npm' }, ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed }] }] }] : [],
       }),
     };
@@ -50,8 +50,8 @@ globalThis.fetch = async (url, opts = {}) => {
     }),
   };
 };
-function setOsv(vulns, fixes = {}, cwes = {}, down = false) {
-  osv = { vulns, fixes, cwes, down };
+function setOsv(vulns, fixes = {}, cwes = {}, down = false, severities = {}) {
+  osv = { vulns, fixes, cwes, down, severities };
   clearAdvisoryCache();
 }
 
@@ -189,7 +189,7 @@ test('the platform setting off sends nothing, and turning it back on does not ma
   assert.equal(mails(app).length, 0);
 });
 
-test('RCE wording when auto-patch applies, "a person needs to act" when it does not', async () => {
+test('the mail says when auto-patch will act (RCE, high or critical), and when a person needs to', async () => {
   const owner = user('Rex');
   _setVulnAlertDepsForTests({ usesLocalRepo: async () => true });
   const app = makeApp('va-rce', [owner]);
@@ -198,7 +198,7 @@ test('RCE wording when auto-patch applies, "a person needs to act" when it does 
   await scanApp(db, app, 'production', 'deploy');
   const m = mails(app).find((r) => r.to_email.startsWith('rex'));
   assert.match(m.body_text, /remote code execution/);
-  assert.match(m.body_text, /RCE auto-patch will try this fix by itself/);
+  assert.match(m.body_text, /Auto-patch will try this fix by itself/);
   assert.doesNotMatch(m.body_text, /A person needs to act/);
 
   _setVulnAlertDepsForTests({ usesLocalRepo: async () => false });
@@ -210,11 +210,28 @@ test('RCE wording when auto-patch applies, "a person needs to act" when it does 
 
   const app3 = makeApp('va-plain', [owner]);
   writeLock('va-plain', { lodash: '4.17.15' });
-  setOsv({ 'lodash@4.17.15': ['GHSA-pppp-0000-1111'] }, { 'GHSA-pppp-0000-1111': '4.17.21' });
+  setOsv({ 'lodash@4.17.15': ['GHSA-pppp-0000-1111'] }, { 'GHSA-pppp-0000-1111': '4.17.21' }, {}, false, { 'GHSA-pppp-0000-1111': 'MODERATE' });
   await scanApp(db, app3, 'production', 'deploy');
   const m3 = mails(app3).find((r) => r.to_email.startsWith('rex'));
   assert.match(m3.body_text, /A person needs to act: upgrade the package/);
-  assert.doesNotMatch(m3.body_text, /auto-patch will try/);
+  assert.doesNotMatch(m3.body_text, /auto-patch will/i);
+
+  const app4 = makeApp('va-high-github', [owner]);
+  writeLock('va-high-github', { lodash: '4.17.15' });
+  setOsv({ 'lodash@4.17.15': ['GHSA-hhhh-0000-1111'] }, { 'GHSA-hhhh-0000-1111': '4.17.21' });
+  await scanApp(db, app4, 'production', 'deploy');
+  const m4 = mails(app4).find((r) => r.to_email.startsWith('rex'));
+  assert.match(m4.body_text, /rated high or critical severity, but auto-patch will not handle it \(auto-patch only works on apps whose repository AppCrane hosts\)/);
+  assert.doesNotMatch(m4.body_text, /remote code execution/i);
+
+  _setVulnAlertDepsForTests({ usesLocalRepo: async () => true });
+  const app5 = makeApp('va-high-hosted', [owner]);
+  writeLock('va-high-hosted', { lodash: '4.17.15' });
+  setOsv({ 'lodash@4.17.15': ['GHSA-jjjj-0000-1111'] }, { 'GHSA-jjjj-0000-1111': '4.17.21' });
+  await scanApp(db, app5, 'production', 'deploy');
+  const m5 = mails(app5).find((r) => r.to_email.startsWith('rex'));
+  assert.match(m5.body_text, /Auto-patch will try this fix by itself/);
+  assert.doesNotMatch(m5.body_text, /remote code execution/i);
 });
 
 test('retrying the same scan does not send twice', async () => {

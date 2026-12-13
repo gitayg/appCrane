@@ -10,6 +10,11 @@
 //
 // One mail per recipient per day, idempotency-keyed on the date, so a restart
 // or a second scheduler tick cannot mail the same person twice.
+//
+// The fleet SCAN runs more often than the digest: every SCAN_INTERVAL_MS (6 h),
+// so a new advisory reaches the vulnerability requests, the immediate alert and
+// the auto-patch worker within hours. The digest stays once a day, after the
+// first scan at or past the configured hour.
 
 import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
@@ -21,9 +26,12 @@ import { jobStarted, trackJob } from './jobHealth.js';
 
 const K = {
   lastRun: 'vuln_scan_last_run',
+  lastScanAt: 'vuln_scan_last_scan_at',
   hour: 'vuln_scan_hour',
 };
 const DEFAULT_HOUR = 6;
+export const SCAN_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const TICK_MS = 60 * 60 * 1000;
 
 function getSetting(db, key, fallback) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -297,46 +305,66 @@ async function runDailyScan(db) {
 }
 
 let _timer = null;
+let _scanning = false;
 
-/** Daily scan of every app, then the digest. Started from index.js. */
+/**
+ * What a scheduler tick should do now: { scan, digest }. The digest is due once
+ * per local day at or after the configured hour; a scan is due with it, or when
+ * the last fleet scan started SCAN_INTERVAL_MS ago or more.
+ */
+export function schedulerDue(db, now = new Date()) {
+  // `parseInt(...) || DEFAULT_HOUR` read a configured hour of 0 as 6:
+  // midnight is falsy. Measured at 03:10 local with vuln_scan_hour = '0' —
+  // the gate compared 3 < 6 and returned, so the digest an admin scheduled
+  // for midnight never fired until 06:00 and the scheduler test passed only
+  // when the suite happened to run after breakfast. Range-check instead, so
+  // 0 is a valid hour and only a genuinely unparseable value falls back.
+  const configured = parseInt(getSetting(db, K.hour, String(DEFAULT_HOUR)), 10);
+  const hour = Number.isInteger(configured) && configured >= 0 && configured <= 23
+    ? configured : DEFAULT_HOUR;
+  const digest = getSetting(db, K.lastRun, '') !== today() && now.getHours() >= hour;
+  const last = Date.parse(getSetting(db, K.lastScanAt, '') || '');
+  const scan = digest || !Number.isFinite(last) || now.getTime() - last >= SCAN_INTERVAL_MS;
+  return { scan, digest };
+}
+
+/** Fleet scan every SCAN_INTERVAL_MS, the digest once a day. Started from index.js. */
 export function startVulnScheduler() {
   if (_timer) return;
   const tick = async () => {
-    let db;
+    let db, due;
     try {
       db = getDb();
-      // `parseInt(...) || DEFAULT_HOUR` read a configured hour of 0 as 6:
-      // midnight is falsy. Measured at 03:10 local with vuln_scan_hour = '0' —
-      // the gate compared 3 < 6 and returned, so the digest an admin scheduled
-      // for midnight never fired until 06:00 and the scheduler test passed only
-      // when the suite happened to run after breakfast. Range-check instead, so
-      // 0 is a valid hour and only a genuinely unparseable value falls back.
-      const configured = parseInt(getSetting(db, K.hour, String(DEFAULT_HOUR)), 10);
-      const hour = Number.isInteger(configured) && configured >= 0 && configured <= 23
-        ? configured : DEFAULT_HOUR;
-      if (getSetting(db, K.lastRun, '') === today() || new Date().getHours() < hour) return;
-      // Claimed before the scan, not after it. A fleet scan is dozens of
-      // network round-trips to OSV and can outlast the hourly interval; a
-      // last-run written afterwards would let the next tick start a second
-      // concurrent pass over the same apps.
-      setSetting(db, K.lastRun, today());
+      // One pass at a time: a fleet scan is dozens of network round-trips to
+      // OSV and can outlast the hourly tick. A digest that falls due while a
+      // pass runs is left unclaimed and taken by the next tick.
+      if (_scanning) return;
+      due = schedulerDue(db);
+      if (!due.scan) return;
+      // Claimed before the scan, not after it, so a restart mid-pass does not
+      // start a second one at once and the digest is sent at most once a day.
+      setSetting(db, K.lastScanAt, new Date().toISOString());
+      if (due.digest) setSetting(db, K.lastRun, today());
     } catch (e) {
       log.warn(`[vuln-scan] scheduler tick failed: ${e.message}`);
       return;
     }
+    _scanning = true;
     try {
       await trackJob('vuln-scan', async () => {
         await runDailyScan(db);
-        sendVulnDigest(db);
+        if (due.digest) sendVulnDigest(db);
       });
     } catch (e) {
-      log.error(`[vuln-scan] daily run failed: ${e.message}`);
+      log.error(`[vuln-scan] fleet scan failed: ${e.message}`);
+    } finally {
+      _scanning = false;
     }
   };
   jobStarted('vuln-scan');
   tick().catch(() => {});
-  _timer = setInterval(() => { tick().catch(() => {}); }, 60 * 60 * 1000);
-  log.info('[vuln-scan] daily scheduler started (hourly check)');
+  _timer = setInterval(() => { tick().catch(() => {}); }, TICK_MS);
+  log.info('[vuln-scan] scheduler started: fleet scan every 6 h, digest once a day (hourly check)');
 }
 
 export function stopVulnScheduler() {

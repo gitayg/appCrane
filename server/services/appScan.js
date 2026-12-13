@@ -11,7 +11,7 @@
 // transitive advisory on someone else's schedule. Findings are recorded and
 // mailed; the deploy proceeds either way.
 //
-// Scanned at deploy AND daily. Deploy-time catches what a change introduced;
+// Scanned at deploy AND every 6 hours. Deploy-time catches what a change introduced;
 // daily catches the case that actually bites — an advisory published for code
 // that was already deployed and has not changed since.
 
@@ -68,15 +68,15 @@ const OSV_HYDRATE_ATTEMPTS = 3;
 const OSV_HYDRATE_RETRY_MS = 250;
 
 // Advisories are cached ACROSS calls, not just within one, because the reuse
-// that matters is between apps: the daily run scans every app in one pass, and
-// the same GHSA turns up in a dozen lockfiles. A per-call cache would only
-// catch the duplicates inside a single app.
+// that matters is between apps: the fleet run (every 6 hours) scans every app
+// in one pass, and the same GHSA turns up in a dozen lockfiles. A per-call
+// cache would only catch the duplicates inside a single app.
 //
 // The TTL exists because an advisory is not immutable — a fix published on a
-// new branch appears in `affected` later — and a day-long cache would report
-// yesterday's answer. Six hours keeps one daily fleet pass hot and still
-// re-reads before the next one.
-const OSV_ADVISORY_TTL_MS = 6 * 60 * 60 * 1000;
+// new branch appears in `affected` later, and a severity can be raised — and
+// the auto-patch worker reads its verdict from this cache every 15 minutes.
+// One hour keeps one fleet pass hot and re-reads before the next one.
+export const OSV_ADVISORY_TTL_MS = 60 * 60 * 1000;
 const OSV_ADVISORY_CACHE_MAX = 4000;
 const advisoryCache = new Map();
 

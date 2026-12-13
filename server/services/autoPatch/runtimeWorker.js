@@ -1,8 +1,8 @@
-// Runtime auto-patch: when an app's running language runtime (PHP today) is
-// affected by a remote-code-execution advisory and its base image tag has a
-// newer image, rebuild the SAME commit on a freshly pulled base, sandbox
-// first, then production, under the RCE auto-patch policy (auto_approve_rce_fixes,
-// the per-app opt-out). No repository write: the production commit is rebuilt
+// Runtime auto-patch: when an app's running language runtime (Node or PHP) is
+// affected by a remote-code-execution advisory, or one rated high or critical
+// (kind 'high-severity'), and its base image tag has a newer image, rebuild the
+// SAME commit on a freshly pulled base, sandbox first, then production, under
+// the auto-patch policy (auto_approve_rce_fixes, the per-app opt-out). No repository write: the production commit is rebuilt
 // as it is, so the new deployments record the same commit on a new base.
 //
 // A runtime older than its line's latest security release (runtimeReleases.js)
@@ -32,7 +32,7 @@ import { trackJob, jobStarted, setJobDetail } from '../jobHealth.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
 import { deploymentCommit, isFullSha } from './commits.js';
 import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
-import { compareVersions, branchOf, RUNTIMES, kindOfAdvisories } from './runtimeAdvisories.js';
+import { compareVersions, branchOf, RUNTIMES, runKind } from './runtimeAdvisories.js';
 import { UnsupportedRegistry } from './runtimeRegistry.js';
 import { sendRuntimePatchMail, notifyAdminsOfAdvisories } from './runtimeMail.js';
 
@@ -129,7 +129,7 @@ async function transientBlock(db, app, d) {
 async function stillAllowed(db, app, d, run) {
   const eff = effectiveForApp(db, app);
   if (!eff.enabled) return `auto-patch was turned off while this run was in progress (${eff.reason})`;
-  if (run && kindOfAdvisories(run.advisory_key) === 'security-release' && !eff.policy.security_releases) return 'automatic rebuilds for security releases were turned off while this run was in progress';
+  if (run && runKind(run) === 'security-release' && !eff.policy.security_releases) return 'automatic rebuilds for security releases were turned off while this run was in progress';
   if (await d.restoreInProgress(app.slug)) return 'a database restore started while this run was in progress';
   return null;
 }
@@ -148,7 +148,8 @@ function personReason(db, app, row, kind) {
 }
 
 /**
- * Every running container whose runtime is affected by a known RCE advisory.
+ * Every running container whose runtime is affected by a known RCE or
+ * high/critical advisory, or is older than its line's security release.
  * Rows: { app_id, slug, env, source, runtime, version, advisories, fixed_version,
  *   unsupported_branch, base_image, base_digest, image_id, handling: 'auto'|'person', why }.
  */
@@ -181,6 +182,8 @@ export async function surveyRuntimes(db = getDb(), d = dep(), stats = {}) {
       envRows[env] = {
         app_id: app.id, slug: app.slug, env, source: kind, kind: adv.kind, runtime: info.runtime, version: info.version,
         advisories: adv.advisories.map((a) => a.id), advisory_details: adv.advisories,
+        flaws: adv.advisories.filter((a) => a.source !== 'release').map((a) => ({ id: a.id, rce: !!a.rce, why: a.why || null })),
+        no_fix_yet: (adv.noFixYet || []).map((a) => a.id),
         fixed_version: adv.fixedVersion, unsupported_branch: adv.unsupportedBranch,
         release_url: adv.advisories.find((a) => a.source === 'release')?.url || null,
         base_image: base?.image || null, base_digest: base?.digest || null, image_id: info.image_id, deployment_id: dep_.id,
@@ -217,8 +220,8 @@ function beginRun(db, app, row, now) {
         WHERE id = ? AND status = 'deferred'`).run(existing.id);
       return r.changes ? db.prepare('SELECT * FROM runtime_patch_runs WHERE id = ?').get(existing.id) : null;
     }
-    const id = db.prepare(`INSERT INTO runtime_patch_runs (app_id, advisory_key, runtime, from_version, fixed_version, base_image, from_digest, prod_image_id, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running')`).run(app.id, key, row.runtime, row.version, row.fixed_version, row.base_image, row.base_digest, row.image_id).lastInsertRowid;
+    const id = db.prepare(`INSERT INTO runtime_patch_runs (app_id, advisory_key, advisory_kind, runtime, from_version, fixed_version, base_image, from_digest, prod_image_id, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')`).run(app.id, key, row.kind || null, row.runtime, row.version, row.fixed_version, row.base_image, row.base_digest, row.image_id).lastInsertRowid;
     return db.prepare('SELECT * FROM runtime_patch_runs WHERE id = ?').get(id);
   } catch (e) {
     if (String(e.code || '').startsWith('SQLITE_CONSTRAINT')) return null;
@@ -240,9 +243,11 @@ export function ensureRequest(db, app, run) {
   if (prior) return update(db, run, { request_id: prior.request_id }).request_id;
   const message = [
     requestTitle(run), '',
-    kindOfAdvisories(run.advisory_key) === 'security-release'
+    runKind(run) === 'security-release'
       ? `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}; a ${rtLabel(run.runtime)} security release (${run.fixed_version}) fixes this version.`
-      : `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}, which has a remote-code-execution flaw (${run.advisory_key}).`,
+      : runKind(run) === 'high-severity'
+        ? `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}, which has a flaw rated high or critical severity (${run.advisory_key}).`
+        : `${app.slug} runs ${rtLabel(run.runtime)} ${run.from_version}, which has a remote-code-execution flaw (${run.advisory_key}).`,
     run.fixed_version ? `- Fixed in: ${run.fixed_version}` : '- Fixed in: no release on this branch',
     run.base_image ? `- Base image: ${run.base_image}` : null,
     '- No code change is needed: the same commit is rebuilt on a patched runtime.',
@@ -265,7 +270,7 @@ function addNote(db, requestId, body, resolved) {
 function approvalDetail(db, run, outcome) {
   const preExisting = preExistingFindings(db, run.release_check_id);
   return {
-    actor: ACTOR, policy: POLICY_NAME, outcome, kind: 'runtime', advisory_kind: kindOfAdvisories(run.advisory_key), advisory: run.advisory_key, runtime: run.runtime,
+    actor: ACTOR, policy: POLICY_NAME, outcome, kind: 'runtime', advisory_kind: runKind(run), advisory: run.advisory_key, runtime: run.runtime,
     from_version: run.from_version, to_version: run.to_version, fixed_version: run.fixed_version,
     base_image: run.base_image, from_digest: run.from_digest, to_digest: run.to_digest, commit: run.commit_sha,
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,

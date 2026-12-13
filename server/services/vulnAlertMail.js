@@ -24,9 +24,11 @@ function nextSteps(f) {
     if (closed.length) lines.push(`The earlier request (${closed.join(', ')}) was already closed; it is not reopened, so check it or open a new one.`);
   }
   if (f.autoPatch.will) {
-    lines.push('RCE auto-patch will try this fix by itself: sandbox first, then the release check, then production, with automatic rollback. You will get an e-mail with the outcome. If any of its checks fails, the request comes back to a person.');
+    lines.push('Auto-patch will try this fix by itself: sandbox first, then the release check, then production, with automatic rollback. You will get an e-mail with the outcome. If any of its checks fails, the request comes back to a person.');
   } else if (f.rce) {
     lines.push(`This advisory allows remote code execution, but auto-patch will not handle it (${f.autoPatch.why}). A person needs to act.`);
+  } else if (f.eligible) {
+    lines.push(`This advisory is rated high or critical severity, but auto-patch will not handle it (${f.autoPatch.why}). A person needs to act.`);
   } else {
     lines.push('A person needs to act: upgrade the package, or decide in the request why not.');
   }

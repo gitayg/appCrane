@@ -361,6 +361,31 @@ else
   fi
 fi
 
+# ---------- Docker live-restore -------------------------------------------
+# With live-restore on, a dockerd restart (a package upgrade, for one) leaves
+# running containers running, which is what lets AppCrane's host update patch
+# Docker, containerd and runc from apt. Docker's docs: "On Linux, you can avoid
+# a restart (and avoid any downtime for your containers) by reloading the Docker
+# daemon." It is not reloaded here: install.sh restarts Docker right after this
+# script, and on a running server AppCrane's host update reloads it (skipping
+# the reload on 28.x and 29.0-29.2, see docker_reload). Not with swarm mode,
+# and an operator's own "live-restore" setting is left as it is.
+if [[ -f "$DJSON" ]] && ! jq empty "$DJSON" >/dev/null 2>&1; then
+  warn "docker: $DJSON is not valid JSON — live-restore not added, file left untouched"
+elif [[ -f "$DJSON" ]] && jq -e 'has("live-restore")' "$DJSON" >/dev/null 2>&1; then
+  log "docker: $DJSON already sets live-restore — unchanged"
+elif [[ "$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null || true)" == active ]]; then
+  warn "docker: swarm mode is active and live-restore does not work with it — not added"
+else
+  _lr_rc=0
+  djson_merge '. + {"live-restore": true}' || _lr_rc=$?
+  if (( _lr_rc != 0 )); then
+    warn "docker: dockerd --validate refused live-restore in $DJSON — left as is: $DJSON_ERR"
+  else
+    log "docker: added live-restore to $DJSON — applies at the next Docker reload or restart"
+  fi
+fi
+
 # ---------- network: DOCKER-USER, INPUT baseline, boot unit ---------------
 # Measured on a production box (Docker 29.1.3): FORWARD is policy DROP, then
 # -j DOCKER-USER, -j DOCKER-FORWARD, then ufw's chains, so a ufw deny never

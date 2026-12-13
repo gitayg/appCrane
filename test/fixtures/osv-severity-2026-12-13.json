@@ -1,0 +1,1237 @@
+{
+ "measured": "2026-12-13",
+ "source": "POST https://api.osv.dev/v1/query {node|php, Bitnami, 22.22.0|8.3.30} and GET /v1/vulns/<id>; trimmed to id, severity fields",
+ "records": [
+  {
+   "id": "GHSA-jf85-cpcp-j695",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H"
+    }
+   ],
+   "database_specific": {
+    "severity": "CRITICAL",
+    "cwe_ids": [
+     "CWE-1321",
+     "CWE-20"
+    ]
+   }
+  },
+  {
+   "id": "GHSA-c2qf-rxjj-qqgw",
+   "severity": [
+    {
+     "type": "CVSS_V3",
+     "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+    }
+   ],
+   "database_specific": {
+    "severity": "HIGH",
+    "cwe_ids": [
+     "CWE-1333"
+    ]
+   }
+  },
+  {
+   "id": "BIT-node-2026-105481",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-105482",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-106069",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-106072",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:L"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-106073",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-106074",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-111497",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123829",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123862",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123864",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:C/C:L/I:L/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123865",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123866",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123867",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123871",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123872",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123875",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-123877",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21710",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21713",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21714",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21715",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21716",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-21717",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-48617",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-48931",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-48932",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-48937",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-56846",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-56847",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-56848",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-56850",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:U/C:N/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58039",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58040",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58041",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:R/S:U/C:N/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58042",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58043",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58044",
+   "database_specific": {
+    "severity": "Low"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-node-2026-58045",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.0/AV:L/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2025-1218",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2025-14179",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2025-14181",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:L/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-109618",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-109619",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-115560",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-126714",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-127960",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-128064",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-128090",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129289",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129291",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:L/AC:H/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129292",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129481",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129496",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129506",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-129538",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-14355",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-15353",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-17543",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-17545",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-6103",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:C/C:N/I:L/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-6722",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H/E:X/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:Y/R:X/V:X/RE:M/U:Red"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-6735",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:P/VC:H/VI:H/VA:N/SC:H/SI:H/SA:N/E:P/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:P/AU:Y/R:X/V:X/RE:L/U:Amber"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7258",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7259",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7260",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V4",
+       "score": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:A/VC:N/VI:N/VA:H/SC:N/SI:N/SA:H/E:U/CR:X/IR:X/AR:X/MAV:X/MAC:X/MAT:X/MPR:X/MUI:X/MVC:X/MVI:X/MVA:X/MSC:X/MSI:X/MSA:X/S:X/AU:X/R:X/V:X/RE:X/U:X"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7261",
+   "database_specific": {
+    "severity": "Critical"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7262",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-7568",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-91765",
+   "database_specific": {
+    "severity": "High"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-91766",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-91767",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-91768",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-91769",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-92842",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "BIT-php-2026-93682",
+   "database_specific": {
+    "severity": "Medium"
+   },
+   "affected": [
+    {
+     "severity": [
+      {
+       "type": "CVSS_V3",
+       "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:N/A:N"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

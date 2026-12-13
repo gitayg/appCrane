@@ -1,4 +1,6 @@
-// The written policy behind RCE auto-patch, and who may change it.
+// The written policy behind auto-patch, and who may change it. Since v2 it
+// covers remote-code-execution advisories and advisories rated high or
+// critical (classify.js); v1 covered remote code execution only.
 //
 // Platform setting `auto_approve_rce_fixes`: ON unless a platform admin has
 // stored 'false'. A missing row is ON, so a fresh install and an upgraded one
@@ -13,11 +15,11 @@
 // must have been on the registry before it is applied without a person. A day
 // is long enough for most hijacked or broken releases to be noticed and
 // unpublished (npm allows unpublish within 72 hours) and short enough that an
-// RCE fix does not wait a working week.
+// urgent fix does not wait a working week.
 //
 // `auto_rebuild_security_releases` (default on, same storage as the switch
 // above): a hosted app whose Node or PHP is older than its line's latest
-// security release is rebuilt on a patched base like an RCE fix, under the
+// security release is rebuilt on a patched base like an advisory fix, under the
 // same switch and per-app opt-out. Off: those apps are listed for a person.
 
 import { AppError } from '../../utils/errors.js';
@@ -25,7 +27,7 @@ import { isPlatformAdmin } from '../../utils/roles.js';
 import { roleForUserOnApp } from '../permissions.js';
 import { logAudit } from '../../middleware/audit.js';
 
-export const POLICY_NAME = 'AppCrane RCE auto-patch policy v1';
+export const POLICY_NAME = 'AppCrane security auto-patch policy v2';
 export const ENABLED_KEY = 'auto_approve_rce_fixes';
 export const COOLDOWN_KEY = 'auto_patch_cooldown_hours';
 export const SECURITY_RELEASES_KEY = 'auto_rebuild_security_releases';

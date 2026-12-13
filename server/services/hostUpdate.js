@@ -13,6 +13,7 @@
 
 import { execFile } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
+import { ensureLiveRestore, patchContainerRuntime } from './hostDocker.js';
 
 const CADDY = '/usr/bin/caddy';
 const CADDYFILE = '/etc/caddy/Caddyfile';
@@ -47,7 +48,7 @@ async function rootRunner(run, isRoot) {
   return null;
 }
 
-async function upgradeCaddy({ run, root, exists, log }) {
+async function upgradeCaddy({ run, refresh, root, exists, log }) {
   const skip = (status, message) => ({ status, message });
   if (!exists(CADDY)) return skip('skipped', `Caddy is not installed at ${CADDY}, so AppCrane does not manage it.`);
   // scripts/fips-caddy.sh diverts the package's binary; an apt upgrade would not change what runs.
@@ -55,8 +56,7 @@ async function upgradeCaddy({ run, root, exists, log }) {
   if (divert.out.trim()) return skip('skipped', 'Caddy is the FIPS build: update it with scripts/fips-caddy.sh.');
   if (!(await run('dpkg', ['-S', CADDY], { timeout: 10000 })).ok) return skip('skipped', 'Caddy was not installed from a package, so AppCrane cannot upgrade it.');
 
-  const refreshed = await root('env', [...APT_ENV, 'apt-get', 'update', '-qq']);
-  if (!refreshed.ok) log.warn(`Package lists could not be fully refreshed: ${lastLine(refreshed.err)}`);
+  await refresh();
   const policy = (await run('apt-cache', ['policy', 'caddy'], { timeout: 30000 })).out;
   const from = /Installed:\s*(\S+)/.exec(policy)?.[1];
   const to = /Candidate:\s*(\S+)/.exec(policy)?.[1];
@@ -116,30 +116,52 @@ async function reboot({ run, root, status, log }) {
 }
 
 /**
- * Upgrade Caddy, then reboot when an installed update is waiting for one.
+ * Upgrade Caddy, turn on Docker live-restore, patch the container runtime,
+ * then reboot when an installed update is waiting for one.
  * `allowReboot` false only reports it. `beforeReboot` (async) may return a
- * reason to hold the reboot, e.g. a running deployment.
- * @returns {Promise<{caddy:object, reboot:object}>}
+ * reason to hold the reboot, e.g. a running deployment; `beforeRuntimeUpgrade`
+ * does the same for the container runtime and defaults to it. `restartDocker`
+ * is for a caller outside appcrane.service: that restart takes AppCrane with it.
+ * @returns {Promise<{caddy:object, liveRestore:object, containerRuntime:object, reboot:object}>}
  */
 export async function runHostUpdate({
-  allowReboot = false, beforeReboot = async () => null, log,
+  allowReboot = false, beforeReboot = async () => null, beforeRuntimeUpgrade = beforeReboot, restartDocker = false, log,
   env = process.env, platform = process.platform, isRoot = process.getuid?.() === 0,
-  run = defaultRun, exists = existsSync, read,
+  run = defaultRun, exists = existsSync, read, dockerPollMs = 2000,
 } = {}) {
   if (platform !== 'linux') {
     const s = { status: 'skipped', message: `This host is ${platform}; AppCrane manages system packages only on Linux.` };
-    return { caddy: s, reboot: s };
+    return { caddy: s, liveRestore: s, containerRuntime: s, reboot: s };
   }
   const root = await rootRunner(run, isRoot);
   const hasApt = (await run('sh', ['-c', 'command -v apt-get'], { timeout: 10000 })).ok;
+  let refreshed;
+  const refresh = async () => {
+    if (refreshed) return;
+    refreshed = await root('env', [...APT_ENV, 'apt-get', 'update', '-qq']);
+    if (!refreshed.ok) log.warn(`Package lists could not be fully refreshed: ${lastLine(refreshed.err)}`);
+  };
 
   let caddy;
   if (env.APPCRANE_SKIP_CADDY_UPGRADE === '1') caddy = { status: 'skipped', message: 'APPCRANE_SKIP_CADDY_UPGRADE=1 is set, so Caddy was left alone.' };
   else if (!hasApt) caddy = { status: 'skipped', message: 'apt-get is unavailable, so Caddy was left alone.' };
   else if (!root) caddy = { status: 'skipped', message: 'No root or passwordless sudo, so Caddy was not checked. Run: sudo apt-get update && sudo apt-get install --only-upgrade caddy' };
   else {
-    try { caddy = await upgradeCaddy({ run, root, exists, log }); }
+    try { caddy = await upgradeCaddy({ run, refresh, root, exists, log }); }
     catch (e) { caddy = { status: 'failed', message: `Caddy upgrade failed: ${e.message}` }; }
+  }
+
+  let liveRestore;
+  try { liveRestore = await ensureLiveRestore({ run, root, exists, pollMs: dockerPollMs }); }
+  catch (e) { liveRestore = { status: 'failed', message: `Docker live-restore check failed: ${e.message}` }; }
+
+  let containerRuntime;
+  if (env.APPCRANE_SKIP_DOCKER_UPGRADE === '1') containerRuntime = { status: 'skipped', message: 'APPCRANE_SKIP_DOCKER_UPGRADE=1 is set, so the container runtime was left alone.' };
+  else if (!hasApt) containerRuntime = { status: 'skipped', message: 'apt-get is unavailable, so the container runtime was left alone.' };
+  else if (!root) containerRuntime = { status: 'skipped', message: 'No root or passwordless sudo, so the container runtime was not checked.' };
+  else {
+    try { containerRuntime = await patchContainerRuntime({ run, root, refresh, hold: beforeRuntimeUpgrade, restartDocker, log, pollMs: dockerPollMs }); }
+    catch (e) { containerRuntime = { status: 'failed', message: `Container runtime upgrade failed: ${e.message}` }; }
   }
 
   const status = rebootStatus({ exists, ...(read ? { read } : {}) });
@@ -153,11 +175,13 @@ export async function runHostUpdate({
     rb = hold ? { status: 'held', packages: status.packages, message: `This server needs a reboot${why}, but ${hold}. Run: sudo reboot` }
       : await reboot({ run, root, status, log });
   }
-  return { caddy, reboot: rb };
+  return { caddy, liveRestore, containerRuntime, reboot: rb };
 }
 
 /** Log one result line per part; problems as warnings. */
-export function reportHostUpdate({ caddy, reboot: rb }, log) {
+export function reportHostUpdate({ caddy, liveRestore, containerRuntime, reboot: rb }, log) {
   (caddy.status === 'failed' ? log.warn : log.info)(caddy.message);
+  if (liveRestore) (['failed', 'pending'].includes(liveRestore.status) ? log.warn : log.info)(liveRestore.message);
+  if (containerRuntime) (containerRuntime.status === 'failed' ? (log.error || log.warn) : containerRuntime.status === 'held' ? log.warn : log.info)(containerRuntime.message);
   (['not_needed', 'skipped'].includes(rb.status) ? log.info : log.warn)(rb.message);
 }

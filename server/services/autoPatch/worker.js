@@ -1,5 +1,6 @@
-// RCE auto-patch: the policy that approves, in place of a person, a dependency
-// bump fixing a remote-code-execution advisory on a crane-hosted app.
+// Auto-patch: the policy that approves, in place of a person, a dependency
+// bump fixing a remote-code-execution advisory, or one rated high or critical
+// (classify.js), on a crane-hosted app. Medium and low stay with people.
 //
 // Scope: vulnerability requests (vulnRequests.js) still in triage, on managed
 // apps whose repository is on this host. GitHub-backed, upload and image apps
@@ -19,7 +20,7 @@ import { classifyAdvisory } from './classify.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
 import { verifyNpmBump, NPM_HELPER_MEMORY_MB } from './npmBump.js';
 import { lockingNpmProjects } from './npmProjects.js';
-import { sendAutoPatchMail, runLockfiles } from './mail.js';
+import { sendAutoPatchMail, runLockfiles, runClassification } from './mail.js';
 import { deploymentCommit, isFullSha } from './commits.js';
 import { AUTO_PATCH_DELTA, preExistingFindings } from '../releaseCheck.js';
 
@@ -165,7 +166,8 @@ function addNote(db, requestId, body, resolved) {
 function approvalDetail(db, run, outcome) {
   const preExisting = preExistingFindings(db, run.release_check_id);
   return {
-    actor: ACTOR, policy: POLICY_NAME, outcome, advisory: run.advisory_id, ecosystem: run.ecosystem, package: run.package,
+    actor: ACTOR, policy: POLICY_NAME, outcome, advisory: run.advisory_id, advisory_kind: runClassification(run)?.kind || null,
+    why: runClassification(run)?.why || null, ecosystem: run.ecosystem, package: run.package,
     from_version: run.from_version, to_version: run.to_version, commit: run.commit_sha,
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,
     release_check_id: run.release_check_id, request_id: run.request_id, run_id: run.id, reason: run.reason || null,
@@ -274,7 +276,7 @@ async function execute(db, app, req, run, key, d) {
   if (failures?.size || !records?.get(key.advisoryId)) throw defer('the OSV advisory could not be read; will retry', RETRY_SOON_MS);
   const cls = classifyAdvisory(records.get(key.advisoryId));
   update(db, run, { classification_json: JSON.stringify(cls) });
-  if (!cls.rce) throw ineligible(cls.reason);
+  if (!cls.eligible) throw ineligible(cls.reason);
 
   if (key.ecosystem !== 'npm') throw fallback(`${key.ecosystem} is not auto-patched; only npm (package-lock.json) is.`);
   if (!finding.fixed) throw fallback('OSV publishes no fixed version for this advisory.');

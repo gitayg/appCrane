@@ -31,7 +31,7 @@ const db = getDb();
 
 const {
   findLockfiles, parseLockfile, queryOsv, scanApp, latestScan, fleetScanSummary,
-  clearAdvisoryCache,
+  clearAdvisoryCache, fetchAdvisories,
 } = await import('../server/services/appScan.js');
 
 let slot = 100;
@@ -933,4 +933,19 @@ test('findLockfiles stops at the documented file cap', () => {
     writeLockAt(join(root, `p${String(i).padStart(2, '0')}`), { '': { name: `p${i}`, version: '1.0.0' } });
   }
   assert.equal(findLockfiles(root).length, 50, 'the walk did not honour its file cap');
+});
+
+test('an advisory is re-read from OSV after an hour, so a raised severity reaches the scan and auto-patch', async (t) => {
+  let severity = 'MODERATE';
+  stubOsv(() => ({ ok: true, status: 200, json: async () => ({ results: [] }) }),
+    (id) => ({ ok: true, status: 200, json: async () => ({ id, summary: 'x', database_specific: { severity } }) }));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-13T00:00:00Z') });
+  const read = async () => (await fetchAdvisories(['GHSA-ttl1-0000-0000'])).records.get('GHSA-ttl1-0000-0000').database_specific.severity;
+  assert.equal(await read(), 'MODERATE');
+  severity = 'HIGH';
+  t.mock.timers.tick(59 * 60_000);
+  assert.equal(await read(), 'MODERATE', 'one fleet pass still shares the answer');
+  t.mock.timers.tick(2 * 60_000);
+  assert.equal(await read(), 'HIGH');
+  assert.equal(advisoryCalls.length, 2);
 });

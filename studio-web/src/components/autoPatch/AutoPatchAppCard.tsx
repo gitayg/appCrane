@@ -9,6 +9,7 @@ interface Run {
   to_version: string | null
   status: string
   reason: string | null
+  why?: string | null
   finished_at: string | null
 }
 
@@ -26,7 +27,7 @@ interface Resp {
 
 const dim = { fontSize: '.75rem', color: 'var(--dim)' }
 
-/** Manage page: RCE auto-patch for this app — what it does, the opt-out, recent runs. */
+/** Manage page: security auto-patch for this app — what it does, the opt-out, recent runs. */
 export function AutoPatchAppCard({ slug, reload, onMsg }: {
   slug: string
   reload: number
@@ -59,12 +60,13 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
   if (!d) return null
   return (
     <div className="am-card">
-      <h3 style={{ marginBottom: 6 }}>RCE auto-patch</h3>
+      <h3 style={{ marginBottom: 6 }}>Security auto-patch</h3>
       <p style={{ ...dim, margin: '0 0 8px' }}>
-        On by default. When the dependency scan finds a remote-code-execution advisory with a published fix,
+        On by default. When the dependency scan finds a remote-code-execution advisory, or one rated high or
+        critical severity, with a published fix,
         AppCrane bumps only that package in package-lock.json, deploys it to sandbox, runs the release check
         and promotes it to production without waiting for a person. Production is rolled back if its health
-        check fails. Every other fix, and any fix where a guardrail does not hold, stays with a person.
+        check fails. Medium and low advisories, and any fix where a guardrail does not hold, stay with a person.
         Owners get an e-mail for each one.
       </p>
       {!d.in_scope ? (
@@ -74,7 +76,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: busy ? 'wait' : d.can_change ? 'pointer' : 'default' }}>
             <input type="checkbox" checked={!d.opted_out} disabled={busy || !d.can_change || !d.platform_enabled}
               onChange={e => set(!e.target.checked)} />
-            Auto-approve RCE fixes for this app
+            Auto-approve remote-code-execution and high or critical fixes for this app
           </label>
           <div style={{ ...dim, marginTop: 6 }}>
             {d.enabled ? `On. A fixed version is applied once it has been on the registry for ${d.cooldown_hours}h.` : `Off: ${d.reason}.`}
@@ -86,7 +88,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
             <ul style={{ listStyle: 'none', padding: 0, margin: '10px 0 0', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {d.runs.map(r => (
                 <li key={r.id} style={{ fontSize: '.78rem' }}>
-                  <b>{r.status.replace('_', ' ')}</b> {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id})
+                  <b>{r.status.replace('_', ' ')}</b> {r.package} {r.from_version}{r.to_version ? ` → ${r.to_version}` : ''} ({r.advisory_id}{r.why ? `: ${r.why}` : ''})
                   {r.reason && <div style={dim}>{r.reason}</div>}
                 </li>
               ))}

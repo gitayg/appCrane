@@ -34,7 +34,7 @@ export function setRuntimePolicy(db, patch, user) {
 
 /** Recent runtime patch runs, newest first. */
 export function recentRuntimeRuns(db, limit = 20) {
-  return db.prepare(`SELECT p.id, a.slug AS app_slug, p.runtime, p.advisory_key, p.from_version, p.to_version, p.status, p.reason,
+  return db.prepare(`SELECT p.id, a.slug AS app_slug, p.runtime, p.advisory_key, p.advisory_kind, p.from_version, p.to_version, p.status, p.reason,
     p.sandbox_deployment_id, p.production_deployment_id, p.started_at, p.finished_at
     FROM runtime_patch_runs p JOIN apps a ON a.id = p.app_id WHERE p.status != 'ineligible' ORDER BY p.id DESC LIMIT ?`).all(limit);
 }

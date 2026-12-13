@@ -1,5 +1,6 @@
-// Is this OSV advisory a remote-code-execution advisory? Decides which fixes
-// the auto-patch policy may approve without a person.
+// Is this OSV advisory a remote-code-execution advisory, or rated high or
+// critical? Decides which fixes the auto-patch policy may approve without a
+// person: either one is enough (`eligible`); medium and low stay with people.
 //
 // Input is the hydrated OSV record (/v1/vulns/<id>). The stored scan findings
 // carry only {name, version, ecosystem, ids, fixed}, so the CWE ids and the
@@ -23,6 +24,18 @@
 //
 // A withdrawn advisory is never RCE: OSV says "If the field is missing, then
 // the entry has not been withdrawn."
+//
+// Severity, measured on 2026-12-13 against api.osv.dev:
+//   GitHub (GHSA-jf85-cpcp-j695): database_specific.severity "CRITICAL" (also
+//     "HIGH", "MODERATE", "LOW") and a top-level severity[] CVSS_V3 vector.
+//   Bitnami node/php (BIT-node-2026-111497, BIT-php-2026-109618): no top-level
+//     severity; database_specific.severity "Critical"/"High"/"Medium"/"Low"
+//     and the vector under affected[].severity[] (CVSS_V3 or CVSS_V4).
+// The label is read first. Without one, a CVSS v3 vector is scored (cvss.js)
+// and 7.0 or more is high. A v4-only record without a label has no severity
+// here, so it is not acted on for severity.
+
+import { cvss3BaseScore, ratingOf } from './cvss.js';
 
 export const RCE_CWES = Object.freeze([
   'CWE-77',   // command injection
@@ -33,6 +46,33 @@ export const RCE_CWES = Object.freeze([
   'CWE-917',  // expression language injection
   'CWE-1336', // template engine injection (SSTI)
 ]);
+
+const LABELS = { critical: 'critical', high: 'high', moderate: 'medium', medium: 'medium', low: 'low' };
+export const HIGH_LEVELS = Object.freeze(['critical', 'high']);
+
+function vectorsOf(record) {
+  const out = [];
+  for (const s of record.severity || []) if (s?.score) out.push(String(s.score));
+  for (const a of record.affected || []) for (const s of a?.severity || []) if (s?.score) out.push(String(s.score));
+  return out;
+}
+
+/** { level: 'critical'|'high'|'medium'|'low'|'none'|null, score: number|null, source: 'label'|'cvss'|null } */
+export function severityOf(record) {
+  const scores = vectorsOf(record || {}).map(cvss3BaseScore).filter((x) => x !== null);
+  const score = scores.length ? Math.max(...scores) : null;
+  const raw = record?.database_specific?.severity;
+  const label = typeof raw === 'string' ? LABELS[raw.trim().toLowerCase()] : undefined;
+  if (label) return { level: label, score, source: 'label' };
+  if (score !== null) return { level: ratingOf(score), score, source: 'cvss' };
+  return { level: null, score: null, source: null };
+}
+
+/** "high severity (CVSS 7.5)", "critical severity", or null when unknown. */
+export function describeSeverity(sev) {
+  if (!sev?.level) return null;
+  return `${sev.level} severity${sev.score !== null && sev.score !== undefined ? ` (CVSS ${sev.score.toFixed(1)})` : ''}`;
+}
 
 export const RCE_TEXT = Object.freeze([
   /\bremote code execution\b/i,
@@ -45,11 +85,12 @@ export const RCE_TEXT = Object.freeze([
 
 /**
  * @param {object} record hydrated OSV advisory
- * @returns {{ rce: boolean, cwe_hits: string[], text_hits: string[], withdrawn: boolean, reason: string }}
+ * @returns {{ rce: boolean, high: boolean, eligible: boolean, kind: 'rce'|'high-severity'|null,
+ *   severity: { level, score, source }, cwe_hits: string[], text_hits: string[], withdrawn: boolean, why: string|null, reason: string }}
  */
 export function classifyAdvisory(record) {
   if (!record || typeof record !== 'object') {
-    return { rce: false, cwe_hits: [], text_hits: [], withdrawn: false, reason: 'no advisory record' };
+    return { rce: false, high: false, eligible: false, kind: null, severity: severityOf(null), cwe_hits: [], text_hits: [], withdrawn: false, why: null, reason: 'no advisory record' };
   }
   const withdrawn = typeof record.withdrawn === 'string' && record.withdrawn !== '';
   const cwes = Array.isArray(record.database_specific?.cwe_ids)
@@ -58,12 +99,19 @@ export function classifyAdvisory(record) {
   const cweHits = cwes.filter((c) => RCE_CWES.includes(c));
   const text = `${record.summary || ''}\n${record.details || ''}`;
   const textHits = RCE_TEXT.filter((re) => re.test(text)).map((re) => re.source);
+  const severity = severityOf(record);
+  const sevText = describeSeverity(severity);
   if (withdrawn) {
-    return { rce: false, cwe_hits: cweHits, text_hits: textHits, withdrawn, reason: `advisory withdrawn ${record.withdrawn}` };
+    return { rce: false, high: false, eligible: false, kind: null, severity, cwe_hits: cweHits, text_hits: textHits, withdrawn, why: null, reason: `advisory withdrawn ${record.withdrawn}` };
   }
   const rce = cweHits.length > 0 || textHits.length > 0;
-  const reason = rce
-    ? [cweHits.length ? `CWE ${cweHits.join(', ')}` : null, textHits.length ? 'the advisory text says code execution' : null].filter(Boolean).join(' and ')
-    : `not a code-execution advisory (CWE ${cwes.join(', ') || 'none'})`;
-  return { rce, cwe_hits: cweHits, text_hits: textHits, withdrawn, reason };
+  const high = HIGH_LEVELS.includes(severity.level);
+  const eligible = rce || high;
+  const kind = rce ? 'rce' : high ? 'high-severity' : null;
+  const rceWhy = [cweHits.length ? `CWE ${cweHits.join(', ')}` : null, textHits.length ? 'the advisory text says code execution' : null].filter(Boolean).join(' and ');
+  const why = rce ? `remote code execution (${rceWhy})${sevText ? `, ${sevText}` : ''}` : high ? sevText : null;
+  const reason = eligible
+    ? why
+    : `not a code-execution advisory (CWE ${cwes.join(', ') || 'none'}) and ${sevText || 'no severity stated'}: only remote code execution or high and critical severity are patched without a person`;
+  return { rce, high, eligible, kind, severity, cwe_hits: cweHits, text_hits: textHits, withdrawn, why, reason };
 }

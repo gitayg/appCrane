@@ -55,7 +55,8 @@ for (const rel of RELEASES) {
     const stanzas = (a.rsyslog.match(/^\s*\{\s*$/gm) || []).length;
     assert.ok(stanzas >= 1);
     assert.equal((a.rsyslog.match(/^\tmaxsize 200M$/gm) || []).length, stanzas, 'every stanza gets maxsize');
-    assert.deepEqual(JSON.parse(a.daemon), { 'log-opts': { 'max-size': '10m', 'max-file': '3' } });
+    assert.deepEqual(JSON.parse(a.daemon), { 'log-opts': { 'max-size': '10m', 'max-file': '3' }, 'live-restore': true });
+    assert.match(a.log, /added live-restore to \/etc\/docker\/daemon\.json/);
     assert.match(a.log, /next Docker restart/);
     assert.equal(a.reserve, String(1024 ** 3), a.log);
     assert.match(a.log, /sudo rm \/appcrane-disk-reserve/);
@@ -73,24 +74,31 @@ for (const rel of RELEASES) {
 
 const R = '24.04';
 
-test('docker: operator log-opts are left byte-for-byte alone', { skip: skipFor(R) }, () => {
+test('docker: operator log-opts are left alone; only live-restore is added', { skip: skipFor(R) }, () => {
   const orig = '{\n  "log-opts": {"max-size": "50m"},\n  "storage-driver": "overlay2"\n}';
   const r = run(R, `mkdir -p /etc/docker; printf '%s\\n' '${orig}' > /etc/docker/daemon.json`);
   assert.equal(r.runs[0].exit, 0, r.runs[0].log);
-  assert.equal(r.runs[0].daemon, orig + '\n');
+  assert.deepEqual(JSON.parse(r.runs[0].daemon), { ...JSON.parse(orig), 'live-restore': true });
 });
 
 test('docker: an operator log-driver is left alone', { skip: skipFor(R) }, () => {
   const orig = '{"log-driver": "journald"}';
   const r = run(R, `mkdir -p /etc/docker; printf '%s\\n' '${orig}' > /etc/docker/daemon.json`);
+  assert.deepEqual(JSON.parse(r.runs[0].daemon), { 'log-driver': 'journald', 'live-restore': true });
+});
+
+test('docker: an operator\'s own live-restore setting is left byte-for-byte alone', { skip: skipFor(R) }, () => {
+  const orig = '{"log-driver": "journald", "live-restore": false}';
+  const r = run(R, `mkdir -p /etc/docker; printf '%s\\n' '${orig}' > /etc/docker/daemon.json`);
   assert.equal(r.runs[0].daemon, orig + '\n');
+  assert.match(r.runs[0].log, /already sets live-restore/);
 });
 
 test('docker: other settings are kept and log-opts merged in', { skip: skipFor(R) }, () => {
   const r = run(R, `mkdir -p /etc/docker; echo '{"storage-driver":"overlay2","dns":["192.0.2.53"]}' > /etc/docker/daemon.json`);
   assert.deepEqual(JSON.parse(r.runs[0].daemon), {
     'storage-driver': 'overlay2', dns: ['192.0.2.53'],
-    'log-opts': { 'max-size': '10m', 'max-file': '3' },
+    'log-opts': { 'max-size': '10m', 'max-file': '3' }, 'live-restore': true,
   });
 });
 

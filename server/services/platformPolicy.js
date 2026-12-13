@@ -22,9 +22,9 @@ export const POLICY_KEYS = {
   mandateScans:  'policy_mandate_security_scans',
 };
 
-// The scan runs daily. A 24h window would flag every app for the minutes
+// The scan runs every 6 h. A 24h window would flag every app for the minutes
 // between the check and that day's run, so the threshold is two missed runs:
-// past 48h the daily scan is not merely late, it has stopped happening.
+// past 48h the scan is not merely late, it has stopped happening.
 const SCAN_STALE_AFTER = '-48 hours';
 
 function get(db, k) { const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(k); return r?.value ?? ''; }
@@ -130,7 +130,7 @@ export function policyViolations(db) {
         // A completed scan that found nothing and a scan that never ran are
         // different states and are reported as different states.
         detail: a.last_ok_scan
-          ? `last completed scan ${a.last_ok_scan} is older than the 48h daily cadence`
+          ? `last completed scan ${a.last_ok_scan} is older than 48h (scans run every 6 hours)`
           : 'never scanned successfully',
       });
     }

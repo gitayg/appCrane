@@ -167,7 +167,7 @@ test('applied: every guardrail holds, production gets exactly the bump, one audi
   assert.equal(a[0].actor_kind, 'system');
   const d = JSON.parse(a[0].detail);
   assert.equal(d.actor, 'AppCrane auto-patch');
-  assert.match(d.policy, /RCE auto-patch policy/);
+  assert.match(d.policy, /security auto-patch policy v2/);
   assert.equal(d.advisory, 'GHSA-RCE1');
   assert.equal(d.outcome, 'applied');
   assert.equal(d.sandbox_deployment_id, row.sandbox_deployment_id);
@@ -923,5 +923,51 @@ test('dual approval for production: a rejected request puts the run back with a 
     PA._setPromoteForTests(null);
     db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
     db.prepare("UPDATE users SET active = 0, role = 'user' WHERE email = 'ada@acme.test'").run();
+  }
+});
+
+// Policy v2: an advisory rated high or critical is acted on like an RCE one,
+// and the mail, the note and the audit say why without calling it RCE.
+const withAdvisory = async (record, fn) => {
+  const orig = ADVISORIES['GHSA-RCE1'];
+  ADVISORIES['GHSA-RCE1'] = record;
+  try { return await fn(); } finally { ADVISORIES['GHSA-RCE1'] = orig; }
+};
+const HIGH = {
+  id: 'GHSA-RCE1', summary: 'minimist vulnerable to Regular Expression Denial of Service',
+  database_specific: { cwe_ids: ['CWE-1333'], severity: 'HIGH' },
+  severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H' }],
+};
+
+test('a high-severity advisory that is not RCE is applied, and everything says why', async () => {
+  await withAdvisory(HIGH, async () => {
+    const r = await run();
+    assert.equal(r.action, 'applied', r.reason);
+    assert.equal(calls.promote.length, 1);
+    const cls = JSON.parse(runRow().classification_json);
+    assert.equal(cls.kind, 'high-severity');
+    assert.equal(cls.rce, false);
+    const d = JSON.parse(audits('change.auto_approved')[0].detail);
+    assert.equal(d.advisory_kind, 'high-severity');
+    assert.equal(d.why, 'high severity (CVSS 7.5)');
+    const m = db.prepare("SELECT body_text, body_html FROM email_queue WHERE source = 'auto-patch'").get();
+    assert.match(m.body_text, /A dependency fix for an advisory rated high severity \(CVSS 7\.5\)/);
+    assert.match(m.body_text, /Why it qualifies: high severity \(CVSS 7\.5\)/);
+    for (const t of [m.body_text, m.body_html]) assert.doesNotMatch(t, /remote.code.execution|\bRCE\b/i);
+  });
+});
+
+test('a medium advisory, and a withdrawn high one, stay with a person', async () => {
+  for (const [rec, why] of [
+    [{ ...HIGH, database_specific: { cwe_ids: ['CWE-1333'], severity: 'MODERATE' }, severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N' }] }, /medium severity \(CVSS 5\.3\)/],
+    [{ ...HIGH, withdrawn: '2026-12-01T00:00:00Z' }, /withdrawn/],
+  ]) {
+    reset();
+    await withAdvisory(rec, async () => {
+      const r = await run();
+      assert.equal(r.action, 'ineligible');
+      assert.match(runRow().reason, why);
+      assert.equal(calls.push.length + calls.promote.length + calls.deploy.length, 0);
+    });
   }
 });

@@ -448,6 +448,21 @@ test('the image tar exists while Trivy reads it and is gone after success and ev
   assert.equal(statSync(TAR_ROOT).mode & 0o777, 0o700);
 });
 
+test('a scanner database six hours old is refreshed by the next scan, not a day later', async () => {
+  reset();
+  setReport(VULNERABLE_REPORT);
+  const H = 3600_000;
+  const meta = join(DATA_DIR, 'trivy-cache', 'db', 'metadata.json');
+  mkdirSync(join(DATA_DIR, 'trivy-cache', 'db'), { recursive: true });
+  const at = (h) => new Date(Date.now() - h * H).toISOString();
+  for (const [ageH, due] of [[2, false], [7, true]]) {
+    writeFileSync(meta, JSON.stringify({ Version: 2, UpdatedAt: at(ageH), DownloadedAt: at(ageH), NextUpdate: at(ageH - 24) }));
+    assert.equal((await runScanner(`x@sha256:${'c'.repeat(64)}`)).ok, true);
+    assert.equal(Date.parse(JSON.parse(readFileSync(meta, 'utf8')).NextUpdate) <= Date.now(), due, `${ageH} h old`);
+  }
+  rmSync(join(DATA_DIR, 'trivy-cache'), { recursive: true });
+});
+
 test('an image too large for the free disk is refused before docker save starts', async () => {
   reset();
   process.env.CRANE_TEST_IMAGE_SIZE = String(2 ** 60);

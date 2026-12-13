@@ -44,7 +44,7 @@ export async function afterSelfUpdate({ file, db, audit, run = runHostUpdate, sw
     const result = await run({ allowReboot: readPending(file)?.host_reboot === true, beforeReboot, log });
     reportHostUpdate(result, log);
     const runtimes = await checkRuntimes(db, sweep, result.reboot);
-    audit('host-update', { caddy: result.caddy, reboot: result.reboot, runtimes });
+    audit('host-update', { ...result, runtimes });
     return result;
   } catch (e) {
     log.error(`Host update after self-update failed: ${e.message}`);

@@ -7,7 +7,7 @@ import { requestUrl, dashboardBaseUrl } from '../vulnRequests.js';
 import { bulletList, renderBrandedEmail } from '../mail/brandedLayout.js';
 import { POLICY_NAME } from './policy.js';
 import { preExistingFindings } from '../releaseCheck.js';
-import { RUNTIMES, kindOfAdvisories, isSecurityReleaseId } from './runtimeAdvisories.js';
+import { RUNTIMES, runKind, isSecurityReleaseId } from './runtimeAdvisories.js';
 import log from '../../utils/logger.js';
 
 export const RUNTIME_MAIL_SOURCE = 'runtime-patch';
@@ -21,6 +21,9 @@ const describeId = (id) => {
   return m ? `${SHORT[m[1]] || m[1]} security release ${m[2]}` : id;
 };
 
+// A runtime some versions behind can carry dozens of advisories; a subject names three.
+const briefly = (ids) => (ids.length > 3 ? `${ids.slice(0, 3).join(', ')} and ${ids.length - 3} more` : ids.join(', '));
+
 const HEADLINE = {
   applied: (r) => `Rebuilt on patched ${label(r)} ${r.to_version} in production`,
   rolled_back: (r) => `Rebuild on patched ${label(r)} rolled back: production failed its health check`,
@@ -32,7 +35,9 @@ const HEADLINE = {
 
 export function runtimePatchMail(app, run, { preExisting = [] } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
-  const release = kindOfAdvisories(run.advisory_key) === 'security-release';
+  const kind = runKind(run);
+  const release = kind === 'security-release';
+  const flawWords = kind === 'high-severity' ? 'a flaw rated high or critical severity' : 'a remote-code-execution flaw';
   const lines = [
     release ? `Security release: ${run.fixed_version}` : `Advisories: ${run.advisory_key}`,
     `${label(run)}: ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''}${run.fixed_version ? ` (fixed in ${run.fixed_version})` : ''}`,
@@ -46,11 +51,11 @@ export function runtimePatchMail(app, run, { preExisting = [] } = {}) {
   ].filter(Boolean);
   const flaw = release
     ? `The ${label(run)} version your app runs is out of date: ${releaseOf(run.runtime, run.fixed_version)}.`
-    : `The ${label(run)} runtime your app runs has a remote-code-execution flaw.`;
+    : `The ${label(run)} runtime your app runs has ${flawWords}.`;
   const intro = run.status === 'awaiting_approval'
     ? `${flaw} AppCrane rebuilt the same code on the patched runtime and it is live in sandbox. This app needs an app owner and a platform admin to approve production releases, so it waits for them on the app's page. Nothing has failed.`
     : run.status === 'applied'
-    ? `${release ? `The ${label(run)} version your app ran was out of date: ${releaseOf(run.runtime, run.fixed_version)}.` : `The ${label(run)} runtime your app ran had a remote-code-execution flaw.`} AppCrane rebuilt the same code on the patched runtime, checked it in sandbox, and shipped it to production without a person approving it.`
+    ? `${release ? `The ${label(run)} version your app ran was out of date: ${releaseOf(run.runtime, run.fixed_version)}.` : `The ${label(run)} runtime your app ran had ${flawWords}.`} AppCrane rebuilt the same code on the patched runtime, checked it in sandbox, and shipped it to production without a person approving it.`
     : run.status === 'rolled_back'
       ? 'The rebuild reached production, failed its health check there, and production was rolled back to the previous release. A person must act: the app still runs the vulnerable runtime.'
       : run.production_deployment_id
@@ -104,14 +109,19 @@ export function notifyAdminsOfAdvisories(db, rows) {
   const lines = affected.map((r) => `${r.slug} (${r.env}): ${RUNTIMES[r.runtime]?.label || r.runtime} ${r.version}, fixed in ${r.fixed_version || 'no release on this branch'}; ${r.handling === 'auto' ? 'AppCrane will rebuild it' : `a person must act: ${r.why}`}`);
   const appCount = new Set(affected.map((r) => r.slug)).size;
   const apps = `${appCount} app${appCount === 1 ? '' : 's'}`;
-  const rceIds = fresh.filter((id) => !isSecurityReleaseId(id));
+  const detail = new Map();
+  for (const r of affected) for (const a of r.advisory_details || []) if (!detail.has(a.id)) detail.set(a.id, a);
+  const flawIds = fresh.filter((id) => !isSecurityReleaseId(id));
+  const rceIds = flawIds.filter((id) => detail.get(id)?.rce !== false);
+  const highIds = flawIds.filter((id) => detail.get(id)?.rce === false);
   const releases = fresh.filter(isSecurityReleaseId).map(describeId).join(', ');
   const subject = `[AppCrane] ${apps} run a runtime ${[
-    rceIds.length ? `with a remote-code-execution flaw (${rceIds.join(', ')})` : null,
+    rceIds.length ? `with a remote-code-execution flaw (${briefly(rceIds)})` : null,
+    highIds.length ? `with a flaw rated high or critical severity (${briefly(highIds)})` : null,
     releases ? `that a newer security release fixes (${releases})` : null,
   ].filter(Boolean).join(' or ')}`;
   const intro = `These apps run a language runtime ${[
-    rceIds.length ? `affected by ${rceIds.join(', ')}` : null,
+    flawIds.length ? `affected by ${flawIds.map((id) => (detail.get(id)?.why ? `${id} (${detail.get(id).why})` : id)).join(', ')}` : null,
     releases ? `older than ${releases}` : null,
   ].filter(Boolean).join(' or ')}. Apps marked for AppCrane are rebuilt on the patched runtime automatically; the rest need a person.`;
   const url = `${dashboardBaseUrl()}/settings`;

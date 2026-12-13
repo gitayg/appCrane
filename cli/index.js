@@ -417,14 +417,14 @@ program
 
 program
   .command('host-update')
-  .description('Upgrade Caddy to the latest in its package repository and reboot the server if an installed update needs it')
+  .description('Upgrade Caddy, turn on Docker live-restore, patch Docker/containerd/runc from apt, and reboot the server if an installed update needs it')
   .option('--no-reboot', 'Never reboot the server; only say when a reboot is needed')
   .action(async (opts) => {
     const { dirname, join } = await import('path');
     const { fileURLToPath } = await import('url');
     const { updateHost } = await import('./hostUpdate.js');
     const r = await updateHost({ projectDir: join(dirname(fileURLToPath(import.meta.url)), '..'), allowReboot: opts.reboot });
-    if (r.caddy.status === 'failed' || ['failed', 'refused'].includes(r.reboot.status)) process.exit(1);
+    if ([r.caddy, r.liveRestore, r.containerRuntime].some((x) => x.status === 'failed') || ['failed', 'refused'].includes(r.reboot.status)) process.exit(1);
   });
 
 // ── Caddy ──────────────────────────────

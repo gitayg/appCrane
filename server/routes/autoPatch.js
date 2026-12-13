@@ -10,12 +10,12 @@ import { latestSurvey } from '../services/autoPatch/runtimeWorker.js';
 
 const router = Router();
 
-// RCE auto-patch. Mounted at /api; auth is per route.
+// Security auto-patch. Mounted at /api; auth is per route.
 
 /** GET /api/auto-patch/policy — the platform setting (platform admin). */
 router.get('/auto-patch/policy', requireAuth, requirePlatformAdmin, (req, res) => {
   const db = getDb();
-  const runs = db.prepare(`SELECT p.*, a.slug AS app_slug FROM auto_patch_runs p JOIN apps a ON a.id = p.app_id
+  const runs = db.prepare(`SELECT p.*, json_extract(p.classification_json, '$.why') AS why, a.slug AS app_slug FROM auto_patch_runs p JOIN apps a ON a.id = p.app_id
     WHERE p.status != 'ineligible' ORDER BY p.id DESC LIMIT 20`).all();
   res.json({ policy: getPolicy(db), recent: runs });
 });
@@ -40,7 +40,7 @@ function appView(db, app, user) {
     opted_out: !!eff.override?.opted_out,
     opted_out_by_role: eff.override?.opted_out ? eff.override.set_by_role : null,
     can_change: role === 'platform_admin' || (role === 'owner' && !lockedByAdmin),
-    runs: db.prepare(`SELECT id, request_id, advisory_id, package, from_version, to_version, status, reason,
+    runs: db.prepare(`SELECT id, request_id, advisory_id, package, from_version, to_version, status, reason, json_extract(classification_json, '$.why') AS why,
       sandbox_deployment_id, production_deployment_id, started_at, finished_at FROM auto_patch_runs
       WHERE app_id = ? AND status != 'ineligible' ORDER BY id DESC LIMIT 10`).all(app.id),
   };

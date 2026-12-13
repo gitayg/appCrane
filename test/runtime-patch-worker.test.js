@@ -70,7 +70,7 @@ function reset() {
       if (!v) return null;
       return { image_id: `sha256:img-${slug}-${env}`, runtime: 'php', version: v, version_source: 'image', base_image: slug === 'wiki' ? null : 'php:8.3-apache', base_digest: slug === 'wiki' ? null : OLD_DIGEST };
     },
-    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: [], releaseFn: async () => null }),
+    advisories: (rt, v) => A.runtimeAdvisories(rt, v, { osvRecords: S.osv || [], ...(S.osv ? { bundled: { advisories: [] } } : {}), releaseFn: async () => null }),
     currentDigest: async (ref) => { calls.registry++; if (S.registryError) throw S.registryError; return S.registry; },
     containerImage: async (slug, env) => S.images[`${slug}/${env}`] || `appcrane-${slug}-${env}:aaaaaaaa`,
     imageVersion: async (ref) => (ref.includes('-sandbox:') ? S.sandboxVersion : S.prodVersion),
@@ -371,5 +371,33 @@ test('dual approval for production: an approved rebuild that still runs the vuln
   } finally {
     PA._setPromoteForTests(null);
     db.prepare('DELETE FROM app_production_approval WHERE app_id = ?').run(app.id);
+  }
+});
+
+test('a high-severity advisory that is not RCE rebuilds the app too, and no mail or request calls it RCE', async () => {
+  S.osv = [{
+    id: 'BIT-php-2026-7258', aliases: ['CVE-2026-7258'], summary: 'Out of bounds read crashes the worker',
+    database_specific: { severity: 'High' },
+    affected: [{
+      package: { ecosystem: 'Bitnami', name: 'php' }, severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H' }],
+      ranges: [{ type: 'SEMVER', events: [{ introduced: '8.3.0' }, { fixed: '8.3.36' }] }],
+    }],
+  }];
+  const r = await sweep();
+  assert.equal(resultFor(r, app).action, 'applied', resultFor(r, app).reason);
+  const row = r.rows.find((x) => x.slug === app.slug && x.env === 'production');
+  assert.equal(row.kind, 'high-severity');
+  assert.deepEqual(row.flaws, [{ id: 'CVE-2026-7258', rce: false, why: 'high severity (CVSS 7.5)' }]);
+  const run = runFor(app);
+  assert.equal(run.advisory_kind, 'high-severity');
+  assert.equal(JSON.parse(audits('change.auto_approved').at(-1).detail).advisory_kind, 'high-severity');
+  const texts = [
+    ...db.prepare('SELECT message AS t FROM enhancement_requests WHERE id = ?').all(run.request_id),
+    ...db.prepare("SELECT subject || char(10) || body_text AS t FROM email_queue WHERE idempotency_key LIKE ? OR (source = 'runtime-advisory' AND body_text LIKE '%CVE-2026-7258%')").all(`runtime-patch:${run.id}:%`),
+  ].map((x) => x.t);
+  assert.ok(texts.length >= 3, `${texts.length} texts`);
+  for (const t of texts) {
+    assert.match(t, /high or critical severity|high severity \(CVSS 7\.5\)/);
+    assert.doesNotMatch(t, /remote.code.execution|\bRCE\b/i);
   }
 });

@@ -39,7 +39,7 @@ export const CONTROLS = [
   },
   {
     id: 'CC7.1', family: 'CC7', title: 'Vulnerability management',
-    implementation: 'Deployed apps are scanned daily for vulnerable dependencies; findings open and resolve as events and feed the release check.',
+    implementation: 'Deployed apps are scanned every 6 hours for vulnerable dependencies; findings open and resolve as events and feed the release check.',
     evidence: ['CC7/dependency-scans.csv'],
   },
   {
