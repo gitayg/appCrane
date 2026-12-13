@@ -5,6 +5,7 @@ export const SECRET_COLUMNS = [
   ['crew_agent_tokens', ['token_hash']],
   ['env_vars', ['value_encrypted']],
   ['apps', ['github_token_encrypted', 'claude_credentials_encrypted', 'service_token_hash', 'service_token_encrypted']],
+  ['app_github_pull', ['token_encrypted']],
   ['managed_databases', ['password_enc', 'app_password_enc']],
   ['siem_sinks', ['secrets_enc']],
   ['user_mfa', ['totp_secret_enc', 'pending_secret_enc']],

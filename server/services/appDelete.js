@@ -108,6 +108,7 @@ export async function deleteApp(app) {
     crewTaskIds = deleteAppCoderRows(db, appId);
     db.prepare('DELETE FROM app_user_roles WHERE app_id = ?').run(appId);
     db.prepare('DELETE FROM app_identity_secrets WHERE app_id = ?').run(appId);
+    db.prepare('DELETE FROM app_github_pull WHERE app_id = ?').run(appId);
     db.prepare('DELETE FROM app_settings WHERE app_id = ?').run(appId);
     db.prepare('DELETE FROM app_domain_aliases WHERE app_id = ?').run(appId);
     db.prepare('DELETE FROM deployments WHERE app_id = ?').run(appId);

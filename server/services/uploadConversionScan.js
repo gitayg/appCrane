@@ -35,9 +35,14 @@ export function isExampleEnvName(name) {
  * Walk a release. Returns { entries, trackedBytes, excluded, skippedFiles,
  * envFiles, nodeModulesParents, tooLarge }. Stops early once maxBytes or
  * maxFiles is exceeded (tooLarge set), so a huge tree is not walked to the end.
+ * With `tracked` (a Set of the paths the release's own git index tracks), only
+ * those paths are kept, whatever their name, and everything else is excluded
+ * as not_in_release_commit; .git and .env* files are still excluded (the
+ * files are not captured) and symlinks still checked.
  */
-export function scanRelease(root, { maxBytes = Infinity, maxFiles = Infinity } = {}) {
+export function scanRelease(root, { maxBytes = Infinity, maxFiles = Infinity, tracked = null } = {}) {
   const out = { entries: [], trackedBytes: 0, excluded: [], skippedFiles: [], envFiles: [], nodeModulesParents: [], tooLarge: null };
+  const trackedDirs = tracked ? dirsOf(tracked) : null;
   const stack = [''];
   while (stack.length) {
     const rel = stack.pop();
@@ -47,7 +52,17 @@ export function scanRelease(root, { maxBytes = Infinity, maxFiles = Infinity } =
     for (const name of names) {
       const relPath = rel ? `${rel}/${name}` : name;
       const st = lstatSync(join(abs, name));
-      const reason = excludeReason(name);
+      if (tracked) {
+        if (name.toLowerCase() === '.git') { out.excluded.push({ path: relPath, reason: 'git_dir' }); continue; }
+        if (st.isDirectory() && !trackedDirs.has(relPath)) {
+          if (tracked.has(relPath)) out.skippedFiles.push({ path: relPath, reason: 'submodule_not_kept' });
+          else out.excluded.push({ path: relPath, reason: 'not_in_release_commit' });
+          continue;
+        }
+        if (!st.isDirectory() && !tracked.has(relPath)) { out.excluded.push({ path: relPath, reason: 'not_in_release_commit' }); continue; }
+        if (!st.isDirectory() && excludeReason(name) === 'env_file') { out.excluded.push({ path: relPath, reason: 'env_file' }); continue; }
+      }
+      const reason = tracked ? null : excludeReason(name);
       if (reason) {
         out.excluded.push({ path: relPath, reason });
         if (reason === 'env_file') out.envFiles.push({ path: relPath, dir: rel, name, symlink: st.isSymbolicLink(), file: st.isFile() });
@@ -78,6 +93,14 @@ export function scanRelease(root, { maxBytes = Infinity, maxFiles = Infinity } =
     for (let i = subdirs.length - 1; i >= 0; i--) stack.push(subdirs[i]);
   }
   return out;
+}
+
+function dirsOf(paths) {
+  const dirs = new Set();
+  for (const p of paths) {
+    for (let i = p.indexOf('/'); i !== -1; i = p.indexOf('/', i + 1)) dirs.add(p.slice(0, i));
+  }
+  return dirs;
 }
 
 /** Read a file without following a symlink at its last component, refusing anything over `cap` bytes. */

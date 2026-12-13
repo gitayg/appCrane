@@ -58,6 +58,15 @@ export const GITHUB_APP_PUSH_SOURCE = Object.freeze({
   unavailableMsg: (env) => `Deploy service not available for GitHub App push-triggered ${env} deploy`,
 });
 
+/** A pull from GitHub into a local managed repo (githubPull.js); sandbox only. */
+export const GITHUB_PULL_SOURCE = Object.freeze({
+  deploymentLog: 'Triggered by a pull from GitHub',
+  auditAction: 'github-pull-deploy',
+  triggeredMsg: (env, slug) => `Pull from GitHub triggered ${env} deploy for ${slug}`,
+  failedMsg: (env) => `Pull-from-GitHub ${env} deploy failed`,
+  unavailableMsg: (env) => `Deploy service not available for pull-from-GitHub ${env} deploy`,
+});
+
 export const NEEDS_APPROVAL_REASON = 'production releases of this app need approval from an app owner and a platform admin; deploy to sandbox and request a promotion';
 
 const ENVIRONMENTS = [

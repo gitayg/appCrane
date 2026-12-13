@@ -1200,6 +1200,7 @@ app.use('/api', (await import('./routes/apiKeys.js')).default); // /api/me/api-k
 app.use('/api', (await import('./routes/intake.js')).default); // /api/apps/:slug/intake[/review], /api/apps/:slug/classification, /api/intake/queue, /api/data-classification/{policy,apps}
 app.use('/api', (await import('./routes/releaseCheck.js')).default); // /api/apps/:slug/release-check[/run|/exceptions]
 app.use('/api', (await import('./routes/githubSyncStatus.js')).default); // /api/apps/:slug/github-sync: GitHub vs AppCrane copy of the deploy branch
+app.use('/api', (await import('./routes/githubPull.js')).default); // /api/apps/:slug/github-pull[/run]: pull a Crane-hosted app from GitHub with the owner's token, sandbox deploy
 app.use('/api', (await import('./routes/githubExport.js')).default); // POST /api/apps/:slug/github-export: push a Crane-hosted repo to its GitHub repo, fast-forward only, verified
 app.use('/api', (await import('./routes/aiAct.js')).default); // /api/apps/:slug/{ai-act,ai-use,ai-notice}, /api/ai-act/{literacy,inventory,retention}
 app.use('/api', (await import('./routes/imageTrust.js')).default); // /api/apps/:slug/attestations, /api/apps/:slug/deployments/:id/attestation[/:doc], /api/image-trust/*
@@ -2116,6 +2117,15 @@ app.listen(PORT, HOST, async () => {
     startCrewPush();
   } catch (e) {
     log.error('Crew push notifications failed to start: ' + e.message);
+  }
+
+  // Automatic pulls from GitHub into Crane-hosted apps that turned them on
+  // (services/githubPull.js); a moved branch deploys to sandbox only.
+  try {
+    const { startGithubPullScheduler } = await import('./services/githubPull.js');
+    startGithubPullScheduler();
+  } catch (e) {
+    log.error('GitHub pull scheduler failed to start: ' + e.message);
   }
 
   try {

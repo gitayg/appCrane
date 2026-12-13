@@ -110,13 +110,14 @@ function scrubber(token) {
 
 function record(db, app, fields) {
   db.prepare(`
-    INSERT INTO repo_migrations (app_id, slug, status, attempts, error_code, error, refs_json, branch, started_at, finished_at, duration_ms)
-    VALUES (@app_id, @slug, @status, @attempts, @error_code, @error, @refs_json, @branch, @started_at, @finished_at, @duration_ms)
+    INSERT INTO repo_migrations (app_id, slug, status, attempts, error_code, error, refs_json, branch, started_at, finished_at, duration_ms, method)
+    VALUES (@app_id, @slug, @status, @attempts, @error_code, @error, @refs_json, @branch, @started_at, @finished_at, @duration_ms, 'github_fetch')
     ON CONFLICT(app_id) DO UPDATE SET
       slug = excluded.slug, status = excluded.status, attempts = excluded.attempts,
       error_code = excluded.error_code, error = excluded.error, refs_json = excluded.refs_json,
       branch = excluded.branch, started_at = excluded.started_at,
-      finished_at = excluded.finished_at, duration_ms = excluded.duration_ms
+      finished_at = excluded.finished_at, duration_ms = excluded.duration_ms,
+      method = 'github_fetch', import_commit = NULL, source_json = NULL, actor_id = NULL
   `).run({
     app_id: app.id, slug: String(app.slug), branch: app.branch || 'main',
     attempts: 0, error_code: null, error: null, refs_json: null, started_at: null, finished_at: null, duration_ms: null,
@@ -273,14 +274,15 @@ export async function migrateManagedReposAtBoot(opts = {}) {
 export function getRepoMigrationStatus(db) {
   const rows = db.prepare(`
     SELECT m.app_id, m.slug, m.status, m.attempts, m.error_code, m.error, m.refs_json, m.branch,
-           m.started_at, m.finished_at, m.duration_ms,
+           m.started_at, m.finished_at, m.duration_ms, m.method, m.import_commit, m.source_json,
            a.repo_backend, a.source_type, (a.id IS NULL) AS app_deleted
       FROM repo_migrations m LEFT JOIN apps a ON a.id = m.app_id
      ORDER BY m.app_id
-  `).all().map(({ refs_json, app_deleted, ...r }) => ({
+  `).all().map(({ refs_json, source_json, app_deleted, ...r }) => ({
     ...r,
     app_deleted: !!app_deleted,
     refs: refs_json ? JSON.parse(refs_json) : null,
+    source: source_json ? JSON.parse(source_json) : null,
   }));
   return {
     disabled: migrationDisabledReason(db),

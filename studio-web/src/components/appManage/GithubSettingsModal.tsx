@@ -3,6 +3,7 @@ import { adminApi } from '../../adminApi'
 import { GithubAppModal } from '../GithubAppModal'
 import { GithubSyncStatus } from '../GithubSyncStatus'
 import { GithubExportButton } from '../GithubExportButton'
+import { GithubPullSettings } from './GithubPullSettings'
 import { Modal } from './Modal'
 import { errText } from './format'
 import { WebhookSecretRotate } from './WebhookSecretRotate'
@@ -105,6 +106,13 @@ export function GithubSettingsModal({ ctx, onClose }: { ctx: ManageCtx; onClose:
           <div className="am2-section" style={{ marginTop: 0 }}>Sync with GitHub</div>
           <GithubSyncStatus key={app.github_url} slug={slug} />
           {(isPlatformAdmin || isOwner) && <GithubExportButton slug={slug} />}
+        </section>
+      )}
+
+      {localRepo && (isPlatformAdmin || isOwner || ctx.canAdmin) && (
+        <section>
+          <div className="am2-section" style={{ marginTop: 0 }}>Pull from GitHub</div>
+          <GithubPullSettings slug={slug} />
         </section>
       )}
 

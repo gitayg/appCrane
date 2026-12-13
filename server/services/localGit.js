@@ -51,6 +51,7 @@ import {
 import { tmpdir } from 'os';
 import { join, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { watchDirBytes } from './fetchSizeWatch.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(join(__dirname, '..', '..'));
@@ -106,7 +107,7 @@ export function listLocalRepoSlugs() {
     .sort();
 }
 
-function assertBranch(branch) {
+export function assertBranch(branch) {
   if (typeof branch !== 'string' || !BRANCH_RE.test(branch) || branch.startsWith('/') || branch.startsWith('-')
       || branch.endsWith('/') || branch.endsWith('.') || branch.endsWith('.lock')
       || branch.includes('..') || branch.includes('//') || branch.includes('/.') || branch.startsWith('.')) {
@@ -865,10 +866,13 @@ export function migrationStagingPath(slug) {
  * The allowed transport is only the URL's own scheme; everything else stays
  * refused by the shared `protocol.allow=never`.
  *
+ * `watch` { dir, maxBytes } kills git when that directory passes the size, and
+ * `maxOutputBytes` when its output does: both reject with .code 'GIT_TOO_LARGE'.
+ *
  * Resolves stdout; rejects with .code 'GIT_TIMEOUT' when the deadline kills it,
  * or 'GIT_FAILED'. Every message has the token removed before it leaves here.
  */
-function migrationGit(gitDir, args, { url, token, deadline, allowedSchemes = ['https'] } = {}) {
+export function migrationGit(gitDir, args, { url, token, deadline, allowedSchemes = ['https'], watch = null, maxOutputBytes = Infinity } = {}) {
   ensureGitVersion();
   const extra = ['-c', 'http.followRedirects=false', '-c', 'credential.helper='];
   const env = {};
@@ -909,31 +913,37 @@ function migrationGit(gitDir, args, { url, token, deadline, allowedSchemes = ['h
     const child = spawn('git', gitArgs(gitDir, [...extra, ...args]), { env: gitEnv(env), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const out = [];
     let err = '';
-    let timedOut = false;
+    let outBytes = 0;
+    let killed = null;
     let settled = false;
     const settle = (fn) => { if (!settled) { settled = true; fn(); } };
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const kill = (code, why) => {
+      if (killed) return;
+      killed = Object.assign(new Error(`git ${args[0]} killed ${why}`), { code });
       try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { try { child.kill('SIGKILL'); } catch (_) { /* already gone */ } }
-    }, remaining);
-    const timeoutError = () => Object.assign(new Error(`git ${args[0]} killed after ${remaining}ms (migration deadline)`), { code: 'GIT_TIMEOUT' });
-    child.stdout.on('data', (c) => out.push(c));
+    };
+    const timer = setTimeout(() => kill('GIT_TIMEOUT', `after ${remaining}ms (migration deadline)`), remaining);
+    const stopWatch = watch ? watchDirBytes(watch, () => kill('GIT_TOO_LARGE', `at ${watch.maxBytes} bytes written`)) : () => {};
+    const stopTimers = () => { clearTimeout(timer); stopWatch(); };
+    child.stdout.on('data', (c) => {
+      outBytes += c.length;
+      if (outBytes > maxOutputBytes) return kill('GIT_TOO_LARGE', `at ${maxOutputBytes} bytes of output`);
+      out.push(c);
+    });
     child.stderr.on('data', (c) => { if (err.length < 8192) err += c.toString('utf8'); });
-    child.on('error', (e) => { clearTimeout(timer); settle(() => reject(Object.assign(new Error(scrub(`git ${args[0]}: ${e.message}`)), { code: 'GIT_FAILED' }))); });
+    child.on('error', (e) => { stopTimers(); settle(() => reject(Object.assign(new Error(scrub(`git ${args[0]}: ${e.message}`)), { code: 'GIT_FAILED' }))); });
     child.on('exit', () => {
-      if (!timedOut) return;
-      clearTimeout(timer);
+      if (!killed) return;
+      stopTimers();
       child.stdout.destroy();
       child.stderr.destroy();
-      settle(() => reject(timeoutError()));
+      settle(() => reject(killed));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      stopTimers();
       if (settled) return;
       settled = true;
-      if (timedOut) {
-        return reject(timeoutError());
-      }
+      if (killed) return reject(killed);
       if (code !== 0) {
         return reject(Object.assign(new Error(scrub(`git ${args[0]} failed (exit ${code}): ${err.trim()}`)), { code: 'GIT_FAILED' }));
       }
@@ -1075,6 +1085,26 @@ export function installMigratedRepo(slug, stagingDir) {
  */
 export function conversionStagingPath(slug) {
   return join(reposRoot(), `.converting-${assertSlug(slug)}.git`);
+}
+
+/** Where a GitHub-backed managed app's repo is built from its live release (repoMoveFromRelease.js). */
+export function releaseMoveStagingPath(slug) {
+  return join(reposRoot(), `.moving-${assertSlug(slug)}.git`);
+}
+
+const PULL_STAGING_RE = /^\.pulling-.+\.git$/;
+
+/** Where a pull from GitHub is fetched and checked before the app's repo gets it (githubPull.js). */
+export function pullStagingPath(slug) {
+  return join(reposRoot(), `.pulling-${assertSlug(slug)}.git`);
+}
+
+/** What a process that died mid-pull left behind. Call only while no pull runs. */
+export function removePullStaging() {
+  if (!existsSync(reposRoot())) return;
+  for (const name of readdirSync(reposRoot())) {
+    if (PULL_STAGING_RE.test(name)) rmSync(join(reposRoot(), name), { recursive: true, force: true });
+  }
 }
 
 /** The isolated environment every git in this module runs with (no host config, fixed identity). */

@@ -36,6 +36,8 @@ import log from '../utils/logger.js';
 import { usesLocalRepo } from './managedRepo.js';
 import { repoPath, localRepoExists, isolatedGitArgs, isolatedGitEnv } from './localGit.js';
 import { parseGithubRepo, resolveGitHubCredential } from './githubCredential.js';
+import { GIT_HTTP_LIMITS } from './gitHttp.js';
+import { dirBytes, watchDirBytes } from './fetchSizeWatch.js';
 
 export const CACHE_TTL_MS = 60 * 1000;
 export const MIN_REFRESH_MS = 10 * 1000;
@@ -48,6 +50,7 @@ const defaultDeps = {
   spawn: nodeSpawn,
   now: () => Date.now(),
   timeoutMs: CHECK_TIMEOUT_MS,
+  maxFetchBytes: GIT_HTTP_LIMITS.maxPushBytes,
   allowedSchemes: ['https'],
   resolveRemote: defaultResolveRemote,
 };
@@ -97,7 +100,9 @@ function scrubber(token) {
   return (s) => String(s).replaceAll(token, '[redacted]').replaceAll(b64, '[redacted]');
 }
 
-function runGit(gitDir, args, { url, token, deadline, scrub }) {
+const tooLarge = () => unknownError('too_large', `GitHub's branch has more than ${Math.floor(deps.maxFetchBytes / (1024 * 1024))} MiB AppCrane does not have, so the two copies were not compared.`);
+
+function runGit(gitDir, args, { url, token, deadline, scrub, watch = null }) {
   const extra = ['-c', 'http.followRedirects=false', '-c', 'credential.helper='];
   const env = {};
   if (url) {
@@ -125,27 +130,29 @@ function runGit(gitDir, args, { url, token, deadline, scrub }) {
     const out = [];
     let err = '';
     let timedOut = false;
+    let over = false;
     let settled = false;
     const settle = (fn) => { if (!settled) { settled = true; fn(); } };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } }
-    }, remaining);
-    const timeoutError = () => Object.assign(new Error(`git ${args[0]} killed after ${remaining}ms`), { gitTimeout: true });
+    const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { try { child.kill('SIGKILL'); } catch (_) { /* gone */ } } };
+    const timer = setTimeout(() => { timedOut = true; kill(); }, remaining);
+    const stopWatch = watch ? watchDirBytes(watch, () => { over = true; kill(); }) : () => {};
+    const killedError = () => (over ? tooLarge() : Object.assign(new Error(`git ${args[0]} killed after ${remaining}ms`), { gitTimeout: true }));
     child.stdout.on('data', (c) => out.push(c));
     child.stderr.on('data', (c) => { if (err.length < 8192) err += c.toString('utf8'); });
-    child.on('error', (e) => { clearTimeout(timer); settle(() => reject(Object.assign(new Error(scrub(e.message)), { stderr: '' }))); });
+    child.on('error', (e) => { clearTimeout(timer); stopWatch(); settle(() => reject(Object.assign(new Error(scrub(e.message)), { stderr: '' }))); });
     child.on('exit', () => {
-      if (!timedOut) return;
+      if (!timedOut && !over) return;
       clearTimeout(timer);
+      stopWatch();
       child.stdout.destroy();
       child.stderr.destroy();
-      settle(() => reject(timeoutError()));
+      settle(() => reject(killedError()));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      stopWatch();
       settle(() => {
-        if (timedOut) return reject(timeoutError());
+        if (timedOut || over) return reject(killedError());
         if (code !== 0) return reject(Object.assign(new Error(scrub(`git ${args[0]} failed (exit ${code})`)), { stderr: scrub(err), exitCode: code }));
         resolveP(Buffer.concat(out).toString('utf8'));
       });
@@ -181,15 +188,36 @@ function base(app, branch) {
   };
 }
 
-async function measure(app) {
+/**
+ * What to tell an owner whose own pull token GitHub refused (githubPull.js), by
+ * classifyRemoteFailure code; null for a code that needs no advice.
+ */
+export function pullTokenAdvice(code, hasToken) {
+  if (code === 'saml_required') {
+    return 'GitHub refused the token because the organization enforces SAML single sign-on. On GitHub open Settings > Developer settings > Personal access tokens, choose Configure SSO next to this token and authorize it for the organization, then try again.';
+  }
+  if (code === 'auth_failed') {
+    return hasToken
+      ? 'GitHub refused the token: it is wrong, expired or revoked. Create a new token that can read the repository (Contents: read) and save it in the app\'s GitHub pull settings.'
+      : 'GitHub refused to read the repository without a token. Save a token that can read it (Contents: read) in the app\'s GitHub pull settings.';
+  }
+  if (code === 'repo_not_found') {
+    return 'GitHub says the repository does not exist, or the token cannot see it. Check the repository URL, and that the token has access to this repository (for a fine-grained token: Repository access includes it, Contents: read).';
+  }
+  return null;
+}
+
+async function measure(app, target = null) {
   const branch = app.branch || 'main';
+  const ghBranch = target?.branch || branch;
   const r = base(app, branch);
+  if (target) Object.assign(r, { github_branch: ghBranch, github_repo: parseGithubRepo(target.url)?.fullName || null });
   const unknown = (code, reason) => Object.assign(r, { state: 'unknown', reason_code: code, reason });
 
   let local = false;
   try { local = usesLocalRepo(app); } catch (e) { return unknown('not_crane_hosted', e.message); }
   if (!local) return unknown('not_crane_hosted', 'This app\'s code is not stored on AppCrane, so there is no AppCrane copy to compare.');
-  if (!app.github_url) return unknown('no_github_url', 'This app has no GitHub repository set, so there is nothing to compare.');
+  if (!target && !app.github_url) return unknown('no_github_url', 'This app has no GitHub repository set, so there is nothing to compare.');
   if (!BRANCH_RE.test(branch)) return unknown('bad_branch', `The app's branch name '${branch}' is not one AppCrane can compare.`);
   if (!localRepoExists(app.slug)) return unknown('crane_repo_missing', 'AppCrane\'s copy of the repository is missing on this host.');
 
@@ -203,7 +231,7 @@ async function measure(app) {
   if (!r.crane_sha) return unknown('crane_branch_missing', `AppCrane's copy has no '${branch}' branch yet.`);
 
   let remote;
-  try { remote = await deps.resolveRemote(app); } catch (e) {
+  try { remote = target ? { url: target.url, token: target.token || null, credential: target.token ? 'pull_token' : 'none' } : await deps.resolveRemote(app); } catch (e) {
     const c = classifyRemoteFailure(e);
     return unknown(c.code, c.message);
   }
@@ -213,6 +241,7 @@ async function measure(app) {
   const fail = (e) => {
     const c = classifyRemoteFailure(e);
     log.warn(`[github-sync] ${app.slug}: ${c.code}${e?.stderr ? `: ${scrub(e.stderr).trim().split('\n').slice(-1)[0]}` : ''}`);
+    if (target) return unknown(c.code, pullTokenAdvice(c.code, !!remote.token) || c.message);
     if (remote.credential === 'none' && c.code === 'auth_failed') {
       return unknown('no_credential', 'AppCrane has no GitHub credential for this app (no GitHub App installation or token), and GitHub refused to let it read the repository without one. Make the repository public, or attach a GitHub App installation or a token to this app.');
     }
@@ -224,11 +253,11 @@ async function measure(app) {
 
   let listed;
   try {
-    listed = await runGit(null, ['ls-remote', '--heads', '--', remote.url, `refs/heads/${branch}`], opts);
+    listed = await runGit(null, ['ls-remote', '--heads', '--', remote.url, `refs/heads/${ghBranch}`], opts);
   } catch (e) { return fail(e); }
-  const line = listed.split('\n').map((l) => l.trim()).find((l) => l.endsWith(`\trefs/heads/${branch}`));
+  const line = listed.split('\n').map((l) => l.trim()).find((l) => l.endsWith(`\trefs/heads/${ghBranch}`));
   const ghSha = line ? line.split('\t')[0] : null;
-  if (!ghSha || !SHA_RE.test(ghSha)) return unknown('github_branch_missing', `GitHub's repository has no '${branch}' branch.`);
+  if (!ghSha || !SHA_RE.test(ghSha)) return unknown('github_branch_missing', `GitHub's repository has no '${ghBranch}' branch.`);
   r.github_sha = ghSha;
   if (ghSha === r.crane_sha) return Object.assign(r, { state: 'same', ahead: 0, behind: 0 });
 
@@ -238,11 +267,12 @@ async function measure(app) {
     writeFileSync(join(scratch, 'objects', 'info', 'alternates'), `${join(craneDir, 'objects')}\n`);
     try {
       await runGit(scratch, [
-        'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc',
-        '--', remote.url, `+refs/heads/${branch}:refs/appcrane-github/${branch}`,
-      ], opts);
+        '-c', 'fetch.unpackLimit=1', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc',
+        '--', remote.url, `+refs/heads/${ghBranch}:refs/appcrane-github/${ghBranch}`,
+      ], { ...opts, watch: { dir: join(scratch, 'objects'), maxBytes: deps.maxFetchBytes } });
+      if (dirBytes(join(scratch, 'objects')) > deps.maxFetchBytes) throw tooLarge();
     } catch (e) { return fail(e); }
-    const fetched = (await runGit(scratch, ['rev-parse', '--verify', '--quiet', `refs/appcrane-github/${branch}^{commit}`], { deadline, scrub })).trim();
+    const fetched = (await runGit(scratch, ['rev-parse', '--verify', '--quiet', `refs/appcrane-github/${ghBranch}^{commit}`], { deadline, scrub })).trim();
     if (!SHA_RE.test(fetched)) return unknown('git_failed', 'GitHub\'s branch could not be read after fetching it.');
     r.github_sha = fetched;
     if (fetched === r.crane_sha) return Object.assign(r, { state: 'same', ahead: 0, behind: 0 });
@@ -269,13 +299,15 @@ export function invalidateGithubSyncStatus(app) {
   for (const k of cache.keys()) if (k.startsWith(`${app.id}:`)) cache.delete(k);
 }
 
-export async function getGithubSyncStatus(app, { refresh = false } = {}) {
-  const key = `${app.id}:${app.branch || 'main'}:${app.github_url || ''}`;
+export async function getGithubSyncStatus(app, { refresh = false, target = null } = {}) {
+  const key = target
+    ? `${app.id}:pull:${app.branch || 'main'}:${target.branch}:${target.url}`
+    : `${app.id}:${app.branch || 'main'}:${app.github_url || ''}`;
   const hit = cache.get(key);
   const age = hit ? deps.now() - hit.at : Infinity;
   if (hit && (age < MIN_REFRESH_MS || (!refresh && age < CACHE_TTL_MS))) return { ...hit.result, cached: true };
   if (inflight.has(key)) return { ...(await inflight.get(key)), cached: false };
-  const p = measure(app).finally(() => inflight.delete(key));
+  const p = measure(app, target).finally(() => inflight.delete(key));
   inflight.set(key, p);
   const result = await p;
   cache.set(key, { result, at: deps.now() });

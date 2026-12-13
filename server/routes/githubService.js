@@ -112,6 +112,35 @@ router.get('/repo-migration', requirePlatformAdmin, async (_req, res) => {
 });
 
 /**
+ * Move one managed app that is still on GitHub onto this server from the code
+ * its environments run now (services/repoMoveFromRelease.js). No GitHub
+ * credential is used. Without `confirm: true` nothing happens: the answer is
+ * 400 CONFIRM_REQUIRED with the warning to show and what would be moved.
+ * Step-up (move_repo_from_release) is asked only once confirmed.
+ */
+router.post('/repo-migration/:slug/move-from-release', requirePlatformAdmin, async (req, res, next) => {
+  try {
+    const { getDb } = await import('../db.js');
+    const lg = await import('../services/localGit.js');
+    const mv = await import('../services/repoMoveFromRelease.js');
+    const db = getDb();
+    const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(req.params.slug);
+    const refusal = mv.moveRefusal(app, lg);
+    if (refusal) throw refusal;
+    if (req.body?.confirm !== true) {
+      const plan = mv.describePlan(await mv.planMove(db, app, { localGit: lg, deadline: Date.now() + 30_000 }));
+      throw Object.assign(new Error(mv.MOVE_WARNING), { status: 400, code: 'CONFIRM_REQUIRED', publicDetails: { warning: mv.MOVE_WARNING, plan } });
+    }
+    const { assertStepUp } = await import('../services/stepUp.js');
+    assertStepUp(req, 'move_repo_from_release', app);
+    const result = await mv.moveFromLiveRelease(db, app, { actorId: req.user.id, localGit: lg });
+    res.json({ ok: true, warning: mv.MOVE_WARNING, ...result });
+  } catch (e) {
+    next(e);
+  }
+});
+
+/**
  * Per-app outcome of the boot-time conversion of uploaded apps into Crane-hosted
  * ones (services/uploadConversion.js). Read-only: key names, paths, commit SHAs
  * and reasons — never an env var value, which is never recorded.

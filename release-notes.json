@@ -1,4 +1,10 @@
 {
+  "2.170.0": [
+    "A platform admin can move an app whose code is still on GitHub onto this server, built from the version it is running now. It needs no GitHub token and no restart. AppCrane cannot tell whether GitHub has newer code, so it warns first, and the commit history is not kept.",
+    "App owners can pull new code from GitHub with their own token, from any branch they choose, on demand or on a schedule. A pull goes to sandbox only and never overwrites work that exists only on AppCrane.",
+    "The saved GitHub token is never shown again, works only for the repository it was saved for, and stops being used when the person who saved it loses access to the app.",
+    "A pull accepts at most 100 MiB of new data, the same as a push, and a pull that fails leaves nothing behind."
+  ],
   "2.169.2": [
     "When the version that fixes a security flaw has a known flaw of its own, automatic patching now looks for the next clean release in the same major version instead of giving up.",
     "A flaw is now treated as high or critical if either its label or its severity score says so. Before, the label alone decided, so a flaw scored 9.8 but labelled medium was skipped. E-mails state both when they disagree.",

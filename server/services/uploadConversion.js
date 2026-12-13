@@ -160,7 +160,7 @@ function isRealDir(p) {
   try { return lstatSync(p).isDirectory(); } catch (_) { return false; }
 }
 
-export function planEnv(db, app, env) {
+export function planEnv(db, app, env, { fallback = true } = {}) {
   const dataDir = resolve(process.env.DATA_DIR || './data');
   const releasesDir = resolve(join(dataDir, 'apps', app.slug, env, 'releases'));
   const warnings = [];
@@ -179,7 +179,7 @@ export function planEnv(db, app, env) {
       warnings.push({ env, reason: 'live_release_not_on_disk' });
     }
   }
-  if (!releaseDir && isRealDir(releasesDir)) {
+  if (!releaseDir && fallback && isRealDir(releasesDir)) {
     const newest = readdirSync(releasesDir).filter((d) => d.includes('upload')).sort().reverse()
       .find((d) => isRealDir(join(releasesDir, d)));
     if (newest) {
@@ -202,7 +202,7 @@ export function planEnv(db, app, env) {
 // git
 // ---------------------------------------------------------------------------
 
-function runGit(lg, gitDir, args, { deadline, feed } = {}) {
+export function runGit(lg, gitDir, args, { deadline, feed } = {}) {
   return new Promise((resolveP, reject) => {
     const remaining = deadline - Date.now();
     if (!(remaining > 0)) {
@@ -258,14 +258,14 @@ export function quotePath(p) {
   return `${s}"`;
 }
 
-async function feedSnapshots(stdin, lg, snaps, deadline) {
+async function feedSnapshots(stdin, lg, snaps, deadline, branch) {
   const who = `${lg.LOCAL_GIT_IDENTITY.name} <${lg.LOCAL_GIT_IDENTITY.email}>`;
   const now = Math.floor(Date.now() / 1000);
   await writeTo(stdin, 'feature done\n');
   for (let i = 0; i < snaps.length; i++) {
     const s = snaps[i];
     const msg = Buffer.from(s.message);
-    await writeTo(stdin, `commit refs/heads/main\nmark :${i + 1}\nauthor ${who} ${now} +0000\ncommitter ${who} ${now} +0000\ndata ${msg.length}\n`);
+    await writeTo(stdin, `commit refs/heads/${branch}\nmark :${i + 1}\nauthor ${who} ${now} +0000\ncommitter ${who} ${now} +0000\ndata ${msg.length}\n`);
     await writeTo(stdin, msg);
     await writeTo(stdin, `\n${i > 0 ? `from :${i}\n` : ''}deleteall\n`);
     for (const e of s.scan.entries) {
@@ -289,19 +289,48 @@ async function feedSnapshots(stdin, lg, snaps, deadline) {
   await writeTo(stdin, 'done\n');
 }
 
-async function verifyRepo(lg, gitDir, tip, deadline) {
+async function verifyRepo(lg, gitDir, tip, deadline, branch = 'main') {
   const refs = (await runGit(lg, gitDir, ['for-each-ref', '--format=%(objectname) %(refname)'], { deadline })).trim();
-  if (refs !== `${tip} refs/heads/main`) {
-    throw Object.assign(new Error(`repository refs are not exactly main at ${tip.slice(0, 12)}`), { code: 'REPO_SHAPE' });
+  if (refs !== `${tip} refs/heads/${branch}`) {
+    throw Object.assign(new Error(`repository refs are not exactly ${branch} at ${tip.slice(0, 12)}`), { code: 'REPO_SHAPE' });
   }
   const head = (await runGit(lg, gitDir, ['symbolic-ref', 'HEAD'], { deadline })).trim();
-  if (head !== 'refs/heads/main') throw Object.assign(new Error(`HEAD is ${head}, not refs/heads/main`), { code: 'REPO_SHAPE' });
+  if (head !== `refs/heads/${branch}`) throw Object.assign(new Error(`HEAD is ${head}, not refs/heads/${branch}`), { code: 'REPO_SHAPE' });
   try {
     await runGit(lg, gitDir, ['fsck', '--strict', '--no-dangling', '--no-progress'], { deadline });
   } catch (e) {
     if (e.code === 'GIT_TIMEOUT') throw e;
     throw Object.assign(new Error(`git fsck failed: ${e.message}`), { code: 'FSCK_FAILED' });
   }
+}
+
+/**
+ * Build a bare repo at `staging` from release snapshots ({ env, releaseDir,
+ * scan, message }) with git fast-import: the first snapshot is the root commit
+ * on `branch`, a second one (when its tree differs) a commit on top. Verified
+ * (refs, HEAD, fsck) before it returns { tip, commitByEnv }.
+ */
+export async function buildRepoFromSnapshots(lg, staging, present, { deadline, branch = 'main' }) {
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(lg.reposRoot(), { recursive: true });
+  await runGit(lg, null, ['init', '--quiet', '--bare', '--template=', '--object-format=sha1', `--initial-branch=${branch}`, staging], { deadline });
+  await runGit(lg, staging, ['fast-import', '--quiet', '--date-format=raw', '--done'], { deadline, feed: (stdin) => feedSnapshots(stdin, lg, present, deadline, branch) });
+  const ref = `refs/heads/${branch}`;
+  const rev = async (r) => (await runGit(lg, staging, ['rev-parse', '--verify', '--end-of-options', r], { deadline })).trim();
+  let tip = await rev(ref);
+  let commitByEnv = { [present[0].env]: tip };
+  if (present.length === 2) {
+    const first = await rev(`${ref}~1`);
+    if (await rev(`${ref}^{tree}`) === await rev(`${ref}~1^{tree}`)) {
+      await runGit(lg, staging, ['update-ref', ref, first, tip], { deadline });
+      tip = first;
+      commitByEnv = { [present[0].env]: first, [present[1].env]: first };
+    } else {
+      commitByEnv = { [present[0].env]: first, [present[1].env]: tip };
+    }
+  }
+  await verifyRepo(lg, staging, tip, deadline, branch);
+  return { tip, commitByEnv };
 }
 
 // ---------------------------------------------------------------------------
@@ -473,24 +502,7 @@ export async function convertOneApp(db, app, opts = {}) {
       recovered = true;
     } else {
       staging = lg.conversionStagingPath(app.slug);
-      rmSync(staging, { recursive: true, force: true });
-      mkdirSync(lg.reposRoot(), { recursive: true });
-      await runGit(lg, null, ['init', '--quiet', '--bare', '--template=', '--object-format=sha1', '--initial-branch=main', staging], { deadline });
-      await runGit(lg, staging, ['fast-import', '--quiet', '--date-format=raw', '--done'], { deadline, feed: (stdin) => feedSnapshots(stdin, lg, present, deadline) });
-      const rev = async (r) => (await runGit(lg, staging, ['rev-parse', '--verify', '--end-of-options', r], { deadline })).trim();
-      tip = await rev('refs/heads/main');
-      commitByEnv = { [present[0].env]: tip };
-      if (present.length === 2) {
-        const first = await rev('refs/heads/main~1');
-        if (await rev('refs/heads/main^{tree}') === await rev('refs/heads/main~1^{tree}')) {
-          await runGit(lg, staging, ['update-ref', 'refs/heads/main', first, tip], { deadline });
-          tip = first;
-          commitByEnv = { [present[0].env]: first, [present[1].env]: first };
-        } else {
-          commitByEnv = { [present[0].env]: first, [present[1].env]: tip };
-        }
-      }
-      await verifyRepo(lg, staging, tip, deadline);
+      ({ tip, commitByEnv } = await buildRepoFromSnapshots(lg, staging, present, { deadline }));
       if (opts.afterStage) await opts.afterStage(app, staging);
       record(db, app, fields('installing', { tip, commits: commitsRecord(commitByEnv) }));
       lg.installMigratedRepo(app.slug, staging);
