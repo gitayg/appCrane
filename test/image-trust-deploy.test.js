@@ -128,6 +128,12 @@ await tool('appcrane_push_to_managed_app', {
   ],
 });
 
+// The push deploys sandbox in the background; left running, its docker calls land in a later test's events.
+while (db.prepare("SELECT 1 FROM deployments WHERE status IN ('pending', 'building', 'deploying')").get()) await new Promise((r) => setTimeout(r, 20));
+assert.equal(db.prepare('SELECT COUNT(*) n FROM deployments').get().n, 1);
+writeFileSync(BUILT, '');
+db.prepare('DELETE FROM deploy_attestations').run();
+
 test('enforce: a freshly built image is signed and verified, and the deploy reaches the container swap', async () => {
   setTrustPolicy(db, { mode: 'enforce' }, null);
   const d = await deploy('itd-app');
