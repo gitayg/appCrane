@@ -847,7 +847,16 @@ export async function listGvisorWrites(name, { exec = defaultDockerExec, timeout
     let listed = '';
     try {
       listed = await exec(
-        ['run', '--rm', '--pull', 'never', '--network', 'none', '--user', '0:0', '--entrypoint', 'find', image, ...metaOnly, '-maxdepth', '0'],
+        // The image's own `find` is app code: run it no less confined than the
+        // app (only gVisor containers reach here, so runsc), read-only, with
+        // only DAC_READ_SEARCH (measured on bookstack: without it /var/lib/nginx
+        // is unreadable as capless root) and small limits (runsc needs more than
+        // 16 pids to start; 64 measured to work). A path it cannot see is
+        // reported absent, which counts as written (at risk).
+        ['run', '--rm', '--pull', 'never', '--runtime', 'runsc', '--network', 'none', '--read-only',
+          '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
+          '--pids-limit', '64', '--memory', '64m', '--label', 'appcrane.image-file-probe=1',
+          '--entrypoint', 'find', image, ...metaOnly, '-maxdepth', '0'],
         { timeout: INSPECT_TIMEOUT_MS * 2, maxBuffer: 4 * 1024 * 1024 },
       );
     } catch (e) {

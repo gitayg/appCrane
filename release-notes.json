@@ -1,4 +1,7 @@
 {
+  "2.173.2": [
+    "The data-loss check's look into an app's image now runs as confined as the app itself (gVisor, read-only, no network, minimal permissions and small limits) instead of as an ordinary container."
+  ],
   "2.173.1": [
     "The check that stops a redeploy from losing data no longer flags an app's own folders as at risk: a path AppCrane keeps in the app's own volume (BookStack's /config under gVisor) counts as kept.",
     "Under gVisor the check now lists which files a container actually wrote instead of assuming the worst, so temporary files and ownership changes the image's own startup makes no longer send automatic fixes to a person."
