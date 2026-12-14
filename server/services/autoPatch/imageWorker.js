@@ -152,18 +152,25 @@ function trivySeverity(id, findings) {
 
 /**
  * Classify advisory ids through OSV: { eligible: Map<id, kind>, unknown: id[] }.
- * An id OSV cannot answer for is rated by Trivy's severity in `findings` when
- * the scan carries one, and stays unknown only when it does not.
+ * Trivy's severity in `findings` rates only an id OSV answered with a definite
+ * HTTP 404 (it has no record). An id OSV could not be asked about (timeout,
+ * 5xx, a bad body) stays unknown whatever Trivy says: a lower Trivy rating must
+ * never let addedFindings allow what it would otherwise refuse.
  */
 async function classifyIds(ids, d, findings = []) {
   const now = d.now();
   const misses = ids.filter((id) => { const c = classified.get(id); return !c || now - c.at > CLASSIFY_TTL_MS; });
   const unknown = [];
+  const notFound = new Set();
   if (misses.length) {
     const { records, failures } = await d.fetchAdvisories(misses);
     for (const id of misses) {
       const rec = records?.get(id);
-      if (!rec) { unknown.push(id); continue; }
+      if (!rec) {
+        unknown.push(id);
+        if (failures?.get?.(id) === 'HTTP 404') notFound.add(id);
+        continue;
+      }
       const c = classifyAdvisory(rec);
       classified.set(id, { eligible: c.eligible, kind: c.kind, at: now });
     }
@@ -174,7 +181,7 @@ async function classifyIds(ids, d, findings = []) {
   for (const id of ids) {
     const c = classified.get(id);
     if (c) { if (c.eligible) eligible.set(id, c.kind); continue; }
-    const sev = trivySeverity(id, findings);
+    const sev = notFound.has(id) ? trivySeverity(id, findings) : null;
     if (sev === 'CRITICAL' || sev === 'HIGH') eligible.set(id, 'high-severity');
     else if (!sev || sev === 'UNKNOWN') still.push(id);
   }

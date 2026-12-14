@@ -1,4 +1,7 @@
 {
+  "2.174.1": [
+    "An image vulnerability is rated by the scanner's own severity only when OSV has no record of it; when OSV cannot be reached, a newly added finding still counts as unreadable and stops the automatic fix."
+  ],
   "2.174.0": [
     "When no newer upstream tag fixes a vulnerable operating-system package in an app's image, but Alpine, Debian or Ubuntu already publishes the fix, AppCrane now builds a small layer on the app's image that upgrades just those packages and deploys it sandbox first, with the same database snapshot, rescan and rollback as a tag move.",
     "The packages are fetched through a proxy that reaches only the distribution's official mirrors, and the layer is built with no network; the image's user, command and settings stay exactly as published. Redeploys, rollbacks and crash recovery keep the layer, and it is dropped when the upstream tag moves.",

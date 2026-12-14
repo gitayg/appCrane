@@ -26,6 +26,7 @@ const D_NEW = `sha256:${'02'.repeat(32)}`;
 const REPO = 'linuxserver/bookstack';
 const CRIT = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H';
 const LOW = 'CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N';
+const OSV_DOWN = new Set();
 const ADVISORIES = {
   'CVE-2026-0001': CRIT, 'CVE-2026-0002': CRIT, 'CVE-2026-0003': LOW, 'CVE-2026-0009': LOW, 'CVE-2026-0010': CRIT,
 };
@@ -62,7 +63,7 @@ function reset({ production = true } = {}) {
   W._setImagePatchDepsForTests({
     now: () => Date.now(), pollMs: 1, healthSettleMs: 0, deployTimeoutMs: 2000,
     latestScan: async (_db, _id, env) => ({ id: 7, status: 'findings', findings_json: JSON.stringify(S.before), scanned_at: '2999-01-01 00:00:00', env }),
-    fetchAdvisories: async (list) => ({ records: new Map(list.filter((i) => ADVISORIES[i]).map((i) => [i, { id: i, severity: [{ type: 'CVSS_V3', score: ADVISORIES[i] }] }])), failures: [] }),
+    fetchAdvisories: async (list) => ({ records: new Map(list.filter((i) => ADVISORIES[i]).map((i) => [i, { id: i, severity: [{ type: 'CVSS_V3', score: ADVISORIES[i] }] }])), failures: new Map(list.filter((i) => !ADVISORIES[i]).map((i) => [i, OSV_DOWN.has(i) ? 'HTTP 503' : 'HTTP 404'])) }),
     listTags: async () => S.tags,
     currentDigest: async (ref) => S.digests[ref] || D_OLD,
     deployApp: async (id, a, env, _ports, opts) => {
@@ -186,6 +187,33 @@ test('the newer tag brings a new critical advisory: reverted, back to a person',
   assert.match(r.results[0].reason, /brings 1 fixable finding\(s\) rated RCE, high or critical.*CVE-2026-0010/);
   assert.equal(calls.restore.length, 1);
   assert.equal(calls.promote.length, 0);
+});
+
+test('a new finding OSV could not be asked about stays unreadable whatever Trivy rates it: reverted, back to a person', async () => {
+  OSV_DOWN.add('CVE-2026-0021');
+  try {
+    S.after = [{ ...f('zlib', '1.3', ['CVE-2026-0021'], '1.4'), severities: { 'CVE-2026-0021': 'MEDIUM' } }];
+    const r = await sweep();
+    assert.equal(r.results[0].action, 'fallback', r.results[0].reason);
+    assert.match(r.results[0].reason, /CVE-2026-0021, could not be read/);
+    assert.equal(calls.promote.length, 0);
+  } finally { OSV_DOWN.delete('CVE-2026-0021'); }
+});
+
+test('a new finding OSV has no record of (404) and Trivy rates MEDIUM is allowed', async () => {
+  S.after = [{ ...f('zlib', '1.3', ['CVE-2026-0022'], '1.4'), severities: { 'CVE-2026-0022': 'MEDIUM' } }];
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'applied', r.results[0].reason);
+});
+
+test('survey: Trivy CRITICAL does not make an advisory eligible when OSV could not be asked (only a 404 lets Trivy rate it)', async () => {
+  OSV_DOWN.add('CVE-2026-0023');
+  try {
+    S.tags = ['26.05.4'];
+    S.before = [{ ...f('busybox', '1.36', ['CVE-2026-0023'], '1.37'), severities: { 'CVE-2026-0023': 'CRITICAL' } }];
+    const rows = await W.surveyImages(db);
+    assert.deepEqual(rows[0]?.advisories || [], []);
+  } finally { OSV_DOWN.delete('CVE-2026-0023'); }
 });
 
 test('no production release: sandbox only, applied_sandbox, nothing promoted', async () => {
