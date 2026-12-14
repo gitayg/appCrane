@@ -110,6 +110,20 @@ function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * The lockfile entry npm resolves `name` to from the folder `rel` (relative to
+ * the lockfile's folder, '' for its root): rel/node_modules/name, then each
+ * parent's node_modules, as Node's resolution walks up.
+ */
+function resolvedFrom(packages, rel, name) {
+  const parts = rel ? rel.split('/') : [];
+  for (let i = parts.length; i >= 0; i--) {
+    const key = [...parts.slice(0, i), 'node_modules', name].join('/');
+    if (packages?.[key]) return packages[key];
+  }
+  return null;
+}
+
 /** Each folder above `dir`, root first: 'a/b/c' -> ['', 'a', 'a/b']. */
 function ancestors(dir) {
   const parts = dir.split('/');
@@ -186,17 +200,27 @@ export async function lockingNpmProjects({ list, read, name, version }) {
     const remote = unreachableDependency('remote', pkg, p.lock, pkgPath, p.lockPath, wsKeys)
       || (ws?.members || []).map((m) => unreachableDependency('remote', m.pkg, null, m.path, p.lockPath)).find(Boolean);
     if (remote) return no(`${where(p.dir)} depends on a package from outside the public npm registry: ${remote}. The npm helper can reach only registry.npmjs.org, so a person must apply this fix.`);
-    const mode = dependencyMode(pkg, name);
+    // A package.json that declares `name` but resolves it to another copy (a
+    // member on nanoid ^5 while postcss brings in the vulnerable nanoid 3) does
+    // not declare the vulnerable one: bumping its range would replace its own
+    // copy. That copy is then moved as a scoped transitive one (npmBump.js).
+    const declaresVulnerable = (rel) => resolvedFrom(p.lock?.packages, rel, name)?.version === version;
+    let mode = dependencyMode(pkg, name);
     if (!mode) return no(`${name} is declared in more than one dependency section or only as a peer dependency in ${pkgPath}.`);
+    const rootDeclares = mode === 'direct';
+    if (mode === 'direct' && !declaresVulnerable('')) mode = 'scoped';
     if (!ws) {
       projects.push({ dir: p.dir, lockPath: p.lockPath, pkgPath, pkgText, lockText: p.lockText, mode });
       continue;
     }
     const declarers = mode === 'direct' ? [''] : [];
+    let declaredElsewhere = rootDeclares && mode !== 'direct';
     for (const m of ws.members) {
       const mm = dependencyMode(m.pkg, name);
       if (!mm) return no(`${name} is declared in more than one dependency section or only as a peer dependency in ${m.path}.`);
-      if (mm === 'direct') declarers.push(m.rel);
+      if (mm !== 'direct') continue;
+      if (declaresVulnerable(m.rel)) declarers.push(m.rel);
+      else declaredElsewhere = true;
     }
     const pins = declarers.map((d) => pinnedExactly(d === '' ? pkg : ws.members.find((m) => m.rel === d).pkg, name));
     if (pins.some(Boolean) && !pins.every(Boolean)) {
@@ -207,7 +231,7 @@ export async function lockingNpmProjects({ list, read, name, version }) {
     }
     projects.push({
       dir: p.dir, lockPath: p.lockPath, pkgPath, pkgText, lockText: p.lockText,
-      mode: declarers.length ? 'direct' : 'transitive',
+      mode: declarers.length ? 'direct' : declaredElsewhere ? 'scoped' : 'transitive',
       workspace: { members: ws.members.map(({ rel, path, text }) => ({ rel, path, text })), declarers },
     });
   }

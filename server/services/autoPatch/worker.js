@@ -432,7 +432,7 @@ async function execute(db, app, req, run, key, d) {
       await admit(NPM_HELPER_MEMORY_MB);
       let after;
       try {
-        after = await d.runBump({ packageJson: p.pkgText, packageLock: p.lockText, name: key.name, version: target, mode: p.mode, workspace: p.workspace });
+        after = await d.runBump({ packageJson: p.pkgText, packageLock: p.lockText, name: key.name, version: target, mode: p.mode, workspace: p.workspace, from: finding.version });
       } catch (e) {
         throw fallback(`${e.message} (in ${p.lockPath})`);
       }

@@ -191,7 +191,7 @@ test('the helper joins only the internal network and reaches npm through the pro
 });
 
 test('the helper image is pinned by digest, and the proxy runs the same image', () => {
-  assert.match(NPM_HELPER_IMAGE, /^node:22-slim@sha256:[0-9a-f]{64}$/);
+  assert.match(NPM_HELPER_IMAGE, /^node:24-slim@sha256:[0-9a-f]{64}$/);
   const args = npmHelperArgs({ workDir: '/w', name: 'a', version: '1.0.0', mode: 'direct', containerName: 'c', ...NET });
   assert.ok(args.includes(NPM_HELPER_IMAGE));
   const p = egress.proxyRunArgs({ name: 'px', image: NPM_HELPER_IMAGE, sourceDir: '/s' });
@@ -299,4 +299,19 @@ test('an exact pin stays exact: the helper is told to save exact, and a pin loos
   assert.ok(loosened.problems.some((p) => /pinned to an exact version/.test(p)), loosened.problems.join('; '));
   const kept = verifyNpmBump({ before, after: { packageJson: pkg('4.17.21'), packageLock: lock('4.17.21', '4.17.21') }, name: 'lodash', fromVersion: '4.17.15', toVersion: '4.17.21', mode: 'direct' });
   assert.deepEqual(kept.problems, []);
+});
+
+// tiny-barons, 2026-12-14: its lockfile was written by npm 11, which records
+// `libc` on platform packages (rollup's linux builds). npm 10 drops that field
+// on every install, so each bump "moved" 18 unrelated entries and went to a
+// person. The fixture is a real npm 11.19 lockfile (express + rollup, with
+// proxy-addr held at 2.0.7); the bump must leave every libc line in place.
+test('live: an npm 11 lockfile keeps its libc fields through a transitive bump (AUTO_PATCH_LIVE_DOCKER=1)', { skip: process.env.AUTO_PATCH_LIVE_DOCKER !== '1', timeout: 900_000 }, async () => {
+  const before = { packageJson: read('libc.package.json'), packageLock: read('libc.package-lock.json') };
+  const libc = (lock) => Object.entries(JSON.parse(lock).packages).filter(([, v]) => v.libc).map(([k, v]) => `${k}=${v.libc}`).sort();
+  assert.ok(libc(before.packageLock).length > 0, 'the fixture records libc');
+  const after = await runNpmBump({ ...before, name: 'proxy-addr', version: '2.0.8', mode: 'transitive' });
+  assert.deepEqual(libc(after.packageLock), libc(before.packageLock));
+  const v = verifyNpmBump({ before, after, name: 'proxy-addr', fromVersion: '2.0.7', toVersion: '2.0.8', mode: 'transitive' });
+  assert.deepEqual(v.problems, []);
 });

@@ -37,6 +37,23 @@ import { NPM_HELPER_LABEL } from './npmBump.js';
 // golang:1.27-bookworm's multi-arch index, resolved 2026-12-13 with
 // `docker buildx imagetools inspect`. Bump it deliberately; never a bare tag.
 export const GO_HELPER_IMAGE = 'golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f';
+// Measured 2026-12-13 with this image under Docker Desktop (arm64, cgroup v2),
+// the helper's own flags (--read-only, /tmp tmpfs 1024m, --cpus 1, user 1000),
+// go.mod + go.sum only and an empty module cache, reading memory.peak at the
+// end of `go get` and sampling anon+shmem every 50 ms:
+//   hugo v0.120.0, golang.org/x/net v0.17.0 -> v0.23.0: peak 55 / 53 MB
+//   prometheus v0.48.0, k8s.io/client-go -> v0.29.4: peak 95 / 89 MB
+//   prometheus, google.golang.org/grpc -> v1.64.1: peak 302 / 272 MB
+//   terraform v1.5.7, google.golang.org/grpc -> v1.64.1: peak 269 / 277 MB
+//   prometheus, github.com/aws/aws-sdk-go -> v1.55.5: peak 450 / 438 MB
+//   terraform, cloud.google.com/go/storage v1.28.0 -> v1.43.0: peak 682 / 668 MB
+// Almost all of it is the module cache on the /tmp tmpfs (shmem 562 MB in the
+// storage case; the go process itself stays under 50 MB), so memory follows
+// the size of the modules the target pulls in, and the tmpfs cap (1024m) bounds
+// it. 1536 MB is kept: 2.25x the largest measured case, and above the tmpfs
+// cap plus the go process, so a module too big should fill the tmpfs ("no
+// space left") before the cgroup (not measured). aws-sdk-go completes at --memory 1536m and is
+// OOM-killed at 256m (exit 137, a docker `oom` event).
 export const GO_HELPER_MEMORY_MB = 1536;
 const TIMEOUT_MS = 300_000;
 const MODULE_RE = /^[a-z0-9][a-z0-9._~\/-]*$/i;

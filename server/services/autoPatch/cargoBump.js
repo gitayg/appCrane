@@ -34,6 +34,19 @@ import { NPM_HELPER_LABEL } from './npmBump.js';
 // rust:1-slim-bookworm's multi-arch index (cargo 1.100.1), resolved 2026-12-13
 // with `docker buildx imagetools inspect`. Bump it deliberately.
 export const CARGO_HELPER_IMAGE = 'rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc';
+// Measured 2026-12-13 with this image under Docker Desktop (arm64, cgroup v2),
+// the helper's own flags (--read-only, /tmp tmpfs 512m, --cpus 1, user 1000)
+// and an empty CARGO_HOME, reading memory.peak at the end and sampling
+// anon+shmem every 50 ms:
+//   starship v1.17.1 (379 locked crates), rustix 0.38.28 -> 0.38.44:
+//     peak 199 / 169 MB (anon+shmem 158 / 159 MB)
+//   starship, time 0.3.31 -> 0.3.36: peak 181 / 183 MB (anon+shmem 170 / 176 MB)
+//   bevy 0.14 + aws-sdk-s3 + sqlx + actix-web + reqwest + tokio (692 locked
+//   crates), serde_json 1.0.120 -> 1.0.157: peak 360 / 357 MB (anon+shmem
+//   347 / 346 MB); completes at --memory 1024m and 384m, OOM-killed at 256m
+//   (exit 137, a docker `oom` event) and 160m.
+// Memory grows with the size of the lockfile (about 0.5 MB a crate), so 1024
+// MB is kept: 2.8x the 692-crate case, room for lockfiles about twice as big.
 export const CARGO_HELPER_MEMORY_MB = 1024;
 export const CRATES_IO_SOURCES = ['registry+https://github.com/rust-lang/crates.io-index', 'sparse+https://index.crates.io/'];
 const TIMEOUT_MS = 300_000;

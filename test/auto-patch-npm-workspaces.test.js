@@ -45,8 +45,8 @@ const reader = (root) => ({
 });
 
 // runNpmBump without docker: the same files, the helper's own script and argv, host npm.
-function bump(p, name, version) {
-  const prep = prepareNpmBump({ packageJson: p.pkgText, name, version, mode: p.mode, workspace: p.workspace });
+function bump(p, name, version, from = null) {
+  const prep = prepareNpmBump({ packageJson: p.pkgText, name, version, mode: p.mode, workspace: p.workspace, from });
   const work = mkdtempSync(join(tmpdir(), 'crane-ws-work-'));
   mkdirSync(join(work, 'orig'));
   writeFileSync(join(work, 'package.json'), prep.work);
@@ -91,7 +91,7 @@ async function project(root, name, version) {
 async function bumpAndCheck(root, { name = 'minimist', from = '1.2.5', to = '1.2.6' } = {}) {
   const p = await project(root, name, from);
   const before = { packageJson: p.pkgText, packageLock: p.lockText };
-  const after = bump(p, name, to);
+  const after = bump(p, name, to, from);
   const v = verifyNpmBump({ before, after, name, fromVersion: from, toVersion: to, mode: p.mode, workspace: p.workspace });
   assert.deepEqual(v.problems, []);
   commit(root, p, after);
@@ -323,4 +323,51 @@ test('lockingNpmProjects: a lockfile inside a workspace member is never patched 
   const r = await find(f);
   assert.equal(r.ok, false);
   assert.match(r.reason, /^packages\/a\/ is a member of the npm workspace declared in package\.json \(pattern "packages\/\*"\); npm installs it from package-lock\.json and never reads packages\/a\/package-lock\.json/);
+});
+
+// tiny-barons, 2026-12-14: packages/server declares nanoid ^5 while the
+// vulnerable nanoid 3 came in through postcss. Counting the server as a
+// declarer ran `npm install nanoid@3.3.18 --workspace=packages/server`, which
+// would have downgraded its nanoid 5. A package.json declares the vulnerable
+// copy only when npm resolves its name to that copy.
+// A workspace member on another major (tiny-barons: packages/server on nanoid
+// ^5, nanoid 3.3.12 hoisted for postcss). Measured 2026-12-14 with npm 11.19:
+// on tiny-barons' own lockfile the scoped override moves only nanoid; on this
+// smaller workspace npm 11 with --package-lock-only keeps the locked copy
+// whatever the override says (with or without `resolved`), so what is pinned
+// here is the outcome that matters: planned as scoped, refused, and the
+// member's own major left alone.
+function anotherMajorRepo() {
+  const root = repo(
+    { 'package.json': WS, 'packages/b/package.json': { name: 'b', version: '1.0.0', dependencies: { mkdirp: '0.5.5', minimist: '1.2.5' } }, 'packages/z/package.json': { name: 'z', version: '1.0.0', dependencies: { minimist: '^0.2.1' } } },
+    { 'packages/b/package.json': { name: 'b', version: '1.0.0', dependencies: { mkdirp: '0.5.5' } } },
+  );
+  const lockOf = () => Object.fromEntries(Object.entries(JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')).packages).filter(([k]) => k.endsWith('node_modules/minimist')).map(([k, v]) => [k, v.version]));
+  assert.deepEqual(lockOf(), { 'node_modules/minimist': '1.2.5', 'packages/z/node_modules/minimist': '0.2.4' });
+  return { root, lockOf };
+}
+
+test('live npm (host): when npm keeps the locked copy, the scoped bump is refused and the member keeps its major', { timeout: 180_000 }, async () => {
+  const { root } = anotherMajorRepo();
+  const member = readFileSync(join(root, 'packages/z/package.json'), 'utf8');
+  const p = await project(root, 'minimist', '1.2.5');
+  assert.equal(p.mode, 'scoped');
+  const after = bump(p, 'minimist', '1.2.6', '1.2.5');
+  const v = verifyNpmBump({ before: { packageJson: p.pkgText, packageLock: p.lockText }, after, name: 'minimist', fromVersion: '1.2.5', toVersion: '1.2.6', mode: p.mode, workspace: p.workspace });
+  assert.equal(v.ok, false);
+  assert.ok(v.problems.includes('nothing changed'), v.problems.join('; '));
+  assert.deepEqual(after.manifests || [], []);
+  assert.deepEqual(p.workspace.declarers, []);
+  assert.equal(readFileSync(join(root, 'packages/z/package.json'), 'utf8'), member);
+});
+
+test('live npm (host): a plain project that declares another major keeps it; the nested vulnerable copy is bumped through a scoped override', { timeout: 180_000 }, async () => {
+  const root = repo(
+    { 'package.json': { name: 'r', version: '1.0.0', dependencies: { mkdirp: '0.5.5', minimist: '^0.2.1' }, overrides: { mkdirp: { minimist: '1.2.5' } } } },
+    { 'package.json': { name: 'r', version: '1.0.0', dependencies: { mkdirp: '0.5.5', minimist: '^0.2.1' } } },
+  );
+  assert.deepEqual(Object.values(locked(readFileSync(join(root, 'package-lock.json'), 'utf8'))).sort(), ['0.2.4', '1.2.5']);
+  const { p } = await bumpAndCheck(root);
+  assert.equal(p.mode, 'scoped');
+  assert.deepEqual(Object.values(locked(readFileSync(join(root, 'package-lock.json'), 'utf8'))).sort(), ['0.2.4', '1.2.6']);
 });

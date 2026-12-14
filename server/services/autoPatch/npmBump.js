@@ -53,9 +53,13 @@ import { CPU_BUILD_FLAG } from '../cpuPriority.js';
 import { startEgressProxy } from './egress.js';
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org/';
-// node:22-slim's multi-arch index, resolved 2026-10-22 from registry-1.docker.io
-// (Docker-Content-Digest). Bump it deliberately; never a bare tag.
-export const NPM_HELPER_IMAGE = 'node:22-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d';
+// node:24-slim's multi-arch index (npm 11.21.3), resolved 2026-12-14 from
+// registry-1.docker.io (Docker-Content-Digest). Bump it deliberately; never a
+// bare tag. npm 11, not 10: npm 11 records `libc` on platform packages and npm
+// 10.9 drops it on every install, so an npm 11 lockfile (tiny-barons) showed 18
+// unrelated entries moving on each bump. npm 11 adds no libc to a lockfile npm
+// 10 wrote (measured the same day), so older lockfiles are unaffected.
+export const NPM_HELPER_IMAGE = 'node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8';
 export const NPM_HELPER_LABEL = 'appcrane.container.type=auto-patch';
 export const NPM_HELPER_MEMORY_MB = 1024;
 const TIMEOUT_MS = 180_000;
@@ -68,13 +72,27 @@ const OVERRIDE_RANGE_RE = /^[0-9A-Za-z.^~<>=|*+ -]+$/;
 const MEMBER_RE = /^[A-Za-z0-9_@~][A-Za-z0-9._@~-]*(?:\/[A-Za-z0-9_@~][A-Za-z0-9._@~-]*)*$/;
 export const validMember = (rel) => typeof rel === 'string' && MEMBER_RE.test(rel) && !rel.split('/').some((s) => s === '.' || s === '..');
 
+// Scoped (measured with npm 11.19 and 11.21, 2026-12-14): a transitive copy
+// whose name the project also declares at another version (tiny-barons: a
+// member on nanoid ^5, nanoid 3.3.12 from postcss). Adding <name>@<fixed> at
+// the root replaces the declared copy, and after package.json is restored npm
+// re-resolves the nested one to the newest match, not <fixed>. Instead the
+// work package.json carries a temporary override "<name>@<vulnerable>":
+// "<fixed>", npm installs, the original package.json is put back and npm
+// installs again; the locked <fixed> satisfies its dependents' ranges and
+// stays. Net change: that one entry. An app that already overrides <name> in
+// any form is refused for a person.
 const SCRIPT = [
   'set -eu',
   'cd /work',
   'NAME="$1"; VERSION="$2"; MODE="$3"; SAVE="$4"; shift 4',
   'EXACT=""; if [ "$SAVE" = exact ]; then EXACT=--save-exact; fi',
-  'npm install --package-lock-only --ignore-scripts --no-audit --no-fund $EXACT "$NAME@$VERSION" "$@"',
-  'if [ "$MODE" = transitive ]; then',
+  'if [ "$MODE" = scoped ]; then',
+  '  npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
+  'else',
+  '  npm install --package-lock-only --ignore-scripts --no-audit --no-fund $EXACT "$NAME@$VERSION" "$@"',
+  'fi',
+  'if [ "$MODE" != direct ]; then',
   '  cp /work/orig/package.json /work/package.json',
   '  npm install --package-lock-only --ignore-scripts --no-audit --no-fund',
   'fi',
@@ -90,7 +108,7 @@ export function npmHelperArgs({ workDir, name, version, mode, containerName, net
   assertBumpTarget(name, version);
   if (typeof network !== 'string' || !network) throw new Error('the npm helper needs its internal network');
   if (typeof proxyUrl !== 'string' || !/^http:\/\/[a-z0-9-]+:[0-9]+$/.test(proxyUrl)) throw new Error('the npm helper needs its egress proxy');
-  if (!['direct', 'transitive'].includes(mode)) throw new Error(`unknown bump mode ${mode}`);
+  if (!['direct', 'transitive', 'scoped'].includes(mode)) throw new Error(`unknown bump mode ${mode}`);
   if (!['exact', 'prefix'].includes(save)) throw new Error(`unknown save style ${save}`);
   if (typeof workDir !== 'string' || !workDir.startsWith('/') || workDir.includes(':')) throw new Error('workDir must be an absolute path without ":"');
   const wsFlags = workspaceFlags(workspaces);
@@ -162,8 +180,16 @@ function scratchRoot() {
  * What the helper gets: the save style, the package.json npm runs on, the one
  * put back in transitive mode, and how the package.json npm wrote is finished.
  */
-export function prepareNpmBump({ packageJson, name, version, mode, workspace = null }) {
+export function prepareNpmBump({ packageJson, name, version, mode, workspace = null, from = null }) {
   const pkg = JSON.parse(packageJson);
+  if (mode === 'scoped') {
+    assertBumpTarget(name, version);
+    if (typeof from !== 'string' || !VERSION_RE.test(from)) throw new Error(`a scoped bump needs the vulnerable version of ${name}`);
+    if (Object.keys(pkg?.overrides || {}).some((k) => k === name || k.startsWith(`${name}@`))) {
+      throw new Error(`package.json already overrides ${name} while the project also declares it at another version; a person must apply this fix`);
+    }
+    return { save: 'prefix', workspaces: [], work: withOverride(packageJson, `${name}@${from}`, version), orig: packageJson, finish: (written) => written };
+  }
   const save = mode === 'direct' && workspaceSave(pkg, name, workspace) === 'exact' ? 'exact' : 'prefix';
   if (workspace && mode === 'direct' && workspace.declarers.some((d) => d !== '') && rewritable(pkg, name)) {
     throw new Error(`the workspace root package.json overrides ${name} while a workspace member declares it; a person must update that override`);
@@ -201,8 +227,8 @@ export function workspaceSave(rootPkg, name, workspace) {
  * member package.json files that changed: [{ path, before, content }].
  * Throws with the helper's stderr tail on failure.
  */
-export async function runNpmBump({ packageJson, packageLock, name, version, mode, workspace = null }) {
-  const prep = prepareNpmBump({ packageJson, name, version, mode, workspace });
+export async function runNpmBump({ packageJson, packageLock, name, version, mode, workspace = null, from = null }) {
+  const prep = prepareNpmBump({ packageJson, name, version, mode, workspace, from });
   const save = prep.save;
   const workDir = mkdtempSync(join(scratchRoot(), 'bump-'));
   const containerName = `appcrane-auto-patch-${randomBytes(6).toString('hex')}`;
@@ -296,7 +322,7 @@ export function overrideRewrite(pkg, name, version, mode, save = 'prefix') {
 /** package.json text with overrides[name] set (undefined removes it), keeping its indent and line ends. */
 export function withOverride(text, name, value) {
   const pkg = JSON.parse(text);
-  pkg.overrides[name] = value;
+  (pkg.overrides ||= {})[name] = value;
   const indent = text.match(/^\{\r?\n([ \t]+)/)?.[1] ?? 2;
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
   const out = JSON.stringify(pkg, null, indent).replace(/\n/g, nl);
@@ -412,7 +438,7 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
     if (before.packageJson !== after.packageJson) {
       const want = ovMoved && VERSION_RE.test(bPkg.overrides[name].trim()) ? toVersion : `^${toVersion}`;
       const onlyOverride = ovMoved && mode === 'transitive' && aPkg?.overrides?.[name] === want && same(withoutOverride(bPkg, name), withoutOverride(aPkg, name));
-      if (!onlyOverride) problems.push(mode === 'transitive' ? 'package.json changed for a transitive dependency' : `the workspace root package.json changed, but it does not declare ${name}`);
+      if (!onlyOverride) problems.push(mode !== 'direct' ? 'package.json changed for a transitive dependency' : `the workspace root package.json changed, but it does not declare ${name}`);
     }
   } else {
     problems.push(...declarerProblems(bPkg, aPkg, name, toVersion, 'package.json', ovMoved));

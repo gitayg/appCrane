@@ -1,4 +1,9 @@
 {
+  "2.172.1": [
+    "Auto-patch fixes npm apps whose lockfile was written by npm 11 (the helper now runs npm 11; npm 10 dropped lockfile fields and every bump was refused).",
+    "When an app declares another major of a vulnerable package (nanoid 5 beside a vulnerable nanoid 3), auto-patch now moves only the vulnerable copy instead of refusing.",
+    "Go versions their author retracted are never picked as a fix."
+  ],
   "2.172.0": [
     "Auto-patch now fixes Go, Rust and Python dependencies too, and npm apps that use workspaces, the same way as npm: sandbox first, scanned before and after, and a person when anything is out of the ordinary.",
     "Runtime patching checks base images on any public registry (GitHub, Quay, Microsoft, Amazon, Google, GitLab and others), not only Docker Hub.",

@@ -1,0 +1,11 @@
+{
+  "name": "libc-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "express": "4.21.2"
+  },
+  "devDependencies": {
+    "rollup": "4.60.3"
+  }
+}
