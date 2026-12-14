@@ -178,7 +178,8 @@ Findings use OSV's ecosystem spelling: `npm`, `Go`, `crates.io`, `PyPI`; dispatc
 ## Image auto-patch (server/services/autoPatch/imageWorker.js, imageTags.js)
 An image app (source_type 'image') with a fixable eligible advisory in its image scan is moved
 to a newer tag of the same image: same tag style only (imageTags.js header lists the rules;
-calendar vs semantic is decided by a zero-padded month, so 16.4 and 16.10 are semantic), sandbox
+calendar vs semantic is decided by a zero-padded month, so 16.4 and 16.10 are semantic; in a calendar
+version a YYYYMMDD run past the second number is patch 0, rule 6), sandbox
 first. The app row's `image_ref` changes only once the move is applied; the sandbox deploy gets
 the tag through `deployApp` opts.imageRef. The managed databases the sandbox container uses are
 dumped before the sandbox deploy (sandbox shares production's by default), and every revert rolls

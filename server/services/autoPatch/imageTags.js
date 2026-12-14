@@ -44,6 +44,12 @@
 //      never 17.0.
 //   5. Newer means greater, comparing the numbers left to right numerically.
 //      The greatest candidate wins.
+//   6. In a calendar version, a number past the second that is a whole date
+//      (YYYYMMDD) means "this release, no patch number, built on that date":
+//      it matches a short run in rule 1 and counts as patch 0, its date kept
+//      last as a tie-break. linuxserver tags BookStack v26.12 26.12.20261208
+//      and patches 26.09.3 (Docker Hub, measured 2026-12-14), so 26.09.3 moves
+//      to 26.12.20261208, and that later to 26.12.1 (patch 1 > patch 0).
 
 import { normalizeRef } from './runtimeImages.js';
 import { guardedFetch, UnsupportedRegistry } from './runtimeRegistry.js';
@@ -68,6 +74,23 @@ export function tagShape(tag) {
   return { shape, nums, widths, texts };
 }
 
+const DATE_RUN = /^20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
+
+/** Rule 6: shape and numbers of a calendar tag, a date run past the second number read as patch 0. */
+export function calendarShape(tag) {
+  const s = tagShape(tag);
+  const dates = [];
+  let k = -1;
+  const shape = (String(tag).match(/\d+|\D+/g) || []).map((p) => {
+    if (!/^\d+$/.test(p)) return p;
+    k++;
+    if (k >= 2 && DATE_RUN.test(p)) { dates.push(Number(p)); return '\u0001'; }
+    return p.length <= 4 ? '\u0001' : '\u0002';
+  }).join('');
+  const nums = s.nums.map((n, i) => (i >= 2 && DATE_RUN.test(s.texts[i]) ? 0 : n));
+  return { ...s, shape, nums: [...nums, ...dates] };
+}
+
 const words = (tag) => new Set(String(tag).toLowerCase().split(/[^a-z]+/).filter(Boolean));
 
 const yearMonth = ({ nums, widths, texts }) => {
@@ -80,12 +103,13 @@ const yearMonth = ({ nums, widths, texts }) => {
  * style, read for a month written with a leading zero.
  */
 export function isCalendar(current, family = []) {
-  const s = typeof current === 'string' ? tagShape(current) : current;
+  const s = tagShape(current);
   if (!s.nums.length) return false;
   if (s.widths[0] >= 8 && /^20\d{2}(0[1-9]|1[0-2])/.test(s.texts[0])) return true;
   if (!yearMonth(s)) return false;
-  return [s, ...family.map((t) => (typeof t === 'string' ? tagShape(t) : t))]
-    .some((f) => f.shape === s.shape && yearMonth(f) && f.texts[1].startsWith('0'));
+  const key = calendarShape(current).shape;
+  return [current, ...family].map(String)
+    .some((t) => calendarShape(t).shape === key && yearMonth(tagShape(t)) && tagShape(t).texts[1].startsWith('0'));
 }
 
 function cmpNums(a, b) {
@@ -98,8 +122,9 @@ function cmpNums(a, b) {
 
 /** Why `candidate` may not replace `current`, or null when it may (rules 1-4; rule 5 is the caller's). */
 export function refuseCandidate(current, candidate, calendar = isCalendar(current)) {
-  const cur = tagShape(current);
-  const cand = tagShape(candidate);
+  const shapeOf = calendar ? calendarShape : tagShape;
+  const cur = shapeOf(current);
+  const cand = shapeOf(candidate);
   if (candidate === current) return 'same tag';
   if (!cand.nums.length) return 'no version number';
   if (ARCH_RE.test(candidate)) return 'architecture-specific tag';
@@ -120,14 +145,16 @@ export function refuseCandidate(current, candidate, calendar = isCalendar(curren
  */
 export function pickNewerTag(current, tags) {
   if (!current) return null;
-  const cur = tagShape(current);
-  if (!cur.nums.length) return null;
+  if (!tagShape(current).nums.length) return null;
   const list = (tags || []).filter((t) => typeof t === 'string' && t);
-  const calendar = isCalendar(cur, list.filter((t) => tagShape(t).shape === cur.shape));
+  const key = calendarShape(current).shape;
+  const calendar = isCalendar(current, list.filter((t) => calendarShape(t).shape === key));
+  const shapeOf = calendar ? calendarShape : tagShape;
+  const cur = shapeOf(current);
   let best = null;
   for (const t of list) {
     if (refuseCandidate(current, t, calendar)) continue;
-    const n = tagShape(t).nums;
+    const n = shapeOf(t).nums;
     if (cmpNums(n, cur.nums) <= 0) continue;
     if (!best || cmpNums(n, best.nums) > 0) best = { tag: t, nums: n };
   }

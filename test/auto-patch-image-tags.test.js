@@ -14,11 +14,11 @@ const BOOKSTACK = JSON.parse(readFileSync(new URL('./fixtures/auto-patch/booksta
 test('bookstack: each current tag moves to the newest tag of its own style', () => {
   assert.ok(BOOKSTACK.length > 3000);
   const table = [
-    ['26.05.4', '26.09.3'],
+    ['26.05.4', '26.12.20261208'],
     ['v26.05-ls12', 'v26.12-ls304'],
     ['version-v26.05.4', 'version-v26.09.3'],
     ['v24.05.4-ls150', 'v26.09.3-ls303'],
-    ['26.09.3', null],
+    ['26.09.3', '26.12.20261208'],
     ['26.12.20261208', null],
     ['v26.12-ls304', null],
     ['latest', null],
@@ -27,8 +27,8 @@ test('bookstack: each current tag moves to the newest tag of its own style', () 
   for (const [cur, want] of table) assert.equal(T.pickNewerTag(cur, BOOKSTACK)?.tag ?? null, want, cur);
 });
 
-test('bookstack: 26.05.4 never moves to a date-stamped, ls, version- or architecture tag', () => {
-  for (const t of ['26.12.20261208', 'v26.12-ls304', 'version-v26.12', 'amd64-26.09.3', 'arm64v8-26.09.3', 'latest']) {
+test('bookstack: 26.05.4 never moves to an ls, version- or architecture tag', () => {
+  for (const t of ['v26.12-ls304', 'version-v26.12', 'amd64-26.09.3', 'arm64v8-26.09.3', 'latest']) {
     assert.ok(T.refuseCandidate('26.05.4', t), t);
   }
 });
@@ -114,7 +114,24 @@ test('live: Docker Hub lists linuxserver/bookstack and 26.05.4 has a newer tag',
   assert.ok(tags.length > 3000, `${tags.length} tags`);
   const pick = T.pickNewerTag('26.05.4', tags);
   assert.ok(pick, 'a newer tag in the same style');
-  assert.match(pick.tag, /^\d+\.\d+\.\d{1,4}$/);
+  assert.match(pick.tag, /^26\.\d{2}\.(\d{1,4}|20\d{6})$/);
   const ghcr = await T.listTags('lscr.io/linuxserver/bookstack:26.05.4');
   assert.ok(ghcr.includes('26.05.4'), 'lscr.io (ghcr.io) pages through to the old tags');
+});
+
+test('calendar: a dated release (YYYYMMDD in the patch place) is patch 0 of its month (rule 6)', () => {
+  const tags = ['26.05.4', '26.09.3', '26.12.20261208', 'v26.12-ls304', 'latest'];
+  assert.equal(T.pickNewerTag('26.09.3', tags)?.tag, '26.12.20261208');
+  assert.equal(T.pickNewerTag('26.05.4', tags)?.tag, '26.12.20261208');
+  assert.equal(T.pickNewerTag('26.12.20261208', [...tags, '26.12.1'])?.tag, '26.12.1', 'a patch beats the dated release');
+  assert.equal(T.pickNewerTag('26.12.20261208', tags), null);
+  assert.equal(T.pickNewerTag('26.12.1', [...tags, '26.12.20261220']), null, 'a later date is still patch 0, older than patch 1');
+  assert.equal(T.pickNewerTag('26.12.20261208', [...tags, '26.12.20261220'])?.tag, '26.12.20261220', 'the date breaks ties');
+  assert.equal(T.isCalendar('26.12.20261208', ['26.05.4']), true);
+  assert.equal(T.pickNewerTag('26.09.3', ['26.09.3', '26.12.99999999']), null, 'not a date: a long build stamp stays a different style');
+  assert.equal(T.pickNewerTag('16.4', ['16.4', '16.20261208']), null, 'semantic versions get no date rule');
+});
+
+test('bookstack fixture: 26.09.3 moves to the dated 26.12 release', () => {
+  assert.equal(T.pickNewerTag('26.09.3', BOOKSTACK)?.tag, '26.12.20261208');
 });

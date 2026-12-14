@@ -1,4 +1,7 @@
 {
+  "2.173.4": [
+    "Image auto-patch can move a calendar-versioned image to a release tagged with its build date (BookStack 26.09.3 to 26.12.20261208), which linuxserver uses for a release with no patch number."
+  ],
   "2.173.3": [
     "The data-loss check's look into an app's image also runs at the low memory and CPU priority every app container gets."
   ],

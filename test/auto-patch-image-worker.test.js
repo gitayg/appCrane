@@ -49,7 +49,7 @@ function reset({ production = true } = {}) {
   db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(`${REPO}:26.05.4`, appId);
   ids = { prod: production ? seedLive('production', D_OLD) : null, sandbox: seedLive('sandbox', D_OLD) };
   S = {
-    tags: ['26.05.4', '26.09.3', '26.12.20261208', 'v26.12-ls304', 'latest'],
+    tags: ['26.05.4', '26.09.3', 'v26.12-ls304', 'latest'],
     digests: { [`${REPO}:26.09.3`]: D_NEW, [`${REPO}:26.05.4`]: D_OLD },
     before: BEFORE, after: [f('php83', '8.3.9', ['CVE-2026-0003']), f('zlib', '1.2', ['CVE-2026-0004'], null), f('musl', '1.2', ['CVE-2026-0009'])],
     sandbox: 'live', sandboxDown: false, prodStatus: 'live', prodDown: false, rcFail: false,
