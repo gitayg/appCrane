@@ -1,4 +1,7 @@
 {
+  "2.172.2": [
+    "An automatic fix is no longer undone because another copy of the same package, which the fix did not touch, carries the same advisory."
+  ],
   "2.172.1": [
     "Auto-patch fixes npm apps whose lockfile was written by npm 11 (the helper now runs npm 11; npm 10 dropped lockfile fields and every bump was refused).",
     "When an app declares another major of a vulnerable package (nanoid 5 beside a vulnerable nanoid 3), auto-patch now moves only the vulnerable copy instead of refusing.",

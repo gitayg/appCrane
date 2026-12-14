@@ -571,7 +571,7 @@ test('delta mode: the release check gets the production baseline and the target;
   const ctx = calls.rcCtx[0];
   assert.equal(ctx.mode, 'auto-patch-delta');
   assert.equal(ctx.userId, null);
-  assert.deepEqual(ctx.delta.target, { kind: 'npm', ecosystem: 'npm', name: 'minimist', advisory: 'GHSA-RCE1' });
+  assert.deepEqual(ctx.delta.target, { kind: 'npm', ecosystem: 'npm', name: 'minimist', advisory: 'GHSA-RCE1', version: '1.2.5' });
   assert.equal(ctx.delta.baseline.ok, true);
   assert.equal(calls.promote[0].opts.releaseCheckDelta, ctx.delta);
 });

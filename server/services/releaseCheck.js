@@ -209,7 +209,7 @@ export const sandboxBaseline = (db, app) => liveBaseline(db, app, 'sandbox');
 export async function compareSandboxScans(before, after, target) {
   if (!after.ok) return { ok: false, why: after.error };
   if (!after.scanned) return { ok: false, why: 'the patched sandbox release has nothing the scan can read' };
-  const gone = await targetGone(target, after.findings);
+  const gone = await targetGone(target, after.findings, before.findings);
   if (!gone.ok) return gone;
   const added = addedFixable(before.findings, after.findings);
   if (added.length) return { ok: false, why: `${added.length} fixable finding(s) sandbox did not have before: ${added.slice(0, 5).map(findingName).join('; ')}` };
@@ -221,9 +221,18 @@ function addedFixable(baseFindings, findings) {
   return findings.filter((f) => f.fixed && findingKeys(f).some((k) => !known.has(k)));
 }
 
-async function targetGone(target, findings) {
+// With target.version, only that copy counts, plus any copy carrying the
+// advisory that the scan before the fix did not have: tiny-barons, 2026-12-14,
+// fixed nanoid 3.3.12 while its server package kept nanoid 5.1.11, which
+// carries the same advisory and is not what the run moved, and the run was
+// reverted as "still in the release".
+async function targetGone(target, findings, baseFindings = null) {
   if (target?.kind === 'npm' && target.name && target.advisory) {
-    const still = findings.some((f) => f.ecosystem === target.ecosystem && f.name === target.name && (f.ids || []).includes(target.advisory));
+    const hit = (f) => f.ecosystem === target.ecosystem && f.name === target.name && (f.ids || []).includes(target.advisory);
+    const others = target.version && Array.isArray(baseFindings)
+      ? new Set(baseFindings.filter((f) => hit(f) && f.version !== target.version).map((f) => f.version))
+      : null;
+    const still = findings.some((f) => hit(f) && (!others || f.version === target.version || !others.has(f.version)));
     return still ? { ok: false, why: `${target.advisory} on ${target.name} is still in the release` } : { ok: true, what: `${target.advisory} on ${target.name} is gone` };
   }
   if (target?.kind === 'runtime' && target.version && target.fixed_version) {
@@ -245,7 +254,7 @@ async function judgeDelta(normal, row, delta, label) {
   const refuse = (why) => ({ ...normal, reasons: [`Auto-patch delta check did not pass: ${why}`, ...normal.reasons] });
   const base = delta?.baseline;
   if (!base?.ok || !Array.isArray(base.findings)) return refuse(`no production baseline to compare with (${base?.error || 'none given'})`);
-  const gone = await targetGone(delta.target, findings);
+  const gone = await targetGone(delta.target, findings, base.findings);
   if (!gone.ok) return refuse(gone.why);
   const fixable = findings.filter((f) => f.fixed);
   const added = addedFixable(base.findings, findings);

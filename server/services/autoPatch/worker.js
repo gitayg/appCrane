@@ -501,7 +501,7 @@ async function execute(db, app, req, run, key, d) {
   }
   if (!exactCommit(await deploymentCommit(app.slug, sb, d.resolveCommit), commit)) throw fallback(`sandbox deployment #${sandboxId} built ${sb.commit_hash}, not the bump commit ${commit.slice(0, 12)} (another push landed); ${untouched}.`);
 
-  const fixTarget = { kind: 'npm', ecosystem: key.ecosystem, name: key.name, advisory: key.advisoryId };
+  const fixTarget = { kind: 'npm', ecosystem: key.ecosystem, name: key.name, advisory: key.advisoryId, version: finding.version };
   if (sandboxOnly) {
     const verdict = await compareSandboxScans(before, await d.sandboxBaseline(db, fresh), fixTarget);
     if (!verdict.ok) {
