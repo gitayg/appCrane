@@ -1,4 +1,7 @@
 {
+  "2.173.3": [
+    "The data-loss check's look into an app's image also runs at the low memory and CPU priority every app container gets."
+  ],
   "2.173.2": [
     "The data-loss check's look into an app's image now runs as confined as the app itself (gVisor, read-only, no network, minimal permissions and small limits) instead of as an ordinary container."
   ],

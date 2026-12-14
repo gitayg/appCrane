@@ -853,7 +853,7 @@ export async function listGvisorWrites(name, { exec = defaultDockerExec, timeout
         // is unreadable as capless root) and small limits (runsc needs more than
         // 16 pids to start; 64 measured to work). A path it cannot see is
         // reported absent, which counts as written (at risk).
-        ['run', '--rm', '--pull', 'never', '--runtime', 'runsc', '--network', 'none', '--read-only',
+        ['run', '--rm', OOM_APP_FLAG, CPU_APP_FLAG, '--pull', 'never', '--runtime', 'runsc', '--network', 'none', '--read-only',
           '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
           '--pids-limit', '64', '--memory', '64m', '--label', 'appcrane.image-file-probe=1',
           '--entrypoint', 'find', image, ...metaOnly, '-maxdepth', '0'],

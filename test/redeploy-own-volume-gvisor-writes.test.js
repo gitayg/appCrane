@@ -1,6 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import * as risk from '../server/services/redeployRisk.js';
+import { OOM_APP_FLAG } from '../server/services/oomPriority.js';
+import { CPU_APP_FLAG } from '../server/services/cpuPriority.js';
 
 // Two false positives measured on crane.glick.run (bookstack, runsc), each of
 // which sent every auto-patch run for the app to a person:
@@ -115,7 +117,7 @@ describe('naming gVisor writes', () => {
   test('bookstack: image files only re-chowned (old mtime, present in the image) are dropped', async () => {
     const f = fakeExec({ findOut: S6 + NGINX, imageOut: '/var/lib/nginx/html/index.html\n/var/lib/nginx/html/50x.html\n' });
     const r = await risk.listGvisorWrites('appcrane-bookstack-sandbox', { exec: f.exec });
-    assert.deepEqual(f.calls[2], ['run', '--rm', '--pull', 'never', '--runtime', 'runsc', '--network', 'none', '--read-only',
+    assert.deepEqual(f.calls[2], ['run', '--rm', OOM_APP_FLAG, CPU_APP_FLAG, '--pull', 'never', '--runtime', 'runsc', '--network', 'none', '--read-only',
       '--user', '0:0', '--cap-drop', 'ALL', '--cap-add', 'DAC_READ_SEARCH', '--security-opt', 'no-new-privileges',
       '--pids-limit', '64', '--memory', '64m', '--label', 'appcrane.image-file-probe=1',
       '--entrypoint', 'find', IMAGE, '/var/lib/nginx/html/index.html', '/var/lib/nginx/html/50x.html', '-maxdepth', '0']);
