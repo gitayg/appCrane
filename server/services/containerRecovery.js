@@ -71,7 +71,7 @@ export function backoffMs(failures) {
 export function liveTargets(db) {
   return db.prepare(`
     SELECT d.app_id, d.env, d.id AS live_id, d.version, d.commit_hash, d.commit_sha,
-           d.release_path, d.tree_sha256, d.image_ref, d.git_ref, a.slug, a.source_type
+           d.release_path, d.tree_sha256, d.image_ref, d.package_layer_id, d.git_ref, a.slug, a.source_type
     FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.status = 'live'
       AND d.id = (SELECT MAX(id) FROM deployments WHERE app_id = d.app_id AND env = d.env AND status = 'live')
@@ -111,7 +111,7 @@ export function restorePlan(t, { fileExists = existsSync } = {}) {
   const liveCommit = [t.commit_sha, t.commit_hash].find(c => COMMIT_RE.test(String(c || '')));
   if (t.source_type === 'image') {
     if (!t.image_ref) return { error: `deployment #${t.live_id} has no image_ref recorded, so there is no digest to restart` };
-    return { mode: 'image', opts: { imageRef: t.image_ref, commitHash: t.commit_hash, releaseCheck: 'skip', rollback: true } };
+    return { mode: 'image', opts: { imageRef: t.image_ref, packageLayerId: t.package_layer_id ?? null, commitHash: t.commit_hash, releaseCheck: 'skip', rollback: true } };
   }
   if (t.release_path && fileExists(t.release_path)) {
     return {

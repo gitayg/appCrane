@@ -172,6 +172,21 @@ The server process never upgrades docker.io or docker-ce: appcrane.service has R
 ## Pulling from GitHub (server/services/githubPull.js)
 The saved token belongs to `repo_url` and to the person in `token_set_by`: never use it without `tokenHolderProblem()`, and clear it when the repository changes. No git setting caps a fetch (measured on git 2.54), so any fetch of outside code goes to a scratch repository watched by `fetchSizeWatch.js` and reaches the app's repository only after its checks. A pull deploys to sandbox only. `repoMoveFromRelease.js` records its tip as `repo_migrations.import_commit`; only that exact tip may be replaced by a first pull. A new encrypted column goes in `keyRotation/registry.js`, `evidencePack/secretColumns.js` and the `test/key-rotation.test.js` seed, or key rotation refuses to run. Run the tests with stdin closed (`</dev/null`); with it open, key-rotation and coder-takeover can hang.
 
+## OS-package layers for image apps (server/services/autoPatch/packageLayer.js)
+`deployments.image_ref` stays the registry digest; the container starts from the layer named by
+`deployments.package_layer_id`. Any new code path that redeploys an image deployment must pass
+`packageLayerId: <that row's package_layer_id ?? null>` to deployApp (rollbackApp, promoteApp and
+containerRecovery do): leaving it undefined means "the app's active layer for this digest", and
+null means "none". A layer is never applied to a base digest other than `base_digest`. BuildKit
+refuses a custom network for RUN, so the download is a separate confined `docker run` on the
+internal network and the build is `--network none`; keep it that way. The build always runs the
+classic builder (`DOCKER_BUILDKIT=0`): the production hosts have no buildx (Docker 29.1.3,
+measured 2026-12-14), so the Dockerfile must stay classic syntax: `COPY` the downloaded files to
+/tmp/appcrane-pkglayer and remove them in the same exec-form RUN that installs, never
+`RUN --mount` or `# syntax`. The fetch container keeps
+CHOWN, DAC_OVERRIDE, FOWNER and FSETID (apk extracts files owned by other users) and nothing else.
+Read apk versions from `/lib/apk/db/installed`: `apk info -v` prints descriptions on apk-tools 2.14.
+
 ## Auto-patch ecosystems (server/services/autoPatch/ecosystemPlan.js)
 Findings use OSV's ecosystem spelling: `npm`, `Go`, `crates.io`, `PyPI`; dispatch on exactly those. Go versions in findings carry the `v` (v0.10.0) while OSV `fixed` does not: the bare form goes to OSV and the registries, the `v` form to the bump, the run row and the scan. Go and Cargo helpers run confined like the npm one; their egress allow lists live in `helperEgress.js` (proxy.golang.org + sum.golang.org, index.crates.io). npm has three bump modes: `direct`, `transitive` and `scoped` (a transitive copy whose name some package.json declares at another version; `npmProjects.js` decides by Node resolution from each declaring folder, `resolvedFrom`). In a workspace npm 11 `--package-lock-only` often keeps a locked copy whatever an override says; `verifyNpmBump` then refuses ("nothing changed"), which is the intended outcome, never a looser check. Registry requests for runtime base images go through `pinnedFetch.js`, which dials the address `makeGuardedLookup` checked; never swap it for plain `fetch`, which resolves again and reopens DNS rebinding.
 

@@ -1,4 +1,9 @@
 {
+  "2.174.0": [
+    "When no newer upstream tag fixes a vulnerable operating-system package in an app's image, but Alpine, Debian or Ubuntu already publishes the fix, AppCrane now builds a small layer on the app's image that upgrades just those packages and deploys it sandbox first, with the same database snapshot, rescan and rollback as a tag move.",
+    "The packages are fetched through a proxy that reaches only the distribution's official mirrors, and the layer is built with no network; the image's user, command and settings stay exactly as published. Redeploys, rollbacks and crash recovery keep the layer, and it is dropped when the upstream tag moves.",
+    "Vulnerabilities in an image's own packages are now rated with the scanner's severity when OSV has no record of them, so critical and high findings in images can be fixed automatically."
+  ],
   "2.173.4": [
     "Image auto-patch can move a calendar-versioned image to a release tagged with its build date (BookStack 26.09.3 to 26.12.20261208), which linuxserver uses for a release with no patch number."
   ],

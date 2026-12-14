@@ -192,7 +192,17 @@ test('image app: restarts the live digest', async () => {
   makeApp('rec-image', { sourceType: 'image', live: { image_ref: 'registry.example.test/x@sha256:00ff', release_path: null } });
   const { deps, calls } = makeDeps();
   await cr.sweep(deps);
-  assert.deepEqual(calls.deployApp[0].opts, { imageRef: 'registry.example.test/x@sha256:00ff', commitHash: 'abc1234', releaseCheck: 'skip', rollback: true });
+  assert.deepEqual(calls.deployApp[0].opts, { imageRef: 'registry.example.test/x@sha256:00ff', packageLayerId: null, commitHash: 'abc1234', releaseCheck: 'skip', rollback: true });
+});
+
+test('image app with an OS-package layer: recovery starts the same layer again', async () => {
+  const a = makeApp('rec-layer', { sourceType: 'image', live: { image_ref: 'registry.example.test/x@sha256:00ee', release_path: null } });
+  db.prepare('UPDATE deployments SET package_layer_id = 41 WHERE id = ?').run(a.liveId);
+  const { deps, calls } = makeDeps();
+  await cr.sweep(deps);
+  const call = calls.deployApp.find((c) => c.slug === 'rec-layer');
+  assert.equal(call.opts.packageLayerId, 41, JSON.stringify(call.opts));
+  assert.equal(call.opts.imageRef, 'registry.example.test/x@sha256:00ee');
 });
 
 test('Docker not answering is never read as every container gone', async () => {

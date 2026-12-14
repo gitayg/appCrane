@@ -36,6 +36,8 @@ db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'ow
 const appRow = () => db.prepare('SELECT * FROM apps WHERE id = ?').get(appId);
 
 const f = (name, version, ids, fixed = 'x') => ({ name, version, ecosystem: 'alpine', ids, fixed });
+// A finding no package layer can fix (not an OS package).
+const g = (name, version, ids, fixed = 'x') => ({ name, version, ecosystem: 'composer', ids, fixed });
 const BEFORE = [f('curl', '8.1', ['CVE-2026-0001']), f('php83', '8.3.1', ['CVE-2026-0002', 'CVE-2026-0003']), f('zlib', '1.2', ['CVE-2026-0004'], null)];
 
 let S, calls, ids;
@@ -44,7 +46,7 @@ function seedLive(env, digest) {
     .run(appId, env, digest, `${REPO}@${digest}`).lastInsertRowid);
 }
 function reset({ production = true } = {}) {
-  for (const t of ['image_patch_runs', 'enhancement_comments', 'enhancement_requests', 'audit_log', 'deployments', 'health_state', 'app_auto_patch', 'promotion_requests', 'app_production_approval', 'app_settings']) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['image_package_layers', 'image_patch_runs', 'enhancement_comments', 'enhancement_requests', 'audit_log', 'deployments', 'health_state', 'app_auto_patch', 'promotion_requests', 'app_production_approval', 'app_settings']) db.prepare(`DELETE FROM ${t}`).run();
   db.prepare("DELETE FROM settings WHERE key = 'auto_approve_rce_fixes'").run();
   db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(`${REPO}:26.05.4`, appId);
   ids = { prod: production ? seedLive('production', D_OLD) : null, sandbox: seedLive('sandbox', D_OLD) };
@@ -55,7 +57,8 @@ function reset({ production = true } = {}) {
     sandbox: 'live', sandboxDown: false, prodStatus: 'live', prodDown: false, rcFail: false,
     dbRows: [{ engine: 'mariadb', db_name: 'bookstack_db' }],
   };
-  calls = { deploy: [], promote: [], rollback: [], dump: [], restore: [], removed: [], rc: [], request: [] };
+  calls = { deploy: [], promote: [], rollback: [], dump: [], restore: [], removed: [], rc: [], request: [], build: [], rmi: [] };
+  S.build = null;
   W._setImagePatchDepsForTests({
     now: () => Date.now(), pollMs: 1, healthSettleMs: 0, deployTimeoutMs: 2000,
     latestScan: async (_db, _id, env) => ({ id: 7, status: 'findings', findings_json: JSON.stringify(S.before), scanned_at: '2999-01-01 00:00:00', env }),
@@ -65,7 +68,7 @@ function reset({ production = true } = {}) {
     deployApp: async (id, a, env, _ports, opts) => {
       calls.deploy.push({ id, env, opts });
       const digest = S.digests[opts.imageRef] || D_OLD;
-      db.prepare("UPDATE deployments SET status = ?, image_ref = ?, finished_at = datetime('now') WHERE id = ?").run(S.sandbox, `${REPO}@${digest}`, id);
+      db.prepare("UPDATE deployments SET status = ?, image_ref = ?, package_layer_id = ?, finished_at = datetime('now') WHERE id = ?").run(S.sandbox, `${REPO}@${digest}`, opts.packageLayerId ?? null, id);
       if (S.sandbox === 'live') db.prepare("UPDATE deployments SET status = 'rolled_back' WHERE app_id = ? AND env = 'sandbox' AND status = 'live' AND id != ?").run(a.id, id);
       db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'sandbox', ?, datetime('now'))").run(a.id, S.sandboxDown ? 1 : 0);
     },
@@ -75,7 +78,7 @@ function reset({ production = true } = {}) {
     promoteApp: async (a, userId, opts) => {
       calls.promote.push({ userId, opts });
       const sb = db.prepare("SELECT * FROM deployments WHERE app_id = ? AND env = 'sandbox' AND status = 'live' ORDER BY id DESC").get(a.id);
-      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, image_ref, finished_at) VALUES (?, 'production', ?, ?, datetime('now', '-1 minute'))`).run(a.id, S.prodStatus, sb.image_ref).lastInsertRowid);
+      const id = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, image_ref, package_layer_id, finished_at) VALUES (?, 'production', ?, ?, ?, datetime('now', '-1 minute'))`).run(a.id, S.prodStatus, sb.image_ref, sb.package_layer_id ?? null).lastInsertRowid);
       if (S.prodStatus === 'live') db.prepare("UPDATE deployments SET status = 'rolled_back' WHERE app_id = ? AND env = 'production' AND status = 'live' AND id != ?").run(a.id, id);
       db.prepare("INSERT OR REPLACE INTO health_state (app_id, env, is_down, last_check_at) VALUES (?, 'production', ?, datetime('now', '+1 minute'))").run(a.id, S.prodDown ? 1 : 0);
       return { deployment_id: id };
@@ -97,6 +100,12 @@ function reset({ production = true } = {}) {
     snapshotDir: async (name) => `/snap/${name}`,
     removeDir: async (dir) => { calls.removed.push(dir); },
     restoreDbs: async ({ snapshot }) => { calls.restore.push(snapshot); },
+    buildLayer: async (a) => {
+      calls.build.push(a);
+      if (S.build) throw S.build;
+      return { layerRef: 'appcrane-pkglayer-bookstack:k', imageId: 'sha256:' + '0c'.repeat(32), versions: Object.fromEntries(a.packages.map((p) => [p.name, p.fixed])) };
+    },
+    removeImage: async (ref) => { calls.rmi.push(ref); },
   });
 }
 beforeEach(() => reset());
@@ -154,6 +163,7 @@ test('sandbox fails its health check: sandbox rolled back, database restored, ap
 });
 
 test('advisories still present: reverted and deferred; the same digest is not deployed again', async () => {
+  S.before = [g('laravel/framework', '11.0', ['CVE-2026-0001']), g('symfony/http-kernel', '7.0', ['CVE-2026-0002'])];
   S.after = S.before;
   const r = await sweep();
   assert.equal(r.results[0].action, 'deferred');
@@ -226,6 +236,7 @@ test('production unhealthy after the promote: production and sandbox rolled back
 
 test('nothing newer upstream: deferred without deploying', async () => {
   S.tags = ['26.05.4'];
+  S.before = [g('laravel/framework', '11.0', ['CVE-2026-0001'])];
   const r = await sweep();
   assert.equal(r.results[0].action, 'deferred');
   assert.match(r.results[0].reason, /waiting for upstream/);
@@ -250,4 +261,130 @@ test('release check delta for an image: an allowed new low finding passes, a tar
   const still = await compareSandboxScans(before, { ok: true, scanned: true, findings: BEFORE }, target);
   assert.equal(still.ok, false);
   assert.match(still.why, /none of the 2 advisories/);
+});
+
+// ---------------------------------------------------------------------------
+// OS-package layer (v2.174.0): no newer tag fixes the OS packages
+// ---------------------------------------------------------------------------
+
+const layerRow = () => db.prepare('SELECT * FROM image_package_layers ORDER BY id DESC').get();
+const OS_BEFORE = [
+  f('nginx', '1.30.8-r2', ['CVE-2026-0001'], '1.30.9-r0'),
+  f('dbus-libs', '1.16.2-r2', ['CVE-2026-0002', 'CVE-2026-0003'], '1.16.6-r0'),
+  g('laravel/framework', '11.0', ['CVE-2026-0010']),
+];
+
+test('layer: no newer tag, so the OS packages are upgraded in a layer on the running digest, tested in sandbox and promoted', async () => {
+  S.tags = ['26.05.4'];
+  S.before = OS_BEFORE;
+  S.after = [g('laravel/framework', '11.0', ['CVE-2026-0010'])];
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'applied', r.results[0].reason);
+  assert.equal(calls.build.length, 1);
+  assert.equal(calls.build[0].baseRef, `${REPO}@${D_OLD}`, 'built on the digest production runs');
+  assert.equal(calls.build[0].distro, 'alpine');
+  assert.deepEqual(calls.build[0].packages.map((p) => [p.name, p.fixed]), [['dbus-libs', '1.16.6-r0'], ['nginx', '1.30.9-r0']],
+    'exactly the packages with an eligible advisory; the composer finding is not an OS package');
+  const layer = layerRow();
+  assert.deepEqual(calls.deploy[0].opts, { imageRef: `${REPO}@${D_OLD}`, packageLayerId: layer.id });
+  assert.deepEqual(calls.dump.map((x) => x.base), ['before-sandbox']);
+  assert.equal(calls.promote.length, 1);
+  const t = calls.promote[0].opts.releaseCheckDelta.target;
+  assert.deepEqual(t.advisories, ['CVE-2026-0001', 'CVE-2026-0002'], 'the layer is judged on the advisories it was built for');
+  assert.equal(layer.status, 'active');
+  assert.equal(layer.base_digest, D_OLD);
+  assert.equal(appRow().image_ref, `${REPO}:26.05.4`, 'the tag does not change');
+  const prod = db.prepare("SELECT * FROM deployments WHERE env = 'production' AND status = 'live'").get();
+  assert.equal(prod.package_layer_id, layer.id, 'production runs the layer');
+  const run = lastRun();
+  assert.equal(run.method, 'packages');
+  assert.equal(run.layer_id, layer.id);
+  assert.match(run.to_ref, /with dbus-libs 1\.16\.6-r0, nginx 1\.30\.9-r0/);
+  const req = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(run.request_id);
+  assert.match(req.message, /^Upgrade the OS packages of/);
+  assert.equal(req.status, 'done');
+});
+
+test('layer: the rescan still reports an advisory the layer was for: reverted, layer retired, back to a person', async () => {
+  S.tags = ['26.05.4'];
+  S.before = OS_BEFORE;
+  S.after = [f('nginx', '1.30.9-r0', ['CVE-2026-0001'], '1.30.10-r0')];
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'fallback');
+  assert.match(r.results[0].reason, /still reports 1 of its 2 advisories \(CVE-2026-0001\)/);
+  assert.deepEqual(calls.rollback, [['sandbox', ids.sandbox]]);
+  assert.equal(calls.restore.length, 1);
+  assert.equal(calls.promote.length, 0);
+  assert.equal(layerRow().status, 'retired');
+  assert.deepEqual(calls.rmi, ['appcrane-pkglayer-bookstack:k'], 'a retired layer nothing runs is removed');
+});
+
+test('layer: refused (a repository not on the mirror list) goes to a person before anything is deployed', async () => {
+  S.tags = ['26.05.4'];
+  S.before = OS_BEFORE;
+  const { LayerRefused } = await import('../server/services/autoPatch/packageLayer.js');
+  S.build = new LayerRefused("the image's package repositories are not only alpine's own mirrors (mirror.example.test)");
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'fallback');
+  assert.match(r.results[0].reason, /mirror\.example\.test/);
+  assert.equal(calls.deploy.length, 0);
+  assert.equal(calls.dump.length, 0, 'no snapshot either: nothing changed');
+  assert.equal(layerRow().status, 'retired');
+});
+
+test('layer: a build failure that may pass later defers the run', async () => {
+  S.tags = ['26.05.4'];
+  S.before = OS_BEFORE;
+  S.build = new Error('docker build failed: temporary failure resolving dl-cdn.alpinelinux.org');
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'deferred');
+  assert.match(r.results[0].reason, /could not be built.*will retry/);
+  assert.equal(calls.deploy.length, 0);
+});
+
+test('order: a newer tag is tried first; when it did not fix the OS packages, the retry builds a layer', async () => {
+  S.before = OS_BEFORE;
+  S.after = OS_BEFORE;
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'deferred');
+  assert.equal(calls.build.length, 0, 'the tag comes first');
+  assert.deepEqual(calls.deploy[0].opts, { imageRef: `${REPO}:26.09.3` });
+  db.prepare('UPDATE image_patch_runs SET retry_after = NULL').run();
+  calls.deploy = [];
+  S.after = [g('laravel/framework', '11.0', ['CVE-2026-0010'])];
+  const r2 = await sweep();
+  assert.equal(r2.results[0].action, 'applied', r2.results[0].reason);
+  assert.equal(calls.build.length, 1);
+  assert.equal(calls.deploy[0].opts.packageLayerId, layerRow().id);
+});
+
+test('a later tag move retires the layer on the old digest; the new base is judged by its own scan', async () => {
+  S.tags = ['26.05.4'];
+  S.before = OS_BEFORE;
+  S.after = [g('laravel/framework', '11.0', ['CVE-2026-0010'])];
+  assert.equal((await sweep()).results[0].action, 'applied');
+  const old = layerRow();
+  S.tags = ['26.05.4', '26.09.3'];
+  S.before = [f('curl', '8.1', ['CVE-2026-0001'])];
+  S.after = [];
+  db.prepare('DELETE FROM image_patch_runs').run();
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'applied', r.results[0].reason);
+  assert.equal(appRow().image_ref, `${REPO}:26.09.3`);
+  assert.equal(db.prepare('SELECT status FROM image_package_layers WHERE id = ?').get(old.id).status, 'retired');
+});
+
+test('an advisory OSV has no record of is rated by Trivy\'s severity in the scan (bookstack\'s alpine CVEs: OSV answers 404)', async () => {
+  S.tags = ['26.05.4'];
+  S.before = [
+    { ...f('apache2-utils', '2.4.71-r0', ['CVE-2026-137827', 'CVE-2026-130902'], '2.4.72-r0'), severities: { 'CVE-2026-137827': 'CRITICAL', 'CVE-2026-130902': 'LOW' } },
+    { ...f('nginx', '1.30.8-r2', ['CVE-2026-141128'], '1.30.9-r0'), severities: { 'CVE-2026-141128': 'MEDIUM' } },
+    f('musl', '1.2', ['CVE-2026-777'], '1.3'),
+  ];
+  const rows = await W.surveyImages(db);
+  assert.deepEqual(rows[0].advisories, ['CVE-2026-137827'], 'CRITICAL counts; MEDIUM, LOW and an unrated unknown do not');
+  S.after = [];
+  const r = await sweep();
+  assert.equal(r.results[0].action, 'applied', r.results[0].reason);
+  assert.deepEqual(calls.build[0].packages.map((p) => p.name), ['apache2-utils'], 'nginx is only medium: not upgraded');
 });

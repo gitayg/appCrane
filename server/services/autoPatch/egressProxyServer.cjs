@@ -7,6 +7,14 @@
 // Refused with 403: any other host or port, an IP literal, a plain-HTTP
 // request (GET http://...), anything that is not host:port.
 //
+// One opt-in exception, for the OS-package layer (autoPatch/packageLayer.js):
+// APPCRANE_EGRESS_HTTP_ALLOW names host:80 entries that may be fetched with a
+// plain GET or HEAD. Distribution mirrors serve over plain HTTP on purpose
+// (dl-cdn.alpinelinux.org and deb.debian.org in the images' own repository
+// files), and apk and apt check the signed index and every package hash
+// themselves, so the transport adds nothing they rely on. Unset (every other
+// helper), plain HTTP is refused exactly as before.
+//
 // Runs as a file in the pinned node image (egress.js mounts it read-only) and
 // is required by the tests, so the code under test is the code that runs.
 
@@ -31,8 +39,35 @@ function decide(target, allow = allowList(process.env.APPCRANE_EGRESS_ALLOW)) {
   return { host, port };
 }
 
-function createProxy({ allow = allowList(process.env.APPCRANE_EGRESS_ALLOW), log = () => {}, connect = net.connect } = {}) {
+function httpAllowList(raw) {
+  return new Set(String(raw || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+}
+
+/** { host, port, path } when a plain-HTTP request may be relayed, else null. */
+function decideHttp(method, url, httpAllow) {
+  if (method !== 'GET' && method !== 'HEAD') return null;
+  const m = /^http:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::([0-9]{1,5}))?(\/[^\s#]*)?$/i.exec(String(url || ''));
+  if (!m) return null;
+  const t = decide(`${m[1]}:${m[2] || 80}`, httpAllow);
+  return t ? { ...t, path: m[3] || '/' } : null;
+}
+
+function createProxy({ allow = allowList(process.env.APPCRANE_EGRESS_ALLOW), httpAllow = httpAllowList(process.env.APPCRANE_EGRESS_HTTP_ALLOW), log = () => {}, connect = net.connect, request = http.request } = {}) {
   const server = http.createServer((req, res) => {
+    const t = decideHttp(req.method, req.url, httpAllow);
+    if (t) {
+      const headers = { ...req.headers, host: t.port === 80 ? t.host : `${t.host}:${t.port}`, connection: 'close' };
+      delete headers['proxy-connection'];
+      delete headers['proxy-authorization'];
+      const up = request({ host: t.host, port: t.port, method: req.method, path: t.path, headers, timeout: 120000 }, (r) => {
+        res.writeHead(r.statusCode || 502, r.headers);
+        r.pipe(res);
+      });
+      up.on('timeout', () => up.destroy(new Error('timeout')));
+      up.on('error', () => { if (!res.headersSent) res.writeHead(502, { connection: 'close' }); res.end(); });
+      up.end();
+      return;
+    }
     log(`refused ${req.method} ${String(req.url).slice(0, 200)}`);
     res.writeHead(403, { 'content-type': 'text/plain', connection: 'close' });
     res.end('appcrane auto-patch egress: only CONNECT to the npm registry is allowed\n');
@@ -57,7 +92,7 @@ function createProxy({ allow = allowList(process.env.APPCRANE_EGRESS_ALLOW), log
   return server;
 }
 
-module.exports = { decide, createProxy, allowList, DEFAULT_ALLOW };
+module.exports = { decide, decideHttp, createProxy, allowList, httpAllowList, DEFAULT_ALLOW };
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 3128);

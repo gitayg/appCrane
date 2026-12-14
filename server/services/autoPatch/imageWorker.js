@@ -37,6 +37,17 @@
 // shares with production it does not start at all: the sandbox deploy would
 // change production's database long before anyone approved.
 //
+// OS packages (v2.174.0): when no newer tag exists, or the newer tag a run
+// already deployed did not fix the advisories, the eligible findings that sit
+// in alpine, debian or ubuntu packages with a published fix are fixed with a
+// package layer on the digest that runs (packageLayer.js), built and verified
+// before the sandbox deploy, then the same steps 2-6 with every advisory the
+// layer was for required gone. Applied: the layer becomes active for that
+// digest (packageLayerStore.js), apps.image_ref is unchanged. Reverted: the
+// layer is retired. A tag move that is applied retires the app's layers on
+// other digests; the next scan of the new base decides whether a new layer is
+// needed.
+//
 // No live production release: sandbox only (sandboxOnly.js), 'applied_sandbox'.
 // One run per app at a time (partial unique index), and one run per
 // (app, advisory set, image the environment ran).
@@ -56,6 +67,8 @@ import { normalizeRef } from './runtimeImages.js';
 import { UnsupportedRegistry } from './runtimeRegistry.js';
 import { pickNewerTag, withTag } from './imageTags.js';
 import { managedDbScopeFor } from '../sandboxDb.js';
+import { planPackageUpgrades, layerKey, LayerRefused } from './packageLayer.js';
+import * as layers from './packageLayerStore.js';
 
 export const ACTOR = 'AppCrane image patch';
 export const SWEEP_MS = 60 * 60 * 1000;
@@ -93,6 +106,11 @@ const defaults = {
     return dir;
   },
   removeDir: async (dir) => rm(dir, { recursive: true, force: true }),
+  buildLayer: async (a) => (await import('./packageLayer.js')).buildPackageLayer(a),
+  removeImage: async (ref) => {
+    const { execFile } = await import('child_process');
+    await new Promise((res) => execFile('docker', ['rmi', ref], { timeout: 60_000 }, () => res()));
+  },
   restoreDbs: async ({ app, snapshot }) => {
     const { runWithAppStopped, envsForRestore } = await import('../managedDbRestoreGuard.js');
     const { restoreDatabase, dumpScope } = await import('../managedDbBackup.js');
@@ -125,8 +143,19 @@ const defer = (reason, retryAfterMs = RETRY_SOON_MS) => new Outcome('deferred', 
 // advisory id -> { eligible, kind, at }
 const classified = new Map();
 
-/** Classify advisory ids through OSV: { eligible: Map<id, kind>, unknown: id[] }. */
-async function classifyIds(ids, d) {
+// Trivy's rating, from the scan's findings, for an id OSV has no record of
+// (most distribution package CVEs): CRITICAL or HIGH is eligible.
+function trivySeverity(id, findings) {
+  for (const f of findings || []) { const s = f?.severities?.[id]; if (s) return s; }
+  return null;
+}
+
+/**
+ * Classify advisory ids through OSV: { eligible: Map<id, kind>, unknown: id[] }.
+ * An id OSV cannot answer for is rated by Trivy's severity in `findings` when
+ * the scan carries one, and stays unknown only when it does not.
+ */
+async function classifyIds(ids, d, findings = []) {
   const now = d.now();
   const misses = ids.filter((id) => { const c = classified.get(id); return !c || now - c.at > CLASSIFY_TTL_MS; });
   const unknown = [];
@@ -141,8 +170,15 @@ async function classifyIds(ids, d) {
     if (failures?.length) log.warn(`[image-patch] ${failures.length} advisory record(s) could not be read`);
   }
   const eligible = new Map();
-  for (const id of ids) { const c = classified.get(id); if (c?.eligible) eligible.set(id, c.kind); }
-  return { eligible, unknown };
+  const still = [];
+  for (const id of ids) {
+    const c = classified.get(id);
+    if (c) { if (c.eligible) eligible.set(id, c.kind); continue; }
+    const sev = trivySeverity(id, findings);
+    if (sev === 'CRITICAL' || sev === 'HIGH') eligible.set(id, 'high-severity');
+    else if (!sev || sev === 'UNKNOWN') still.push(id);
+  }
+  return { eligible, unknown: unknown.filter((id) => still.includes(id)) };
 }
 
 function personReason(db, app, row) {
@@ -176,7 +212,7 @@ export async function surveyImages(db = getDb(), d = dep()) {
     const ids = [...new Set(findings.filter((f) => f.fixed).flatMap((f) => f.ids || []))];
     if (!ids.length) continue;
     let cls;
-    try { cls = await classifyIds(ids, d); } catch (e) { log.warn(`[image-patch] ${app.slug}: advisories could not be read (${e.message})`); continue; }
+    try { cls = await classifyIds(ids, d, findings); } catch (e) { log.warn(`[image-patch] ${app.slug}: advisories could not be read (${e.message})`); continue; }
     if (!cls.eligible.size) continue;
     const advisories = [...cls.eligible.keys()].sort();
     const row = {
@@ -184,7 +220,7 @@ export async function surveyImages(db = getDb(), d = dep()) {
       deployment_id: live.id, scan_id: scan.id, advisories, kind: [...cls.eligible.values()].includes('rce') ? 'rce' : 'high-severity', findings,
     };
     const why = personReason(db, app, row);
-    rows.push({ ...row, handling: why ? 'person' : 'auto', why: why || (prod ? 'AppCrane moves sandbox, then production, to a newer tag of the image' : `AppCrane moves sandbox to a newer tag of the image; ${NO_PRODUCTION}`) });
+    rows.push({ ...row, handling: why ? 'person' : 'auto', why: why || (prod ? 'AppCrane moves sandbox, then production, to a newer tag of the image, or upgrades its OS packages when no tag fixes them' : `AppCrane moves sandbox to a newer tag of the image, or upgrades its OS packages; ${NO_PRODUCTION}`) });
   }
   return rows;
 }
@@ -231,9 +267,11 @@ export function ensureRequest(db, app, run) {
   if (prior) return update(db, run, { request_id: prior.request_id }).request_id;
   const ids = advisoriesOf(run);
   const message = [
-    `Move ${run.from_ref} to a newer image (${ids.length} advisor${ids.length === 1 ? 'y' : 'ies'})`, '',
+    run.method === 'packages'
+      ? `Upgrade the OS packages of ${run.from_ref} (${ids.length} advisor${ids.length === 1 ? 'y' : 'ies'})`
+      : `Move ${run.from_ref} to a newer image (${ids.length} advisor${ids.length === 1 ? 'y' : 'ies'})`, '',
     `${app.slug} runs ${run.from_ref}, whose image has ${run.advisory_kind === 'rce' ? 'a remote-code-execution flaw' : 'flaws rated high or critical severity'} with a published fix: ${ids.slice(0, 10).join(', ')}${ids.length > 10 ? `, and ${ids.length - 10} more` : ''}.`,
-    run.to_ref ? `- Newer image: ${run.to_ref}` : null,
+    run.to_ref ? `- ${run.method === 'packages' ? 'Fix' : 'Newer image'}: ${run.to_ref}` : null,
   ].filter((l) => l !== null).join('\n');
   const id = Number(db.prepare(`INSERT INTO enhancement_requests (app_slug, user_id, user_name, message, status, kind)
     VALUES (?, NULL, ?, ?, 'new', 'image-patch')`).run(app.slug, ACTOR, message).lastInsertRowid);
@@ -264,6 +302,7 @@ function finish(db, app, run, outcome, now = Date.now()) {
     from_ref: run.from_ref, from_image: run.from_image, to_ref: run.to_ref, to_image: run.to_image,
     sandbox_deployment_id: run.sandbox_deployment_id, production_deployment_id: run.production_deployment_id,
     release_check_id: run.release_check_id, request_id: run.request_id, run_id: run.id, reason: run.reason || null,
+    method: run.method || 'tag', layer_id: run.layer_id || null,
   }, 'system');
   const head = status === 'applied'
     ? `${ACTOR} moved ${run.from_ref} to ${run.to_ref} under "${POLICY_NAME}" (sandbox #${run.sandbox_deployment_id}, production #${run.production_deployment_id}).${run.reason ? ` ${run.reason}` : ''}`
@@ -273,7 +312,7 @@ function finish(db, app, run, outcome, now = Date.now()) {
         ? `${ACTOR} promoted ${run.to_ref} to production (#${run.production_deployment_id}) and it did not stay healthy: ${run.reason} Over to a person.`
         : status === 'awaiting_approval'
           ? `${ACTOR} moved sandbox to ${run.to_ref}: ${run.reason} Production changes when both have approved on the app's page.`
-          : `${ACTOR} did not move this app to a newer image: ${run.reason} A person must act.`;
+          : `${ACTOR} did not ${run.method === 'packages' ? 'upgrade the OS packages of this app' : 'move this app to a newer image'}: ${run.reason} A person must act.`;
   const done = status === 'applied' || status === 'applied_sandbox';
   addNote(db, run.request_id, head, done);
   if (done) {
@@ -390,12 +429,51 @@ async function chooseTarget(app, run, row, d) {
     throw defer(`the registry could not be asked about ${toRef} (${e.message}); will retry`);
   }
   if (!pick && digest === digestOf(row.from_image)) {
-    throw defer(`no newer tag of ${app.image_ref} in the same style, and ${tag} still points at the image that runs (${String(digest).slice(0, 19)}); waiting for upstream`, WAIT_FOR_UPSTREAM_MS);
+    return { toRef: null, why: `no newer tag of ${app.image_ref} in the same style, and ${tag} still points at the image that runs (${String(digest).slice(0, 19)})` };
   }
-  if (run.to_image && digestOf(run.to_image) === digest) {
-    throw defer(`${toRef} is still ${String(digest).slice(0, 19)}, which this run already tried; waiting for a newer image`, WAIT_FOR_UPSTREAM_MS);
+  if (run.to_image && digestOf(run.to_image) === digest && run.method !== 'packages') {
+    return { toRef: null, why: `${toRef} is still ${String(digest).slice(0, 19)}, which this run already tried and which did not fix the advisories` };
   }
   return { toRef, digest };
+}
+
+/**
+ * What a run deploys: the newer tag when there is one, otherwise a package
+ * layer for the eligible findings in OS packages. Throws an Outcome when
+ * neither applies.
+ */
+async function chooseFix(app, run, row, d) {
+  const choice = await chooseTarget(app, run, row, d);
+  if (choice.toRef) {
+    return { method: 'tag', toRef: choice.toRef, label: choice.toRef, advisories: advisoriesOf(run), requireAll: false };
+  }
+  const plan = planPackageUpgrades(row.findings, row.advisories);
+  if (plan.reason) throw defer(`${choice.why}, and ${plan.reason}; waiting for upstream`, WAIT_FOR_UPSTREAM_MS);
+  const names = plan.packages.map((p) => `${p.name} ${p.fixed}`);
+  return {
+    method: 'packages', plan, toRef: app.image_ref, advisories: plan.advisories, requireAll: true, why: choice.why,
+    label: `${app.image_ref} with ${names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')}`,
+  };
+}
+
+/** Build (or reuse) the layer for a run; returns the layer row. Throws an Outcome. */
+async function prepareLayer(db, app, row, run, fix, d) {
+  const { plan } = fix;
+  const key = layerKey(row.from_image, plan.distro, plan.packages);
+  let layer = run.layer_id ? layers.layerById(db, run.layer_id) : null;
+  if (!layer || layer.layer_key !== key || layer.status !== 'candidate') {
+    layer = layers.recordCandidate(db, { appId: app.id, runId: run.id, baseRef: row.from_image, distro: plan.distro, packages: plan.packages, layerKey: key });
+    update(db, run, { layer_id: layer.id });
+  }
+  try {
+    const built = await d.buildLayer({ slug: app.slug, baseRef: row.from_image, distro: plan.distro, packages: plan.packages });
+    layers.recordBuilt(db, layer.id, built);
+  } catch (e) {
+    layers.retire(db, layer.id, e.message);
+    if (e instanceof LayerRefused || e?.code === 'LAYER_REFUSED') throw fallback(`${fix.why}; the OS-package layer was not used: ${e.message} Nothing was changed.`);
+    throw defer(`${fix.why}; the OS-package layer could not be built (${e.message}); will retry`);
+  }
+  return layers.layerById(db, layer.id);
 }
 
 /** Classify the fixable findings `after` has and `before` does not: { bad: names, allowed: keys }. */
@@ -404,7 +482,7 @@ async function addedFindings(before, after, d) {
   const added = after.filter((f) => f.fixed && findingKeys(f).some((k) => !known.has(k)));
   const ids = [...new Set(added.flatMap((f) => f.ids || []))];
   if (!ids.length) return { bad: [], allowed: [] };
-  const { eligible, unknown } = await classifyIds(ids, d);
+  const { eligible, unknown } = await classifyIds(ids, d, after);
   const bad = [];
   const allowed = [];
   for (const f of added) {
@@ -424,10 +502,11 @@ async function execute(db, app, row, run, d) {
   if (!base || base.image_ref !== row.from_image) throw defer(`${row.env} changed since its scan; looked at again after the next scan`);
   const prevSandbox = liveDeployment(db, app.id, 'sandbox');
 
-  const { toRef } = await chooseTarget(app, run, row, d);
+  const fix = await chooseFix(app, run, row, d);
+  const toRef = fix.label;
   // A retried run starts a new snapshot; the previous one (and the state it
   // kept before its restore) stays on disk.
-  update(db, run, { to_ref: toRef, db_snapshot_json: null });
+  update(db, run, { to_ref: toRef, method: fix.method, db_snapshot_json: null });
 
   const late = await transientBlock(db, app, d);
   if (late) throw defer(`${late}; will retry`);
@@ -448,6 +527,11 @@ async function execute(db, app, row, run, d) {
   if (!sandboxOnly && shared && await d.dualApprovalOn(db, app.id)) {
     throw fallback('production releases of this app need two approvals, and sandbox shares production\'s database, so moving sandbox first would change production\'s database before anyone approved; turn on Separate sandbox database for this app, or move the image by hand. Nothing was changed.');
   }
+  let deployOpts = { imageRef: toRef };
+  if (fix.method === 'packages') {
+    const layer = await prepareLayer(db, app, row, run, fix, d);
+    deployOpts = { imageRef: row.from_image, packageLayerId: layer.id };
+  }
   try {
     await snapshot(db, run, sbScope, 'before-sandbox', d);
   } catch (e) {
@@ -455,10 +539,12 @@ async function execute(db, app, row, run, d) {
   }
 
   const sandboxId = Number(db.prepare(`INSERT INTO deployments (app_id, env, status, deployed_by, log)
-    VALUES (?, 'sandbox', 'pending', NULL, ?)`).run(app.id, `${ACTOR}: move ${app.image_ref} to ${toRef} (${advisoriesOf(run).length} advisories)`).lastInsertRowid);
+    VALUES (?, 'sandbox', 'pending', NULL, ?)`).run(app.id, fix.method === 'packages'
+    ? `${ACTOR}: upgrade OS packages of ${app.image_ref}: ${toRef} (${fix.advisories.length} advisories)`
+    : `${ACTOR}: move ${app.image_ref} to ${toRef} (${advisoriesOf(run).length} advisories)`).lastInsertRowid);
   update(db, run, { sandbox_deployment_id: sandboxId });
   const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
-  await Promise.resolve(d.deployApp(sandboxId, fresh, 'sandbox', await d.ports(fresh.slot), { imageRef: toRef }))
+  await Promise.resolve(d.deployApp(sandboxId, fresh, 'sandbox', await d.ports(fresh.slot), deployOpts))
     .catch((e) => log.warn(`[image-patch] sandbox deploy ${sandboxId}: ${e.message}`));
   const sb = await waitForDeployment(db, sandboxId, d);
   if (sb.image_ref) update(db, run, { to_image: sb.image_ref });
@@ -474,12 +560,16 @@ async function execute(db, app, row, run, d) {
   }
   const after = scan.findings_json ? JSON.parse(scan.findings_json) : [];
   const present = new Set(after.flatMap((f) => f.ids || []));
-  const target = advisoriesOf(run);
+  const target = fix.advisories;
   const gone = target.filter((id) => !present.has(id));
   let added;
   try { added = await addedFindings(row.findings, after, d); } catch (e) { throw await back(`the advisories ${toRef} adds could not be classified (${e.message})`); }
   if (added.bad.length) {
     throw await back(`${toRef} brings ${added.bad.length} fixable finding(s) rated RCE, high or critical that ${row.env} does not have: ${added.bad.slice(0, 5).join('; ')}`);
+  }
+  if (fix.requireAll && gone.length < target.length) {
+    const left = target.filter((id) => present.has(id));
+    throw await back(`the OS-package layer passed its own version check, but the scan of sandbox #${sandboxId} still reports ${left.length} of its ${target.length} advisories (${left.slice(0, 5).join(', ')})`);
   }
   if (!gone.length) {
     const how = await revert(db, app, run, d, { sandboxTo: prevSandbox?.id || null });
@@ -490,7 +580,7 @@ async function execute(db, app, row, run, d) {
   if (sandboxOnly) {
     const prod = productionAppeared(db, app.id);
     if (prod) throw await back(`production deployment #${prod.id} (${prod.status}) appeared while this run was in progress`);
-    db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(toRef, app.id);
+    recordApplied(db, app, run, sb);
     await cleanup(run, d);
     return new Outcome('applied_sandbox', `${summary}, fixed in sandbox #${sandboxId}; ${NO_PRODUCTION}.`);
   }
@@ -556,9 +646,24 @@ async function afterPromote(db, app, run, prodId, d, { prodBase = null, sandboxB
     const how = await revert(db, app, run, d, { productionTo: prodBase, sandboxTo: sandboxBase });
     throw new Outcome('rolled_back', `production deployment #${prodId} failed its health check after going live; ${how}.`);
   }
-  db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(run.to_ref, app.id);
+  recordApplied(db, app, run, prod);
   await cleanup(run, d);
   return new Outcome('applied', summary ? `${summary}.` : null);
+}
+
+/**
+ * The fix is applied. A tag move records the new tag on the app and retires
+ * the app's package layers on other digests; a layer becomes the one plain
+ * deploys of its digest get.
+ */
+function recordApplied(db, app, run, deployment) {
+  if (run.method === 'packages') {
+    layers.activate(db, run.layer_id);
+    return;
+  }
+  db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(run.to_ref, app.id);
+  const n = deployment?.image_ref ? layers.retireOtherBases(db, app.id, deployment.image_ref, `the app moved to ${run.to_ref}`) : 0;
+  if (n) log.info(`[image-patch] ${app.slug}: ${n} package layer(s) on the previous image retired`);
 }
 
 /**
@@ -608,6 +713,15 @@ export async function processApp(db, row) {
     outcome = await execute(db, app, row, run, d);
   } catch (e) {
     outcome = e instanceof Outcome ? e : fallback(`unexpected error: ${e.message}`);
+  }
+  if (run.layer_id && !['applied', 'applied_sandbox', 'awaiting_approval'].includes(outcome.status)) {
+    const layer = layers.layerById(db, run.layer_id);
+    if (layer && layer.status !== 'active') {
+      layers.retire(db, layer.id, outcome.reason);
+      if (layer.layer_ref && !db.prepare('SELECT 1 FROM deployments WHERE package_layer_id = ? AND status = \'live\'').get(layer.id)) {
+        await d.removeImage(layer.layer_ref).catch(() => {});
+      }
+    }
   }
   try {
     finish(db, app, run, outcome, d.now());

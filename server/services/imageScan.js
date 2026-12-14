@@ -204,12 +204,16 @@ function cacheDir() {
  */
 export function scanTargetFor(db, app, env) {
   const row = db.prepare(`
-    SELECT image_ref FROM deployments
-    WHERE app_id = ? AND env = ? AND status = 'live' AND image_ref IS NOT NULL
-    ORDER BY id DESC
+    SELECT d.image_ref, l.layer_ref FROM deployments d
+    LEFT JOIN image_package_layers l ON l.id = d.package_layer_id
+    WHERE d.app_id = ? AND d.env = ? AND d.status = 'live' AND d.image_ref IS NOT NULL
+    ORDER BY d.id DESC
     LIMIT 1
   `).get(app.id, env);
 
+  // A deployment started from an OS-package layer (autoPatch/packageLayer.js)
+  // runs the layer's local image, so that is what is scanned.
+  if (row?.layer_ref) return { ref: row.layer_ref, reason: null };
   if (row?.image_ref) return { ref: row.image_ref, reason: null };
 
   const live = db.prepare(
@@ -293,10 +297,14 @@ export function mapTrivyReport(report) {
       const key = `${type}:${name}@${version}`;
       let g = groups.get(key);
       if (!g) {
-        g = { name, version, ecosystem: type, ids: new Set(), fixed: new Set() };
+        g = { name, version, ecosystem: type, ids: new Set(), fixed: new Set(), severities: {} };
         groups.set(key, g);
       }
       g.ids.add(id);
+      // Trivy's own rating (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN). The image
+      // worker falls back to it for an advisory OSV has no record of, which is
+      // common for distribution package CVEs.
+      if (typeof v?.Severity === 'string' && /^[A-Z]{3,10}$/.test(v.Severity)) g.severities[id] = v.Severity;
 
       // FixedVersion is absent for an advisory with no published fix
       // ('affected', 'will_not_fix', 'fix_deferred' — all three appear in a
@@ -331,6 +339,7 @@ export function mapTrivyReport(report) {
       ecosystem: g.ecosystem,
       ids: [...g.ids],
       fixed,
+      ...(Object.keys(g.severities).length ? { severities: g.severities } : {}),
     }, `trivy finding for ${g.name}`));
   }
 

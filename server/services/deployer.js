@@ -1056,6 +1056,7 @@ export async function rollbackApp(app, env, deploymentId, userId) {
     const ports = getPortsForSlot(fullApp.slot);
     await deployApp(newId, fullApp, env, ports, {
       imageRef: target.image_ref,
+      packageLayerId: target.package_layer_id ?? null,
       commitHash: target.commit_hash,
       releaseCheck: 'skip',
       rollback: true,
@@ -1216,6 +1217,7 @@ export async function promoteApp(app, userId, opts = {}) {
     // connection for a promotion that succeeded.
     deployApp(newDeployId, fullApp, 'production', prodPorts, {
       imageRef: sandboxDeploy.image_ref,
+      packageLayerId: sandboxDeploy.package_layer_id ?? null,
       commitHash: sandboxDeploy.commit_hash,
       releaseCheckDelta: opts.releaseCheckDelta,
       ...approval,
@@ -1595,6 +1597,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     // string to record for it. Both stay null for every source type that builds
     // from a tree.
     let pinnedImageRef = null;
+    let layerImageRef = null;
     let imageVersion = null;
 
     // FIRST, ahead of opts.preExtractedDir. rollbackApp and promoteApp both
@@ -1686,6 +1689,17 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
         digest = parseImageRef(pinnedImageRef).digest;
       }
       db.prepare('UPDATE deployments SET image_ref = ? WHERE id = ?').run(pinnedImageRef, deployId);
+
+      // v2.174.0: an OS-package layer (autoPatch/packageLayerStore.js) applies
+      // only to the digest it was built on. image_ref above stays the registry
+      // digest; package_layer_id records the layer the container starts from,
+      // so rollback, promote and recovery pass it back as opts.packageLayerId.
+      const { resolveDeployLayer } = await import('./autoPatch/packageLayerStore.js');
+      const pl = await resolveDeployLayer({ db, app, baseRef: pinnedImageRef, requested: opts.packageLayerId, appendLog });
+      if (pl.layer) {
+        layerImageRef = pl.image;
+        db.prepare('UPDATE deployments SET package_layer_id = ? WHERE id = ?').run(pl.layer.id, deployId);
+      }
 
       // deployments.version has to say something and there is no package.json
       // to read it out of. The tag is the only human-meaningful version an
@@ -2153,8 +2167,8 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
       // was pulled above. `image` is the DIGEST ref, never the tag the operator
       // typed, so what starts below is exactly what deployments.image_ref says
       // started.
-      image = pinnedImageRef;
-      appendLog(`Image ready (pulled, digest-pinned): ${image}`);
+      image = layerImageRef || pinnedImageRef;
+      appendLog(layerImageRef ? `Image ready: ${pinnedImageRef} with its package layer ${layerImageRef}` : `Image ready (pulled, digest-pinned): ${image}`);
     } else {
 
     // Pre-build: if the app committed a `dist/`, verify it's not stale.

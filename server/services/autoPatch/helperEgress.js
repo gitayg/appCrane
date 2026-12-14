@@ -40,15 +40,23 @@ let docker = defaultDocker;
 /** Test seam. */
 export function _setHelperDockerForTests(fn) { docker = fn || defaultDocker; }
 
-/** proxyRunArgs() with the allow list replaced. Asserted by the tests. */
-export function helperProxyArgs({ name, sourceDir, allow }) {
-  if (!Array.isArray(allow) || !allow.length || !allow.every((h) => typeof h === 'string' && HOST_PORT.test(h))) {
-    throw new Error(`refusing an egress allow list of ${JSON.stringify(allow)}`);
+const validList = (l) => Array.isArray(l) && l.length && l.every((h) => typeof h === 'string' && HOST_PORT.test(h));
+
+/**
+ * proxyRunArgs() with the allow list replaced. httpAllow (host:80 entries)
+ * also lets the proxy relay plain GET/HEAD to those hosts; only the OS-package
+ * layer passes it. Asserted by the tests.
+ */
+export function helperProxyArgs({ name, sourceDir, allow, httpAllow = null }) {
+  if (!validList(allow)) throw new Error(`refusing an egress allow list of ${JSON.stringify(allow)}`);
+  if (httpAllow !== null && !(validList(httpAllow) && httpAllow.every((h) => h.endsWith(':80')))) {
+    throw new Error(`refusing a plain-HTTP allow list of ${JSON.stringify(httpAllow)}`);
   }
   const args = proxyRunArgs({ name, image: NPM_HELPER_IMAGE, sourceDir });
   const i = args.findIndex((a) => typeof a === 'string' && a.startsWith('APPCRANE_EGRESS_ALLOW='));
   if (i < 1 || args[i - 1] !== '-e') throw new Error('the proxy argv no longer sets APPCRANE_EGRESS_ALLOW');
   args[i] = `APPCRANE_EGRESS_ALLOW=${allow.join(',')}`;
+  if (httpAllow) args.splice(i + 1, 0, '-e', `APPCRANE_EGRESS_HTTP_ALLOW=${httpAllow.join(',')}`);
   return args;
 }
 
@@ -68,7 +76,7 @@ async function ensureInternalNetwork(tool) {
 }
 
 /** Start a proxy for one helper run. Returns { name, network, url, stop }. */
-export async function startHelperProxy({ tool, allow, scratch }) {
+export async function startHelperProxy({ tool, allow, scratch, httpAllow = null }) {
   const network = await ensureInternalNetwork(tool);
   const name = `appcrane-auto-patch-proxy-${randomBytes(6).toString('hex')}`;
   const sourceDir = mkdtempSync(join(scratch, 'proxy-'));
@@ -81,7 +89,7 @@ export async function startHelperProxy({ tool, allow, scratch }) {
     copyFileSync(PROXY_SOURCE, join(sourceDir, 'egressProxyServer.cjs'));
     chmodSync(sourceDir, 0o755);
     chmodSync(join(sourceDir, 'egressProxyServer.cjs'), 0o644);
-    await docker(helperProxyArgs({ name, sourceDir, allow }), 180_000);
+    await docker(helperProxyArgs({ name, sourceDir, allow, httpAllow }), 180_000);
     started = true;
     await docker(['network', 'connect', network, name]);
     const deadline = Date.now() + READY_MS;
