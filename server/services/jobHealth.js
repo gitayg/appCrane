@@ -58,6 +58,7 @@ export const JOBS = {
   'access-reviews':   { label: 'Access review campaigns and reminders', cadenceMs: 60 * MIN },
   'auto-patch':       { label: 'Security auto-patch worker',        cadenceMs: 15 * MIN },
   'runtime-patch':    { label: 'Runtime auto-patch (PHP, Node.js)', cadenceMs: 60 * MIN },
+  'image-patch':      { label: 'Image auto-patch (prebuilt images)', cadenceMs: 60 * MIN },
   'mongo-kernel':     { label: 'Managed MongoDB kernel check',      cadenceMs: 6 * HOUR },
   'node-runtime':     { label: 'AppCrane Node.js security check',   cadenceMs: 6 * HOUR },
   'env-sleeper':      { label: 'Environment sleep and wake',        cadenceMs: MIN },

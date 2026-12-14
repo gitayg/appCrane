@@ -24,6 +24,7 @@ const CALLERS = {
   'server/services/deployTrigger.js': { gate: ['dualApprovalOn'], why: 'deploy-on-push (GitHub webhook, GitHub App, local managed push) skips production' },
   'server/services/autoPatch/worker.js': { gate: ['dualApprovalOn', 'requestPromotion'], why: 'files a promotion request instead of promoting' },
   'server/services/autoPatch/runtimeWorker.js': { gate: ['dualApprovalOn', 'requestPromotion'], why: 'files a promotion request instead of promoting' },
+  'server/services/autoPatch/imageWorker.js': { gate: ['dualApprovalOn', 'requestPromotion'], why: 'files a promotion request instead of promoting; the sandbox deploy is sandbox only' },
   'server/services/appstudio/worker.js': { gate: ['dualApprovalOn'], why: 'the post-merge production deploy is skipped' },
   'server/services/appRename.js': { gate: ['dualApprovalOn', 'restorePlan'], why: 'production is redeployed from its live release, not the branch tip' },
   'server/services/containerRecovery.js': { gate: ["releaseCheck: 'skip'"], why: 'exempt: re-runs the live deployment (auto-heal)' },

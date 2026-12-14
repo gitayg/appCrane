@@ -11,7 +11,7 @@ export interface PromotionRequest {
   sandbox_deployment_id: number
   version: string | null
   commit: string | null
-  source: 'user' | 'auto-patch' | 'runtime-patch'
+  source: 'user' | 'auto-patch' | 'runtime-patch' | 'image-patch'
   requested_by: { id: number; name: string | null } | null
   owner: Side
   admin: Side

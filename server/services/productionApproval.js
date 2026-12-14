@@ -165,7 +165,7 @@ export async function _settlementsForTests() { await Promise.all([...settling]);
  */
 function settleSourceRun(db, row) {
   if (!row?.source_run_id || row.source === 'user' || OPEN_STATUSES.includes(row.status)) return;
-  const mod = row.source === 'auto-patch' ? './autoPatch/worker.js' : './autoPatch/runtimeWorker.js';
+  const mod = row.source === 'auto-patch' ? './autoPatch/worker.js' : row.source === 'image-patch' ? './autoPatch/imageWorker.js' : './autoPatch/runtimeWorker.js';
   const p = import(mod)
     .then((m) => m.settleApprovedRun(db, row.source_run_id, row))
     .catch((e) => log.warn(`[production-approval] could not settle ${row.source} run #${row.source_run_id}: ${e.message}`))

@@ -108,7 +108,7 @@ async function otherRegistryDigest(ref, n, fetchFn, lookup) {
 
 // One request with redirects followed by hand, so each hop's host is checked
 // before it is contacted; Authorization is dropped when a hop changes origin.
-async function guardedFetch(url, init, reg, fetchFn, lookup) {
+export async function guardedFetch(url, init, reg, fetchFn, lookup) {
   let cur = url;
   let headers = { ...(init.headers || {}) };
   for (let hop = 0; ; hop++) {

@@ -7,6 +7,7 @@ import { getPolicy, setPolicy, effectiveForApp, setAppOptOut } from '../services
 import { usesLocalRepo } from '../services/managedRepo.js';
 import { getRuntimePolicy, setRuntimePolicy, recentRuntimeRuns } from '../services/autoPatch/runtimePolicy.js';
 import { latestSurvey } from '../services/autoPatch/runtimeWorker.js';
+import { latestSurvey as latestImageSurvey, recentImageRuns } from '../services/autoPatch/imageWorker.js';
 
 const router = Router();
 
@@ -63,6 +64,12 @@ router.get('/runtime-patch', requireAuth, requirePlatformAdmin, (req, res) => {
   const db = getDb();
   const s = latestSurvey();
   res.json({ policy: getRuntimePolicy(db), survey: { at: s.at, rows: s.rows.map(({ advisory_details, ...r }) => r) }, recent: recentRuntimeRuns(db) });
+});
+
+/** GET /api/image-patch — image apps with a fixable RCE/high/critical advisory, recent image moves (platform admin). */
+router.get('/image-patch', requireAuth, requirePlatformAdmin, (req, res) => {
+  const s = latestImageSurvey();
+  res.json({ survey: { at: s.at, rows: s.rows }, recent: recentImageRuns(getDb()) });
 });
 
 /** PUT /api/runtime-patch/policy — { pull_app_dockerfiles: boolean } (platform admin). */

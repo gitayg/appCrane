@@ -18,7 +18,8 @@
 // GitHub app, whose tip AppCrane does not read without its token, the live
 // sandbox must run exactly production's commit, which is what is about to be
 // rebuilt over it. Image-source apps (prebuilt images) and uploads are never
-// rebuilt: they are listed for a person.
+// rebuilt: they are listed here for a person, and an image app is moved to a
+// newer tag by the image auto-patch (imageWorker.js) when its scan shows it.
 //
 // An app with no live production release is rebuilt in sandbox only
 // (sandboxOnly.js): the commit live in sandbox, on a fresh base, under the same
@@ -121,6 +122,7 @@ async function transientBlock(db, app, d) {
     AND started_at > datetime('now', '-30 minutes') LIMIT 1`).get(app.id);
   if (inflight) return `deployment #${inflight.id} (${inflight.env}) is in progress`;
   if (db.prepare("SELECT 1 FROM auto_patch_runs WHERE app_id = ? AND status = 'running'").get(app.id)) return 'a dependency auto-patch is running on this app';
+  if (db.prepare("SELECT 1 FROM image_patch_runs WHERE app_id = ? AND status = 'running'").get(app.id)) return 'an image move is running on this app';
   let coder;
   try { coder = await d.coderState(app.slug); } catch (e) { return `could not read the coder workspace (${e.message})`; }
   if (coder?.busy) return 'a coder session is working on this app';
@@ -138,7 +140,7 @@ async function stillAllowed(db, app, d, run) {
 
 /** Why a person must act for this row, or null when the policy may rebuild it. */
 function personReason(db, app, row, kind) {
-  if (kind === 'image') return 'deployed from a prebuilt image: rebuild that image on a patched base and redeploy it';
+  if (kind === 'image') return 'deployed from a prebuilt image: AppCrane does not rebuild it; the image auto-patch moves it to a newer tag once its scan shows a fixed advisory, otherwise a person picks a patched image';
   if (kind === 'other') return `a ${app.source_type || 'unknown'} app is not rebuilt automatically: redeploy it on a patched base`;
   if (row.unsupported_branch) return `${rtLabel(row.runtime)} ${branchOf(row.version, row.runtime)} gets no fix for this flaw: move the app to a supported ${rtLabel(row.runtime)} branch`;
   if (!row.fixed_version) return 'no fixed version is known';

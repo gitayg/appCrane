@@ -211,14 +211,18 @@ export async function compareSandboxScans(before, after, target) {
   if (!after.scanned) return { ok: false, why: 'the patched sandbox release has nothing the scan can read' };
   const gone = await targetGone(target, after.findings, before.findings);
   if (!gone.ok) return gone;
-  const added = addedFixable(before.findings, after.findings);
+  const added = addedFixable(before.findings, after.findings, target);
   if (added.length) return { ok: false, why: `${added.length} fixable finding(s) sandbox did not have before: ${added.slice(0, 5).map(findingName).join('; ')}` };
   return gone;
 }
 
-function addedFixable(baseFindings, findings) {
+function addedFixable(baseFindings, findings, target = null) {
   const known = new Set(baseFindings.flatMap(findingKeys));
-  return findings.filter((f) => f.fixed && findingKeys(f).some((k) => !known.has(k)));
+  // An image move (imageWorker.js) brings a newer base whose own fixable
+  // findings the worker classified already: the ones that are neither RCE nor
+  // high or critical are listed in allowed_added and do not count as added.
+  const allowed = target?.kind === 'image' && Array.isArray(target.allowed_added) ? new Set(target.allowed_added) : null;
+  return findings.filter((f) => f.fixed && findingKeys(f).some((k) => !known.has(k) && !(allowed && allowed.has(k))));
 }
 
 // With target.version, only that copy counts, plus any copy carrying the
@@ -242,6 +246,13 @@ async function targetGone(target, findings, baseFindings = null) {
     const what = `${target.runtime || 'the runtime'} ${target.version} (fixed in ${target.fixed_version}${target.advisories?.length ? `, ${target.advisories.join(', ')}` : ''})`;
     return fixed ? { ok: true, what: `${what} is fixed` } : { ok: false, why: `${what} is not fixed` };
   }
+  if (target?.kind === 'image' && Array.isArray(target.advisories) && target.advisories.length) {
+    const present = new Set(findings.flatMap((f) => f.ids || []));
+    const gone = target.advisories.filter((id) => !present.has(id));
+    const what = `${target.to_ref || 'the new image'}`;
+    if (!gone.length) return { ok: false, why: `none of the ${target.advisories.length} advisories the move was for is gone in ${what}` };
+    return { ok: true, what: `${gone.length} of ${target.advisories.length} advisories are gone in ${what}` };
+  }
   return { ok: false, why: 'no target advisory was named' };
 }
 
@@ -257,7 +268,7 @@ async function judgeDelta(normal, row, delta, label) {
   const gone = await targetGone(delta.target, findings, base.findings);
   if (!gone.ok) return refuse(gone.why);
   const fixable = findings.filter((f) => f.fixed);
-  const added = addedFixable(base.findings, findings);
+  const added = addedFixable(base.findings, findings, delta.target);
   if (added.length) return refuse(`${added.length} fixable finding(s) production does not have: ${added.slice(0, 5).map(findingName).join('; ')}`);
   const preExisting = fixable.map(findingName);
   return check('dependencies', 'warn', [

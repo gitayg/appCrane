@@ -1,4 +1,8 @@
 {
+  "2.173.0": [
+    "Apps that run a ready-made image (for example BookStack from the catalogue) are now updated automatically when their image has a fixable high, critical or remote-code-execution vulnerability: AppCrane picks the newest tag in the same style, deploys it to sandbox, rescans, and promotes to production only when the vulnerability is gone and nothing serious is new.",
+    "Before such an update AppCrane snapshots the app's managed database; if anything fails it rolls both environments back and restores the snapshot. Apps under dual production approval whose sandbox shares production's database are left for a person, since the sandbox deploy would change production's data before approval."
+  ],
   "2.172.2": [
     "An automatic fix is no longer undone because another copy of the same package, which the fix did not touch, carries the same advisory."
   ],

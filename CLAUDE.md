@@ -174,3 +174,14 @@ The saved token belongs to `repo_url` and to the person in `token_set_by`: never
 
 ## Auto-patch ecosystems (server/services/autoPatch/ecosystemPlan.js)
 Findings use OSV's ecosystem spelling: `npm`, `Go`, `crates.io`, `PyPI`; dispatch on exactly those. Go versions in findings carry the `v` (v0.10.0) while OSV `fixed` does not: the bare form goes to OSV and the registries, the `v` form to the bump, the run row and the scan. Go and Cargo helpers run confined like the npm one; their egress allow lists live in `helperEgress.js` (proxy.golang.org + sum.golang.org, index.crates.io). npm has three bump modes: `direct`, `transitive` and `scoped` (a transitive copy whose name some package.json declares at another version; `npmProjects.js` decides by Node resolution from each declaring folder, `resolvedFrom`). In a workspace npm 11 `--package-lock-only` often keeps a locked copy whatever an override says; `verifyNpmBump` then refuses ("nothing changed"), which is the intended outcome, never a looser check. Registry requests for runtime base images go through `pinnedFetch.js`, which dials the address `makeGuardedLookup` checked; never swap it for plain `fetch`, which resolves again and reopens DNS rebinding.
+
+## Image auto-patch (server/services/autoPatch/imageWorker.js, imageTags.js)
+An image app (source_type 'image') with a fixable eligible advisory in its image scan is moved
+to a newer tag of the same image: same tag style only (imageTags.js header lists the rules;
+calendar vs semantic is decided by a zero-padded month, so 16.4 and 16.10 are semantic), sandbox
+first. The app row's `image_ref` changes only once the move is applied; the sandbox deploy gets
+the tag through `deployApp` opts.imageRef. The managed databases the sandbox container uses are
+dumped before the sandbox deploy (sandbox shares production's by default), and every revert rolls
+back and restores them through `runWithAppStopped`, after dumping the state it replaces. With dual
+approval on and a shared database the run refuses before touching anything. Tags are listed only
+through `runtimeRegistry.guardedFetch` + pinnedFetch; never plain fetch.
