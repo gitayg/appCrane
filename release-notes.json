@@ -1,4 +1,8 @@
 {
+  "2.173.1": [
+    "The check that stops a redeploy from losing data no longer flags an app's own folders as at risk: a path AppCrane keeps in the app's own volume (BookStack's /config under gVisor) counts as kept.",
+    "Under gVisor the check now lists which files a container actually wrote instead of assuming the worst, so temporary files and ownership changes the image's own startup makes no longer send automatic fixes to a person."
+  ],
   "2.173.0": [
     "Apps that run a ready-made image (for example BookStack from the catalogue) are now updated automatically when their image has a fixable high, critical or remote-code-execution vulnerability: AppCrane picks the newest tag in the same style, deploys it to sandbox, rescans, and promotes to production only when the vulnerability is gone and nothing serious is new.",
     "Before such an update AppCrane snapshots the app's managed database; if anything fails it rolls both environments back and restores the snapshot. Apps under dual production approval whose sandbox shares production's database are left for a person, since the sandbox deploy would change production's data before approval."

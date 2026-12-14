@@ -84,7 +84,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { posix } from 'path';
 import { lstat } from 'fs/promises';
-import { HELPER_IMAGE } from './volumeHelper.js';
+import { HELPER_IMAGE, volumesVolumeName } from './volumeHelper.js';
 import { OOM_APP_FLAG } from './oomPriority.js';
 import { CPU_APP_FLAG } from './cpuPriority.js';
 
@@ -726,6 +726,179 @@ export function classifyWrittenPaths({ diff = [], mountDestinations = [] } = {})
   };
 }
 
+// GVISOR_WRITES — naming what the filestore holds. gVisor keeps root-filesystem
+// writes in one host file, so `docker diff` cannot say which paths they are.
+// The container can: every file written since the container was created has an
+// inode change time (ctime) after .Created, and `find -newerct` lists exactly
+// those. ctime, not mtime: `cp -p`, `tar -x` and `touch -d` set an older mtime,
+// and the kernel sets ctime on every one of those writes with no way to set it
+// back. Measured (2026-12-14, runc, debian:12-slim GNU find 4.9): a file copied
+// with `cp -p` from a 2020 mtime was listed by -newerct and missed by -newermt.
+// On bookstack under runsc (crane.glick.run) the mtime form listed only /run
+// (s6 state, pid files); the ctime form there is not measured yet.
+//
+// What it does not see, by design or by limit:
+//   * Deletions of image files. A redeploy puts them back; nothing the app wrote
+//     is lost by that.
+//   * New empty directories (-type f/l only). An empty directory holds no data.
+//   * Mounts: -xdev stays on the root filesystem, so /data, the declared
+//     volumes and tmpfs (/tmp under runsc) are not walked. They are not in the
+//     filestore either.
+//   * Docker's own files, written at create time: /.dockerenv, and /etc/hosts,
+//     /etc/hostname, /etc/resolv.conf, /etc/mtab (measured on runc; /etc is
+//     already scratch). /.dockerenv is dropped here by name.
+// It needs GNU find. BusyBox find has no -newerXY at all (measured: alpine:3.20,
+// BusyBox 1.36.1, "unrecognized: -newerct", exit 1), an image without find
+// exits 127, and an unreadable directory makes GNU find exit 1: every one of
+// those, and a timeout or an oversized answer, is an error, and the caller keeps
+// the at-risk gVisor sentence. Only a clean exit 0 is read as the full list.
+const DOCKER_OWN_FILES = new Set(['/.dockerenv']);
+
+// METADATA-ONLY CHANGES. ctime also moves on chown and chmod, and images that
+// fix ownership at start (linuxserver's init chowns its web root to `abc`) touch
+// image files they never wrote. Measured on crane.glick.run, bookstack sandbox
+// under runsc: -newerct listed 172 paths, 169 of them scratch, and the other two
+// were /var/lib/nginx/html/index.html and 50x.html: mtime 2026-07-23 (image
+// content), ctime 4 s after the container was created, owner abc, content
+// unchanged. So a path whose ctime is newer but whose mtime is NOT newer than
+// .Created is checked against the container's own image: present there, it is
+// an image file whose metadata changed, which the next container's init applies
+// again, and it is dropped; absent, it is a new file carrying an old mtime
+// (`cp -p`, `tar -x`) and it stays. A file whose content was rewritten with its
+// old mtime put back (rsync -t over an image file) is not caught; accepted.
+// The image check runs `find <paths> -maxdepth 0` in a throwaway container of
+// the image (--pull never, no network, argv only), which prints the paths that
+// exist; any failure, a timeout, or more than MAX_IMAGE_CHECK paths leaves every
+// one of them counted as written.
+const MAX_IMAGE_CHECK = 500;
+
+/** RFC 3339 with up to 9 fractional digits -> nanoseconds since the epoch, or null. */
+export function timestampNs(iso) {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(String(iso));
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}${m[3]}`);
+  if (!Number.isFinite(ms)) return null;
+  return BigInt(ms) * 1000000n + BigInt((m[2] || '').padEnd(9, '0') || '0');
+}
+
+/** GNU find %T@ ("1784812600.1234567890") -> nanoseconds, or null. */
+export function findTimeNs(t) {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(String(t));
+  if (!m) return null;
+  return BigInt(m[1]) * 1000000000n + BigInt((m[2] || '').slice(0, 9).padEnd(9, '0'));
+}
+
+/**
+ * Parse `find -printf '%T@\t%p\0'` output and split it by the creation time:
+ * `changed` has an mtime after it (written), `metaOnly` only a ctime after it.
+ * An entry whose time cannot be read goes to `changed`.
+ */
+export function splitByMtime(out, createdNs) {
+  const changed = [];
+  const metaOnly = [];
+  for (const rec of String(out).split('\0')) {
+    if (!rec) continue;
+    const tab = rec.indexOf('\t');
+    const path = tab < 0 ? rec : rec.slice(tab + 1);
+    if (!path.startsWith('/') || DOCKER_OWN_FILES.has(path)) continue;
+    const mt = tab < 0 ? null : findTimeNs(rec.slice(0, tab));
+    if (mt !== null && createdNs !== null && mt <= createdNs) metaOnly.push(path);
+    else changed.push(path);
+  }
+  return { changed, metaOnly };
+}
+
+/**
+ * Ask the container which files it has written since it was created.
+ * Arguments go to docker as an argv array; nothing read from the container is
+ * ever interpolated into a command.
+ *
+ * @returns {Promise<{entries: {kind: string, path: string}[], metadataOnly: number} | {error: string}>}
+ */
+export async function listGvisorWrites(name, { exec = defaultDockerExec, timeoutMs = DIFF_TIMEOUT_MS } = {}) {
+  let created = '';
+  let image = '';
+  try {
+    const both = String(await exec(['inspect', name, '--format', '{{.Created}} {{.Image}}'], { timeout: INSPECT_TIMEOUT_MS, maxBuffer: 64 * 1024 })).trim();
+    [created = '', image = ''] = both.split(' ');
+  } catch (e) {
+    return { error: `could not read when the container was created (${firstLine(e)})` };
+  }
+  const createdNs = timestampNs(created);
+  if (createdNs === null) {
+    return { error: `unexpected creation time ${JSON.stringify(created.slice(0, 60))}` };
+  }
+  let out;
+  try {
+    out = await exec(
+      ['exec', name, 'find', '/', '-xdev', '(', '-type', 'f', '-o', '-type', 'l', ')', '-newerct', created, '-printf', '%T@\\t%p\\0'],
+      { timeout: timeoutMs, maxBuffer: DIFF_MAX_BUFFER },
+    );
+  } catch (e) {
+    return {
+      error: e?.killed && e?.signal
+        ? `listing them inside the container did not finish within ${Math.round(timeoutMs / 1000)} s`
+        : `listing them inside the container failed (${firstLine(e)})`,
+    };
+  }
+  const { changed, metaOnly } = splitByMtime(out, createdNs);
+  let inImage = new Set();
+  if (metaOnly.length && metaOnly.length <= MAX_IMAGE_CHECK && /^sha256:[0-9a-f]{64}$/.test(image)) {
+    let listed = '';
+    try {
+      listed = await exec(
+        ['run', '--rm', '--pull', 'never', '--network', 'none', '--user', '0:0', '--entrypoint', 'find', image, ...metaOnly, '-maxdepth', '0'],
+        { timeout: INSPECT_TIMEOUT_MS * 2, maxBuffer: 4 * 1024 * 1024 },
+      );
+    } catch (e) {
+      // find exits 1 when some paths are absent and still prints the rest.
+      listed = e && typeof e.stdout === 'string' && e.code === 1 ? e.stdout : '';
+    }
+    const asked = new Set(metaOnly);
+    inImage = new Set(String(listed).split('\n').filter((l) => asked.has(l)));
+  }
+  const entries = [...changed, ...metaOnly.filter((p) => !inImage.has(p))].map((path) => ({ kind: 'A', path }));
+  return { entries, metadataOnly: inImage.size };
+}
+
+/**
+ * The destinations whose content survives a redeploy because AppCrane mounts
+ * the same source again: every bind (AppCrane binds <shared>/data and the
+ * declared volume_paths on runc), plus a named volume only when it is THIS
+ * app and env's own `appcrane-vols-<slug>-<env>` (volumeHelper.js
+ * volumesVolumeName), which carries the declared volume_paths as subpaths when
+ * a start goes through it (gVisor). A redeploy of the same app and env mounts
+ * that volume again by name, so what is in it is kept. Any other volume, an
+ * anonymous 64-hex one or a named one AppCrane did not create, is NOT given to
+ * the replacement container and stays at risk.
+ *
+ * Measured on crane.glick.run (2026-12-14), bookstack under runsc:
+ *   docker inspect appcrane-bookstack-sandbox --format '{{json .Mounts}}'
+ *     bind /run/appcrane/db, volume appcrane-vols-bookstack-sandbox -> /config,
+ *     bind /data, bind /etc/resolv.conf
+ * Before this, only binds counted, so /config was reported as "Docker is
+ * holding them in anonymous volumes" on every runsc catalogue app.
+ *
+ * @param {object[]} mounts  `.Mounts` as docker inspect returns it
+ * @param {string|null} ownVolume  volumesVolumeName(slug, env), or null
+ * @returns {string[]}
+ */
+export function persistedMountDestinations(mounts, ownVolume) {
+  if (!Array.isArray(mounts)) return [];
+  return mounts
+    .filter((x) => x && (x.Type === 'bind' || (x.Type === 'volume' && ownVolume && x.Name === ownVolume)))
+    .map((x) => x.Destination)
+    .filter(Boolean);
+}
+
+/** `appcrane-<slug>-<env>` -> that app and env's own volume name, or null for
+ *  a name that is not one AppCrane gives a container. */
+export function ownVolumeForContainer(name) {
+  const m = /^appcrane-([a-z0-9][a-z0-9-]*)-(sandbox|production)$/.exec(String(name || ''));
+  if (!m) return null;
+  try { return volumesVolumeName(m[1], m[2]); } catch (_) { return null; }
+}
+
 /**
  * Read the two facts a verdict needs off one container.
  *
@@ -746,7 +919,7 @@ export function classifyWrittenPaths({ diff = [], mountDestinations = [] } = {})
  *                    diff?: {kind: string, path: string}[], diffError?: string,
  *                    error?: string}>}
  */
-export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT_MS } = {}) {
+export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT_MS, ownVolume = ownVolumeForContainer(name), exec = defaultDockerExec } = {}) {
   const fmt = async (template) => {
     const { stdout } = await execFileAsync(
       'docker', ['inspect', name, '--format', template],
@@ -787,9 +960,8 @@ export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT
     const v = JSON.parse(volumesRaw || 'null');
     imageVolumes = v && typeof v === 'object' ? Object.keys(v) : [];
     const m = JSON.parse(mountsRaw || 'null');
-    bindDestinations = Array.isArray(m)
-      ? m.filter((x) => x && x.Type === 'bind').map((x) => x.Destination)
-      : [];
+    // Named for history: binds, plus this app and env's own volume.
+    bindDestinations = persistedMountDestinations(m, ownVolume);
     // EVERY mount, not only the binds: an anonymous volume's mount point can
     // appear in `docker diff` too, when the image did not already contain that
     // directory. Used solely to subtract mount points from the diff.
@@ -837,7 +1009,15 @@ export async function inspectContainerState(name, { diffTimeoutMs = DIFF_TIMEOUT
     }
   }
 
-  return { present: true, imageVolumes, bindDestinations, mountDestinations, diff, diffError, gvisorBytes };
+  let gvisorWrites;
+  let gvisorWritesError;
+  if (gvisorBytes > 0) {
+    const r = await listGvisorWrites(name, { exec, timeoutMs: diffTimeoutMs });
+    if (r.error) gvisorWritesError = r.error;
+    else gvisorWrites = r.entries;
+  }
+
+  return { present: true, imageVolumes, bindDestinations, mountDestinations, diff, diffError, gvisorBytes, gvisorWrites, gvisorWritesError };
 }
 
 function humanBytes(n) {
@@ -942,12 +1122,17 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
   }
 
   const { atRisk, persisted } = classifyVolumePaths(state);
+  // A gVisor filestore whose writes the container could name (listGvisorWrites)
+  // is judged like `docker diff`: by its paths, through the same scratch and
+  // mount rules. Only an unnamed filestore is at risk on its size alone.
+  const gvisorNamed = Array.isArray(state.gvisorWrites);
   const { written, ignored, considered, truncated } = classifyWrittenPaths({
-    diff: state.diff || [],
+    diff: [...(state.diff || []), ...(gvisorNamed ? state.gvisorWrites : [])],
     mountDestinations: state.mountDestinations || state.bindDestinations || [],
   });
   const writableUnknown = !!state.diffError;
-  const gvisorBytes = Number.isFinite(state.gvisorBytes) ? state.gvisorBytes : 0;
+  const gvisorTotal = Number.isFinite(state.gvisorBytes) ? state.gvisorBytes : 0;
+  const gvisorBytes = gvisorNamed ? 0 : gvisorTotal;
   const writtenPaths = written.map((w) => w.path);
   const kept = ['/data', ...persisted];
 
@@ -957,15 +1142,22 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
       at_risk: false,
       unknown: false,
       persisted_paths: persisted,
+      gvisor_written_bytes: gvisorTotal,
       reason: 'all-declared',
       summary:
         (persisted.length
-          ? `Every path ${container} declares as a volume (${persisted.join(', ')}) is bind-mounted into this ` +
-            "app's own directory, alongside /data. "
+          ? `Every path ${container} declares as a volume (${persisted.join(', ')}) is mounted from this ` +
+            "app's own storage (its directory, or its own named volume), alongside /data. "
           : `${container} declares no volume paths beyond the /data mount every app gets. `) +
         `Its writable layer holds nothing outside the mounts either — ${considered} path` +
         `${considered === 1 ? '' : 's'} in \`docker diff\`, all of them mounted or scratch ` +
-        '(/tmp, /run, /var/log and the like). A redeploy has no state to lose.',
+        '(/tmp, /run, /var/log and the like). ' +
+        (gvisorNamed && gvisorTotal > 0
+          ? `It runs under gVisor, whose ${humanBytes(gvisorTotal)} of filesystem writes were listed inside the ` +
+            `container (${state.gvisorWrites.length} file${state.gvisorWrites.length === 1 ? '' : 's'} changed since it was created), ` +
+            'all of them scratch or Docker\'s own. '
+          : '') +
+        'A redeploy has no state to lose.',
     };
   }
 
@@ -986,7 +1178,7 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
       'they live only in the container\'s writable layer and die with it: ' +
       written.map((w) => `${w.path} (${w.entries} written path${w.entries === 1 ? '' : 's'})`).join(', ') +
       (truncated ? `, and ${truncated} more director${truncated === 1 ? 'y' : 'ies'}` : '') +
-      `. Measured with \`docker diff ${container}\`, which reports the container's writable layer against ` +
+      `. Measured with \`docker diff ${container}\`${gvisorNamed ? ' and, for its gVisor filesystem, the files changed since the container was created' : ''}, which reports the container's writable layer against ` +
       `its image and excludes everything a mount covers${ignored ? `; ${ignored} further entries were mounted or scratch` : ''}. `
     : '';
 
@@ -998,7 +1190,9 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
   const gvisorSentence = gvisorBytes > 0
     ? `It runs under gVisor, which keeps everything written to the container's own filesystem in one file; ` +
       `that file holds ${humanBytes(gvisorBytes)} of writes outside the mounts, and gVisor does not show which ` +
-      'paths they are, so they are lost with the container. '
+      'paths they are, so they are lost with the container' +
+      (state.gvisorWritesError ? ` (asking the container which files changed did not work: ${state.gvisorWritesError})` : '') +
+      '. '
     : '';
 
   const remedies = [];
@@ -1020,7 +1214,7 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
     written_paths: writtenPaths,
     written_detail: written,
     writable_layer_unknown: writableUnknown,
-    gvisor_written_bytes: gvisorBytes,
+    gvisor_written_bytes: gvisorTotal,
     reason,
     summary:
       `Redeploying ${app.slug}/${env} destroys and recreates ${container}. ` +
@@ -1036,5 +1230,6 @@ export async function assessRedeployRisk({ db, app, env, inspect = inspectContai
 export default {
   assessRedeployRisk, classifyVolumePaths, classifyWrittenPaths, parseDockerDiff,
   inspectContainerState, containerNameFor, covers, ACK_PARAM,
+  persistedMountDestinations, ownVolumeForContainer, listGvisorWrites, splitByMtime, timestampNs,
   EPHEMERAL_ROOTS, EPHEMERAL_SEGMENTS,
 };
