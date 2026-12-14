@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runHostUpdate, rebootStatus } from '../server/services/hostUpdate.js';
+import { runHostUpdate, rebootStatus, reportHostUpdate } from '../server/services/hostUpdate.js';
+import { FIPS_CADDY_SCRIPT, compareCaddyVersions } from '../server/services/fipsCaddyUpdate.js';
 import { nodeSecurityStatus, latestSecurityRelease } from '../server/services/nodeSecurity.js';
 import { planNodeUpgrade, verifySecurityUpgrade } from '../server/services/nodeUpgrade.js';
 import { buildPendingRecord } from '../server/services/selfUpdate.js';
@@ -18,10 +19,13 @@ import { afterSelfUpdate } from '../server/services/hostUpdateJob.js';
 const silent = { info() {}, warn() {}, error() {} };
 
 // A host in a box: each command answered by the first matching rule, every call recorded.
+const PIN = 'a'.repeat(64);
 function host({ installed = '2.11.4', candidate = '2.11.9', diverted = false, validates = true, installs = true,
-  activeAfter = true, units = {}, sudo = true } = {}) {
+  activeAfter = true, units = {}, sudo = true, truename = '/usr/bin/caddy.apt', fipsSha = 'b'.repeat(64),
+  fipsInstalls = true, pinned = '2.11.9' } = {}) {
   const calls = [];
   let upgraded = false;
+  let sha = fipsSha;
   const run = async (bin, args) => {
     const line = [bin, ...args].join(' ');
     calls.push(line);
@@ -31,6 +35,14 @@ function host({ installed = '2.11.4', candidate = '2.11.9', diverted = false, va
     if (line === 'sudo -n true') return sudo ? ok() : no('a password is required');
     if (cmd === 'sh -c command -v apt-get') return ok('/usr/bin/apt-get');
     if (cmd.startsWith('dpkg-divert --listpackage')) return ok(diverted ? 'LOCAL\n' : '');
+    if (cmd.startsWith('dpkg-divert --truename')) return ok(`${diverted ? truename : '/usr/bin/caddy'}\n`);
+    if (cmd === `bash ${FIPS_CADDY_SCRIPT} pinned`) return ok(`version=${pinned}\nsha256=${PIN}\n`);
+    if (cmd === 'sha256sum /usr/bin/caddy') return ok(`${sha}  /usr/bin/caddy\n`);
+    if (cmd === 'env GODEBUG=fips140=on /usr/bin/caddy version') return ok('v2.11.8 h1:x\n');
+    if (cmd === `bash ${FIPS_CADDY_SCRIPT} install`) {
+      if (!fipsInstalls) return no('[fips-caddy] ERROR: the new Caddy does not accept /etc/caddy/Caddyfile, so nothing was changed: Error: unrecognized directive: foo');
+      sha = PIN; return ok();
+    }
     if (cmd.startsWith('dpkg -S')) return ok('caddy: /usr/bin/caddy');
     if (cmd.includes('apt-get update')) return ok();
     if (cmd === 'apt-cache policy caddy') return ok(`caddy:\n  Installed: ${upgraded ? candidate : installed}\n  Candidate: ${candidate}\n`);
@@ -49,8 +61,9 @@ function host({ installed = '2.11.4', candidate = '2.11.9', diverted = false, va
   };
   return { run, calls, sudoed: () => calls.filter((c) => c.startsWith('sudo -n ') && c !== 'sudo -n true') };
 }
-const fs = ({ reboot = false, pkgs = 'linux-image-7.0.0-1021-aws\nlibc6\nlibc6\n', caddy = true } = {}) => ({
-  exists: (p) => (p === '/usr/bin/caddy' || p === '/etc/caddy/Caddyfile' ? caddy : reboot && p === '/run/reboot-required'),
+const fs = ({ reboot = false, pkgs = 'linux-image-7.0.0-1021-aws\nlibc6\nlibc6\n', caddy = true, marker = false } = {}) => ({
+  exists: (p) => (p === '/usr/bin/caddy' || p === '/etc/caddy/Caddyfile' ? caddy
+    : p === '/var/lib/appcrane-fips/caddy.sha256' ? marker : p === FIPS_CADDY_SCRIPT ? true : reboot && p === '/run/reboot-required'),
   read: () => pkgs,
 });
 const base = { platform: 'linux', isRoot: false, env: {}, log: silent };
@@ -89,9 +102,11 @@ test('nothing to do, the FIPS build, opt-out, no sudo: Caddy is left alone', asy
   const cur = host({ installed: '2.11.9' });
   assert.equal((await runHostUpdate({ ...base, run: cur.run, ...fs() })).caddy.status, 'current');
   assert.equal(cur.calls.some((c) => c.includes('apt-get download')), false);
-  const fips = host({ diverted: true });
-  assert.match((await runHostUpdate({ ...base, run: fips.run, ...fs() })).caddy.message, /FIPS build/);
-  assert.equal(fips.calls.some((c) => /apt-get (update|download|install)/.test(c)), false);
+  const other = host({ diverted: true });
+  const o = (await runHostUpdate({ ...base, run: other.run, ...fs() })).caddy;
+  assert.equal(o.status, 'skipped');
+  assert.match(o.message, /not by scripts\/fips-caddy\.sh/);
+  assert.equal(other.calls.some((c) => /apt-get (update|download|install)|fips-caddy\.sh install/.test(c)), false);
   const off = host();
   assert.equal((await runHostUpdate({ ...base, env: { APPCRANE_SKIP_CADDY_UPGRADE: '1' }, run: off.run, ...fs() })).caddy.status, 'skipped');
   assert.equal(off.sudoed().length, 0);
@@ -204,4 +219,75 @@ test('crane update patches the host after the restart, and --no-reboot keeps it 
   assert.ok(restart > 0 && host > restart, 'the host step runs after AppCrane restarted, and reboots only then');
   assert.match(update, /\.option\('--no-reboot'/);
   assert.match(update, /latestSecurityRelease\(pathMajor\(\)\)/);
+});
+
+// The FIPS Caddy (scripts/fips-caddy.sh) was skipped by every update, so a release
+// that moved its pin never reached a host, and nobody heard when apt offered a
+// newer Caddy than the pinned FIPS build.
+const fipsInstall = (h) => h.calls.filter((c) => c.endsWith(`fips-caddy.sh install`));
+
+test('FIPS Caddy: a host without the script\'s marker and its own diversion is never handed to fips-caddy.sh', async () => {
+  for (const [opts, files] of [[{}, fs({ marker: true })], [{ diverted: true, truename: '/usr/local/bin/caddy.custom' }, fs({ marker: true })], [{ diverted: true }, fs()]]) {
+    const h = host(opts);
+    await runHostUpdate({ ...base, run: h.run, ...files });
+    assert.equal(fipsInstall(h).length, 0, JSON.stringify(opts));
+    assert.equal(h.calls.some((c) => c.includes('fips-caddy.sh')), false, JSON.stringify(opts));
+  }
+  const apt = host();
+  assert.equal((await runHostUpdate({ ...base, run: apt.run, ...fs({ marker: true }) })).caddy.status, 'upgraded', 'a marker alone leaves the apt path in charge');
+});
+
+test('FIPS Caddy at the pin is current and the script is not run', async () => {
+  const h = host({ diverted: true, fipsSha: PIN });
+  const r = await runHostUpdate({ ...base, run: h.run, ...fs({ marker: true }) });
+  assert.equal(r.caddy.status, 'current');
+  assert.match(r.caddy.message, /FIPS Caddy 2\.11\.9 is installed, the build this AppCrane release pins\.$/);
+  assert.equal(fipsInstall(h).length, 0);
+  assert.equal(r.caddy.warning, undefined);
+});
+
+test('FIPS Caddy off the pin: the shipped script installs it as root', async () => {
+  const h = host({ diverted: true });
+  const r = await runHostUpdate({ ...base, run: h.run, ...fs({ marker: true }) });
+  assert.deepEqual([r.caddy.status, r.caddy.from, r.caddy.to], ['upgraded', '2.11.8', '2.11.9']);
+  assert.deepEqual(fipsInstall(h), [`sudo -n bash ${FIPS_CADDY_SCRIPT} install`]);
+  assert.ok(FIPS_CADDY_SCRIPT.endsWith('/scripts/fips-caddy.sh'));
+  assert.equal(h.calls.some((c) => /apt-get (download|install)/.test(c)), false);
+});
+
+test('FIPS Caddy install that fails is reported failed with the script\'s reason and whether Caddy runs', async () => {
+  const h = host({ diverted: true, fipsInstalls: false });
+  const r = await runHostUpdate({ ...base, run: h.run, ...fs({ marker: true }) });
+  assert.equal(r.caddy.status, 'failed');
+  assert.match(r.caddy.message, /FIPS Caddy 2\.11\.9 was not installed \(\[fips-caddy\] ERROR: the new Caddy does not accept .*unrecognized directive: foo\); Caddy is running\./);
+});
+
+test('FIPS Caddy behind apt: the result says so and the report logs it as a warning', async () => {
+  const h = host({ diverted: true, fipsSha: PIN, candidate: '2.12.0-1' });
+  const r = await runHostUpdate({ ...base, run: h.run, ...fs({ marker: true }) });
+  assert.equal(r.caddy.status, 'current');
+  assert.match(r.caddy.message, /FIPS Caddy 2\.11\.9 is pinned; Caddy 2\.12\.0 is available from apt: AppCrane needs a new FIPS build \(fips-go tag\) before this host can move\./);
+  const warned = [];
+  reportHostUpdate(r, { info() {}, warn: (m) => warned.push(m), error() {} });
+  assert.ok(warned.includes(r.caddy.message), warned.join('\n'));
+  assert.equal(fipsInstall(h).length, 0);
+
+  for (const candidate of ['2.11.9', '2.11.9-1', '2.11.8', '2.11.9~beta.1-1']) {
+    const same = host({ diverted: true, fipsSha: PIN, candidate });
+    const s = await runHostUpdate({ ...base, run: same.run, ...fs({ marker: true }) });
+    assert.equal(s.caddy.warning, undefined, candidate);
+    const info = [];
+    reportHostUpdate(s, { info: (m) => info.push(m), warn() {}, error() {} });
+    assert.ok(info.includes(s.caddy.message), candidate);
+  }
+  assert.ok(compareCaddyVersions('1:2.12.0-1', '2.11.9') > 0);
+  assert.ok(compareCaddyVersions('2.11.10', '2.11.9') > 0);
+  assert.equal(compareCaddyVersions('2.11.9-3', 'v2.11.9'), 0);
+});
+
+test('FIPS Caddy: APPCRANE_SKIP_CADDY_UPGRADE=1 leaves it alone', async () => {
+  const h = host({ diverted: true });
+  const r = await runHostUpdate({ ...base, env: { APPCRANE_SKIP_CADDY_UPGRADE: '1' }, run: h.run, ...fs({ marker: true }) });
+  assert.equal(r.caddy.status, 'skipped');
+  assert.equal(h.calls.some((c) => c.includes('fips-caddy.sh')), false);
 });

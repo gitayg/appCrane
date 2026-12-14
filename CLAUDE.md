@@ -19,7 +19,11 @@ Since v2.159.1 an operator who is not root has its refused restart retried with
 that leaves root-owned files in the checkout and in the owner's npm cache, and the dashboard's
 update then fails with EACCES; since v2.170.2 `crane update` refuses it).
 Since v2.166.0 both paths also patch the host after the update: Caddy from its apt
-repository (validated against the live Caddyfile first), Node to the newest security
+repository (validated against the live Caddyfile first; on a FIPS host, one with
+`fips-caddy.sh`'s marker and its own dpkg diversion, the step runs
+`scripts/fips-caddy.sh install` as root whenever `/usr/bin/caddy` is not the build the
+shipped script pins, and warns when apt offers a newer Caddy than that pin, which
+needs a new `fips-go` tag), Node to the newest security
 release nodejs.org lists for its line, and a reboot when `/run/reboot-required` is set,
 only when asked (dashboard question, or `crane update` without `--no-reboot`). As with
 everything else in `crane update`, a host gets this from the update after the one that

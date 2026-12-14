@@ -1,4 +1,8 @@
 {
+  "2.174.2": [
+    "On a FIPS server, updating AppCrane now also installs the FIPS build of Caddy that the release pins, instead of leaving the old one in place. The new build must accept the server's Caddyfile before it is swapped in, and the previous one is put back if Caddy does not start.",
+    "The host update warns when the operating system offers a newer Caddy than the pinned FIPS build, so a new FIPS build can be made."
+  ],
   "2.174.1": [
     "An image vulnerability is rated by the scanner's own severity only when OSV has no record of it; when OSV cannot be reached, a newly added finding still counts as unreadable and stops the automatic fix."
   ],

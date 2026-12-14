@@ -14,6 +14,7 @@
 import { execFile } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { ensureLiveRestore, patchContainerRuntime } from './hostDocker.js';
+import { isFipsCaddy, updateFipsCaddy } from './fipsCaddyUpdate.js';
 
 const CADDY = '/usr/bin/caddy';
 const CADDYFILE = '/etc/caddy/Caddyfile';
@@ -53,7 +54,10 @@ async function upgradeCaddy({ run, refresh, root, exists, log }) {
   if (!exists(CADDY)) return skip('skipped', `Caddy is not installed at ${CADDY}, so AppCrane does not manage it.`);
   // scripts/fips-caddy.sh diverts the package's binary; an apt upgrade would not change what runs.
   const divert = await run('dpkg-divert', ['--listpackage', CADDY], { timeout: 10000 });
-  if (divert.out.trim()) return skip('skipped', 'Caddy is the FIPS build: update it with scripts/fips-caddy.sh.');
+  if (divert.out.trim()) {
+    if (await isFipsCaddy({ run, exists })) return updateFipsCaddy({ run, refresh, root, exists, log });
+    return skip('skipped', 'Caddy is diverted from its package, but not by scripts/fips-caddy.sh, so AppCrane leaves it alone.');
+  }
   if (!(await run('dpkg', ['-S', CADDY], { timeout: 10000 })).ok) return skip('skipped', 'Caddy was not installed from a package, so AppCrane cannot upgrade it.');
 
   await refresh();
@@ -180,7 +184,7 @@ export async function runHostUpdate({
 
 /** Log one result line per part; problems as warnings. */
 export function reportHostUpdate({ caddy, liveRestore, containerRuntime, reboot: rb }, log) {
-  (caddy.status === 'failed' ? log.warn : log.info)(caddy.message);
+  (caddy.status === 'failed' || caddy.warning ? log.warn : log.info)(caddy.message);
   if (liveRestore) (['failed', 'pending'].includes(liveRestore.status) ? log.warn : log.info)(liveRestore.message);
   if (containerRuntime) (containerRuntime.status === 'failed' ? (log.error || log.warn) : containerRuntime.status === 'held' ? log.warn : log.info)(containerRuntime.message);
   (['not_needed', 'skipped'].includes(rb.status) ? log.info : log.warn)(rb.message);

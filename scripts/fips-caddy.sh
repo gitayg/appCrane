@@ -3,6 +3,7 @@
 #
 #   fips-caddy.sh install [--binary FILE | --url URL] [--sha256 HEX] [--no-restart]
 #   fips-caddy.sh status
+#   fips-caddy.sh pinned
 #   fips-caddy.sh revert [--no-restart]
 #
 # install: download the pinned Caddy built with GOFIPS140 (infra/fips/caddy,
@@ -11,7 +12,13 @@
 # with Environment=GODEBUG=fips140=on. On a dpkg host the apt binary is moved
 # aside with dpkg-divert, so an `apt upgrade` of caddy writes to the diverted
 # path and does not put a non-FIPS binary back. Running it again with the same
-# binary changes nothing and does not restart Caddy.
+# binary changes nothing and does not restart Caddy. Before replacing the
+# binary, the new one must validate the live Caddyfile as the caddy user with
+# GODEBUG=fips140=on; if Caddy is not active after the restart, the previous
+# binary (and diversion, drop-in and marker) is put back and Caddy restarted.
+#
+# pinned: print the pinned version and this architecture's SHA-256
+# (AppCrane's host update reads it to decide whether to run install).
 #
 # revert: remove the drop-in and the FIPS binary and give /usr/bin/caddy back
 # to the package (dpkg-divert --remove), then restart Caddy.
@@ -39,6 +46,9 @@ DROPIN_DIR="${FIPS_CADDY_DROPIN_DIR:-/etc/systemd/system/caddy.service.d}"
 DROPIN="${DROPIN_DIR}/fips.conf"
 STATE_DIR="${FIPS_CADDY_STATE_DIR:-/var/lib/appcrane-fips}"
 MARKER="${STATE_DIR}/caddy.sha256"
+CADDYFILE="${FIPS_CADDY_CONFIG:-/etc/caddy/Caddyfile}"
+SYSTEMCTL="${FIPS_CADDY_SYSTEMCTL:-systemctl}"
+SYSTEMD_RUN="${FIPS_CADDY_SYSTEMD_RUN:-/run/systemd/system}"
 TMPD=""
 
 log()  { printf '[fips-caddy] %s\n' "$*"; }
@@ -56,7 +66,7 @@ arch() {
 
 sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 
-has_systemd() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
+has_systemd() { command -v "$SYSTEMCTL" >/dev/null 2>&1 && [ -d "$SYSTEMD_RUN" ]; }
 
 dropin_content() {
   printf '%s\n' \
@@ -67,15 +77,23 @@ dropin_content() {
 
 restart_caddy() {
   has_systemd || { log "no systemd: start Caddy yourself with GODEBUG=fips140=on"; return 0; }
-  systemctl daemon-reload
-  systemctl restart caddy
-  systemctl is-active --quiet caddy || die "caddy did not come back after restart: systemctl status caddy"
+  "$SYSTEMCTL" daemon-reload
+  "$SYSTEMCTL" restart caddy
+  "$SYSTEMCTL" is-active --quiet caddy || die "caddy did not come back after restart: systemctl status caddy"
+}
+
+# 0 when Caddy is active after the restart (or there is no systemd to ask).
+restart_caddy_ok() {
+  has_systemd || { log "no systemd: start Caddy yourself with GODEBUG=fips140=on"; return 0; }
+  "$SYSTEMCTL" daemon-reload || true
+  "$SYSTEMCTL" restart caddy || true
+  "$SYSTEMCTL" is-active --quiet caddy
 }
 
 running_state() {
   has_systemd || { echo "running=unknown (no systemd)"; return 0; }
   local pid exe env
-  pid=$(systemctl show caddy -p MainPID --value 2>/dev/null || echo 0)
+  pid=$("$SYSTEMCTL" show caddy -p MainPID --value 2>/dev/null || echo 0)
   if [ -z "$pid" ] || [ "$pid" = 0 ]; then echo "running=no"; return 0; fi
   exe=$(readlink "/proc/$pid/exe" || true)
   env=$(tr '\0' '\n' < "/proc/$pid/environ" | grep '^GODEBUG=' || true)
@@ -133,12 +151,22 @@ cmd_install() {
   chmod 0755 "$tmp/caddy"
   GODEBUG=fips140=on "$tmp/caddy" version >/dev/null || die "the downloaded binary does not run on this host"
 
-  local changed=0
+  local changed=0 bin_changed=0 added_divert=0 had_marker=0 had_dropin=0
+  [ -f "$MARKER" ] && { had_marker=1; cp -p "$MARKER" "$tmp/marker.previous"; }
+  [ -f "$DROPIN" ] && { had_dropin=1; cp -p "$DROPIN" "$tmp/dropin.previous"; }
   if [ "$(sha256_of "$BIN")" != "$want" ]; then
+    # As the caddy user: validating as root can create log files Caddy then cannot open.
+    if [ -f "$CADDYFILE" ]; then
+      chmod 0755 "$tmp"
+      runuser -u caddy -- env GODEBUG=fips140=on "$tmp/caddy" validate --config "$CADDYFILE" --adapter caddyfile >"$tmp/validate.log" 2>&1 \
+        || die "the new Caddy does not accept $CADDYFILE, so nothing was changed: $(grep -v '^[[:space:]]*$' "$tmp/validate.log" | tail -1)"
+    fi
+    cp -p "$BIN" "$tmp/caddy.previous"
     if command -v dpkg-divert >/dev/null 2>&1; then
       if ! dpkg-divert --list "$BIN" | grep -q "$DIVERTED"; then
         log "diverting the package's $BIN to $DIVERTED"
         dpkg-divert --local --rename --divert "$DIVERTED" --add "$BIN"
+        added_divert=1
       fi
     elif [ ! -e "$BACKUP" ]; then
       cp -p "$BIN" "$BACKUP"
@@ -146,6 +174,7 @@ cmd_install() {
     install -m 0755 -o root -g root "$tmp/caddy" "$BIN.new"
     mv -f "$BIN.new" "$BIN"
     changed=1
+    bin_changed=1
   fi
   mkdir -p "$STATE_DIR"
   echo "$want" > "$MARKER"
@@ -160,11 +189,35 @@ cmd_install() {
     log "already installed: Caddy ${CADDY_VERSION} GOFIPS140=${GOFIPS140} ($want)"
   elif [ "$restart" = 1 ]; then
     log "restarting caddy"
-    restart_caddy
+    if ! restart_caddy_ok; then
+      log "caddy is not active after the restart: putting the previous binary back"
+      if [ "$bin_changed" = 1 ]; then
+        if [ "$added_divert" = 1 ]; then
+          rm -f "$BIN"
+          dpkg-divert --local --rename --divert "$DIVERTED" --remove "$BIN"
+        else
+          install -m 0755 -o root -g root "$tmp/caddy.previous" "$BIN.new"
+          mv -f "$BIN.new" "$BIN"
+        fi
+      fi
+      if [ "$had_marker" = 1 ]; then cp -p "$tmp/marker.previous" "$MARKER"; else rm -f "$MARKER"; fi
+      if [ "$had_dropin" = 1 ]; then cp -p "$tmp/dropin.previous" "$DROPIN"; else rm -f "$DROPIN"; fi
+      local state="NOT running: journalctl -u caddy"
+      restart_caddy_ok && state="running"
+      die "Caddy ${CADDY_VERSION} did not stay up after the restart; the previous binary was put back and Caddy is $state"
+    fi
   else
     log "installed; restart caddy to run it (systemctl daemon-reload && systemctl restart caddy)"
   fi
   running_state
+}
+
+cmd_pinned() {
+  local a var
+  a=$(arch)
+  var="SHA256_${a}"
+  echo "version=${CADDY_VERSION}"
+  echo "sha256=${!var}"
 }
 
 cmd_revert() {
@@ -192,6 +245,7 @@ cmd_revert() {
 case "${1:-}" in
   install) shift; cmd_install "$@" ;;
   status) shift; cmd_status ;;
+  pinned) shift; cmd_pinned ;;
   revert) shift; cmd_revert "$@" ;;
-  *) echo "usage: $0 install [--binary FILE | --url URL] [--sha256 HEX] [--no-restart] | status | revert [--no-restart]" >&2; exit 2 ;;
+  *) echo "usage: $0 install [--binary FILE | --url URL] [--sha256 HEX] [--no-restart] | status | pinned | revert [--no-restart]" >&2; exit 2 ;;
 esac
