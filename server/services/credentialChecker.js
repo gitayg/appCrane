@@ -26,6 +26,7 @@ import { probeGraph } from './graphMailer.js';
 import { probeServiceAccount } from './githubService.js';
 import { probeGitHubApp } from './githubApp.js';
 import { repoBackendOf, REPO_BACKEND_LOCAL } from './managedRepo.js';
+import { listAttachedApps } from './githubCredential.js';
 import log from '../utils/logger.js';
 import { filterRecipients } from './alertPrefs.js';
 import { jobStarted, trackJob } from './jobHealth.js';
@@ -48,10 +49,13 @@ let timer = null;
 // route serves it); `href` is the same destination as something clickable —
 // a real SPA route + Settings tab hash (studio-web/src/pages/Settings.tsx
 // VALID_TABS). Both are kept: dropping `fix` would blank the banner.
+//
+// `impact` is the blast-radius paragraph the alert and recovery mails carry:
+// an admin who got "credential is FAILING" could not tell which apps it hit.
 export const PROBES = [
-  { name: 'Microsoft Graph (email)', fix: 'Settings → Mail',   href: '/settings#mail',   run: probeGraph },
-  { name: 'GitHub service account',  fix: 'Settings → GitHub', href: '/settings#github', run: probeGithubServiceAccount },
-  { name: 'GitHub App',              fix: 'Settings → GitHub', href: '/settings#github', run: probeGitHubApp },
+  { name: 'Microsoft Graph (email)', fix: 'Settings → Mail',   href: '/settings#mail',   run: probeGraph,                impact: graphImpact },
+  { name: 'GitHub service account',  fix: 'Settings → GitHub', href: '/settings#github', run: probeGithubServiceAccount, impact: serviceAccountImpact },
+  { name: 'GitHub App',              fix: 'Settings → GitHub', href: '/settings#github', run: probeGitHubApp,            impact: githubAppImpact },
 ];
 
 /**
@@ -67,16 +71,70 @@ export const PROBES = [
  * row it cannot classify (unknown marker), or a DB that cannot be read, counts
  * as GitHub-backed: the failure direction is "probe", never "go quiet".
  */
-export function hasGithubBackedManagedApp() {
+export function githubBackedManagedApps() {
   let rows;
   try {
-    rows = getDb().prepare("SELECT slug, source_type, repo_backend FROM apps WHERE source_type = 'managed'").all();
+    rows = getDb().prepare("SELECT slug, name, source_type, repo_backend FROM apps WHERE source_type = 'managed'").all();
   } catch (_) {
-    return true;
+    return null;
   }
-  return rows.some((r) => {
+  return rows.filter((r) => {
     try { return repoBackendOf(r) !== REPO_BACKEND_LOCAL; } catch (_) { return true; }
-  });
+  }).map((r) => ({ slug: r.slug, name: r.name }));
+}
+
+/** The probe's skip decision: the same list the mail names, or unknown (null). */
+export function hasGithubBackedManagedApp() {
+  const apps = githubBackedManagedApps();
+  return apps === null || apps.length > 0;
+}
+
+/** Apps attached to a GitHub App installation: resolveGitHubCredential uses it for exactly these. */
+export function githubAppInstallationApps() {
+  const attached = listAttachedApps();
+  let names = new Map();
+  try {
+    names = new Map(getDb().prepare('SELECT slug, name FROM apps').all().map((r) => [r.slug, r.name]));
+  } catch (_) {}
+  return attached.map((r) => ({ slug: r.slug, name: names.get(r.slug) ?? null }));
+}
+
+export const AFFECTED_APPS_CAP = 20;
+
+/** "Affected apps (N): a (A), b, … and K more." Slugs sorted; never a URL, token or email. */
+export function formatAffectedApps(apps, cap = AFFECTED_APPS_CAP) {
+  const sorted = [...apps].sort((a, b) => String(a.slug).localeCompare(String(b.slug)));
+  const shown = sorted.slice(0, cap).map((a) => (a.name && a.name !== a.slug ? `${a.slug} (${a.name})` : a.slug));
+  const more = sorted.length - shown.length;
+  return `Affected apps (${sorted.length}): ${shown.length ? shown.join(', ') : 'none'}${more > 0 ? `, and ${more} more` : ''}.`;
+}
+
+function serviceAccountImpact() {
+  const apps = githubBackedManagedApps();
+  if (apps === null) {
+    return 'Affected apps: could not be listed (the app list could not be read). Treat every managed app whose repository is on GitHub as affected.';
+  }
+  if (apps.length === 0) return 'Affected apps: none. No managed app keeps its repository on GitHub, so nothing deploys with this credential.';
+  return `${formatAffectedApps(apps)}\n` +
+    'These are the managed apps whose repository is on GitHub. Deploys and pushes for these fail until the credential is fixed. Other apps are not affected.';
+}
+
+function githubAppImpact() {
+  const apps = githubAppInstallationApps();
+  if (apps.length === 0) return 'Affected apps: none. No app is attached to a GitHub App installation.';
+  return `${formatAffectedApps(apps)}\n` +
+    'These are the apps attached to a GitHub App installation. Clones, deploys and pulls for these fail until the credential is fixed. Other apps are not affected.';
+}
+
+function graphImpact() {
+  return 'Affected: all email AppCrane sends (alerts, invitations, notifications), not particular apps.';
+}
+
+/** Impact paragraph for a probe, looked up by name so a caller holding only {name, …} gets it too. */
+function impactText(probe) {
+  const fn = probe.impact || PROBES.find((p) => p.name === probe.name)?.impact;
+  if (!fn) return '';
+  try { return `${fn()}\n\n`; } catch (_) { return ''; }
 }
 
 async function probeGithubServiceAccount() {
@@ -136,6 +194,7 @@ export function buildFailureAlert(probe, result, now) {
         `This AppCrane could not reach ${probe.name} for its last ${UNREACHABLE_ALERT_AFTER} checks (about an hour).\n\n` +
         `Checked: ${new Date(now).toISOString()}\n` +
         `Error: ${result.error}\n\n` +
+        impactText(probe) +
         `The credential was not rejected: no answer came back at all. This is usually a network, DNS or firewall problem on this server, or an outage at the provider. Check that the server can reach it before changing the credential.\n` +
         `${fixDirection(probe)}\n` +
         `You'll get a recovery notice once it works again.\n`,
@@ -148,6 +207,7 @@ export function buildFailureAlert(probe, result, now) {
       `This AppCrane's ${probe.name} credential stopped working.\n\n` +
       `Checked: ${new Date(now).toISOString()}\n` +
       `Error: ${result.error || '(no detail)'}\n\n` +
+      impactText(probe) +
       `This usually means the token/secret expired, was rotated, or was revoked.\n` +
       `${fixDirection(probe)}\n` +
       `You'll get a recovery notice once it works again.\n`,
@@ -163,7 +223,8 @@ export function buildRecoveryAlert(probe, now) {
     body:
       `Instance: ${instance}\n\n` +
       `This AppCrane's ${probe.name} credential is working again as of ` +
-      `${new Date(now).toISOString()}.\n` +
+      `${new Date(now).toISOString()}.\n\n` +
+      impactText(probe).replace(' fail until the credential is fixed.', ' work again.') +
       (url ? `Settings: ${url}\n` : ''),
   };
 }

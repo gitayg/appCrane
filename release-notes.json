@@ -1,4 +1,7 @@
 {
+  "2.174.5": [
+    "The GitHub credential alert mails (FAILING, UNREACHABLE and RECOVERED) now list the apps the credential affects: the managed apps whose repository is on GitHub for the service account, the apps attached to the installation for a GitHub App. When none is affected, the mail says so and why."
+  ],
   "2.174.4": [
     "Apps that connect to a managed Postgres with libpq (Python psycopg, Ruby pg, PHP pgsql), such as the python-fastapi template, no longer crash at start on a server where AppCrane does not run as root. The client key is now given to the app's own user with mode 0400, which libpq requires; it used to be readable by everyone, which libpq refuses.",
     "If the key cannot be handed over, the deploy log says so and names the libpq error, and the deploy goes ahead as before."
