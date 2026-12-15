@@ -203,3 +203,26 @@ test('the routes serve the paths the cards call and read the fields they send', 
     assert.match(spec, new RegExp(`\\b${key}:`), `${key} is not a protected setting`);
   }
 });
+
+test('the usage bars get the 24 h peaks and the sweep time from the EnvView; a live image reading shows no age', () => {
+  assert.match(card, /peak=\{d\.peak_used_bytes\} peakAt=\{d\.peak_used_at\} measuredAt=\{d\.state === 'active' && d\.mounted \? null : d\.measured_at\}/);
+  assert.match(card, /peak=\{d\.peak_layer_bytes\} peakAt=\{d\.peak_layer_at\} measuredAt=\{d\.measured_at\}/);
+  assert.match(card, /`peak \$\{fmtBytes\(peak!\)\} at \$\{hhmm\(peakAt!\)\} \(24 h\)`/);
+  assert.match(card, /left: `calc\(\$\{Math\.min\(100, peak! \/ top \* 100\)\}% - 3px\)`/, 'the peak tick is not on the bar');
+  assert.match(card, /const top = Math\.max\(hard \|\| 0, used, soft \|\| 0, showPeak \? peak! : 0, 1\)/);
+});
+
+test('peakAboveNow shows a peak only when meaningfully above now; measuredAgo words the sweep age', () => {
+  const MB = 1048576;
+  assert.equal(diskCard.peakAboveNow(12e3, 3649e6), true, 'the agentix case: 12 KB now, 3.6 GB peak');
+  assert.equal(diskCard.peakAboveNow(1000 * MB, 1050 * MB), false, '5% above now is noise');
+  assert.equal(diskCard.peakAboveNow(1000 * MB, 1200 * MB), true);
+  assert.equal(diskCard.peakAboveNow(100, 100 + MB / 2), false, 'under 1 MB above a tiny value is noise');
+  assert.equal(diskCard.peakAboveNow(null, 5 * MB), true);
+  assert.equal(diskCard.peakAboveNow(5 * MB, null), false);
+  const now = Date.parse('2026-12-14T20:40:00Z');
+  assert.equal(diskCard.measuredAgo(null, now), null);
+  assert.equal(diskCard.measuredAgo('2026-12-14T20:39:40Z', now), 'just now');
+  assert.equal(diskCard.measuredAgo('2026-12-14T20:27:00Z', now), '13 min ago');
+  assert.equal(diskCard.measuredAgo('2026-12-14T15:40:00Z', now), '5 h ago');
+});

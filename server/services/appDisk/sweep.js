@@ -7,6 +7,7 @@ import { getRow, MiB } from './store.js';
 import { getDiskLimits } from './limits.js';
 import { sharedDir } from './lifecycle.js';
 import { noteMeasured, noteLayerStop, lockOf } from './cache.js';
+import { recordMeasurement } from './peaks.js';
 
 // Every 5 minutes (healthChecker.js owns the timer). An env on a disk image is
 // read from the helper's statfs (cheap); an env still on a plain directory is
@@ -135,7 +136,9 @@ export async function sweepOnce() {
   for (const t of targets) {
     const { app, env, limits } = t;
     const layer = layers?.get(`appcrane-${app.slug}-${env}`) || null;
-    noteMeasured(app.id, env, { used_bytes: t.used ?? null, layer_bytes: layer ? layer.bytes : null });
+    const reading = { used_bytes: t.used ?? null, layer_bytes: layer ? layer.bytes : null };
+    noteMeasured(app.id, env, reading);
+    const peaks = recordMeasurement(db, app.id, env, reading);
     if (t.image && t.mounted === false && lockOf(app.id, env)) {
       log.info(`[app-disk] ${app.slug} ${env}: its disk image is not mounted while a ${lockOf(app.id, env)} runs on it; no alert`);
     } else if (t.image && t.mounted === false) {
@@ -147,6 +150,7 @@ export async function sweepOnce() {
     if (t.used != null && t.used >= soft) {
       await alert(app, env, 'disk-soft-limit', {
         used_bytes: t.used, soft_bytes: soft, hard_bytes: limits.hard_mb * MiB, enforced: !!(t.image && t.mounted),
+        peak_used_bytes: peaks.peak_used_bytes, peak_used_at: peaks.peak_used_at,
       });
     } else if (t.used != null) clear(app, env, 'disk-soft-limit');
 

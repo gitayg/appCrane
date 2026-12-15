@@ -55,6 +55,11 @@ export async function envView(app, env, { admin = true } = {}) {
     used_bytes: st.used_bytes,
     avail_bytes: st.avail_bytes,
     layer_bytes: st.layer_bytes,
+    measured_at: st.measured_at,
+    peak_used_bytes: st.peak_used_bytes,
+    peak_used_at: st.peak_used_at,
+    peak_layer_bytes: st.peak_layer_bytes,
+    peak_layer_at: st.peak_layer_at,
     old_copy: admin ? st.old_copy : null,
     last_error: joinErrors(row?.last_error, inconsistency(limits)),
   };

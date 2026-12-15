@@ -141,3 +141,15 @@ test('the mails name the numbers, the limit and what to do; an unenforced soft l
   const lsoft = diskLimitMail(app, 'sandbox', 'disk-layer-soft-limit', { layer_bytes: 3e9, layer_soft_bytes: 2048 * MiB, layer_hard_bytes: 8192 * MiB });
   assert.match(lsoft.text, /At the hard limit AppCrane stops the container/);
 });
+
+test('the soft-limit mail names the 24 h peak and says usage is measured periodically; the subject is unchanged', () => {
+  const app = { name: 'Dl', slug: 'dl' };
+  const MiB = 1024 * 1024;
+  const d = { used_bytes: 3000 * MiB, soft_bytes: 2048 * MiB, hard_bytes: 5120 * MiB, enforced: false, peak_used_bytes: 3649 * MiB, peak_used_at: '2026-12-14T20:27:00.000Z' };
+  const m = diskLimitMail(app, 'production', 'disk-soft-limit', d);
+  assert.match(m.text, /^Peak in the last 24 h: 3649\.0 MB at 2026-12-14T20:27:00\.000Z$/m);
+  assert.match(m.text, /measured every 5 minutes, so a short-lived burst shows in this mail and in the\n24 h peak/);
+  assert.equal(m.subject, '[AppCrane] DISK SOFT LIMIT - dl production (3000.0 MB of 2048.0 MB)');
+  const none = diskLimitMail(app, 'production', 'disk-soft-limit', { ...d, peak_used_bytes: null, peak_used_at: null });
+  assert.doesNotMatch(none.text, /Peak in the last 24 h/);
+});

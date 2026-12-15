@@ -1,4 +1,9 @@
 {
+  "2.174.3": [
+    "The Disk card on an app's Manage page shows the highest use in the last 24 hours next to the current value, with the time it was reached and how long ago it was measured, so an app that writes large files and deletes them within minutes no longer looks empty after a soft-limit mail.",
+    "The soft-limit mail names the 24-hour peak and says that usage is measured every 5 minutes.",
+    "Deleting an app also removes the OS-package layer images that image auto-patch built for it."
+  ],
   "2.174.2": [
     "On a FIPS server, updating AppCrane now also installs the FIPS build of Caddy that the release pins, instead of leaving the old one in place. The new build must accept the server's Caddyfile before it is swapped in, and the previous one is put back if Caddy does not start.",
     "The host update warns when the operating system offers a newer Caddy than the pinned FIPS build, so a new FIPS build can be made."

@@ -29,6 +29,11 @@ export interface DiskEnv {
   used_bytes: number | null
   avail_bytes: number | null
   layer_bytes: number | null
+  measured_at: string | null
+  peak_used_bytes: number | null
+  peak_used_at: string | null
+  peak_layer_bytes: number | null
+  peak_layer_at: string | null
   old_copy: string | null
   last_error: string | null
 }
@@ -107,19 +112,53 @@ export function isConverting(converting: EnvName | null, view: { envs?: Partial<
   return converting !== null || Object.values(view?.envs ?? {}).some(d => d?.state === 'converting')
 }
 
-export function UsageBar({ used, soft, hard, label }: { used: number | null; soft: number | null; hard: number | null; label: string }) {
-  if (used == null) return <span className="am2-dim am2-small">{label}: not measured</span>
-  const top = Math.max(hard || 0, used, soft || 0, 1)
-  const color = hard && used >= hard * 0.95 ? 'var(--red)' : soft && used >= soft ? 'var(--orange)' : 'var(--green)'
+/** A 24 h peak worth showing beside the current value: more than 10% (and 1 MB) above it, or any peak when now is unknown. */
+export function peakAboveNow(used: number | null, peak: number | null): boolean {
+  if (peak == null) return false
+  if (used == null) return true
+  return peak - used > Math.max(used * 0.1, MB)
+}
+
+/** "3 min ago" from an ISO time; null when unknown. */
+export function measuredAgo(at: string | null, now: number = Date.now()): string | null {
+  if (!at) return null
+  const min = Math.max(0, Math.floor((now - Date.parse(at)) / 60000))
+  if (!Number.isFinite(min)) return null
+  if (min < 1) return 'just now'
+  if (min < 120) return `${min} min ago`
+  return `${Math.floor(min / 60)} h ago`
+}
+
+const hhmm = (at: string) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+
+const usageColor = (v: number, soft: number | null, hard: number | null) =>
+  hard && v >= hard * 0.95 ? 'var(--red)' : soft && v >= soft ? 'var(--orange)' : 'var(--green)'
+
+export function UsageBar({ used, soft, hard, label, peak = null, peakAt = null, measuredAt = null }: {
+  used: number | null; soft: number | null; hard: number | null; label: string
+  peak?: number | null; peakAt?: string | null; measuredAt?: string | null
+}) {
+  const showPeak = peakAboveNow(used, peak) && peakAt != null
+  const peakText = showPeak ? `peak ${fmtBytes(peak!)} at ${hhmm(peakAt!)} (24 h)` : null
+  const ago = measuredAgo(measuredAt)
+  if (used == null) {
+    return <span className="am2-dim am2-small">{label}: not measured{peakText ? ` · ${peakText}` : ''}</span>
+  }
+  const top = Math.max(hard || 0, used, soft || 0, showPeak ? peak! : 0, 1)
+  const color = usageColor(used, soft, hard)
   return (
     <div style={{ margin: '4px 0 8px' }} aria-label={`${label} usage`}>
       <div className="am2-small" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <span>{label}: {fmtBytes(used)}</span>
+        <span>
+          {label}: {peakText ? <>now {fmtBytes(used)} · <span style={{ color: usageColor(peak!, soft, hard) }}>{peakText}</span></> : fmtBytes(used)}
+          {ago && <span className="am2-dim"> · measured {ago}</span>}
+        </span>
         <span className="am2-dim">soft {soft ? fmtBytes(soft) : '—'} · hard {hard ? fmtBytes(hard) : '—'}</span>
       </div>
       <div style={{ position: 'relative', height: 8, borderRadius: 4, background: 'var(--surface2)', border: '1px solid var(--border)', overflow: 'hidden' }}>
         <div style={{ width: `${Math.min(100, used / top * 100)}%`, height: '100%', background: color }} />
         {soft ? <div title="Soft limit" style={{ position: 'absolute', top: 0, bottom: 0, left: `${Math.min(100, soft / top * 100)}%`, width: 2, background: 'var(--orange)' }} /> : null}
+        {showPeak ? <div title={peakText!} style={{ position: 'absolute', top: 0, bottom: 0, left: `calc(${Math.min(100, peak! / top * 100)}% - 3px)`, width: 3, background: usageColor(peak!, soft, hard), boxShadow: '0 0 0 1px var(--surface)' }} /> : null}
       </div>
     </div>
   )
@@ -236,8 +275,10 @@ export function DiskCard({ slug, isPlatformAdmin, reload, onMsg }: { slug: strin
                 Converting: the container is stopped while its data is copied into the disk image. This card refreshes every few seconds until it finishes.
               </div>
             )}
-            <UsageBar label="Disk (/data and volumes)" used={d.used_bytes} soft={l.soft_mb * MB} hard={l.hard_mb * MB} />
-            <UsageBar label="Writable layer" used={d.layer_bytes} soft={l.layer_soft_mb * MB} hard={l.layer_hard_mb * MB} />
+            <UsageBar label="Disk (/data and volumes)" used={d.used_bytes} soft={l.soft_mb * MB} hard={l.hard_mb * MB}
+              peak={d.peak_used_bytes} peakAt={d.peak_used_at} measuredAt={d.state === 'active' && d.mounted ? null : d.measured_at} />
+            <UsageBar label="Writable layer" used={d.layer_bytes} soft={l.layer_soft_mb * MB} hard={l.layer_hard_mb * MB}
+              peak={d.peak_layer_bytes} peakAt={d.peak_layer_at} measuredAt={d.measured_at} />
             <div className="am2-small am2-dim">The container is stopped when its writable layer reaches the hard limit; a deploy or Restart starts it with a fresh layer.</div>
             {d.last_error && <div className="am2-small" style={{ color: 'var(--red)' }}>Last disk error: {d.last_error}</div>}
             {d.old_copy ? (

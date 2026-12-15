@@ -156,3 +156,41 @@ test('an image that is not mounted while a disk operation holds the env (a relea
   await disk.runDiskSweep();
   assert.deepEqual(notes.filter((n) => n.slug === 'sw-held').map((n) => n.kind), ['disk-not-mounted']);
 });
+
+test('the 24 h peak: kept when a later reading is lower, in the soft-limit mail, read back by a fresh process, replaced once 24 h old', async () => {
+  const pk = mkApp('sw-peak');
+  const dir = join(ROOT, 'apps', 'sw-peak', 'production', 'shared');
+  const peakRow = () => db.prepare("SELECT * FROM app_disk_peaks WHERE app_id = ? AND env = 'production'").get(pk.id);
+  du[dir] = 3000 * 1024;
+  notes = [];
+  await disk.runDiskSweep();
+  const first = peakRow();
+  assert.equal(first.peak_used_bytes, 3000 * MiB);
+  const mail = notes.find((n) => n.slug === 'sw-peak' && n.kind === 'disk-soft-limit');
+  assert.deepEqual([mail.d.peak_used_bytes, mail.d.peak_used_at], [3000 * MiB, new Date(first.peak_used_at).toISOString()]);
+
+  du[dir] = 12;
+  await new Promise((r) => setTimeout(r, 5));
+  await disk.runDiskSweep();
+  const second = peakRow();
+  assert.deepEqual([second.peak_used_bytes, second.peak_used_at], [3000 * MiB, first.peak_used_at], 'a lower reading replaced the peak');
+  assert.ok(second.measured_at > first.measured_at, 'measured_at did not move');
+  const st = await disk.diskState(pk, 'production');
+  assert.deepEqual([st.used_bytes, st.peak_used_bytes, st.measured_at], [12 * 1024, 3000 * MiB, new Date(second.measured_at).toISOString()]);
+
+  // A restart: a new process, fresh module state, the same database.
+  const { execFileSync } = await import('node:child_process');
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `
+    const { initDb } = await import(${JSON.stringify(new URL('../server/db.js', import.meta.url).href)});
+    initDb();
+    const { diskState } = await import(${JSON.stringify(new URL('../server/services/appDisk/index.js', import.meta.url).href)});
+    const s = await diskState({ id: ${pk.id}, slug: 'sw-peak', name: 'sw-peak' }, 'production');
+    process.stdout.write(JSON.stringify([s.used_bytes, s.peak_used_bytes, s.peak_used_at]));
+  `], { env: { ...process.env }, stdio: ['ignore', 'pipe', 'inherit'] }).toString();
+  assert.deepEqual(JSON.parse(out), [null, 3000 * MiB, new Date(first.peak_used_at).toISOString()]);
+
+  db.prepare("UPDATE app_disk_peaks SET peak_used_at = ? WHERE app_id = ? AND env = 'production'").run(Date.now() - 24 * 3600_000 - 1000, pk.id);
+  await disk.runDiskSweep();
+  const third = peakRow();
+  assert.deepEqual([third.peak_used_bytes, third.peak_used_at], [12 * 1024, third.measured_at], 'a peak older than 24 h was kept');
+});

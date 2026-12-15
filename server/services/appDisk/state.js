@@ -4,6 +4,7 @@ import log from '../../utils/logger.js';
 import { deps } from './deps.js';
 import { helperInstalled, helperJson, runHelper, helperWhy, diskBusyError } from './helper.js';
 import { getRow, setState, saveLimits, MiB } from './store.js';
+import { readPeaks } from './peaks.js';
 import { lastMeasured, isConverting, layerStopOf, clearLayerStop, takeLock, lockOf } from './cache.js';
 
 const NOT_INSTALLED = 'the disk image helper is not installed on this host (Linux only: run host hardening)';
@@ -73,6 +74,7 @@ export async function diskState(app, env) {
     enforced: false, reason: null, state, mounted: null,
     image_mb: row?.image_mb ?? null, fs_bytes: null, used_bytes: m?.used_bytes ?? null, avail_bytes: null,
     layer_bytes: m?.layer_bytes ?? null, old_copy: row?.old_copy ?? null,
+    ...readPeaks(db, app.id, env),
   };
   if (!helperInstalled()) {
     return { ...base, reason: state === 'active' ? `the disk image cannot be checked: ${NOT_INSTALLED}` : NOT_INSTALLED };

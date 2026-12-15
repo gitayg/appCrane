@@ -93,7 +93,8 @@ const call = async (method, path, headers, body) => {
 const row = (env) => db.prepare("SELECT * FROM app_disk_limits WHERE app_id = ? AND env = ?").get(APP, env);
 const audits = (prefix) => db.prepare('SELECT action, user_id, detail FROM audit_log WHERE action LIKE ? ORDER BY id').all(`${prefix}%`).map((r) => ({ action: r.action, user_id: r.user_id, ...JSON.parse(r.detail) }));
 
-const ENV_VIEW_KEYS = ['limits', 'overrides', 'state', 'enforced', 'reason', 'mounted', 'image_mb', 'fs_bytes', 'used_bytes', 'avail_bytes', 'layer_bytes', 'old_copy', 'last_error'];
+const ENV_VIEW_KEYS = ['limits', 'overrides', 'state', 'enforced', 'reason', 'mounted', 'image_mb', 'fs_bytes', 'used_bytes', 'avail_bytes', 'layer_bytes',
+  'measured_at', 'peak_used_bytes', 'peak_used_at', 'peak_layer_bytes', 'peak_layer_at', 'old_copy', 'last_error'];
 
 test('GET /disk: owner and platform admin read both envs in the EnvView shape; a plain member and an outsider are refused', async () => {
   const o = await call('GET', '/api/apps/dr/disk', key(OWNER));
@@ -304,4 +305,21 @@ test('an env on an image reports image_mb, and enforced only while the helper sa
   });
   const st = await diskState({ id: APP, slug: 'dr' }, 'sandbox');
   assert.deepEqual([st.enforced, st.mounted, st.reason], [false, false, 'the disk image is not mounted']);
+});
+
+test('GET /disk returns the 24 h peaks the sweep recorded, null when none or older than 24 h', async () => {
+  const { recordMeasurement } = await import('../server/services/appDisk/peaks.js');
+  const before = await call('GET', '/api/apps/dr/disk', key(OWNER));
+  assert.deepEqual([before.body.envs.production.measured_at, before.body.envs.production.peak_used_bytes, before.body.envs.production.peak_layer_at], [null, null, null]);
+  const t0 = Date.now() - 10 * 60_000;
+  recordMeasurement(db, APP, 'production', { used_bytes: 3649e6, layer_bytes: 5e6 }, t0);
+  recordMeasurement(db, APP, 'production', { used_bytes: 12e3, layer_bytes: 4e6 }, t0 + 5 * 60_000);
+  const p = (await call('GET', '/api/apps/dr/disk', key(OWNER))).body.envs.production;
+  assert.deepEqual(
+    [p.measured_at, p.peak_used_bytes, p.peak_used_at, p.peak_layer_bytes, p.peak_layer_at],
+    [new Date(t0 + 5 * 60_000).toISOString(), 3649e6, new Date(t0).toISOString(), 5e6, new Date(t0).toISOString()]);
+  db.prepare("UPDATE app_disk_peaks SET peak_used_at = ? WHERE app_id = ? AND env = 'production'").run(Date.now() - 25 * 3600_000, APP);
+  const old = (await call('GET', '/api/apps/dr/disk', key(OWNER))).body.envs.production;
+  assert.deepEqual([old.peak_used_bytes, old.peak_used_at, old.peak_layer_bytes], [null, null, 5e6], 'a peak older than 24 h was shown');
+  db.prepare('DELETE FROM app_disk_peaks WHERE app_id = ?').run(APP);
 });

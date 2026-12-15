@@ -176,7 +176,10 @@ export function diskLimitMail(app, env, kind, d) {
   const time = `Time: ${new Date().toISOString()}\n`;
   if (kind === 'disk-soft-limit') {
     let text = `An app's data is over its disk soft limit.\n\n${head}`;
-    text += `Used: ${MB(d.used_bytes)}\nSoft limit: ${MB(d.soft_bytes)}\nHard limit: ${MB(d.hard_bytes)}\n${time}`;
+    text += `Used: ${MB(d.used_bytes)}\n`;
+    if (d.peak_used_bytes != null) text += `Peak in the last 24 h: ${MB(d.peak_used_bytes)} at ${d.peak_used_at}\n`;
+    text += `Soft limit: ${MB(d.soft_bytes)}\nHard limit: ${MB(d.hard_bytes)}\n${time}`;
+    text += `\nUsage is measured every 5 minutes, so a short-lived burst shows in this mail and in the\n24 h peak on the app page, not necessarily in its current value.\n`;
     text += d.enforced
       ? `\nThe hard limit is enforced: this env's /data is a fixed-size disk image, and a write past\n${MB(d.hard_bytes)} fails with "no space left on device" in this app only.\n`
       : `\nThe hard limit is NOT enforced (advisory): this env is not on a disk image yet, so nothing\nstops the app from writing more. The host filesystem is shared, so an app that keeps\ngrowing can fill the disk and take every other app on this box down with it.\n`;

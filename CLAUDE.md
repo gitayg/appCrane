@@ -74,6 +74,9 @@ An app environment on a disk image (v2.149.0+) keeps its data in
 `apps/<slug>/<env>/shared`. If that `shared/` looks empty and is mode 0000, the image is
 not mounted: check `appcrane-app-disk.sh status <slug> <env>` before assuming data loss.
 Backups and `DATA_DIR` copies do not include the image files.
+The disk sweep's latest reading is in memory only (`appDisk/cache.js`); the 24 h peak per
+app env is in `app_disk_peaks` (`appDisk/peaks.js`, one upsert per env per sweep), so a
+burst the current value no longer shows is still in the Disk card and the soft-limit mail.
 
 ## Releasing: pick the version number from main
 Run `git fetch origin && npm run version:next` (add `--minor` for a feature release,
@@ -181,7 +184,9 @@ The saved token belongs to `repo_url` and to the person in `token_set_by`: never
 `deployments.package_layer_id`. Any new code path that redeploys an image deployment must pass
 `packageLayerId: <that row's package_layer_id ?? null>` to deployApp (rollbackApp, promoteApp and
 containerRecovery do): leaving it undefined means "the app's active layer for this digest", and
-null means "none". A layer is never applied to a base digest other than `base_digest`. BuildKit
+null means "none". A layer is never applied to a base digest other than `base_digest`.
+Deleting an app removes its layer images (`removeAppImages` in docker.js) before its base images,
+while the rows still exist: the rows cascade with the app, and a base with a layer on it cannot be removed. BuildKit
 refuses a custom network for RUN, so the download is a separate confined `docker run` on the
 internal network and the build is `--network none`; keep it that way. The build always runs the
 classic builder (`DOCKER_BUILDKIT=0`): the production hosts have no buildx (Docker 29.1.3,

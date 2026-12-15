@@ -1617,6 +1617,7 @@ async function pruneOldPulledImages(slug, keep) {
 export async function removeAppImages(appId, slug) {
   await pruneOldBuiltImages(slug, null, 0).catch(() => {});
   const db = getDb();
+  await removePackageLayerImages(db, appId, slug);
   const own = db.prepare("SELECT DISTINCT image_ref AS ref FROM deployments WHERE app_id = ? AND image_ref IS NOT NULL AND image_ref != ''")
     .all(appId).map(r => r.ref);
   if (!own.length) return;
@@ -1635,6 +1636,27 @@ export async function removeAppImages(appId, slug) {
   for (const ref of own) {
     const id = await idOf(ref);
     if (!id || taken.has(id)) continue;
+    try { await dockerExec(['rmi', ref]); } catch (_) {}
+  }
+}
+
+// OS-package layers (autoPatch/packageLayerStore.js) are built per app and
+// tagged appcrane-pkglayer-<slug>:<key>. They go before the base images: a base
+// with a layer built on it cannot be removed. The rows cascade with the app, so
+// this reads them first, and also lists the app's tag so a build that never
+// recorded its layer_ref is removed too.
+async function removePackageLayerImages(db, appId, slug) {
+  const refs = new Set();
+  try {
+    for (const r of db.prepare("SELECT layer_ref FROM image_package_layers WHERE app_id = ? AND layer_ref IS NOT NULL AND layer_ref != ''").all(appId)) refs.add(r.layer_ref);
+  } catch (_) {}
+  const repo = `appcrane-pkglayer-${String(slug).toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
+  try {
+    const out = await dockerExec(['images', '--filter', `reference=${repo}:*`, '--format', '{{.Repository}}:{{.Tag}}'], { timeout: 10000 });
+    for (const line of String(out || '').split('\n').map((l) => l.trim()).filter(Boolean)) refs.add(line);
+  } catch (_) {}
+  for (const ref of refs) {
+    if (!ref.startsWith('appcrane-pkglayer-')) continue;
     try { await dockerExec(['rmi', ref]); } catch (_) {}
   }
 }
