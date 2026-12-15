@@ -325,6 +325,14 @@ test('catalogue login made certificate-required: deploy mounts the cert and inje
     secureLogin: async () => { throw new Error('server down'); },
   }), /Securing the managed postgres database login failed: server down/);
 
+  // A key that could not be handed to the image's uid is named in the deploy log.
+  const warned = [];
+  await deployer.injectManagedDbForEnv({
+    app, env: 'production', runtimeEnvVars: {}, appendLog: (l) => warned.push(l),
+    secureLogin: async () => ({ applied: true, certRequired: true, mounts: [mount], tls: { required: true }, keyWarnings: ['libpq-based clients will fail'] }),
+  });
+  assert.ok(warned.includes('WARNING: managed postgres database: libpq-based clients will fail'), warned.join('\n'));
+
   // Still best-effort for a catalogue login that is password-only.
   getDb().prepare('UPDATE managed_databases SET client_cert_required = 0').run();
   const lines = [];

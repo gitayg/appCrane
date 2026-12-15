@@ -341,6 +341,7 @@ async function mountUndeclaredCertLogins(app, env, scope, runtimeEnvVars, claime
       throw new Error(`Checking the managed ${row.engine} database login's certificate requirement failed: ${e.message}`);
     }
     if (!got.required) continue;
+    for (const w of got.keyWarnings || []) appendLog(`WARNING: managed ${row.engine} database: ${w}`);
     if (!got.enforced) {
       recordCertProblem(row, 'not_enforced', { env });
       appendLog(`WARNING: managed ${row.engine} database ${row.db_name}: AppCrane's record says the login ${row.db_user} requires a client certificate, `
@@ -454,6 +455,7 @@ export async function injectManagedDbForEnv({
       const secured = await secureLogin(scope, resolved.needs.engine, { certRequired, prepareTls, image });
       mounts = secured.mounts || [];
       tls = secured.tls || null;
+      for (const w of secured.keyWarnings || []) appendLog(`WARNING: managed ${resolved.needs.engine} database: ${w}`);
       if (secured.applied && secured.certRequired) {
         appendLog(`Managed ${resolved.needs.engine} database: TLS and this app's own client certificate are required; mounted read-only at ${mounts[0]?.container || '(none)'}`);
       } else if (secured.applied && secured.tlsRequired) {
@@ -505,6 +507,7 @@ export async function injectManagedDbForEnv({
         const appLogin = await ensureAppLogin(scope, engine, { enabled: Boolean(needs.app_url_env), image });
         if (appLogin) {
           mounts = [...mounts, ...appLogin.mounts];
+          for (const w of appLogin.keyWarnings || []) appendLog(`WARNING: managed ${engine} database (DML-only login): ${w}`);
           Object.assign(extra, buildSecondLoginEnv(needs.app_url_env, appLogin.creds, 'APP'));
           appendLog(`Managed ${engine} database: DML-only login ${appLogin.creds.username} (no CREATE/ALTER/DROP) injected as ${needs.app_url_env}`);
         }
@@ -535,6 +538,7 @@ export async function injectManagedDbForEnv({
         const peer = await sandboxPeerAccess(app.id, engine, { image });
         if (peer) {
           mounts = [...mounts, ...peer.mounts];
+          for (const w of peer.keyWarnings || []) appendLog(`WARNING: managed ${engine} database (sandbox URL copy): ${w}`);
           Object.assign(extra, buildSecondLoginEnv(needs.sandbox_url_env, peer.creds, 'SANDBOX'));
           appendLog(`Managed ${engine} database: the sandbox database's URL is injected into production as ${needs.sandbox_url_env} (sandbox never receives production's)`);
         } else {

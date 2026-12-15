@@ -210,3 +210,14 @@ dumped before the sandbox deploy (sandbox shares production's by default), and e
 back and restores them through `runWithAppStopped`, after dumping the state it replaces. With dual
 approval on and a shared database the run refuses before touching anything. Tags are listed only
 through `runtimeRegistry.guardedFetch` + pinnedFetch; never plain fetch.
+
+## Managed database client keys when AppCrane is not root (server/services/clientKeyOwner.js)
+libpq (psycopg, Ruby pg, PHP pgsql) refuses a client key with group or world bits, whoever owns it, so a 0444
+`client.key` breaks every libpq app. Deploys write login files through `dbCerts.writeClientFilesForOwner`: as root
+it chowns directly; otherwise it stages the key and pem, a HELPER_IMAGE container (root, CHOWN + FOWNER only, no
+network, read-only rootfs, only that client directory mounted) chmods 0400 and chowns them to the image's uid:gid,
+a second one running AS that uid:gid with no capabilities checks owner, 0400 and readable, and only then are they
+renamed into place. Docker Desktop refuses the chown on a bind mount but shows files as owned by the reader, so the
+check passes there. A failed check or missing helper image falls back to 0444 with a `WARNING:` deploy log line;
+never fail the deploy for it. The directory stays AppCrane's, so renewal (rename) and removal (unlink) still work.
+Never call `certs.writeClientFiles` from a deploy path (`test/managed-db-client-key-owner.test.js` checks managedDb.js).

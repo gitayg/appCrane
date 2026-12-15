@@ -2666,6 +2666,7 @@ export async function secureLogin(scope, engine, { certRequired = false, prepare
     tlsPrepared: prepare,
     tls: requireCert || requireTls ? tlsFor(fresh) : (prepare ? caOnlyTls(true) : null),
     mounts: files ? [clientMountFor(fresh, files.hostDir)] : [],
+    keyWarnings: files?.warning ? [files.warning] : [],
   };
 }
 
@@ -2698,7 +2699,7 @@ async function writeLoginFiles(row, { image = null, resolveOwner = certs.resolve
   const isRedis = row.engine === 'redis';
   const cert = isRedis ? certs.ensureRedisClientCert(row.db_name, row.db_user) : certs.ensureClientCert(row.db_user);
   const owner = await resolveOwner(image);
-  return certs.writeClientFiles(row.db_user, cert, owner, { prefix: isRedis ? certs.REDIS_CLIENT_PREFIX : '' });
+  return certs.writeClientFilesForOwner(row.db_user, cert, owner, { prefix: isRedis ? certs.REDIS_CLIENT_PREFIX : '' });
 }
 
 /**
@@ -2754,7 +2755,7 @@ export async function certMountIfEnforced(scope, engine, { image = null, resolve
   if (!row || row.client_cert_required !== 1) return { required: false, enforced: false, row: row || null, mounts: [], tls: null };
   if (!(await engineEnforcesCert(row, o))) return { required: true, enforced: false, row, mounts: [], tls: null };
   const files = await writeLoginFiles(row, { image, resolveOwner });
-  return { required: true, enforced: true, row, mounts: [clientMountFor(row, files.hostDir)], tls: tlsFor(row) };
+  return { required: true, enforced: true, row, mounts: [clientMountFor(row, files.hostDir)], tls: tlsFor(row), keyWarnings: files.warning ? [files.warning] : [] };
 }
 
 /**
@@ -2841,10 +2842,12 @@ export async function ensureAppLogin(scope, engine, {
 
   let tls = null;
   const mounts = [];
+  const keyWarnings = [];
   if (certRequired) {
     const cert = certs.ensureClientCert(appUser);
     const owner = await resolveOwner(image);
-    const files = certs.writeClientFiles(appUser, cert, owner, { mountPath: certs.APP_CLIENT_MOUNT_PATH });
+    const files = await certs.writeClientFilesForOwner(appUser, cert, owner, { mountPath: certs.APP_CLIENT_MOUNT_PATH });
+    if (files.warning) keyWarnings.push(files.warning);
     tls = { required: true, x509: false, ...files.files };
     mounts.push({ host: files.hostDir, container: certs.APP_CLIENT_MOUNT_PATH, readOnly: true });
   }
@@ -2858,7 +2861,7 @@ export async function ensureAppLogin(scope, engine, {
     password,
     ...(tls ? { tls } : {}),
   };
-  return { creds, mounts };
+  return { creds, mounts, keyWarnings };
 }
 
 /**
@@ -2942,11 +2945,12 @@ export async function sandboxPeerAccess(appId, engine, {
   const fresh = rowFor(scope, engine);
   const cert = certs.ensureClientCert(fresh.db_user);
   const owner = await resolveOwner(image);
-  const files = certs.writeClientFiles(fresh.db_user, cert, owner, { peer: true, mountPath: certs.SANDBOX_PEER_MOUNT_PATH });
+  const files = await certs.writeClientFilesForOwner(fresh.db_user, cert, owner, { peer: true, mountPath: certs.SANDBOX_PEER_MOUNT_PATH });
   const conn = connectionWithoutTls(fresh, serverRow(engine)?.host_port || ENGINES[engine].defaultPort);
   return {
     creds: { ...conn, tls: { required: true, x509: false, ...files.files } },
     mounts: [{ host: files.hostDir, container: certs.SANDBOX_PEER_MOUNT_PATH, readOnly: true }],
+    keyWarnings: files.warning ? [files.warning] : [],
   };
 }
 

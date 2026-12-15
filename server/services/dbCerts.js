@@ -59,17 +59,23 @@
  *     them can be reached by path at all.
  *   - other app containers: the directory is bind-mounted into exactly one
  *     container; no other container has a path to it.
- *   - the owning app's process, which must read it: when AppCrane runs as root
- *     (the production install), the key is chowned to the image's runtime
- *     uid:gid and set 0400, which is also what libpq demands of a key file
- *     ("must be u=rw (0600) or less"). When AppCrane is NOT root it cannot
- *     chown, and a 0400 file owned by AppCrane's uid would be unreadable to the
- *     app's uid on Linux — so the files are 0444 instead and the two 0700
- *     parents plus the single mount carry the boundary. libpq refuses such a
- *     key; node-postgres, mysql2, mongodb and ioredis do not check. Measured on
- *     Docker Desktop: it remaps bind-mount ownership to the reading uid, so
- *     there a 0400 file is readable by any container uid and the distinction
- *     only matters on native Linux.
+ *   - the owning app's process, which must read it: the key is 0400 and owned
+ *     by the image's runtime uid:gid, which is what libpq demands ("must be
+ *     u=rw (0600) or less if owned by the current user, or u=rw,g=r (0640) or
+ *     less if owned by root"). Root AppCrane chowns it directly. A non-root
+ *     AppCrane (the OPSWAT hosts run it as a normal user) cannot, so
+ *     writeClientFilesForOwner stages the key files and has a confined helper
+ *     container of the pinned HELPER_IMAGE chmod and chown them
+ *     (services/clientKeyOwner.js), then renames them into place. The
+ *     directory stays AppCrane's, so renewal (rename over) and removal
+ *     (unlink) still work on a key AppCrane no longer owns.
+ *     Only when that is impossible (no owner resolved, or the helper failed)
+ *     are the keys 0444, with the 0700 parents and the single mount as the
+ *     boundary. libpq REFUSES such a key, owned by any uid (measured with
+ *     psycopg 3: "has group or world access"), so the deploy log says so;
+ *     node-postgres, mysql2, mongodb and ioredis do not check. Docker Desktop
+ *     remaps bind-mount ownership to the reading uid, so there a key that
+ *     is 0400 works for any container uid and 0444 still fails libpq.
  */
 
 import crypto from 'crypto';
@@ -78,6 +84,8 @@ import { promisify } from 'util';
 import { join, resolve } from 'path';
 import { mkdirSync, writeFileSync, renameSync, chmodSync, chownSync, rmSync, existsSync, readFileSync, lstatSync, readdirSync, unlinkSync, rmdirSync } from 'fs';
 import { getDb } from '../db.js';
+import log from '../utils/logger.js';
+import { handOverClientKeys } from './clientKeyOwner.js';
 import { encrypt, decrypt } from './encryption.js';
 import * as pki from './dbPki.js';
 
@@ -514,7 +522,8 @@ export function writeServerFile(engine, file, body) {
  *
  * `owner` is the image's runtime { uid, gid } (resolveImageOwner) or null.
  * With an owner and root privileges: key 0400 owned by that uid. Otherwise
- * 0444 — see the header for why that is still bounded.
+ * 0444, which libpq refuses: deploys call writeClientFilesForOwner, which
+ * hands the key over through a helper when AppCrane is not root.
  *
  * Returns the host directory to bind-mount and the container paths.
  */
@@ -540,6 +549,57 @@ export function writeClientFiles(login, cert, owner = null, { prefix = '', peer 
     chowned: canChown,
     files: clientFilePaths(prefix, mountPath),
   };
+}
+
+const isRoot = () => typeof process.getuid === 'function' && process.getuid() === 0;
+
+/**
+ * writeClientFiles for a deploy: also when AppCrane is NOT root, the key files
+ * end up 0400 and owned by `owner` (the image's runtime uid:gid), through the
+ * confined helper in clientKeyOwner.js. The key and pem are staged under a
+ * temporary name, handed over, then renamed into place, so a running app sees
+ * the old key or the new one, never a 0444 or unreadable one in between.
+ *
+ * If the hand-over fails (no Docker, the helper image cannot be pulled) the
+ * staged files are removed and the keys are written 0444 as before; the
+ * result carries `warning`, which the deploy log shows, because libpq-based
+ * clients refuse that key. Never throws for that.
+ */
+export async function writeClientFilesForOwner(login, cert, owner = null, opts = {}, { handOver = handOverClientKeys } = {}) {
+  if (!owner || isRoot()) return writeClientFiles(login, cert, owner, opts);
+  const { prefix = '', peer = false, mountPath = CLIENT_MOUNT_PATH } = opts;
+  if (prefix !== '' && prefix !== REDIS_CLIENT_PREFIX) throw new Error(`dbCerts: bad client file prefix ${JSON.stringify(prefix)}`);
+  if (peer && prefix !== '') throw new Error('dbCerts: a peer copy carries the SQL client certificate only');
+  const dir = peer ? peerTlsDir(login) : clientTlsDir(login);
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o755);
+  atomicWrite(join(dir, 'ca.crt'), cert.ca.certPem, 0o444);
+  atomicWrite(join(dir, `${prefix}client.crt`), cert.certPem, 0o444);
+
+  const tag = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const keys = [[`${prefix}client.key`, cert.keyPem], [`${prefix}client.pem`, cert.certPem + cert.keyPem]]
+    .map(([name, body]) => ({ name, body, staged: `${name}.tmp-${tag}` }));
+  const result = { hostDir: dir, files: clientFilePaths(prefix, mountPath) };
+  try {
+    for (const k of keys) {
+      writeFileSync(join(dir, k.staged), k.body, { mode: 0o400 });
+      chmodSync(join(dir, k.staged), 0o400);
+    }
+    // chownError with a passing check: Docker Desktop, which refuses chown on
+    // a bind mount but shows the file as owned by whichever uid reads it.
+    const handed = await handOver({ dir, owner, files: keys.map((k) => k.staged) });
+    for (const k of keys) renameSync(join(dir, k.staged), join(dir, k.name));
+    return { ...result, keyMode: 0o400, chowned: !handed?.chownError, via: 'helper' };
+  } catch (e) {
+    // The directory is AppCrane's, so a staged file is unlinked whoever owns it.
+    for (const k of keys) unlinkIfFile(join(dir, k.staged));
+    for (const k of keys) atomicWrite(join(dir, k.name), k.body, 0o444);
+    const warning = `could not give ${prefix}client.key to the image's uid ${owner.uid}:${owner.gid} (${e.message}), so it is 0444. `
+      + 'libpq-based clients (Python psycopg, Ruby pg, PHP pgsql, psql) refuse a key with group or world access and will fail to connect; '
+      + 'node-postgres, mysql2, mongodb and ioredis do not check.';
+    log.warn(`dbCerts: ${login}: ${warning}`);
+    return { ...result, keyMode: 0o444, chowned: false, via: 'fallback', warning };
+  }
 }
 
 /** True when the host files exist and match the stored certificate. */
