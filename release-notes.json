@@ -1,4 +1,9 @@
 {
+  "2.175.0": [
+    "Image auto-patch now e-mails the app's owners once per run outcome (applied, applied in sandbox only, awaiting approval, rolled back, back to a person), like dependency auto-patch: the mail names the tag move or the OS packages upgraded, the advisories the sandbox rescan found gone and those still reported, and what a person must do.",
+    "Image auto-patch runs are listed in Settings, Security, Image auto-patch and on the app's Manage page, with the method (tag move or OS packages) and the advisories fixed and remaining.",
+    "On an image app's Manage page the auto-patch card describes image auto-patch and no longer shows the npm note about repositories AppCrane hosts."
+  ],
   "2.174.5": [
     "The GitHub credential alert mails (FAILING, UNREACHABLE and RECOVERED) now list the apps the credential affects: the managed apps whose repository is on GitHub for the service account, the apps attached to the installation for a GitHub App. When none is affected, the mail says so and why."
   ],

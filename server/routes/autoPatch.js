@@ -7,7 +7,7 @@ import { getPolicy, setPolicy, effectiveForApp, setAppOptOut } from '../services
 import { usesLocalRepo } from '../services/managedRepo.js';
 import { getRuntimePolicy, setRuntimePolicy, recentRuntimeRuns } from '../services/autoPatch/runtimePolicy.js';
 import { latestSurvey } from '../services/autoPatch/runtimeWorker.js';
-import { latestSurvey as latestImageSurvey, recentImageRuns } from '../services/autoPatch/imageWorker.js';
+import { latestSurvey as latestImageSurvey, recentImageRuns, appImageRuns } from '../services/autoPatch/imageWorker.js';
 
 const router = Router();
 
@@ -27,13 +27,15 @@ router.put('/auto-patch/policy', requireAuth, requirePlatformAdmin, (req, res) =
 });
 
 function appView(db, app, user) {
-  let inScope = false;
-  try { inScope = usesLocalRepo(app); } catch (_) { inScope = false; }
+  const isImage = app.source_type === 'image';
+  let inScope = isImage;
+  if (!isImage) { try { inScope = usesLocalRepo(app); } catch (_) { inScope = false; } }
   const eff = effectiveForApp(db, app);
   const role = isPlatformAdmin(user) ? 'platform_admin' : roleForUserOnApp(user, app);
   const lockedByAdmin = !!eff.override?.opted_out && eff.override.set_by_role === 'platform_admin';
   return {
     in_scope: inScope,
+    source: isImage ? 'image' : 'repo',
     enabled: inScope && eff.enabled,
     reason: inScope ? eff.reason : 'only apps whose repository is hosted by AppCrane are auto-patched',
     platform_enabled: eff.policy.enabled,
@@ -44,10 +46,11 @@ function appView(db, app, user) {
     runs: db.prepare(`SELECT id, request_id, advisory_id, package, from_version, to_version, status, reason, json_extract(classification_json, '$.why') AS why,
       sandbox_deployment_id, production_deployment_id, started_at, finished_at FROM auto_patch_runs
       WHERE app_id = ? AND status != 'ineligible' ORDER BY id DESC LIMIT 10`).all(app.id),
+    image_runs: appImageRuns(db, app.id),
   };
 }
 
-/** GET /api/apps/:slug/auto-patch — the app's effective setting and recent runs. */
+/** GET /api/apps/:slug/auto-patch — the app's effective setting, recent dependency runs and recent image runs. */
 router.get('/apps/:slug/auto-patch', requireAuth, requireAppAccess, (req, res) => {
   res.json(appView(getDb(), req.appRow, req.user));
 });

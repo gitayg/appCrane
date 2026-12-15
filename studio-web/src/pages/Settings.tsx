@@ -48,6 +48,7 @@ import { ClassificationPolicyCard } from '../components/intake/ClassificationPol
 import { AutoPatchPolicyCard } from '../components/autoPatch/AutoPatchPolicyCard'
 import { VulnAlertsCard } from '../components/vulnAlerts/VulnAlertsCard'
 import { RuntimePatchCard } from '../components/autoPatch/RuntimePatchCard'
+import { ImagePatchCard } from '../components/autoPatch/ImagePatchCard'
 import { AppIsolationCard } from '../components/AppIsolationCard'
 import { AppDisksCard } from '../components/AppDisksCard'
 import { ContainerRuntimeCard } from '../components/containerRuntime/ContainerRuntimeCard'
@@ -1534,7 +1535,7 @@ export function Settings() {
       {panel('account', <AccountTab />)}
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
-      {panel('security', <><ProCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
+      {panel('security', <><ProCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}

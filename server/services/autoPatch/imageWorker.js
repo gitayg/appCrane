@@ -49,6 +49,7 @@
 // needed.
 //
 // No live production release: sandbox only (sandboxOnly.js), 'applied_sandbox'.
+// Owners get one e-mail per run outcome (imageMail.js), as for dependency runs.
 // One run per app at a time (partial unique index), and one run per
 // (app, advisory set, image the environment ran).
 
@@ -58,6 +59,7 @@ import { join, resolve } from 'path';
 import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
 import { logAudit } from '../../middleware/audit.js';
+import { sendImagePatchMail } from './imageMail.js';
 import { trackJob, jobStarted, setJobDetail } from '../jobHealth.js';
 import { classifyAdvisory } from './classify.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
@@ -326,6 +328,7 @@ function finish(db, app, run, outcome, now = Date.now()) {
     db.prepare("UPDATE enhancement_requests SET status = 'done', done_note = ? WHERE id = ? AND status != 'done'")
       .run(`Closed automatically: ${status === 'applied' ? 'production' : 'sandbox'} now runs ${run.to_ref}${status === 'applied' ? '' : `; ${NO_PRODUCTION}`}.`, run.request_id);
   }
+  sendImagePatchMail(db, app, run);
   return run;
 }
 
@@ -513,7 +516,7 @@ async function execute(db, app, row, run, d) {
   const toRef = fix.label;
   // A retried run starts a new snapshot; the previous one (and the state it
   // kept before its restore) stays on disk.
-  update(db, run, { to_ref: toRef, method: fix.method, db_snapshot_json: null });
+  update(db, run, { to_ref: toRef, method: fix.method, db_snapshot_json: null, fixed_json: null, remaining_json: null });
 
   const late = await transientBlock(db, app, d);
   if (late) throw defer(`${late}; will retry`);
@@ -569,6 +572,7 @@ async function execute(db, app, row, run, d) {
   const present = new Set(after.flatMap((f) => f.ids || []));
   const target = fix.advisories;
   const gone = target.filter((id) => !present.has(id));
+  update(db, run, { fixed_json: JSON.stringify(gone), remaining_json: JSON.stringify(target.filter((id) => present.has(id))) });
   let added;
   try { added = await addedFindings(row.findings, after, d); } catch (e) { throw await back(`the advisories ${toRef} adds could not be classified (${e.message})`); }
   if (added.bad.length) {
@@ -750,9 +754,22 @@ export function recoverInterruptedRuns(db) {
   return rows.length;
 }
 
+const RUN_COLUMNS = `p.id, p.env, p.status, p.reason, p.from_ref, p.to_ref, COALESCE(p.method, 'tag') AS method, p.advisory_kind,
+  p.advisories_json, p.fixed_json, p.remaining_json, p.started_at, p.finished_at`;
+const viewRun = ({ advisories_json, fixed_json, remaining_json, ...r }) => {
+  const ids = (j) => { try { const v = JSON.parse(j || 'null'); return Array.isArray(v) ? v : null; } catch { return null; } };
+  return { ...r, advisories: ids(advisories_json) || [], fixed: ids(fixed_json), remaining: ids(remaining_json) };
+};
+
 export function recentImageRuns(db, limit = 20) {
-  return db.prepare(`SELECT p.id, a.slug, p.status, p.reason, p.from_ref, p.to_ref, p.advisory_kind, p.started_at, p.finished_at
-    FROM image_patch_runs p JOIN apps a ON a.id = p.app_id ORDER BY p.id DESC LIMIT ?`).all(limit);
+  return db.prepare(`SELECT ${RUN_COLUMNS}, a.slug FROM image_patch_runs p JOIN apps a ON a.id = p.app_id
+    WHERE p.status != 'ineligible' ORDER BY p.id DESC LIMIT ?`).all(limit).map(viewRun);
+}
+
+/** The app's recent image runs, for its Manage page. */
+export function appImageRuns(db, appId, limit = 10) {
+  return db.prepare(`SELECT ${RUN_COLUMNS} FROM image_patch_runs p
+    WHERE p.app_id = ? AND p.status != 'ineligible' ORDER BY p.id DESC LIMIT ?`).all(appId, limit).map(viewRun);
 }
 
 let lastSurvey = { at: null, rows: [] };

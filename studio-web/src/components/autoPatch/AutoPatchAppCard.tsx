@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { runStatusLabel } from './runStatus'
+import { ImagePatchRuns, type ImageRun } from './ImagePatchRuns'
 
 interface Run {
   id: number
@@ -16,6 +17,7 @@ interface Run {
 
 interface Resp {
   in_scope: boolean
+  source?: 'image' | 'repo'
   enabled: boolean
   reason: string
   platform_enabled: boolean
@@ -24,6 +26,7 @@ interface Resp {
   opted_out_by_role: 'owner' | 'platform_admin' | null
   can_change: boolean
   runs: Run[]
+  image_runs?: ImageRun[]
 }
 
 const dim = { fontSize: '.75rem', color: 'var(--dim)' }
@@ -62,14 +65,25 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
   return (
     <div className="am-card">
       <h3 style={{ marginBottom: 6 }}>Security auto-patch</h3>
-      <p style={{ ...dim, margin: '0 0 8px' }}>
-        On by default. When the dependency scan finds a remote-code-execution advisory, or one rated high or
-        critical severity, with a published fix,
-        AppCrane bumps only that package in package-lock.json, deploys it to sandbox, runs the release check
-        and promotes it to production without waiting for a person. Production is rolled back if its health
-        check fails. An app with no live production release is fixed in sandbox only, and nothing is promoted. Medium and low advisories, and any fix where a guardrail does not hold, stay with a person.
-        Owners get an e-mail for each one.
-      </p>
+      {d.source === 'image' ? (
+        <p style={{ ...dim, margin: '0 0 8px' }}>
+          On by default. When the image scan finds a remote-code-execution advisory, or one rated high or
+          critical severity, with a published fix, AppCrane moves the app to a newer tag of the same image or,
+          when no tag fixes it, adds a layer with the fixed OS packages. It deploys that to sandbox, rescans,
+          and promotes it to production only when every targeted advisory is gone; otherwise it reverts.
+          An app with no live production release is fixed in sandbox only. Medium and low advisories, and any
+          fix where a guardrail does not hold, stay with a person. Owners get an e-mail for each one.
+        </p>
+      ) : (
+        <p style={{ ...dim, margin: '0 0 8px' }}>
+          On by default. When the dependency scan finds a remote-code-execution advisory, or one rated high or
+          critical severity, with a published fix,
+          AppCrane bumps only that package in package-lock.json, deploys it to sandbox, runs the release check
+          and promotes it to production without waiting for a person. Production is rolled back if its health
+          check fails. An app with no live production release is fixed in sandbox only, and nothing is promoted. Medium and low advisories, and any fix where a guardrail does not hold, stay with a person.
+          Owners get an e-mail for each one.
+        </p>
+      )}
       {!d.in_scope ? (
         <div style={dim}>{d.reason}.</div>
       ) : (
@@ -81,7 +95,7 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
           </label>
           <div style={{ ...dim, marginTop: 6 }}>
             {d.enabled ? `On. A fixed version is applied once it has been on the registry for ${d.cooldown_hours}h.` : `Off: ${d.reason}.`}
-            {' '}Only npm (package-lock.json, at the root or in a subfolder such as client/) is auto-patched.
+            {d.source !== 'image' && ' Only npm (package-lock.json, at the root or in a subfolder such as client/) is auto-patched.'}
             {d.opted_out_by_role === 'platform_admin' && !d.can_change ? ' A platform admin turned this off; only a platform admin can turn it back on.' : ''}
             {!d.can_change && d.opted_out_by_role !== 'platform_admin' ? ' The owner or a platform admin can change this.' : ''}
           </div>
@@ -95,6 +109,12 @@ export function AutoPatchAppCard({ slug, reload, onMsg }: {
               ))}
             </ul>
           )}
+        </>
+      )}
+      {d.image_runs && d.image_runs.length > 0 && (
+        <>
+          {d.source !== 'image' && <div style={{ ...dim, marginTop: 10 }}>Image auto-patch: newer tag of the image, or an OS-package layer on it.</div>}
+          <ImagePatchRuns runs={d.image_runs} />
         </>
       )}
     </div>

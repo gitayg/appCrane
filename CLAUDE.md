@@ -210,6 +210,8 @@ dumped before the sandbox deploy (sandbox shares production's by default), and e
 back and restores them through `runWithAppStopped`, after dumping the state it replaces. With dual
 approval on and a shared database the run refuses before touching anything. Tags are listed only
 through `runtimeRegistry.guardedFetch` + pinnedFetch; never plain fetch.
+Owners are mailed by `imageMail.js` from `finish()`, same outcomes, recipients and per-(run, status, owner) idempotency key as `mail.js`;
+a new image run status needs its HEADLINE there and `runStatus.ts`. `fixed_json` / `remaining_json` (migration 341) are written after the sandbox rescan.
 
 ## Managed database client keys when AppCrane is not root (server/services/clientKeyOwner.js)
 libpq (psycopg, Ruby pg, PHP pgsql) refuses a client key with group or world bits, whoever owns it, so a 0444

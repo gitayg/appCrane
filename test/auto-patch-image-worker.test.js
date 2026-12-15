@@ -47,7 +47,7 @@ function seedLive(env, digest) {
     .run(appId, env, digest, `${REPO}@${digest}`).lastInsertRowid);
 }
 function reset({ production = true } = {}) {
-  for (const t of ['image_package_layers', 'image_patch_runs', 'enhancement_comments', 'enhancement_requests', 'audit_log', 'deployments', 'health_state', 'app_auto_patch', 'promotion_requests', 'app_production_approval', 'app_settings']) db.prepare(`DELETE FROM ${t}`).run();
+  for (const t of ['email_queue', 'image_package_layers', 'image_patch_runs', 'enhancement_comments', 'enhancement_requests', 'audit_log', 'deployments', 'health_state', 'app_auto_patch', 'promotion_requests', 'app_production_approval', 'app_settings']) db.prepare(`DELETE FROM ${t}`).run();
   db.prepare("DELETE FROM settings WHERE key = 'auto_approve_rce_fixes'").run();
   db.prepare('UPDATE apps SET image_ref = ? WHERE id = ?').run(`${REPO}:26.05.4`, appId);
   ids = { prod: production ? seedLive('production', D_OLD) : null, sandbox: seedLive('sandbox', D_OLD) };
@@ -148,6 +148,13 @@ test('happy path: snapshot, sandbox on the newer tag, rescan, release check, pro
   assert.equal(req.status, 'done');
   assert.equal(req.kind, 'image-patch');
   assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE action = 'change.auto_approved'").get().n, 1);
+  assert.deepEqual(JSON.parse(run.fixed_json), ['CVE-2026-0001', 'CVE-2026-0002']);
+  assert.deepEqual(JSON.parse(run.remaining_json), []);
+  const mail = db.prepare("SELECT to_email, subject, body_text FROM email_queue WHERE source = 'image-patch'").all();
+  assert.equal(mail.length, 1, 'one e-mail to the owner');
+  assert.equal(mail[0].to_email, 'olga@acme.test');
+  assert.match(mail[0].subject, /Moved linuxserver\/bookstack:26\.05\.4 → linuxserver\/bookstack:26\.09\.3 in production/);
+  assert.match(mail[0].body_text, /Gone after the fix \(2\): CVE-2026-0001, CVE-2026-0002/);
 });
 
 test('sandbox fails its health check: sandbox rolled back, database restored, app keeps its tag, production untouched', async () => {
@@ -345,6 +352,13 @@ test('layer: the rescan still reports an advisory the layer was for: reverted, l
   assert.equal(calls.promote.length, 0);
   assert.equal(layerRow().status, 'retired');
   assert.deepEqual(calls.rmi, ['appcrane-pkglayer-bookstack:k'], 'a retired layer nothing runs is removed');
+  const run = lastRun();
+  assert.deepEqual(JSON.parse(run.remaining_json), ['CVE-2026-0001']);
+  const mail = db.prepare("SELECT subject, body_text FROM email_queue WHERE source = 'image-patch'").all();
+  assert.equal(mail.length, 1);
+  assert.match(mail[0].subject, /Image auto-patch did not fix .*: back to you/);
+  assert.match(mail[0].body_text, /Method: OS-package layer on the same image/);
+  assert.match(mail[0].body_text, /Still reported \(1\): CVE-2026-0001/);
 });
 
 test('layer: refused (a repository not on the mirror list) goes to a person before anything is deployed', async () => {
