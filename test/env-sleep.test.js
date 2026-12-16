@@ -105,7 +105,8 @@ test('bounds: idle 10-1440 minutes and inactive 7-365 days, 0 is off', () => {
 test('sandbox sleeps after its idle minutes; production never takes the minutes rule', async () => {
   const app = mkApp('idle-a');
   up(app);
-  policy.setAppPolicy(db, app.id, { sandbox_idle_minutes: 15 }, null);
+  // inactive_days 0: the platform default (7, migration 342) would stop production by the days rule.
+  policy.setAppPolicy(db, app.id, { sandbox_idle_minutes: 15, inactive_days: 0 }, null);
   activity.noteRequest(app.id, 'sandbox', null, T0);
   activity.noteRequest(app.id, 'production', null, T0);
   await run(T0 + 14 * MIN);
@@ -144,7 +145,7 @@ test('a headless app is never put to sleep: AppCrane cannot see its requests', a
   assert.equal(stops(`appcrane-${app.slug}-production`), 0);
 });
 
-test('production sleeps only after N days with no request and no deploy, and owners are e-mailed once', async () => {
+test('production sleeps only after N days without visitors; nobody is e-mailed, the env carries a note and an audit row', async () => {
   const owner = mkUser('prod-owner');
   const app = mkApp('quiet-prod');
   db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(app.id, owner.id);
@@ -159,9 +160,14 @@ test('production sleeps only after N days with no request and no deploy, and own
   await run(T0 + 8 * DAY);
   await run(T0 + 9 * DAY);
   const mails = db.prepare("SELECT to_email, subject FROM email_queue WHERE app_id = ? AND env = 'production'").all(app.id);
-  assert.equal(mails.length, 1, `expected one owner mail, got ${mails.length}`);
-  assert.equal(mails[0].to_email, owner.email);
-  assert.match(mails[0].subject, /asleep after 7 days/);
+  assert.equal(mails.length, 0, `idle reclaim sends no e-mail, got ${mails.length}`);
+  const { idleReclaimNote } = await import('../server/services/envSleepState.js');
+  const slept = sleepRow(db, app.id, 'production');
+  assert.equal(idleReclaimNote(slept), `Stopped after 7 days without visitors on ${slept.slept_at.slice(0, 10)}. It starts again on the next visit.`);
+  const audit = db.prepare("SELECT detail FROM audit_log WHERE app_id = ? AND action = 'env-sleep'").all(app.id);
+  assert.equal(audit.length, 1);
+  assert.match(audit[0].detail, /"reason":"inactive"/);
+  assert.match(audit[0].detail, /"inactive_days":7/);
 });
 
 test('a deploy resets the inactivity clock', async () => {

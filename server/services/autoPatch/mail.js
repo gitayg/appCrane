@@ -1,9 +1,11 @@
 // One e-mail to each owner per auto-patch outcome: applied, applied in sandbox
 // only (no production release), awaiting approval, rolled back, or
-// handed back to the human flow. Idempotent on (app, run, outcome, recipient).
+// handed back to the human flow. A run that failed in production (rolled back,
+// or not rolled back) also mails the active platform admins (mailRecipients.js).
+// Idempotent on (app, run, outcome, recipient).
 
 import { enqueueEmail } from '../emailQueue.js';
-import { appOwners } from '../memoryAdmissionMail.js';
+import { patchMailRecipients, OWNER_FOOTER, ADMIN_FOOTER } from './mailRecipients.js';
 import { requestUrl } from '../vulnRequests.js';
 import { bulletList, renderBrandedEmail } from '../mail/brandedLayout.js';
 import { POLICY_NAME } from './policy.js';
@@ -45,7 +47,7 @@ export function advisoryPhrase(cls) {
   return 'a security advisory';
 }
 
-export function autoPatchMail(app, run, { preExisting = [] } = {}) {
+export function autoPatchMail(app, run, { preExisting = [], asAdmin = false } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
   const cls = runClassification(run);
   const lines = [
@@ -77,24 +79,26 @@ export function autoPatchMail(app, run, { preExisting = [] } = {}) {
     intro,
     bodyHtml: bulletList(lines),
     cta: run.request_id ? { label: 'Open the request', url: requestUrl(run.request_id) } : null,
-    footer: 'You receive this as an owner of the app. Owners and platform admins can turn auto-patch off on the app\'s Manage page.',
+    footer: asAdmin ? ADMIN_FOOTER : OWNER_FOOTER,
   });
   return { subject, text, html };
 }
 
 export function sendAutoPatchMail(db, app, run) {
   if (!HEADLINE[run.status]) return 0;
-  const m = autoPatchMail(app, run, { preExisting: preExistingFindings(db, run.release_check_id) });
+  const preExisting = preExistingFindings(db, run.release_check_id);
+  const mail = { owner: autoPatchMail(app, run, { preExisting }) };
   let sent = 0;
-  for (const owner of appOwners(db, app.id)) {
+  for (const to of patchMailRecipients(db, app.id, run)) {
+    const m = mail[to.as] ||= autoPatchMail(app, run, { preExisting, asAdmin: true });
     try {
       const r = enqueueEmail({
-        appId: app.id, to: owner.email, subject: m.subject, text: m.text, html: m.html,
-        source: AUTO_PATCH_MAIL_SOURCE, idempotencyKey: `auto-patch:${run.id}:${run.status}:${owner.id}`,
+        appId: app.id, to: to.email, subject: m.subject, text: m.text, html: m.html,
+        source: AUTO_PATCH_MAIL_SOURCE, idempotencyKey: `auto-patch:${run.id}:${run.status}:${to.as === 'admin' ? 'admin:' : ''}${to.id}`,
       });
       if (!r.deduped) sent++;
     } catch (e) {
-      log.warn(`[auto-patch] mail to owner ${owner.id} of ${app.slug} skipped: ${e.message}`);
+      log.warn(`[auto-patch] mail to ${to.as} ${to.id} of ${app.slug} skipped: ${e.message}`);
     }
   }
   return sent;

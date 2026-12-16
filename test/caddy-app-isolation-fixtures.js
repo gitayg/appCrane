@@ -13,6 +13,10 @@ export async function setupFixture() {
   const { initDb, getDb } = await import('../server/db.js');
   initDb();
   const db = getDb();
+  // The goldens were recorded with environment sleep off. Idle reclaim is on by
+  // default since migration 342 (inactive_days 7), which adds the wake token to
+  // every crash rewrite; env-sleep.test.js pins that. Off here, as it was.
+  db.prepare('UPDATE sleep_platform SET inactive_days = 0 WHERE id = 1').run();
 
   const mkApp = (slug, slot, extra = {}, live = ['production', 'sandbox']) => {
     const id = db.prepare(

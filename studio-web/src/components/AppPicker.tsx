@@ -32,8 +32,8 @@ interface PickerApp {
   app_role?: 'owner' | 'admin' | 'user' | 'viewer' | 'none'
   /** Only on app_role 'none': this user already has a pending access request. */
   access_requested?: boolean
-  production?: { deploy?: { status?: string; version?: string } }
-  sandbox?: { deploy?: { status?: string; version?: string } }
+  production?: { deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
+  sandbox?: { deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
   /** Server-computed: false when the app hides Sandbox from this caller. */
   sandbox_visible?: boolean
   url?: string
@@ -256,6 +256,10 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
             const prodLive = a.production?.deploy?.status === 'live'
             const opensIn = prodLive || !sandboxOffered(a) ? 'production' : 'sandbox'
             const directUrl = appOpenUrl(a, opensIn)
+            // Idle reclaim's note ("Stopped after 7 days without visitors on
+            // ..."), for the people who run the app; a visitor just opens it.
+            const runsIt = a.app_role === 'owner' || a.app_role === 'admin'
+            const idleNote = runsIt ? (a[opensIn]?.health?.note || null) : null
 
             return (
               // The tile is a <button>; the menu control must be a sibling, not
@@ -274,6 +278,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
                       : <span>{initials(a.name)}</span>}
                   </span>
                   <span className="launcher-tile-name">{a.name}{' '}<ClassificationBadge level={levels[a.slug]} /></span>
+                  {idleNote && <span style={{ fontSize: '.7rem', color: 'var(--dim)', lineHeight: 1.3 }} title={idleNote}>{idleNote}</span>}
                 </button>
 
                 <button

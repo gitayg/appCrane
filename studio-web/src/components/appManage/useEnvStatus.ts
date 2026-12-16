@@ -14,7 +14,11 @@ export interface Deployment {
   release_label?: string | null
   log?: string
 }
-export interface SleepEnv { state: string; reason?: string | null; slept_at?: string | null; last_request_at?: string | null; not_eligible?: string[] }
+export interface Visitor { id: number; name: string | null; email: string | null }
+export interface SleepEnv {
+  state: string; reason?: string | null; slept_at?: string | null; last_request_at?: string | null; not_eligible?: string[]
+  note?: string | null; last_visit_at?: string | null; last_visitor?: Visitor | null; visits_unknown?: boolean
+}
 export interface RuntimeEnv { desired: string; source?: string; applied: string | null; drift?: boolean; notice?: string }
 export interface Updates { latest_sha?: string; latest_message?: string; production?: { update_available?: boolean }; sandbox?: { update_available?: boolean }; error?: { message?: string } }
 

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 
 // Environment sleep for one app (/api/apps/:slug/sleep): each environment's
-// state (awake, sleeping, waking) with a Wake button, and the settings —
-// sandbox idle minutes, sandbox schedule, and the long-inactivity days that
-// also apply to production. Blank fields inherit the platform default.
-// Members see the state; owners, app admins and platform admins can edit.
+// state (awake, sleeping, waking) with a Wake button, its last visit (and, for
+// owners and admins, the last visitor), the note left when idle reclaim stopped
+// it, and the settings: sandbox idle minutes, sandbox schedule, and the days
+// without visitors that also apply to production. Blank fields inherit the
+// platform default. Members see the state; owners, app admins and platform
+// admins can edit.
 
 type EnvName = 'sandbox' | 'production'
 interface Schedule { days: number[]; start: string; end: string; tz: string }
@@ -18,6 +20,12 @@ interface EnvState {
   woke_at: string | null
   last_error: string | null
   last_request_at: string | null
+  last_visit_at: string | null
+  last_visitor: { id: number; name: string | null; email: string | null } | null
+  last_visitor_signed_in: boolean | null
+  last_visitor_hidden: 'role' | 'aggregates_only' | null
+  visits_unknown: boolean
+  note: string | null
   not_eligible: string[]
 }
 interface SleepResp {
@@ -36,12 +44,20 @@ interface Props {
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const REASONS: Record<string, string> = { idle: 'idle', schedule: 'outside its schedule', inactive: 'unused for days' }
+const REASONS: Record<string, string> = { idle: 'idle', schedule: 'outside its schedule', inactive: 'no visitors for days' }
 
 function when(iso: string | null): string {
   if (!iso) return 'never'
   const t = Date.parse(iso.includes('T') ? iso : iso.replace(' ', 'T') + 'Z')
   return Number.isFinite(t) ? new Date(t).toLocaleString() : iso
+}
+
+function lastVisit(e: EnvState): string {
+  if (e.visits_unknown) return 'visits unknown'
+  if (!e.last_visit_at) return 'none on record'
+  const v = e.last_visitor
+  const by = v ? ` by ${v.name || v.email || `user ${v.id}`}` : e.last_visitor_signed_in === false ? ' (not signed in)' : ''
+  return `${when(e.last_visit_at)}${by}`
 }
 
 function numOrNull(s: string): number | null {
@@ -128,11 +144,12 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
         <td style={{ textTransform: 'capitalize' }}>{env}</td>
         <td>
           <span style={{ color, fontWeight: 600 }}>{label}</span>
-          {e.state === 'sleeping' && e.reason && <span style={{ color: 'var(--dim)' }}> ({REASONS[e.reason] || e.reason}, since {when(e.slept_at)})</span>}
+          {e.state === 'sleeping' && e.reason && !e.note && <span style={{ color: 'var(--dim)' }}> ({REASONS[e.reason] || e.reason}, since {when(e.slept_at)})</span>}
+          {e.note && <div style={{ fontSize: '.8rem' }}>{e.note}</div>}
           {e.last_error && <div style={{ color: 'var(--red)', fontSize: '.75rem' }}>{e.last_error}</div>}
           {e.not_eligible.length > 0 && <div style={{ color: 'var(--dim)', fontSize: '.75rem' }}>Never put to sleep: {e.not_eligible.join('; ')}</div>}
         </td>
-        <td style={{ color: 'var(--dim)' }}>{when(e.last_request_at)}</td>
+        <td style={{ color: 'var(--dim)' }} title={e.visits_unknown ? 'AppCrane does not see every request to this environment, so it never stops it for lack of visitors' : ''}>{lastVisit(e)}</td>
         <td>{e.state !== 'awake' && <button className="btn btn-sm" disabled={busy} onClick={() => wake(env)}>Wake</button>}</td>
       </tr>
     )
@@ -147,27 +164,28 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
       <div className="am-card">
         <div style={{ color: 'var(--dim)', fontSize: '.8rem', marginBottom: 8 }}>
           A sleeping environment's container is stopped to free memory. The first request wakes it: the visitor waits a few seconds
-          and lands where they were going. Deploys wake it too. Production is only put to sleep after days without any use.
+          and lands where they were going. Deploys wake it too. Any environment, production included, is stopped after the set number
+          of days without visitors; a deploy or a wake restarts that count. Nobody is e-mailed: the note shows here.
         </div>
         {error ? (
           <span style={{ color: 'var(--red)' }}>{error}</span>
         ) : !data ? 'Loading...' : (
           <>
             <table>
-              <thead><tr><th>Environment</th><th>State</th><th>Last request</th><th /></tr></thead>
+              <thead><tr><th>Environment</th><th>State</th><th>Last visit</th><th /></tr></thead>
               <tbody>{envRow('sandbox')}{envRow('production')}</tbody>
             </table>
             <div style={{ fontSize: '.8rem', margin: '10px 0', color: 'var(--dim)' }}>
               In effect: sandbox idle {eff!.sandbox_idle_minutes ? `${eff!.sandbox_idle_minutes} min` : 'off'}
               {' · '}schedule {eff!.sandbox_schedule ? `${eff!.sandbox_schedule.days.map(d => DAYS[d]).join(' ')} ${eff!.sandbox_schedule.start}-${eff!.sandbox_schedule.end} ${eff!.sandbox_schedule.tz}` : 'off'}
-              {' · '}unused {eff!.inactive_days ? `${eff!.inactive_days} days` : 'off'}
+              {' · '}no visitors {eff!.inactive_days ? `${eff!.inactive_days} days` : 'off'}
             </div>
             {data.can_edit && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label>Sandbox idle minutes ({lim!.sandbox_idle_minutes[0]}-{lim!.sandbox_idle_minutes[1]}, 0 off, blank = platform default {data.platform.sandbox_idle_minutes || 'off'})
                   <input className="am-input" inputMode="numeric" value={idle} onChange={e => setIdle(e.target.value)} />
                 </label>
-                <label>Days unused before any environment sleeps ({lim!.inactive_days[0]}-{lim!.inactive_days[1]}, 0 off, blank = platform default {data.platform.inactive_days || 'off'})
+                <label>Stop after this many days without visitors, any environment ({lim!.inactive_days[0]}-{lim!.inactive_days[1]}, 0 off, blank = platform default {data.platform.inactive_days || 'off'})
                   <input className="am-input" inputMode="numeric" value={days} onChange={e => setDays(e.target.value)} />
                 </label>
                 <label>Sandbox schedule

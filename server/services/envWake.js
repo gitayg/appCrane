@@ -98,30 +98,6 @@ async function invalidateDockerCaches() {
   d.invalidateResourcesCache();
 }
 
-export async function notifyInactiveSleep(db, app, env, sleptAt, days) {
-  const { enqueueEmail } = await import('./emailQueue.js');
-  const { appOwners } = await import('./memoryAdmissionMail.js');
-  const seen = new Set();
-  for (const u of appOwners(db, app.id)) {
-    const k = u.email.trim().toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    try {
-      enqueueEmail({
-        appId: app.id, env, to: u.email, source: 'env-sleep',
-        subject: `[AppCrane] ${app.slug} (${env}) is asleep after ${days} days without use`,
-        text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${app.name || app.slug} (${env}) had no requests and no deploys for ${days} days, ` +
-          `so AppCrane stopped its container to free memory on the server. Nothing was deleted.\n\n` +
-          `It wakes on the next visit: the first request starts it again and waits until it answers. ` +
-          `A deploy also wakes it.\n\nYou get this because you own ${app.slug}.\n`,
-        idempotencyKey: `env-sleep:${app.id}:${env}:${sleptAt}:${k}`,
-      });
-    } catch (e) {
-      if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[env-sleep] mail to ${u.email} skipped: ${e.message}`);
-    }
-  }
-}
-
 function defaultDeps() {
   return {
     db: getDb(),
@@ -132,7 +108,6 @@ function defaultDeps() {
     assertDisk: defaultAssertDisk,
     audit: defaultAudit,
     recoverSoon: async () => (await import('./containerRecovery.js')).recoverSoon(),
-    notifyInactive: notifyInactiveSleep,
     invalidate: invalidateDockerCaches,
     now: () => Date.now(),
     sleep: (ms) => new Promise(r => setTimeout(r, ms)),
@@ -159,7 +134,10 @@ export async function sleepEnv(app, env, reason, detail = {}) {
   const d = deps();
   const run = (async () => {
     const sleptAt = toSqlTime(d.now());
-    setSleepState(d.db, app.id, env, { state: 'sleeping', reason, slept_at: sleptAt, last_error: null });
+    setSleepState(d.db, app.id, env, {
+      state: 'sleeping', reason, slept_at: sleptAt, last_error: null,
+      inactive_days: reason === 'inactive' ? (detail.inactive_days ?? null) : null,
+    });
     try {
       await d.docker(['stop', containerNameOf(app.slug, env)], 60_000);
     } catch (e) {
@@ -171,9 +149,6 @@ export async function sleepEnv(app, env, reason, detail = {}) {
     d.db.prepare('UPDATE health_state SET consecutive_fails = 0, is_down = 0 WHERE app_id = ? AND env = ?').run(app.id, env);
     await d.audit(app.id, 'env-sleep', { env, reason, ...detail });
     log.info(`[env-sleep] ${app.slug} ${env} is asleep (${reason})`);
-    if (reason === 'inactive') {
-      try { await d.notifyInactive(d.db, app, env, sleptAt, detail.inactive_days); } catch (e) { log.warn(`[env-sleep] owner mail failed: ${e.message}`); }
-    }
     return { ok: true, slept_at: sleptAt };
   })();
   const entry = { kind: 'sleep', promise: run };

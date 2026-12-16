@@ -164,7 +164,7 @@ import { reconcileOrphanedApps } from '../services/reconcile.js';
 import { parseImageRef } from '../services/imageSource.js';
 import { validateContainerCommand, validateVolumePaths } from '../services/containerRuntimeSpec.js';
 import { DEFAULT_IMAGE_RETENTION } from '../services/imageRetention.js';
-import { envIsSleepingById } from '../services/envSleepState.js';
+import { sleepingHealth } from '../services/envSleepState.js';
 import {
   checkCapability, recordImplicit, neededBypassPaths, neededHeadless, neededPublic, portScopeOf, neededUnprotectedDomain, refuseDomainAtCreate,
 } from '../services/capabilities/enforce.js';
@@ -594,11 +594,11 @@ router.get('/', async (req, res) => {
       urls,
       base_path: { production: `/${app.slug}/`, sandbox: `/${app.slug}-sandbox/` },
       production: {
-        health: envIsSleepingById(app.id, 'production', db) ? { status: 'sleeping' } : healthProd ? { status: healthProd.is_down ? 'down' : (healthProd.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthProd.last_check_at, response_ms: healthProd.last_response_ms } : { status: 'unknown' },
+        health: sleepingHealth(db, app.id, 'production') ?? (healthProd ? { status: healthProd.is_down ? 'down' : (healthProd.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthProd.last_check_at, response_ms: healthProd.last_response_ms } : { status: 'unknown' }),
         deploy: lastDeployProd || null,
       },
       sandbox: {
-        health: envIsSleepingById(app.id, 'sandbox', db) ? { status: 'sleeping' } : healthSand ? { status: healthSand.is_down ? 'down' : (healthSand.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthSand.last_check_at, response_ms: healthSand.last_response_ms } : { status: 'unknown' },
+        health: sleepingHealth(db, app.id, 'sandbox') ?? (healthSand ? { status: healthSand.is_down ? 'down' : (healthSand.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthSand.last_check_at, response_ms: healthSand.last_response_ms } : { status: 'unknown' }),
         deploy: lastDeploySand || null,
       },
       users,

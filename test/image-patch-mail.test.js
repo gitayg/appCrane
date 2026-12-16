@@ -22,6 +22,7 @@ const db = getDb();
 const { imagePatchMail, sendImagePatchMail } = await import('../server/services/autoPatch/imageMail.js');
 const { sendAutoPatchMail } = await import('../server/services/autoPatch/mail.js');
 const W = await import('../server/services/autoPatch/imageWorker.js');
+const { patchMailRecipients } = await import('../server/services/autoPatch/mailRecipients.js');
 
 const user = (name, role = 'user', kind = 'human') => Number(db.prepare('INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES (?,?,?,1,?,?)')
   .run(name, `${name}@acme.test`, role, `h-${name}`, kind).lastInsertRowid);
@@ -112,7 +113,7 @@ test('deferred, running and ineligible send nothing', () => {
   assert.equal(mails().length, 0);
 });
 
-test('recipients: the app owners, exactly as the dependency auto-patch e-mail; not members or platform admins', () => {
+test('recipients of a success: the app owners, exactly as the dependency auto-patch e-mail; not members or platform admins', () => {
   assert.equal(sendImagePatchMail(db, app, run({ id: 1, status: 'applied', production_deployment_id: 12 })), 2);
   const image = mails().map((m) => m.to_email).sort();
   assert.deepEqual(image, ['olga@acme.test', 'omar@acme.test']);
@@ -141,6 +142,81 @@ test('the worker e-mails when a run ends (an interrupted run becomes a fallback)
   const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: process.env, stdio: ['ignore', 'pipe', 'inherit'] }).toString();
   assert.equal(out.trim().split('\n').pop(), '0');
   assert.equal(mails().length, 2);
-  // A different outcome of the same run is a new e-mail.
-  assert.equal(sendImagePatchMail(db, app, { ...row, status: 'rolled_back', production_deployment_id: 12 }), 2);
+  // A different outcome of the same run is a new e-mail; a rollback in production also reaches the platform admin.
+  assert.equal(sendImagePatchMail(db, app, { ...row, status: 'rolled_back', production_deployment_id: 12 }), 3);
+});
+
+// A run that failed in production (rolled back, or not rolled back) also reaches
+// every active platform admin with an e-mail, once per address; every other
+// outcome stays with the owners. Same rule for both mailers.
+const NPM = { status: 'applied', package: 'lodash', from_version: '1', to_version: '2', advisory_id: 'GHSA-1', ecosystem: 'npm', release_check_id: null, request_id: 5 };
+const MAILERS = [
+  ['image', (r) => sendImagePatchMail(db, app, run(r)), 'image-patch'],
+  ['dependency', (r) => sendAutoPatchMail(db, app, { id: 1, ...NPM, ...r }), 'auto-patch'],
+];
+const queued = (source) => db.prepare('SELECT to_email, body_html, idempotency_key FROM email_queue WHERE source = ? ORDER BY to_email').all(source);
+const OWNER_LINE = 'You receive this as an owner of the app.';
+const ADMIN_LINE = 'You receive this as a platform admin because an auto-patch failed in production.';
+
+for (const [kind, send, source] of MAILERS) {
+  test(`${kind}: rolled_back and not-rolled-back production failures mail the platform admin too, with the admin footer`, () => {
+    for (const [i, over] of [{ status: 'rolled_back', production_deployment_id: 12 }, { status: 'fallback', production_deployment_id: 12 }].entries()) {
+      db.prepare('DELETE FROM email_queue').run();
+      assert.equal(send({ id: 40 + i, ...over }), 3, over.status);
+      const q = queued(source);
+      assert.deepEqual(q.map((m) => m.to_email), ['olga@acme.test', 'omar@acme.test', 'pat@acme.test']);
+      const pat = q.find((m) => m.to_email === 'pat@acme.test');
+      assert.ok(pat.body_html.includes(ADMIN_LINE) && !pat.body_html.includes(OWNER_LINE), 'admin footer');
+      assert.match(pat.idempotency_key, new RegExp(`^${source}:${40 + i}:${over.status}:admin:\\d+$`));
+      const olga = q.find((m) => m.to_email === 'olga@acme.test');
+      assert.ok(olga.body_html.includes(OWNER_LINE) && !olga.body_html.includes(ADMIN_LINE), 'owner footer');
+      assert.equal(olga.idempotency_key, `${source}:${40 + i}:${over.status}:${owner1}`, 'owner key format unchanged');
+    }
+  });
+
+  test(`${kind}: applied, sandbox only, awaiting approval and a fallback before production stay with the owners`, () => {
+    for (const over of [{ status: 'applied', production_deployment_id: 12 }, { status: 'applied_sandbox', env: 'sandbox' }, { status: 'awaiting_approval' }, { status: 'fallback', production_deployment_id: null }]) {
+      db.prepare('DELETE FROM email_queue').run();
+      assert.equal(send({ id: 50, ...over }), 2, over.status);
+      assert.deepEqual(queued(source).map((m) => m.to_email), ['olga@acme.test', 'omar@acme.test'], over.status);
+    }
+  });
+
+  test(`${kind}: an owner who is also an admin gets one mail as owner; inactive admins and admins without an e-mail get none; a re-send queues nothing`, () => {
+    const extra = [];
+    try {
+      const both = user(`bo${kind}`, 'platform_admin');
+      extra.push(both);
+      db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(appId, both);
+      // A second admin account on the same address, in other case: still one mail to that address.
+      extra.push(Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES (?,?,'platform_admin',1,?,'human')").run(`BO2${kind}`, `BO${kind.toUpperCase()}@ACME.TEST`, `h-bo2${kind}`).lastInsertRowid));
+      extra.push(Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES (?,?,'platform_admin',0,?,'human')").run(`ina${kind}`, `ina${kind}@acme.test`, `h-ina${kind}`).lastInsertRowid));
+      extra.push(Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES (?,'  ','platform_admin',1,?,'human')").run(`blank${kind}`, `h-blank${kind}`).lastInsertRowid));
+      extra.push(Number(db.prepare("INSERT INTO users (name,email,role,active,api_key_hash,kind) VALUES (?,NULL,'platform_admin',1,?,'human')").run(`null${kind}`, `h-null${kind}`).lastInsertRowid));
+      // The recipient list itself leaves them out (the queue's own recipient check is a second line, not relied on here).
+      assert.deepEqual(patchMailRecipients(db, appId, { status: 'rolled_back' }).map((r) => `${r.as}:${r.email}`).sort(),
+        [`owner:bo${kind}@acme.test`, 'admin:pat@acme.test', 'owner:olga@acme.test', 'owner:omar@acme.test'].sort());
+      assert.equal(send({ id: 60, status: 'rolled_back', production_deployment_id: 12 }), 4);
+      const q = queued(source);
+      assert.deepEqual(q.map((m) => m.to_email), [`bo${kind}@acme.test`, 'olga@acme.test', 'omar@acme.test', 'pat@acme.test']);
+      const bo = q.find((m) => m.to_email === `bo${kind}@acme.test`);
+      assert.equal(bo.idempotency_key, `${source}:60:rolled_back:${both}`, 'reached as an owner');
+      assert.ok(bo.body_html.includes(OWNER_LINE));
+      assert.equal(send({ id: 60, status: 'rolled_back', production_deployment_id: 12 }), 0, 're-send is deduped');
+      assert.equal(queued(source).length, 4);
+    } finally {
+      for (const id of extra) {
+        db.prepare('DELETE FROM app_user_roles WHERE user_id = ?').run(id);
+        db.prepare('DELETE FROM users WHERE id = ?').run(id);
+      }
+    }
+  });
+}
+
+test('the image worker: a run interrupted after production was promoted ends as a not-rolled-back fallback and mails the platform admin too', () => {
+  insertRun({ production_deployment_id: 12 });
+  assert.equal(W.recoverInterruptedRuns(db), 1);
+  const sent = mails();
+  assert.deepEqual(sent.map((m) => m.to_email).sort(), ['olga@acme.test', 'omar@acme.test', 'pat@acme.test']);
+  assert.match(sent[0].subject, /failed in production and was NOT rolled back: act now/);
 });

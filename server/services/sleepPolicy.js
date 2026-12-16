@@ -11,10 +11,12 @@ import { getIngressForApp } from './tcpIngress.js';
 //   sandbox_schedule      sandbox only: {days, start, end, tz}. Outside the
 //                         window the sandbox is stopped; a request still wakes
 //                         it, and it goes back to sleep after OUT_OF_WINDOW_IDLE_MIN.
-//   inactive_days         either environment, production included: stop after
-//                         this many days with no request and no deploy (7-365, 0 off).
+//   inactive_days         idle reclaim, either environment, production included:
+//                         stop after this many days without visitors (7-365,
+//                         0 off). A deploy or a wake restarts the clock.
 //
-// Platform defaults are all off. An app value of NULL inherits the platform's.
+// Platform defaults: inactive_days 7 (migration 342), the rest off. An app
+// value of NULL inherits the platform's.
 
 export const IDLE_MIN = 10;
 export const IDLE_MAX = 1440;

@@ -9,6 +9,7 @@ import { ForgetDevicesButton } from '../components/mfa/ForgetDevicesButton'
 import { UserSessionsButton } from '../components/sessions/UserSessionsButton'
 import { OrphanedAppsCard } from '../components/ownership/OrphanedAppsCard'
 import { LeastUsedAppsCard } from '../components/LeastUsedAppsCard'
+import { IdleReclaimSettingsCard } from '../components/IdleReclaimSettingsCard'
 
 interface User {
   id: number
@@ -276,6 +277,7 @@ export function Users() {
   return (
     <div className="container">
       <OrphanedAppsCard />
+      <IdleReclaimSettingsCard />
       <LeastUsedAppsCard />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>Users</h2>

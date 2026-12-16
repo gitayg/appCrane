@@ -31,6 +31,25 @@ export function envIsSleeping(slug, env, db = getDb()) {
   }
 }
 
+/**
+ * The note owners see while the days rule keeps an env stopped (Manage page,
+ * sleep card, app list), or null. Built from the env_sleep row, so it says the
+ * number of days that applied when it was stopped, not today's setting.
+ */
+export function idleReclaimNote(row) {
+  if (!row || row.state !== 'sleeping' || row.reason !== 'inactive') return null;
+  const days = row.inactive_days ? `${row.inactive_days} days` : 'days';
+  const on = row.slept_at ? ` on ${String(row.slept_at).slice(0, 10)}` : '';
+  return `Stopped after ${days} without visitors${on}. It starts again on the next visit.`;
+}
+
+/** The health entry /api/apps shows for a sleeping env, or null when it is not asleep. */
+export function sleepingHealth(db, appId, env) {
+  const row = sleepRow(db, appId, env);
+  if (row?.state !== 'sleeping' && row?.state !== 'waking') return null;
+  return { status: 'sleeping', reason: row.reason || null, slept_at: row.slept_at || null, note: idleReclaimNote(row) };
+}
+
 export function setSleepState(db, appId, env, fields) {
   const cols = Object.keys(fields);
   db.prepare(`INSERT INTO env_sleep (app_id, env, ${cols.join(', ')}) VALUES (?, ?, ${cols.map(() => '?').join(', ')})

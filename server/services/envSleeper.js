@@ -12,13 +12,15 @@ import { automaticRecreateInFlight } from './containerRecreate.js';
 //   - sandbox schedule: asleep outside the window once idle for
 //     OUT_OF_WINDOW_IDLE_MIN, and woken when the window opens if the schedule
 //     is what put it to sleep;
-//   - inactive (any env, production included): asleep after inactive_days with
-//     no request AND no deploy.
+//   - idle reclaim (any env, production included): asleep after inactive_days
+//     without visitors (on by default, 7 days; migration 342). A visit is a
+//     request through the app's URL, counted at forward_auth.
 // Production never takes the minutes-scale idle or the schedule.
 //
-// Idle is measured from the newest of: the last request, the last deploy of
-// that env (any outcome; days rule only), the last wake, and when AppCrane
-// started tracking the env, so a fresh upgrade never reads as a long silence.
+// The days rule measures time since the last visit. A deploy (any outcome) and
+// a wake also restart its clock, only so an env just deployed or just woken is
+// not stopped seconds later; tracking start counts too, so a fresh upgrade
+// never reads as a long silence. Idle is the newest of those four.
 // The minutes rules also count from this process's start, which covers the
 // requests a restart lost before they were flushed; the days rule does not, or
 // a box that restarts weekly would never reach seven days.
@@ -98,7 +100,7 @@ export function decide(db, app, env, now, { processStart = PROCESS_START } = {})
   const sinceRequest = now - Math.max(baseline, processStart);
   const sinceUseOrDeploy = now - Math.max(baseline, lastDeployAt(db, app.id, env) || 0);
 
-  if (days && sinceUseOrDeploy >= days * DAY) return { action: 'sleep', reason: 'inactive', why: `${days} days without requests or deploys`, detail: { inactive_days: days } };
+  if (days && sinceUseOrDeploy >= days * DAY) return { action: 'sleep', reason: 'inactive', why: `${days} days without visitors`, detail: { inactive_days: days } };
   if (schedule && !inSchedule(schedule, now) && sinceRequest >= OUT_OF_WINDOW_IDLE_MIN * MIN) {
     return { action: 'sleep', reason: 'schedule', why: 'outside the schedule window', detail: { schedule } };
   }

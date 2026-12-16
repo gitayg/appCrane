@@ -6,7 +6,8 @@ import log from '../utils/logger.js';
 // memory and written in batches, so a page with forty assets costs one map
 // update per asset and one upsert per flush, not forty writes.
 //
-// Written: env_activity_last (newest request), env_activity_daily (requests per
+// Written: env_activity_last (newest request and its signed-in user, NULL when
+// it was not signed in), env_activity_daily (requests per
 // UTC day) and env_activity_users (signed-in users per UTC day). The sleeper
 // reads the first; usage analytics can read all three.
 
@@ -29,9 +30,9 @@ export function noteRequest(appId, env, userId = null, now = Date.now()) {
   if (!appId || (env !== 'sandbox' && env !== 'production')) return;
   const key = `${appId}:${env}:${dayOf(now)}`;
   let p = pending.get(key);
-  if (!p) { p = { appId, env, day: dayOf(now), requests: 0, last: 0, users: new Map() }; pending.set(key, p); }
+  if (!p) { p = { appId, env, day: dayOf(now), requests: 0, last: 0, lastUser: null, users: new Map() }; pending.set(key, p); }
   p.requests++;
-  if (now > p.last) p.last = now;
+  if (now >= p.last) { p.last = now; p.lastUser = userId == null ? null : Number(userId); }
   if (userId != null) p.users.set(Number(userId), (p.users.get(Number(userId)) || 0) + 1);
   if (!timer) {
     timer = setTimeout(() => { timer = null; flushActivity(); }, FLUSH_MS);
@@ -50,9 +51,9 @@ export function flushActivity(db = getDb(), now = Date.now()) {
   pending.clear();
   try {
     const last = db.prepare(`
-      INSERT INTO env_activity_last (app_id, env, last_request_at, tracking_since) VALUES (?, ?, ?, ?)
-      ON CONFLICT(app_id, env) DO UPDATE SET last_request_at = excluded.last_request_at
-      WHERE env_activity_last.last_request_at IS NULL OR env_activity_last.last_request_at < excluded.last_request_at`);
+      INSERT INTO env_activity_last (app_id, env, last_request_at, tracking_since, last_user_id) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(app_id, env) DO UPDATE SET last_request_at = excluded.last_request_at, last_user_id = excluded.last_user_id
+      WHERE env_activity_last.last_request_at IS NULL OR env_activity_last.last_request_at <= excluded.last_request_at`);
     const daily = db.prepare(`
       INSERT INTO env_activity_daily (app_id, env, day, requests) VALUES (?, ?, ?, ?)
       ON CONFLICT(app_id, env, day) DO UPDATE SET requests = requests + excluded.requests`);
@@ -62,7 +63,7 @@ export function flushActivity(db = getDb(), now = Date.now()) {
     db.transaction(() => {
       for (const p of batch) {
         const at = toSqlTime(p.last);
-        last.run(p.appId, p.env, at, at);
+        last.run(p.appId, p.env, at, at, p.lastUser);
         daily.run(p.appId, p.env, p.day, p.requests);
         for (const [u, n] of p.users) users.run(p.appId, p.env, p.day, u, n);
       }
@@ -90,14 +91,19 @@ export function ensureTracking(db, appId, env, now = Date.now()) {
     .run(appId, env, toSqlTime(now));
 }
 
-/** { lastRequestAt, trackingSince } in ms (null when unknown), memory included. */
+/**
+ * { lastRequestAt, lastUserId, trackingSince }: times in ms (null when unknown),
+ * lastUserId the signed-in user of that newest request (null when anonymous or
+ * unknown), memory included.
+ */
 export function activityOf(db, appId, env) {
-  const row = db.prepare('SELECT last_request_at, tracking_since FROM env_activity_last WHERE app_id = ? AND env = ?').get(appId, env);
+  const row = db.prepare('SELECT last_request_at, last_user_id, tracking_since FROM env_activity_last WHERE app_id = ? AND env = ?').get(appId, env);
   let last = fromSqlTime(row?.last_request_at);
+  let lastUserId = row?.last_user_id ?? null;
   for (const p of pending.values()) {
-    if (p.appId === appId && p.env === env && (last == null || p.last > last)) last = p.last;
+    if (p.appId === appId && p.env === env && (last == null || p.last >= last)) { last = p.last; lastUserId = p.lastUser; }
   }
-  return { lastRequestAt: last, trackingSince: fromSqlTime(row?.tracking_since) };
+  return { lastRequestAt: last, lastUserId, trackingSince: fromSqlTime(row?.tracking_since) };
 }
 
 export function _resetActivityForTests() {

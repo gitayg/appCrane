@@ -1,10 +1,11 @@
 // Image auto-patch mail: one e-mail to each owner per run outcome, the same
-// outcomes and recipients as the dependency auto-patch (mail.js). Idempotent on
+// outcomes and recipients as the dependency auto-patch (mail.js): platform admins
+// too when the run failed in production (mailRecipients.js). Idempotent on
 // (app, run, outcome, recipient) through the e-mail queue's idempotency key,
 // which lives in the database, so a restart never sends one twice.
 
 import { enqueueEmail } from '../emailQueue.js';
-import { appOwners } from '../memoryAdmissionMail.js';
+import { patchMailRecipients, OWNER_FOOTER, ADMIN_FOOTER } from './mailRecipients.js';
 import { requestUrl } from '../vulnRequests.js';
 import { bulletList, renderBrandedEmail } from '../mail/brandedLayout.js';
 import { POLICY_NAME } from './policy.js';
@@ -36,7 +37,7 @@ const list = (json) => {
 };
 const brief = (ids) => (ids.length > 10 ? `${ids.slice(0, 10).join(', ')} and ${ids.length - 10} more` : ids.join(', '));
 
-export function imagePatchMail(app, run, { preExisting = [] } = {}) {
+export function imagePatchMail(app, run, { preExisting = [], asAdmin = false } = {}) {
   const subject = `[AppCrane] ${app.slug}: ${HEADLINE[run.status](run)}`;
   const targeted = list(run.advisories_json);
   const fixed = list(run.fixed_json);
@@ -73,24 +74,26 @@ export function imagePatchMail(app, run, { preExisting = [] } = {}) {
   const html = renderBrandedEmail({
     preheader: HEADLINE[run.status](run), intro, bodyHtml: bulletList(lines),
     cta: run.request_id ? { label: 'Open the request', url: requestUrl(run.request_id) } : null,
-    footer: 'You receive this as an owner of the app. Owners and platform admins can turn auto-patch off on the app\'s Manage page.',
+    footer: asAdmin ? ADMIN_FOOTER : OWNER_FOOTER,
   });
   return { subject, text, html };
 }
 
 export function sendImagePatchMail(db, app, run) {
   if (!HEADLINE[run.status]) return 0;
-  const m = imagePatchMail(app, run, { preExisting: preExistingFindings(db, run.release_check_id) });
+  const preExisting = preExistingFindings(db, run.release_check_id);
+  const mail = { owner: imagePatchMail(app, run, { preExisting }) };
   let sent = 0;
-  for (const owner of appOwners(db, app.id)) {
+  for (const to of patchMailRecipients(db, app.id, run)) {
+    const m = mail[to.as] ||= imagePatchMail(app, run, { preExisting, asAdmin: true });
     try {
       const r = enqueueEmail({
-        appId: app.id, to: owner.email, subject: m.subject, text: m.text, html: m.html,
-        source: IMAGE_MAIL_SOURCE, idempotencyKey: `image-patch:${run.id}:${run.status}:${owner.id}`,
+        appId: app.id, to: to.email, subject: m.subject, text: m.text, html: m.html,
+        source: IMAGE_MAIL_SOURCE, idempotencyKey: `image-patch:${run.id}:${run.status}:${to.as === 'admin' ? 'admin:' : ''}${to.id}`,
       });
       if (!r.deduped) sent++;
     } catch (e) {
-      log.warn(`[image-patch] mail to owner ${owner.id} of ${app.slug} skipped: ${e.message}`);
+      log.warn(`[image-patch] mail to ${to.as} ${to.id} of ${app.slug} skipped: ${e.message}`);
     }
   }
   return sent;

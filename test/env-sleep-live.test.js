@@ -66,6 +66,7 @@ test('sleep and wake through real Caddy and real containers', { skip: noDocker &
   const policy = await import('../server/services/sleepPolicy.js');
   const sleeper = await import('../server/services/envSleeper.js');
   const wake = await import('../server/services/envWake.js');
+  const activity = await import('../server/services/envActivity.js');
   const { sleepRow } = await import('../server/services/envSleepState.js');
   const { getPortsForSlot } = await import('../server/services/portAllocator.js');
   const { generateCaddyfile, setAccessLogDirCheck } = await import('../server/services/caddy.js');
@@ -173,12 +174,15 @@ test('sleep and wake through real Caddy and real containers', { skip: noDocker &
   assert.equal(state(`appcrane-${SLUG}-sandbox`), 'running');
   assert.equal(sleepRow(db, appId, 'sandbox').state, 'awake');
 
-  // Production: only after 7 days with no request and no deploy. Then a browser visit wakes it.
+  // Production: only after 7 days without visitors (idle reclaim). Nobody is
+  // e-mailed; the env carries the note. Then a browser visit wakes it.
   r = await sleeper.runSleeper({ now: () => Date.now() + 8 * DAY, processStart: 0 });
   assert.ok(r.slept.some(s => s.name === `appcrane-${SLUG}-production` && s.reason === 'inactive'), JSON.stringify(r));
   assert.equal(state(`appcrane-${SLUG}-production`), 'exited');
   const mails = db.prepare("SELECT to_email FROM email_queue WHERE app_id = ? AND env = 'production'").all(appId);
-  assert.deepEqual(mails.map(m => m.to_email), ['liveowner@t.test']);
+  assert.deepEqual(mails, [], 'idle reclaim sent an e-mail');
+  const { idleReclaimNote } = await import('../server/services/envSleepState.js');
+  assert.match(idleReclaimNote(sleepRow(db, appId, 'production')), /^Stopped after 7 days without visitors on \d{4}-\d{2}-\d{2}\. It starts again on the next visit\.$/);
 
   const browser = await request(caddyPort, `/${SLUG}/page`, { ...auth, Accept: 'text/html' });
   let landed;
@@ -193,4 +197,8 @@ test('sleep and wake through real Caddy and real containers', { skip: noDocker &
   assert.equal(landed.status, 200);
   assert.deepEqual(JSON.parse(landed.body), { from: 'app', env: 'production', path: '/page' });
   assert.equal(sleepRow(db, appId, 'production').state, 'awake');
+  assert.equal(idleReclaimNote(sleepRow(db, appId, 'production')), null, 'the note outlived the wake');
+  activity.flushActivity(db);
+  assert.equal(db.prepare("SELECT last_user_id FROM env_activity_last WHERE app_id = ? AND env = 'production'").get(appId).last_user_id, userId,
+    'the waking visit through real Caddy did not record its visitor');
 });

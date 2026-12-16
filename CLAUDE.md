@@ -210,7 +210,8 @@ dumped before the sandbox deploy (sandbox shares production's by default), and e
 back and restores them through `runWithAppStopped`, after dumping the state it replaces. With dual
 approval on and a shared database the run refuses before touching anything. Tags are listed only
 through `runtimeRegistry.guardedFetch` + pinnedFetch; never plain fetch.
-Owners are mailed by `imageMail.js` from `finish()`, same outcomes, recipients and per-(run, status, owner) idempotency key as `mail.js`;
+Owners are mailed by `imageMail.js` from `finish()`, same outcomes, recipients and per-(run, status, owner) idempotency key as `mail.js`.
+Both mailers pick recipients through `autoPatch/mailRecipients.js`: the two production-failure outcomes (`rolled_back`, and `fallback` with a `production_deployment_id`) also mail every active platform admin with an e-mail, deduplicated by lower-cased address with owners first (key `...:<status>:admin:<userId>`, admin footer); every other outcome stays owner-only;
 a new image run status needs its HEADLINE there and `runStatus.ts`. `fixed_json` / `remaining_json` (migration 341) are written after the sandbox rescan.
 
 ## Who owns /data and declared volumes
@@ -241,3 +242,15 @@ Code's client metadata document lists `http://localhost/callback` and the CLI se
 (`new URL(u).href === u`), which refuses uppercase, trailing dots, 0x7f / 127.1 forms, an explicit
 default port and dot segments. The token endpoint keeps comparing against the URI the authorization
 request stored, exactly, port included; never use the loose match there.
+
+## Idle reclaim (services/envSleeper.js inactive_days, on by default)
+An app env with no visitors for `inactive_days` (platform default 7 since migration 342; 0 off)
+is stopped until the next visit wakes it. A visit is only a forward_auth request
+(`envActivity.js noteRequest`); the clock is the newest of the last visit, tracking start, the
+last wake and the last deploy, and `decide()` and `inactivityForecast()` must read the same clock.
+Deploys and wakes are resets only so a fresh deploy is not stopped at once; never count other
+activity (probes, cron, MCP) as a visit. Any env with a `sleepBlockers()` reason is never stopped
+and reads "visits unknown". No e-mail: the note comes from `env_sleep` (`idleReclaimNote`,
+`inactive_days` column) and the stop's `env-sleep` audit row. The last visitor
+(`env_activity_last.last_user_id`) is shown only to owners, app admins and platform admins and
+never for an aggregates_only app (`lastVisit.js`); keep that when adding a reader.

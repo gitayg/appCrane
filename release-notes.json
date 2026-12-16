@@ -1,4 +1,9 @@
 {
+  "2.176.0": [
+    "Idle reclaim, on by default: an app environment with no visitors for 7 days is stopped and starts again on its next visit, which takes a few seconds. There is no e-mail; owners see \"Stopped after 7 days without visitors on <date>. It starts again on the next visit.\" on the Manage page, the Applications list and the app tile. Platform admins set the number of days in Settings -> Users (0 turns it off). A deploy or a wake restarts the count, and apps whose visits AppCrane cannot see (headless, raw TCP, or production on a custom domain without AppCrane sign-in) are never stopped and show \"visits unknown\". On upgrade, environments already idle for 7 days are stopped on the first pass.",
+    "The last visit is recorded per app environment. Anyone with access to the app sees the date; who visited is shown only to owners, app admins and platform admins, and never on an app set to show aggregate usage only. The Overview tab now shows a sleeping environment as asleep.",
+    "Auto-patch failure e-mails also go to platform admins: when a patch was rolled back in production, or failed in production and was not rolled back, every platform admin receives the same e-mail as the owners, once each."
+  ],
   "2.175.1": [
     "An app's /data folder now belongs to the user its image runs as. An image with a non-root USER, such as the python-fastapi template (uid 10001), could not write /data because every deploy gave it to uid 1000. Images that run as root or set no USER keep 1000:1000.",
     "Signing in to AppCrane's MCP over OAuth from Claude Code works again: a loopback redirect (127.0.0.1, [::1] or localhost) may use any port, as RFC 8252 requires, while scheme, host, path and query must still match and the token step still needs the exact redirect the sign-in used."

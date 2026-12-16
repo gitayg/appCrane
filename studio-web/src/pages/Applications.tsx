@@ -93,8 +93,8 @@ interface App {
   owner?: { id: number; name: string; email: string } | null
   owners?: { id: number; name: string; email: string }[]
   app_role?: 'owner' | 'admin' | 'user' | 'viewer' | 'none'
-  production?: { deploy?: { status?: string; version?: string }; health?: { status: string } }
-  sandbox?: { deploy?: { status?: string; version?: string }; health?: { status: string } }
+  production?: { deploy?: { status?: string; version?: string }; health?: { status: string; note?: string | null } }
+  sandbox?: { deploy?: { status?: string; version?: string }; health?: { status: string; note?: string | null } }
   /** The app's "Show Sandbox to users" setting. */
   show_sandbox?: boolean
   /** Server-computed: whether THIS caller is offered Sandbox. Absent = yes. */
@@ -1103,6 +1103,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
   function healthState(app: App, env: 'production' | 'sandbox') {
     const h = app[env]?.health?.status
     const ver = versions[app.slug]?.[env === 'production' ? 'prod' : 'sand']
+    if (h === 'sleeping') return { className: 'dot dot-gray', title: app[env]?.health?.note || 'Asleep: stopped by AppCrane, the next visit starts it' }
     if (h === 'healthy') return { className: 'dot dot-green', title: 'Healthy' }
     if (h === 'down')    return { className: 'dot dot-red',   title: 'Down — last health check failed' }
     if (!ver) return { className: 'dot dot-gray', title: 'Not deployed yet' }
@@ -1676,6 +1677,9 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                           <span className="apps-status-env" title={env === 'production' ? 'Production' : 'Sandbox'}>
                             {(() => { const s = healthState(app, env); return <span className={s.className} title={s.title} /> })()}
                             <span className="apps-status-ver">{ver ?? '—'}</span>
+                            {app[env]?.health?.note && (
+                              <span style={{ fontSize: '.7rem', color: 'var(--dim)', fontStyle: 'italic' }} title={app[env]?.health?.note || ''}>stopped, no visitors</span>
+                            )}
                             {isDown ? (
                               <span className="env-link env-link-disabled" title={`${env} is down — open disabled`} aria-disabled="true">↗</span>
                             ) : (
@@ -1837,6 +1841,9 @@ STEP 3 - In any terminal run \`claude\`, then paste:
                                 <div className="apps-drill-env-hdr">
                                   {isProd ? 'Production' : 'Sandbox'}
                                 </div>
+                                {app[env]?.health?.note && (
+                                  <div style={{ fontSize: '.74rem', color: 'var(--dim)', marginBottom: 4 }}>{app[env]?.health?.note}</div>
+                                )}
                                 <div className="apps-drill-env-body">
                                   {(() => { const s = healthState(app, env); return <span className={s.className} title={s.title} /> })()}
                                   <span style={{ fontFamily: 'monospace', fontSize: '.74rem', color: 'var(--dim)' }}>{ver ?? '—'}</span>

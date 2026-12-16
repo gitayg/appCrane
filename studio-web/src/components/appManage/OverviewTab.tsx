@@ -102,7 +102,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
     return (
       <div className="am2-row">
         <span className={'am2-pill ' + h.cls}><span className={`dot dot-${h.dot}`} />{h.text}</span>
-        {sl && <span className={'am2-pill' + (sl.state === 'asleep' ? ' warn' : '')}>{sl.state === 'asleep' ? 'Asleep' : 'Awake'}</span>}
+        {sl && <span className={'am2-pill' + (sl.state !== 'awake' ? ' warn' : '')} title={sl.note || ''}>{sl.state === 'waking' ? 'Waking' : sl.state !== 'awake' ? 'Asleep' : 'Awake'}</span>}
         {ahead && <span className="am2-pill info" title={st.updates?.latest_message || ''}>New commits · {st.updates?.latest_sha}</span>}
         {st.updates && !ahead && !st.updates.error && <span className="am2-pill">Up to date</span>}
         <button className="btn btn-xs" onClick={() => testHealth(env)}>Test</button>
@@ -140,8 +140,17 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
   const sleep = (env: EnvName) => {
     const s = st.sleep?.[env]
     if (!s) return <span className="am2-dim">—</span>
-    if (s.state === 'asleep') return <span className="am2-row"><span>Asleep {relTime(s.slept_at)}{s.reason ? ` (${s.reason})` : ''}</span><button className="btn btn-xs" onClick={() => wake(env)}>Wake</button></span>
-    return <span className="am2-dim">{s.last_request_at ? `Last request ${relTime(s.last_request_at)}` : 'No requests recorded'}</span>
+    const who = s.last_visitor ? ` by ${s.last_visitor.name || s.last_visitor.email || `user ${s.last_visitor.id}`}` : ''
+    const last = s.visits_unknown ? 'Last visit: visits unknown' : s.last_request_at ? `Last visit ${relTime(s.last_request_at)}${who}` : 'No visits recorded'
+    if (s.state !== 'awake') {
+      return (
+        <div>
+          <span className="am2-row"><span>{s.note || `Asleep ${relTime(s.slept_at)}${s.reason ? ` (${s.reason})` : ''}`}</span><button className="btn btn-xs" onClick={() => wake(env)}>Wake</button></span>
+          <div className="am2-small am2-dim">{last}</div>
+        </div>
+      )
+    }
+    return <span className="am2-dim">{last}</span>
   }
 
   const logs = (env: EnvName) => <button className="btn btn-xs" onClick={() => ctx.setTab('logs', { env })}>Logs</button>

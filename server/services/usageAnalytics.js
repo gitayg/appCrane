@@ -3,6 +3,8 @@ import { RETENTION_DAYS, activityOf, flushActivity } from './envActivity.js';
 import { usageCoverage } from './usageCoverage.js';
 import { inactivityForecast } from './envSleeper.js';
 import { effectivePolicy } from './sleepPolicy.js';
+import { lastVisitOf } from './lastVisit.js';
+import { sleepRow, idleReclaimNote } from './envSleepState.js';
 
 // Usage analytics over env_activity_daily (requests per app/env/day) and
 // env_activity_users (signed-in users per app/env/day, with their requests).
@@ -218,12 +220,16 @@ export function leastUsedApps(db, now = usageNow()) {
       const t = activityOf(db, app.id, env).lastRequestAt;
       if (t && (lastUse == null || t > lastUse)) lastUse = t;
     }
+    const hidden = aggregatesOnly(db, app.id);
     const envs = (liveBy.get(app.id) || []).sort().map(env => {
       const f = inactivityForecast(db, app, env);
+      const visit = lastVisitOf(db, app, env, { showVisitor: !hidden, hiddenWhy: 'aggregates_only' });
       return {
         env, state: f.state, inactive_days: f.inactive_days, not_eligible: f.blockers,
         idle_since: iso(f.idle_since), sleeps_at: iso(f.sleeps_at),
         due: f.sleeps_at != null && f.sleeps_at <= now,
+        ...visit,
+        note: idleReclaimNote(sleepRow(db, app.id, env)),
       };
     });
     const cov = usageCoverage(db, app, ['sandbox', 'production'], since);

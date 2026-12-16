@@ -8,15 +8,19 @@ import {
   getPlatformPolicy, getAppPolicy, effectivePolicy, parsePolicyBody, setPlatformPolicy, setAppPolicy,
   sleepEnabledAnywhere, sleepBlockers, IDLE_MIN, IDLE_MAX, INACTIVE_MIN, INACTIVE_MAX, OUT_OF_WINDOW_IDLE_MIN,
 } from '../services/sleepPolicy.js';
-import { sleepRow } from '../services/envSleepState.js';
-import { activityOf } from '../services/envActivity.js';
+import { sleepRow, idleReclaimNote } from '../services/envSleepState.js';
+import { lastVisitOf } from '../services/lastVisit.js';
+import { aggregatesOnly } from '../services/usageAnalytics.js';
 
 // Environment sleep settings (services/sleepPolicy.js) and state.
 // Mounted at /api. Auth is per route: a pathless guard on /api would 401
 // everything else mounted there.
 //
 //   GET  /api/apps/:slug/sleep            any member: the settings, the values in
-//                                         effect, and each env's state
+//                                         effect, each env's state, its last visit
+//                                         and, for owners, app admins and platform
+//                                         admins, its last visitor (never when the
+//                                         app is aggregates_only, as in usage)
 //   PUT  /api/apps/:slug/sleep            owner, app admin or platform admin
 //   POST /api/apps/:slug/sleep/:env/wake  any member who can open the app anyway
 //   GET  /api/sleep/defaults              platform admin
@@ -37,18 +41,23 @@ async function reloadIfGateChanged(before) {
   await reloadCaddy().catch(() => {});
 }
 
-function view(db, app) {
+function view(db, app, user) {
+  const editor = isAppOwnerAdminOrPlatformAdmin(user, app);
+  const hiddenAgg = aggregatesOnly(db, app.id);
+  const visitOpts = { showVisitor: editor && !hiddenAgg, hiddenWhy: hiddenAgg ? 'aggregates_only' : 'role' };
   const envs = {};
   for (const env of ENVS) {
     const row = sleepRow(db, app.id, env);
-    const act = activityOf(db, app.id, env);
+    const visit = lastVisitOf(db, app, env, visitOpts);
     envs[env] = {
       state: row?.state || 'awake',
       reason: row?.reason || null,
       slept_at: row?.slept_at || null,
       woke_at: row?.woke_at || null,
       last_error: row?.last_error || null,
-      last_request_at: act.lastRequestAt ? new Date(act.lastRequestAt).toISOString() : null,
+      last_request_at: visit.last_visit_at,
+      ...visit,
+      note: idleReclaimNote(row),
       not_eligible: sleepBlockers(db, app, env),
     };
   }
@@ -59,14 +68,12 @@ function view(db, app) {
     effective: effectivePolicy(db, app.id),
     envs,
     limits: LIMITS,
-    can_edit: false,
+    can_edit: editor,
   };
 }
 
 router.get('/apps/:slug/sleep', requireAuth, requireAppAccess, (req, res) => {
-  const out = view(getDb(), req.appRow);
-  out.can_edit = isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow);
-  res.json(out);
+  res.json(view(getDb(), req.appRow, req.user));
 });
 
 router.put('/apps/:slug/sleep', requireAuth, requireAppAccess, requireSleepEditor, auditMiddleware('sleep-settings-update'), async (req, res) => {
@@ -75,9 +82,7 @@ router.put('/apps/:slug/sleep', requireAuth, requireAppAccess, requireSleepEdito
   const before = sleepEnabledAnywhere(db);
   setAppPolicy(db, req.appRow.id, values, req.user.id);
   await reloadIfGateChanged(before);
-  const out = view(db, req.appRow);
-  out.can_edit = true;
-  res.json(out);
+  res.json(view(db, req.appRow, req.user));
 });
 
 router.post('/apps/:slug/sleep/:env/wake', requireAuth, requireAppAccess, auditMiddleware('env-wake-request'), async (req, res) => {
