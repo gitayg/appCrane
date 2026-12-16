@@ -30,9 +30,9 @@ export const CONTAINER_DATA_PATH = '/data';
 // What AppCrane creates in /data belongs to whoever owns /data, not to root:
 // the app usually runs as `node` and could not write a root-owned folder
 // (Supply Hub sandbox, 2026-10-24: /data/order-status was root's after an
-// upload, so every save into it failed). The deployer chowns /data to
-// 1000:1000 on each deploy; following the directory keeps an operator's own
-// choice.
+// upload, so every save into it failed). The deployer chowns /data to the
+// image's non-root USER (else 1000:1000) on each deploy; following the
+// directory keeps that and an operator's own choice.
 function dataOwner(root) {
   try {
     const st = statSync(root);

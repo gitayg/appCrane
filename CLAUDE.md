@@ -213,6 +213,14 @@ through `runtimeRegistry.guardedFetch` + pinnedFetch; never plain fetch.
 Owners are mailed by `imageMail.js` from `finish()`, same outcomes, recipients and per-(run, status, owner) idempotency key as `mail.js`;
 a new image run status needs its HEADLINE there and `runStatus.ts`. `fixed_json` / `remaining_json` (migration 341) are written after the sandbox rescan.
 
+## Who owns /data and declared volumes
+Every deploy chowns `/data` (and a `/data` seeded from the image) to `volumeSeeder.declaredVolumeOwner(image)`:
+the image's non-root `USER` via `dbCerts.resolveImageOwner` (read from the image, never by running it), else
+`MOUNT_OWNER` 1000:1000 for root or no `USER` (images that start as root and drop to a PUID rely on it). Declared
+volumes use the same owner. deployer.js mkdirs `/data` early but chowns it only after the image is resolved, just
+before the container starts (`chownTreeAsRoot`: host first, then a root helper container when AppCrane is not root).
+Never write a literal `'1000:1000'` in deployer.js; `test/data-chown-fallback.test.js` fails on it.
+
 ## Managed database client keys when AppCrane is not root (server/services/clientKeyOwner.js)
 libpq (psycopg, Ruby pg, PHP pgsql) refuses a client key with group or world bits, whoever owns it, so a 0444
 `client.key` breaks every libpq app. Deploys write login files through `dbCerts.writeClientFilesForOwner`: as root
@@ -223,3 +231,13 @@ renamed into place. Docker Desktop refuses the chown on a bind mount but shows f
 check passes there. A failed check or missing helper image falls back to 0444 with a `WARNING:` deploy log line;
 never fail the deploy for it. The directory stays AppCrane's, so renewal (rename) and removal (unlink) still work.
 Never call `certs.writeClientFiles` from a deploy path (`test/managed-db-client-key-owner.test.js` checks managedDb.js).
+
+## MCP OAuth redirect URIs (server/services/oauthPolicy.js redirectUriMatches)
+`/oauth/authorize` matches a `redirect_uri` against the client's registered ones exactly, except
+that a registered http loopback URI (127.0.0.1, [::1], localhost) matches on any port (RFC 8252
+section 7.3). localhost is included although RFC 8252 section 8.3 calls it NOT RECOMMENDED: Claude
+Code's client metadata document lists `http://localhost/callback` and the CLI sends
+`http://localhost:<random>/callback`. Both URIs must be in the URL parser's own spelling
+(`new URL(u).href === u`), which refuses uppercase, trailing dots, 0x7f / 127.1 forms, an explicit
+default port and dot segments. The token endpoint keeps comparing against the URI the authorization
+request stored, exactly, port included; never use the loose match there.

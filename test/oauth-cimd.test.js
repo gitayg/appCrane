@@ -236,3 +236,42 @@ test('dynamic registration still works alongside metadata documents', async () =
   assert.equal(r.status, 201);
   assert.match((await json(r)).client_id, /^mcpc_/);
 });
+
+// Claude Code's own document (https://claude.ai/oauth/claude-code-client-metadata,
+// fetched 2026-12-16) lists ["http://localhost/callback", "http://127.0.0.1/callback"]
+// with no port, and the CLI then sends http://localhost:<random 49152-65535>/callback.
+// RFC 8252 section 7.3: the server MUST allow any port at request time for loopback.
+test('a loopback redirect listed without a port (Claude Code\'s document) is accepted on any port; the token needs that exact port', async () => {
+  const clientId = publish('/claude-code.json', { body: { client_name: 'Claude Code', redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'], logo_uri: undefined } });
+  for (const port of [54321, 61023]) {
+    const redirect = `http://localhost:${port}/callback`;
+    const p = pkce();
+    const a = await authorize(clientId, p.challenge, redirect);
+    assert.equal(a.status, 302, await a.clone().text());
+    const id = new URL(a.headers.get('location'), BASE).searchParams.get('request');
+    const ok = await json(await fetch(`${BASE}/api/oauth/authorize-requests/${id}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SESSION}` }, body: JSON.stringify({ decision: 'approve' }),
+    }));
+    const back = new URL(ok.redirect_to);
+    assert.equal(`${back.origin}${back.pathname}`, redirect);
+    const code = back.searchParams.get('code');
+    const tok = (r) => fetch(`${BASE}/oauth/token`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: r, code_verifier: p.verifier, client_id: clientId, resource: `${BASE}/api/mcp` }),
+    });
+    for (const wrong of ['http://localhost/callback', `http://localhost:${port + 1}/callback`, `http://127.0.0.1:${port}/callback`]) {
+      const w = await tok(wrong);
+      assert.equal(w.status, 400, wrong);
+      assert.equal((await json(w)).error, 'invalid_grant', wrong);
+    }
+    const t = await tok(redirect);
+    assert.equal(t.status, 200, JSON.stringify(await json(t.clone())));
+  }
+  const ip = await authorize(clientId, pkce().challenge, 'http://127.0.0.1:50001/callback');
+  assert.equal(ip.status, 302, await ip.clone().text());
+  for (const bad of ['http://localhost:54321/other', 'http://localhost:54321/callback?x=1', 'https://localhost:54321/callback', 'http://[::1]:54321/callback', 'http://LOCALHOST:54321/callback']) {
+    const r = await authorize(clientId, pkce().challenge, bad);
+    assert.equal(r.status, 400, bad);
+    assert.equal(r.headers.get('location'), null, bad);
+  }
+});

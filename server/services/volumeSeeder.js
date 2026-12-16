@@ -34,9 +34,9 @@ import { copyFromImage, chownTreeAsRoot, prepareVolumesInHelper } from './docker
 import { resolveImageOwner } from './dbCerts.js';
 import log from '../utils/logger.js';
 
-/** The ownership every mount gets, matching the chown deployer.js already
- *  applies to the mount directories themselves. Seeded FILES need it too: a
- *  bind mount inherits host ownership, `docker cp` writes as the user running
+/** The ownership a mount gets when the image runs as root or sets no USER
+ *  (declaredVolumeOwner below picks the image's own non-root USER otherwise).
+ *  Seeded FILES need it too: a bind mount inherits host ownership, `docker cp` writes as the user running
  *  AppCrane (measured: uid 502 on macOS here, uid 1001 on the CI runner, never
  *  the image's uid), and an image that drops to a non-root user then cannot
  *  write what was just seeded for it.
@@ -123,31 +123,37 @@ function moveStagedInto(staging, hostDir) {
  * @returns {Promise<{seeded: string[], absent: string[], occupied: string[], log: string[]}>}
  */
 /**
- * Who a declared volume belongs to: the image's own USER when it declares a
- * non-root one (read from the image config and its /etc/passwd, never by
- * running it — dbCerts.resolveImageOwner), else MOUNT_OWNER as before. Root or
- * unset keeps 1000:1000 on purpose: images that start as root and drop to a
- * PUID (linuxserver's bookstack defaults it to 1000) relied on it.
+ * Who a mount belongs to, /data and declared volumes alike: the image's own
+ * USER when it declares a non-root one (read from the image config and its
+ * /etc/passwd, never by running it — dbCerts.resolveImageOwner), else
+ * MOUNT_OWNER as before. Root or unset keeps 1000:1000 on purpose: images that
+ * start as root and drop to a PUID (linuxserver's bookstack defaults it to
+ * 1000) relied on it. /data used to get 1000:1000 whatever the image, so an
+ * image with `USER 10001` (the python-fastapi scaffold) got EACCES on /data.
  */
 export async function declaredVolumeOwner(image, resolveOwner = resolveImageOwner) {
   const o = await Promise.resolve().then(() => resolveOwner(image)).catch(() => null);
   return o && o.uid !== 0 ? `${o.uid}:${o.gid}` : MOUNT_OWNER;
 }
 
-export async function seedNewVolumeMounts({ image, volumes = [], copy = copyFromImage, prepare = prepareVolumesInHelper, resolveOwner = resolveImageOwner }) {
+export async function seedNewVolumeMounts({ image, volumes = [], owner = null, copy = copyFromImage, prepare = prepareVolumesInHelper, resolveOwner = resolveImageOwner }) {
   // A declared volume (resolveVolumeMounts gives it a `base`) lives below
   // <shared>/volumes, where the app can replace any component with a link, so
   // the host does not walk its path at all: volumeHelper.js.
   const declared = volumes.filter((v) => v.base);
   const plain = volumes.filter((v) => !v.base);
-  const res = await seedPlainMounts({ image, volumes: plain, copy });
+  // `owner` when the caller already resolved it (deployer.js, which chowns
+  // /data to the same owner); otherwise read from the image, once, and only
+  // when something is actually going to be chowned.
+  let resolved = owner ? Promise.resolve(owner) : null;
+  const ownerOf = () => (resolved ??= declaredVolumeOwner(image, resolveOwner));
+  const res = await seedPlainMounts({ image, volumes: plain, copy, ownerOf });
   if (!declared.length) return res;
 
   let report;
-  let owner = MOUNT_OWNER;
+  const mountOwner = await ownerOf();
   try {
-    owner = await declaredVolumeOwner(image, resolveOwner);
-    report = await prepare({ image, mounts: declared, owner });
+    report = await prepare({ image, mounts: declared, owner: mountOwner });
   } catch (e) {
     throw new Error(
       `VOLUME_SEED_FAILED: ${e.message}. Refusing to start the container: a bind mount over a path the image ` +
@@ -159,9 +165,9 @@ export async function seedNewVolumeMounts({ image, volumes = [], copy = copyFrom
     if (r.state === 'seeded') res.seeded.push(r.path);
     else if (r.state === 'occupied') { res.occupied.push(r.path); occupied.push(r.path); } else if (r.state === 'absent') res.absent.push(r.path);
     if (r.state === 'seeded') {
-      res.log.push(`Volume seed: ${r.path} populated from the image, chown ${owner} → ${r.chownOk ? 'ok' : 'failed'} (in a throwaway container)`);
+      res.log.push(`Volume seed: ${r.path} populated from the image, chown ${mountOwner} → ${r.chownOk ? 'ok' : 'failed'} (in a throwaway container)`);
     } else {
-      res.log.push(`chown ${owner} ${r.path} → ${r.chownOk ? 'ok' : `failed${r.state === 'unreported' ? ' (helper did not report it)' : ''}. App may hit EACCES on ${r.path} writes if its container runs as a non-root user.`}`);
+      res.log.push(`chown ${mountOwner} ${r.path} → ${r.chownOk ? 'ok' : `failed${r.state === 'unreported' ? ' (helper did not report it)' : ''}. App may hit EACCES on ${r.path} writes if its container runs as a non-root user.`}`);
     }
   }
   if (occupied.length) {
@@ -180,7 +186,7 @@ export async function seedNewVolumeMounts({ image, volumes = [], copy = copyFrom
   return res;
 }
 
-async function seedPlainMounts({ image, volumes, copy }) {
+async function seedPlainMounts({ image, volumes, copy, ownerOf }) {
   const lines = [];
   const seeded = [];
   const absent = [];
@@ -240,20 +246,21 @@ async function seedPlainMounts({ image, volumes, copy }) {
       // Ownership, immediately, on the files that were just written. deployer.js
       // chowned this directory before the image existed, when it was empty, so
       // that pass could not have covered anything in it.
+      const owner = await ownerOf();
       try {
         // `image` is the one being seeded FROM, so it is already on this host and
         // the fallback container cannot turn into a registry round-trip.
-        const how = await chownTreeAsRoot({ hostDir: vol.host, owner: MOUNT_OWNER, image });
+        const how = await chownTreeAsRoot({ hostDir: vol.host, owner, image });
         lines.push(
-          `Volume seed: ${r.containerPath} populated from the image, chown ${MOUNT_OWNER} → ok` +
+          `Volume seed: ${r.containerPath} populated from the image, chown ${owner} → ok` +
           (how === 'container' ? ' (via a throwaway container: AppCrane is not root here)' : ''),
         );
       } catch (e) {
         // Both mechanisms are gone. Say so at ERROR, not in a log line the deploy
         // output buries: the app IS going to hit EACCES on its own data.
-        log.error(`volume seed: could not give ${vol.host} to ${MOUNT_OWNER}: ${e.message}`);
+        log.error(`volume seed: could not give ${vol.host} to ${owner}: ${e.message}`);
         lines.push(
-          `Volume seed: ${r.containerPath} populated from the image, but chown ${MOUNT_OWNER} failed ` +
+          `Volume seed: ${r.containerPath} populated from the image, but chown ${owner} failed ` +
           `(${e.message}). An image that runs as a non-root user WILL hit EACCES writing ` +
           `${r.containerPath}.`,
         );

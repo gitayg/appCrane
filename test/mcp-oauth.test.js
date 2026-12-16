@@ -388,3 +388,51 @@ test('registration is rate limited per client address', async () => {
   const { OAUTH_LIMITS } = await import('../server/services/oauthRateLimit.js');
   assert.ok(OAUTH_LIMITS.token.max <= 60 && OAUTH_LIMITS.authorize.max <= 60);
 });
+
+// RFC 8252 section 7.3: "The authorization server MUST allow any port to be
+// specified at the time of the request for loopback IP redirect URIs". A native
+// client registered at one port comes back on another; only the port may differ,
+// and the token exchange needs the port the authorization request used.
+test('a loopback redirect registered at one port is accepted at another; nothing else about it may differ', async () => {
+  const client = (await register()).body;
+  const other = 'http://127.0.0.1:40123/callback';
+  const c = await getCode(client.client_id, alice, { redirect_uri: other });
+  assert.equal(`${c.back.origin}${c.back.pathname}`, other);
+  const base = { grant_type: 'authorization_code', code: c.code, code_verifier: c.verifier, client_id: client.client_id, resource: `${BASE}/api/mcp` };
+  for (const wrong of [REDIRECT, 'http://127.0.0.1:40124/callback', 'http://127.0.0.1/callback']) {
+    const w = await token({ ...base, redirect_uri: wrong });
+    assert.equal(w.body.error, 'invalid_grant', wrong);
+  }
+  assert.equal((await token({ ...base, redirect_uri: other })).status, 200);
+
+  const tricks = [
+    'http://127.0.0.1:40123/other', 'http://127.0.0.1:40123/callback/', 'http://127.0.0.1:40123/callback?a=1', 'http://127.0.0.1:40123/callback#f',
+    'https://127.0.0.1:40123/callback', 'http://localhost:40123/callback', 'http://[::1]:40123/callback',
+    'http://127.0.0.1.evil.test:40123/callback', 'http://evil.test:40123/callback', 'http://127.0.0.1:40123@evil.test/callback',
+    'http://user@127.0.0.1:40123/callback', 'http://127.0.0.1.:40123/callback', 'http://0x7f.0.0.1:40123/callback', 'http://2130706433:40123/callback',
+    'http://127.1:40123/callback', 'http://127.0.0.2:40123/callback', 'HTTP://127.0.0.1:40123/callback', 'http://127.0.0.1:040123/callback',
+    'http://127.0.0.1:0/callback', 'http://127.0.0.1:/callback', 'http://127.0.0.1:65536/callback', 'http://127.0.0.1:40123/%63allback',
+    'http://127.0.0.1:40123/x/../callback', 'http://127.0.0.1:40123\\@evil.test/callback', ' http://127.0.0.1:40123/callback',
+  ];
+  for (const uri of tricks) {
+    const res = await fetch(authorizeUrl(client.client_id, pkce().challenge, { redirect_uri: uri }), { redirect: 'manual', headers: { Cookie: `cc_token=${alice.session}` } });
+    assert.equal(res.status, 400, uri);
+    assert.equal(res.headers.get('location'), null, uri);
+  }
+
+  // Non-loopback redirects still match exactly, port included.
+  db.prepare("INSERT INTO settings (key, value) VALUES ('oauth_dcr_mode', 'open') ON CONFLICT(key) DO UPDATE SET value = 'open'").run();
+  try {
+    const web = (await register({ redirect_uris: ['https://claude.example:8443/cb', 'http://localhost/cb'] })).body;
+    for (const uri of ['https://claude.example:9443/cb', 'https://claude.example/cb']) {
+      const res = await fetch(authorizeUrl(web.client_id, pkce().challenge, { redirect_uri: uri }), { redirect: 'manual', headers: { Cookie: `cc_token=${alice.session}` } });
+      assert.equal(res.status, 400, uri);
+    }
+    const exact = await fetch(authorizeUrl(web.client_id, pkce().challenge, { redirect_uri: 'https://claude.example:8443/cb' }), { redirect: 'manual', headers: { Cookie: `cc_token=${alice.session}` } });
+    assert.equal(exact.status, 302);
+    const local = await fetch(authorizeUrl(web.client_id, pkce().challenge, { redirect_uri: 'http://localhost:61000/cb' }), { redirect: 'manual', headers: { Cookie: `cc_token=${alice.session}` } });
+    assert.equal(local.status, 302);
+  } finally {
+    db.prepare("DELETE FROM settings WHERE key = 'oauth_dcr_mode'").run();
+  }
+});

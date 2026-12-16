@@ -142,6 +142,16 @@ await tool('appcrane_push_to_managed_app', {
     { path: 'server.js', content: 'require("http").createServer((q, s) => s.end("ok")).listen(3000);\n' },
   ],
 });
+// The push starts a sandbox deploy of its own in the background. Its docker
+// calls would land in EVENTS while the tests below measure theirs (seen on a
+// loaded machine: a stop's `rm -f` and the seeder's `create` inside a tampered
+// deploy's window), so it must be finished first.
+for (const t0 = Date.now(); db.prepare(
+  "SELECT COUNT(*) n FROM deployments WHERE app_id = ? AND status IN ('pending', 'building', 'deploying')",
+).get(appRow('di-app').id).n > 0;) {
+  if (Date.now() - t0 > 120000) throw new Error('the push-triggered deploy did not finish');
+  await new Promise((r) => setTimeout(r, 50));
+}
 
 test('a clean deploy is verified before the build and before the swap, and records its lockfile', async () => {
   const tip = tipOf('di-app');

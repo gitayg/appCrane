@@ -1,4 +1,8 @@
 {
+  "2.175.1": [
+    "An app's /data folder now belongs to the user its image runs as. An image with a non-root USER, such as the python-fastapi template (uid 10001), could not write /data because every deploy gave it to uid 1000. Images that run as root or set no USER keep 1000:1000.",
+    "Signing in to AppCrane's MCP over OAuth from Claude Code works again: a loopback redirect (127.0.0.1, [::1] or localhost) may use any port, as RFC 8252 requires, while scheme, host, path and query must still match and the token step still needs the exact redirect the sign-in used."
+  ],
   "2.175.0": [
     "Image auto-patch now e-mails the app's owners once per run outcome (applied, applied in sandbox only, awaiting approval, rolled back, back to a person), like dependency auto-patch: the mail names the tag move or the OS packages upgraded, the advisories the sandbox rescan found gone and those still reported, and what a person must do.",
     "Image auto-patch runs are listed in Settings, Security, Image auto-patch and on the app's Manage page, with the method (tag move or OS packages) and the advisories fixed and remaining.",

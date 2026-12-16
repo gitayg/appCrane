@@ -326,6 +326,45 @@ describe('the argv seeding issues', () => {
     const seq = calls().map((c) => c[0]);
     assert.ok(seq.indexOf('cp') < seq.indexOf('-R'), 'the chown must come after the files exist');
   });
+
+  test('a seeded /data goes to the image\'s own non-root USER, when the caller gave no owner', async () => {
+    rmSync(ARGV_LOG, { force: true });
+    const d = scratch('argv-chown-uid');
+    writeFileSync(join(SHIM_DIR, 'docker'), shim(
+      'if (argv[0] === "cp") { require("fs").writeFileSync(argv[2] + "/seeded.conf", "x"); }\n',
+    ), { mode: 0o755 });
+    const res = await seedNewVolumeMounts({
+      image: 'img:1', volumes: [{ host: d, container: '/data' }],
+      resolveOwner: async () => ({ uid: 10001, gid: 10001 }),
+    });
+    writeFileSync(join(SHIM_DIR, 'docker'), shim(), { mode: 0o755 });
+    assert.deepEqual(res.seeded, ['/data']);
+    assert.deepEqual(calls().filter((c) => c[0] === '-R'), [['-R', '10001:10001', d]]);
+  });
+
+  test('an owner the caller already resolved is used as is, without reading the image again', async () => {
+    rmSync(ARGV_LOG, { force: true });
+    const d = scratch('argv-chown-given');
+    writeFileSync(join(SHIM_DIR, 'docker'), shim(
+      'if (argv[0] === "cp") { require("fs").writeFileSync(argv[2] + "/seeded.conf", "x"); }\n',
+    ), { mode: 0o755 });
+    let asked = 0;
+    await seedNewVolumeMounts({
+      image: 'img:1', volumes: [{ host: d, container: '/data' }], owner: '10001:10001',
+      resolveOwner: async () => { asked++; return { uid: 1, gid: 1 }; },
+    });
+    writeFileSync(join(SHIM_DIR, 'docker'), shim(), { mode: 0o755 });
+    assert.equal(asked, 0);
+    assert.deepEqual(calls().filter((c) => c[0] === '-R'), [['-R', '10001:10001', d]]);
+  });
+
+  test('the owner is the image\'s non-root USER; root, no USER or unreadable keeps 1000:1000', async () => {
+    const { declaredVolumeOwner } = await import('../server/services/volumeSeeder.js');
+    assert.equal(await declaredVolumeOwner('img:1', async () => ({ uid: 10001, gid: 10001 })), '10001:10001');
+    assert.equal(await declaredVolumeOwner('img:1', async () => ({ uid: 10001, gid: 0 })), '10001:0');
+    for (const o of [{ uid: 0, gid: 0 }, null]) assert.equal(await declaredVolumeOwner('img:1', async () => o), MOUNT_OWNER);
+    assert.equal(await declaredVolumeOwner('img:1', async () => { throw new Error('daemon gone'); }), MOUNT_OWNER);
+  });
 });
 
 // ===========================================================================

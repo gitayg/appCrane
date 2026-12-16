@@ -1,5 +1,4 @@
-import { execFile, execFileSync } from 'child_process';
-import { promisify } from 'util';
+import { execFileSync } from 'child_process';
 import { assertNoRestoreInProgress } from './managedDbRestoreGuard.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, symlinkSync, cpSync, writeFileSync, readlinkSync, lstatSync } from 'fs';
 import { join, resolve, basename } from 'path';
@@ -40,8 +39,6 @@ import { recordDeployEvent, recordRollbackEvent } from './eventStore.js';
 import { createDeployLog } from './deployLog.js';
 import { probeBackoffMs } from './probeBackoff.js';
 import { cloneGitRelease, readReleaseCommit } from './gitDeployClone.js';
-
-const execFileAsync = promisify(execFile);
 
 // ---------------------------------------------------------------------------
 // Managed database credentials -> container environment
@@ -1465,52 +1462,32 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // below runs (volumeHelper.js), never by a host path walk.
   const hostOwnedVolumes = containerVolumes.filter((vol) => !vol.base);
 
-  // Bind-mounted volumes inherit host ownership, not container ownership.
-  // Our Dockerfile runs as the `node` user (UID 1000 in node:*-alpine), so
-  // chown -R the shared dir to 1000:1000 on Linux; otherwise the container
+  // Bind-mounted volumes inherit host ownership, not container ownership, so
+  // /data is chowned to the user the image runs as; otherwise the container
   // gets a read-only /data and apps crash with EACCES on their first write.
-  // v2.6.15: log the result of chown — silent failure was masking a
-  // suspected first-deploy permissions issue (sub-bug C in the deploy
-  // #178 report). Successful chown logs at info; failure logs the
-  // underlying error so the operator can see EACCES / no-such-user.
-  //
-  // v2.70.0: every mount, not only /data. A declared volume gets a
-  // freshly-created host directory owned by whoever AppCrane runs as, and an
-  // image that drops to a non-root user cannot write it — which for these apps
-  // means a crash at boot, not a degraded feature. The chown is per-mount and
-  // each failure is reported with the path it applies to, because "the app
-  // cannot write /config" and "the app cannot write /data" have different
-  // causes and different fixes.
+  // v2.6.15: the result of the chown is logged; silent failure masked a
+  // first-deploy permissions issue (sub-bug C in the deploy #178 report).
   //
   // v2.133.0: where AppCrane is not root (an install running it as `ubuntu`),
   // a host chown cannot take back anything another user owns, so a folder an
   // older appcrane_cp left owned by root (fixed in v2.123.1) stayed unwritable
-  // for the app on every later deploy. A mount the host chown failed on is
-  // retried just before the container starts (refusedChowns below), in a
-  // throwaway root container of the pinned helper image: there, once the disk
-  // and memory gates have passed and Docker is known to answer, rather than
-  // here, where a deploy about to be refused would pull the helper first.
+  // for the app on every later deploy. A refused host chown is retried in a
+  // throwaway root container of the pinned helper image (chownTreeAsRoot).
   //
-  // The mkdir and chown run inside the try below, after the disk-image gate: an
-  // env whose image is not mounted has a root-owned, immutable shared/ under the
-  // mount point, so they would fail there before the deployment row is marked.
-  const refusedChowns = [];
-  const prepareHostVolumes = async () => {
-    const chownDetails = [];
+  // The owner is the image's own non-root USER (volumeSeeder.declaredVolumeOwner,
+  // the same dbCerts.resolveImageOwner the managed-DB client keys use), else
+  // 1000:1000, which images that start as root and drop privileges rely on. It
+  // used to be 1000:1000 always, which locked out any image with another uid
+  // (the python-fastapi scaffold runs as 10001). Only the mkdir runs here: the
+  // image, and so its USER, is not known until it is pulled or built, so the
+  // chown runs once, just before the container starts, after the volume
+  // seeding below. Nothing writes /data in between.
+  //
+  // The mkdir runs inside the try below, after the disk-image gate: an env
+  // whose image is not mounted has a root-owned, immutable shared/ under the
+  // mount point, so it would fail there before the deployment row is marked.
+  const prepareHostVolumes = () => {
     for (const vol of hostOwnedVolumes) mkdirSync(vol.host, { recursive: true });
-    for (const vol of hostOwnedVolumes) {
-      try {
-        await execFileAsync('chown', ['-R', '1000:1000', vol.host], { timeout: 30000 });
-        chownDetails.push(`chown 1000:1000 ${vol.host} (${vol.container}) → ok`);
-      } catch (e) {
-        refusedChowns.push(vol);
-        chownDetails.push(
-          `chown 1000:1000 ${vol.host} (${vol.container}) → refused on the host (${e?.stderr?.toString().trim() || e.message}); ` +
-          `retried as root in a helper container before the app starts.`,
-        );
-      }
-    }
-    return chownDetails.join('\n');
   };
 
   const deployLogWriter = createDeployLog(deployId, db);
@@ -1574,11 +1551,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     await appDisk.ensureDiskForFirstDeploy(app, env);
     await appDisk.assertDiskReadyForStart(app, env);
 
-    // v2.6.15: surface the data-volume chown result captured during dir
-    // setup. Was silently swallowed; now visible in the deploy log so an
-    // operator chasing "fetch failed" can rule volume permissions in/out.
-    const chownDetail = await prepareHostVolumes();
-    if (chownDetail) appendLog(chownDetail);
+    prepareHostVolumes();
 
     // Trim any accumulated release backlog BEFORE cloning, so an app whose disk
     // filled from repeated failed deploys can self-heal on its next attempt
@@ -2474,19 +2447,24 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     // why the gate is the disk itself and not a flag. A failure throws, on
     // purpose: an empty mount that reports a successful deploy is the same
     // outcome this exists to prevent.
-    const { seedNewVolumeMounts } = await import('./volumeSeeder.js');
-    const seedResult = await seedNewVolumeMounts({ image, volumes: containerVolumes });
+    const { seedNewVolumeMounts, declaredVolumeOwner } = await import('./volumeSeeder.js');
+    const mountOwner = await declaredVolumeOwner(image);
+    const seedResult = await seedNewVolumeMounts({ image, volumes: containerVolumes, owner: mountOwner });
     for (const line of seedResult.log) appendLog(line);
 
-    if (refusedChowns.length) {
+    // The host-owned mounts (/data) go to the image's user now that it is
+    // known (mountOwner); see prepareHostVolumes above. Each result is logged
+    // with its path: "the app cannot write /data" must be visible.
+    {
       const { chownTreeAsRoot, ensureHelperImage } = await import('./docker.js');
       const { HELPER_IMAGE } = await import('./volumeHelper.js');
-      for (const vol of refusedChowns) {
+      const owner = mountOwner;
+      for (const vol of hostOwnedVolumes) {
         try {
-          await chownTreeAsRoot({ hostDir: vol.host, owner: '1000:1000', image: HELPER_IMAGE, ensureImage: ensureHelperImage });
-          appendLog(`chown 1000:1000 ${vol.host} (${vol.container}) → ok in a root helper container`);
+          const how = await chownTreeAsRoot({ hostDir: vol.host, owner, image: HELPER_IMAGE, ensureImage: ensureHelperImage });
+          appendLog(`chown ${owner} ${vol.host} (${vol.container}) → ok${how === 'container' ? ' in a root helper container (refused on the host)' : ''}`);
         } catch (e) {
-          appendLog(`chown 1000:1000 ${vol.host} (${vol.container}) → failed (${e.message}). App may hit EACCES on ${vol.container} writes if its container runs as a non-root user.`);
+          appendLog(`chown ${owner} ${vol.host} (${vol.container}) → failed (${e.message}). App may hit EACCES on ${vol.container} writes if its container runs as a non-root user.`);
         }
       }
     }

@@ -5,7 +5,7 @@ import log from '../utils/logger.js';
 import { readSessionCookie } from '../utils/sessionCookie.js';
 import {
   OAuthError, issuerOf, mcpResourceOf, resolveScope, isValidCodeChallenge,
-  validateRegistration, SCOPE_FULL, AUTH_METHODS, GRANT_TYPES,
+  validateRegistration, redirectUriMatches, SCOPE_FULL, AUTH_METHODS, GRANT_TYPES,
 } from '../services/oauthPolicy.js';
 import {
   pruneStale, registerClient, getClient, authenticateClient, createAuthRequest,
@@ -134,7 +134,8 @@ function sessionFromCookie(req) {
 const str = (v) => (typeof v === 'string' ? v : undefined);
 
 // GET /oauth/authorize. An unknown client or a redirect_uri that is not an
-// exact registered match gets an error page and NO redirect (OAuth 2.1
+// exact registered match (a loopback one may differ in its port only, see
+// redirectUriMatches) gets an error page and NO redirect (OAuth 2.1
 // section 4.1.2.1); every other problem is reported to the redirect_uri.
 router.get('/authorize', authorizeLimit, async (req, res) => {
   const q = req.query;
@@ -152,8 +153,8 @@ router.get('/authorize', authorizeLimit, async (req, res) => {
   if (!client) return errorPage(res, 400, 'Unknown client_id. The app must register with AppCrane first.');
   let redirectUri = str(q.redirect_uri);
   if (!redirectUri && client.redirect_uris.length === 1) redirectUri = client.redirect_uris[0];
-  if (!redirectUri || !client.redirect_uris.includes(redirectUri)) {
-    return errorPage(res, 400, 'redirect_uri is missing or does not exactly match a URI this app registered.');
+  if (!redirectUri || !client.redirect_uris.some((r) => redirectUriMatches(r, redirectUri))) {
+    return errorPage(res, 400, 'redirect_uri is missing or does not exactly match a URI this app registered (a loopback http://127.0.0.1, [::1] or localhost redirect may use any port).');
   }
   const refusal = clientRefusal(client, redirectUri);
   if (refusal) return errorPage(res, 403, refusal);

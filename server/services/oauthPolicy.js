@@ -95,6 +95,33 @@ export function redirectAllowedByHosts(uri, hosts) {
   return u.protocol === 'https:' && hosts.includes(u.host.toLowerCase());
 }
 
+// A loopback redirect in the exact form the URL parser writes it back (so no
+// uppercase, trailing dot, 0x7f / 2130706433 / 127.1 spelling, default port,
+// dot segment, credentials or fragment), with its port left out; null otherwise.
+function loopbackParts(uri) {
+  let u;
+  try { u = new URL(uri); } catch (_) { return null; }
+  if (u.href !== uri || u.protocol !== 'http:' || u.username || u.password || u.hash) return null;
+  if (!LOOPBACK_HOSTS.has(u.hostname) || u.port === '0') return null;
+  return `http://${u.hostname}${u.pathname}${u.search}`;
+}
+
+/**
+ * Does a redirect_uri sent to /oauth/authorize match one the client registered?
+ * Exactly, except that a registered http loopback URI (127.0.0.1, [::1] or
+ * localhost) matches the same URI on any port: RFC 8252 section 7.3, "The
+ * authorization server MUST allow any port to be specified at the time of the
+ * request for loopback IP redirect URIs". Scheme, host, path and query still
+ * match exactly. The token endpoint compares against the URI the authorization
+ * request used, port included (oauthStore.redeemCode).
+ */
+export function redirectUriMatches(registered, requested) {
+  if (typeof registered !== 'string' || typeof requested !== 'string' || !registered) return false;
+  if (registered === requested) return true;
+  const a = loopbackParts(registered);
+  return a !== null && a === loopbackParts(requested);
+}
+
 /** Loopback redirect: shown with a warning on the consent page (any local program can listen there). */
 export function isLoopbackRedirect(uri) {
   try { return LOOPBACK_HOSTS.has(new URL(uri).hostname.toLowerCase()); } catch (_) { return false; }

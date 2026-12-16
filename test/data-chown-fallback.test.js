@@ -48,13 +48,13 @@ test('a refused host chown is retried as root in the helper image, which is made
   assert.match(run, /--entrypoint chown/);
 });
 
-test('the per-deploy /data chown retries a refused mount as root, after the gates and before the app starts', () => {
+test('the per-deploy /data chown goes to the image user, retried as root, after the gates and before the app starts', () => {
   const src = readFileSync(new URL('../server/services/deployer.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /execFileSync\('chown'/);
-  const refused = src.indexOf('refusedChowns.push(vol)');
-  const retry = src.indexOf("chownTreeAsRoot({ hostDir: vol.host, owner: '1000:1000', image: HELPER_IMAGE, ensureImage: ensureHelperImage })");
+  assert.doesNotMatch(src, /'1000:1000'/, 'the /data owner comes from the image (volumeSeeder.declaredVolumeOwner), never a literal');
   const seed = src.indexOf('await seedNewVolumeMounts(');
+  const chown = src.indexOf('chownTreeAsRoot({ hostDir: vol.host, owner, image: HELPER_IMAGE, ensureImage: ensureHelperImage })');
   const start = src.indexOf('await dockerStart({', seed);
-  assert.ok(refused > 0 && retry > 0, 'a refused host chown is recorded and retried in the helper');
-  assert.ok(seed < retry && retry < start, 'the retry runs once the image is resolved, just before the container starts');
+  assert.ok(chown > 0, 'the /data chown falls back to a root helper container');
+  assert.ok(seed < chown && chown < start, 'the chown runs once the image is resolved, just before the container starts');
 });

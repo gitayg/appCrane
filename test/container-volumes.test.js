@@ -443,6 +443,29 @@ describe('a real deploy reads the column', () => {
     assert.match(row.log, /ok in a root helper container/);
   });
 
+  // An image whose USER is not 1000 (the python-fastapi scaffold runs as
+  // uid 10001) must get /data owned by that uid:gid, or its first write to
+  // /data is EACCES. The shim answers Config.User with 10001:10001.
+  test('/data is chowned to the uid:gid the image runs as, not 1000:1000', { skip: process.getuid?.() === 0 && 'running as root: the host chown succeeds' }, async () => {
+    const saved = readFileSync(RULES, 'utf8');
+    writeFileSync(RULES, JSON.stringify([
+      { match: ['image', 'inspect', '{{.Config.User}}'], stdout: '10001:10001\n' },
+      ...JSON.parse(saved),
+    ]));
+    let out;
+    try { out = await deployWith('vol-row-uid', null); } finally { writeFileSync(RULES, saved); }
+    const { row, shared } = out;
+    assert.equal(row.status, 'live', row.log);
+    const calls = dockerCalls();
+    const chowns = calls.filter((c) => isHelperRun(c) && c.includes(`${shared}/data:/target`) && c.includes('chown'));
+    const appRunAt = calls.findIndex((c) => c[0] === 'run' && !isHelperRun(c));
+    assert.deepEqual(chowns.map((c) => c.slice(-3)), [['-R', '10001:10001', '/target']],
+      'exactly one chown of /data, to the image user');
+    assert.ok(calls.indexOf(chowns[0]) < appRunAt, 'the chown must land before the app container exists');
+    assert.match(row.log, /chown 10001:10001 .*\(\/data\) → ok in a root helper container/);
+    assert.doesNotMatch(row.log, /chown 1000:1000/);
+  });
+
   test('a corrupt column falls back to /data rather than failing the deploy', async () => {
     const { args, row, shared } = await deployWith('vol-row-junk', 'not json at all');
     assert.equal(row.status, 'live', row.log);
