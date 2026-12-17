@@ -1535,6 +1535,8 @@ app.all('/api/_crashed/*splat', async (req, res) => {
     const db = getDb();
     const row = slug ? db.prepare('SELECT name FROM apps WHERE slug = ?').get(slug) : null;
     if (row?.name) appName = row.name;
+    const { handleUnsignedDomainCrash } = await import('./services/sleepWakeHandler.js');
+    if (handleUnsignedDomainCrash(db, req, res, slug)) return;
   } catch (_) {}
 
   const esc = (s) => String(s == null ? '' : s)
@@ -1632,7 +1634,11 @@ import('./services/hostSwap.js')
   .catch((e) => log.error(`[host-swap] could not run, boot continues: ${e.message}`))
   .then(() => import('./services/memoryReservationBackfill.js'))
   .then(({ backfillMemoryReservationsAtBoot }) => backfillMemoryReservationsAtBoot())
-  .catch((e) => log.error(`[memory-reservation] could not run, boot continues: ${e.message}`));
+  .catch((e) => log.error(`[memory-reservation] could not run, boot continues: ${e.message}`))
+  // Then usage-based guarantees (services/memoryGuaranteePass.js), and once a day.
+  .then(() => import('./services/memoryGuaranteePass.js'))
+  .then(({ startMemoryGuarantees }) => startMemoryGuarantees())
+  .catch((e) => log.error(`[memory-guarantee] could not run, boot continues: ${e.message}`));
 
 // Start server
 app.listen(PORT, HOST, async () => {

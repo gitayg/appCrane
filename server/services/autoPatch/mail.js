@@ -55,6 +55,7 @@ export function autoPatchMail(app, run, { preExisting = [], asAdmin = false } = 
     cls?.eligible && cls.why ? `Why it qualifies: ${cls.why}` : null,
     `Package: ${run.package} ${run.from_version || '?'}${run.to_version ? ` → ${run.to_version}` : ''} (${run.ecosystem})`,
     runLockfiles(run).length ? `Lockfile${runLockfiles(run).length > 1 ? 's' : ''}: ${runLockfiles(run).join(', ')}` : null,
+    run.also_moved && run.commit_sha ? `Also moved, because the fixed version requires it: ${run.also_moved}` : null,
     `Approved by: ${POLICY_NAME} (AppCrane auto-patch), not a person`,
     run.commit_sha ? `Commit: ${run.commit_sha.slice(0, 12)}` : null,
     run.sandbox_deployment_id ? `Sandbox deployment: #${run.sandbox_deployment_id}` : null,

@@ -16,6 +16,7 @@ import {
 } from './volumeHelper.js';
 import log from '../utils/logger.js';
 import { admitContainer, reserveMemory, guaranteedMb } from './memoryAdmission.js';
+import { startGuaranteeMb } from './memoryGuarantee.js';
 import { markAwakeBySlug } from './envSleepState.js';
 import { appMemorySwapMb } from './hostSwap.js';
 import { OOM_APP_FLAG } from './oomPriority.js';
@@ -954,14 +955,17 @@ export async function startApp(opts) {
   // Verify-before-run (services/imageTrust/verify.js): this instance's
   // signature over the image's exact id, before anything is torn down.
   const trust = await (await import('./imageTrust/verify.js')).enforceImageTrust({ slug, env, image: opts.image, onLog: opts.onLog, what: 'start' });
+  // The guarantee (memoryGuarantee.js) is computed once: admission counts the
+  // same figure the container is started with.
+  const reservationMb = startGuaranteeMb({ kind: 'app', appId: admission?.appId ?? null, slug, env, memoryMb });
   let release = null;
   if (admission !== false) {
     const name = containerName(slug, env);
-    await admitContainer({ name, memoryMb, cpus, kind: 'app', slug, env, what: 'deploy', ...(admission || {}) });
-    release = reserveMemory(name, guaranteedMb(memoryMb) * 1024 * 1024);
+    await admitContainer({ name, memoryMb, cpus, kind: 'app', slug, env, what: 'deploy', ...(admission || {}), reservationMb });
+    release = reserveMemory(name, reservationMb * 1024 * 1024);
   }
   try {
-    const id = await runAppContainer({ ...opts, imageId: trust?.imageId || null });
+    const id = await runAppContainer({ ...opts, imageId: trust?.imageId || null, reservationMb });
     markAwakeBySlug(slug, env, 'container started');
     return id;
   } finally {
@@ -969,7 +973,8 @@ export async function startApp(opts) {
   }
 }
 
-async function runAppContainer({ slug, env, image, imageId = null, hostPort, envVars = {}, volumes = [], memoryMb = 512, cpus = 0.5, addHostGateway = false, containerPort = CONTAINER_PORT, command = null, dbScope = null }) {
+async function runAppContainer({ slug, env, image, imageId = null, hostPort, envVars = {}, volumes = [], memoryMb = 512, cpus = 0.5, addHostGateway = false, containerPort = CONTAINER_PORT, command = null, dbScope = null, reservationMb = null }) {
+  const guaranteeMb = reservationMb ?? guaranteedMb(memoryMb);
   const name = containerName(slug, env);
 
   // The argv-build boundary for the command (services/containerRuntimeSpec.js
@@ -1073,14 +1078,16 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
     // burst room (services/hostSwap.js). Where host swap exists, the part above
     // the guarantee may be swapped out instead of OOM-killed: max + (max -
     // guaranteed). Where it does not, the two stay equal, as above.
-    `--memory-swap=${appMemorySwapMb(memoryMb)}m`,
+    `--memory-swap=${appMemorySwapMb(memoryMb, undefined, guaranteeMb)}m`,
     // The guaranteed half (cgroup memory.low): the kernel reclaims from this
     // container last while it is under it. --memory above stays the hard max,
     // and the space between the two is burst room shared with every other app,
-    // not promised. Memory admission counts this figure, not the max. Always
-    // derived from the max: Docker accepts a reservation larger than --memory
-    // (measured), so it is never taken from anywhere else.
-    `--memory-reservation=${guaranteedMb(memoryMb)}m`,
+    // not promised. Memory admission counts this figure, not the max. It is
+    // the app env's own use (memoryGuarantee.js: p95 of 7 days x 1.25) once it
+    // has 3 days of samples, else half the max, and always clamped to at most
+    // half the max: Docker accepts a reservation larger than --memory
+    // (measured), so the clamp is the only thing keeping it below.
+    `--memory-reservation=${guaranteeMb}m`,
     `--cpus=${cpus}`,
     `--pids-limit=${PIDS_LIMIT}`,
     // Blocks the setuid/setgid escalation path: a process in the container can

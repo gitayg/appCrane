@@ -7,7 +7,8 @@
 // 2026). `docker update` changes all three on a running container without a
 // restart. Memory and swap are set together, as at `docker run` (docker.js):
 // equal on a host without swap, max + the burst part with it, and the guaranteed amount
-// (--memory-reservation) moves with them to half the new max.
+// (--memory-reservation) moves with them to the env's guarantee for the new max
+// (memoryGuarantee.js: its own use when it has 3 days of samples, else half).
 //
 // A container already using about as much as the new limit is left alone: the
 // kernel would reclaim and then OOM-kill it on the spot. Its new limit applies
@@ -16,6 +17,7 @@
 import { execFile } from 'child_process';
 import { readUsage, invalidateMemoryMeasurement, guaranteedMb } from './memoryAdmission.js';
 import { appMemorySwapMb } from './hostSwap.js';
+import { startGuaranteeMb } from './memoryGuarantee.js';
 
 const MiB = 1024 * 1024;
 export const ENVS = ['production', 'sandbox'];
@@ -31,7 +33,7 @@ function defaultDocker(args) {
   });
 }
 
-export async function applyLimitsLive({ slug, memoryMb, cpus }, { docker = defaultDocker, usage = readUsage, swapMb = appMemorySwapMb } = {}) {
+export async function applyLimitsLive({ slug, memoryMb, cpus }, { docker = defaultDocker, usage = readUsage, swapMb = appMemorySwapMb, guarantee = startGuaranteeMb } = {}) {
   const results = [];
   for (const env of ENVS) {
     const name = `appcrane-${slug}-${env}`;
@@ -49,8 +51,10 @@ export async function applyLimitsLive({ slug, memoryMb, cpus }, { docker = defau
       continue;
     }
     try {
-      await docker(['update', `--memory=${memoryMb}m`, `--memory-swap=${swapMb(memoryMb)}m`,
-        `--memory-reservation=${guaranteedMb(memoryMb)}m`, `--cpus=${cpus}`, name]);
+      let g;
+      try { g = guarantee({ kind: 'app', slug, env, memoryMb }); } catch (_) { g = guaranteedMb(memoryMb); }
+      await docker(['update', `--memory=${memoryMb}m`, `--memory-swap=${swapMb(memoryMb, undefined, g)}m`,
+        `--memory-reservation=${g}m`, `--cpus=${cpus}`, name]);
       results.push({ env, applied: true });
     } catch (e) {
       results.push({ env, applied: false, reason: `${e.message}; it applies at the next deploy or restart` });

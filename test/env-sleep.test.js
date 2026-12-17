@@ -170,7 +170,7 @@ test('production sleeps only after N days without visitors; nobody is e-mailed, 
   assert.match(audit[0].detail, /"inactive_days":7/);
 });
 
-test('a deploy resets the inactivity clock', async () => {
+test('a deploy does not reset the inactivity clock: only visits count', async () => {
   const app = mkApp('redeployed');
   up(app);
   policy.setAppPolicy(db, app.id, { inactive_days: 7 }, null);
@@ -178,10 +178,7 @@ test('a deploy resets the inactivity clock', async () => {
   db.prepare("INSERT INTO deployments (app_id, env, status, started_at, finished_at) VALUES (?, 'production', 'live', ?, ?)")
     .run(app.id, sql(T0 - DAY), sql(T0 - DAY));
   await run(T0);
-  await run(T0 + 5 * DAY);
-  assert.equal(stops(`appcrane-${app.slug}-production`), 0, 'slept although it was deployed 1 day ago');
-  await run(T0 + 6 * DAY + MIN);
-  assert.equal(stops(`appcrane-${app.slug}-production`), 1, 'not asleep 7 days after the deploy');
+  assert.equal(stops(`appcrane-${app.slug}-production`), 1, 'a deploy 1 day ago kept an env with no visit for 10 days awake');
 });
 
 test('schedule: stopped at the window end, started at the window start', async () => {

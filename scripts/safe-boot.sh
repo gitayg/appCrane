@@ -465,16 +465,85 @@ NATIVE_PROBE='const D=require("better-sqlite3"); new D(":memory:").prepare("sele
 
 native_ok() { node -e "$NATIVE_PROBE" >/dev/null 2>&1; }
 
+# Never rewrite the live addon in place. prebuild-install (tar-fs) writes
+# better_sqlite3.node with createWriteStream: same inode, truncated and
+# rewritten, and a running server that has it mapped executes the other build's
+# code on its next query. That killed a production server twice (SIGSEGV) when
+# this script was run by hand beside it under another Node. The file is renamed
+# aside, so the rebuild writes a new inode; the aside copy is removed once the
+# new one loads and put back otherwise.
+ADDON="$APPCRANE_DIR/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+
 reconcile_native() {
   if native_ok; then return 0; fi
-  log "better-sqlite3 does not load under $(node -v 2>/dev/null) — its ABI does not match this runtime. Rebuilding."
-  if npm rebuild better-sqlite3 2>&1 | sed 's/^/[safe-boot] rebuild: /' >&2 && native_ok; then
+  log "better-sqlite3 does not load under $(node -v 2>/dev/null) ($(command -v node)) — its ABI does not match this runtime. Rebuilding."
+  local aside="$ADDON.$$.old" moved=0
+  if [ -e "$ADDON" ] && mv -f "$ADDON" "$aside"; then moved=1; fi
+  if rebuild_native 2>&1 | sed 's/^/[safe-boot] rebuild: /' >&2 && [ -e "$ADDON" ] && native_ok; then
+    if [ "$moved" = 1 ]; then rm -f "$aside"; fi
     log "native addon rebuilt against $(node -v 2>/dev/null) and loading"
   else
+    if [ "$moved" = 1 ] && [ -e "$aside" ]; then mv -f "$aside" "$ADDON"; fi
     log "rebuild did not fix better-sqlite3 — the app will crash on its first query."
     log "    build tools may be missing: apt-get install -y python3 make g++"
   fi
 }
+
+# npm and its install scripts run on the Node this script runs (first on PATH),
+# with no npm_config_target/nodedir/runtime from the caller pointing elsewhere.
+rebuild_native() {
+  local bin_dir
+  bin_dir="$(dirname "$(command -v node)")"
+  env -u npm_config_target -u npm_config_nodedir -u npm_config_runtime -u npm_config_disturl \
+    PATH="$bin_dir:$PATH" npm rebuild better-sqlite3
+}
+
+# ---------------------------------------------------------------------------
+# Run only as appcrane.service, and on the service's Node
+# ---------------------------------------------------------------------------
+#
+# Run by hand from a shell, this script used the first `node` on that shell's
+# PATH (a Node 22 ahead of the service's Node 24), found the addon "broken",
+# rebuilt it in place under the running server, and went on to start a second
+# server. So: the Node is the one the unit would run, and the script refuses to
+# run beside an active service.
+
+SERVICE_UNIT="appcrane"
+
+unit_prop() { systemctl show -p "$1" --value "$SERVICE_UNIT" 2>/dev/null; }
+
+# Started by systemd, PATH already is the unit's. Started by hand on a host with
+# the unit installed, take the PATH systemd gives it: the unit's Environment=PATH,
+# else the manager's default; and the directory of a node the unit runs directly.
+adopt_service_path() {
+  [ -z "${INVOCATION_ID:-}" ] || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  [ "$(unit_prop LoadState)" = "loaded" ] || return 0
+  local p exec_node
+  p="$(unit_prop Environment | tr ' ' '\n' | sed -n 's/^PATH=//p' | tail -1)"
+  [ -n "$p" ] || p="$(systemctl show-environment 2>/dev/null | sed -n 's/^PATH=//p' | tail -1)"
+  exec_node="$(unit_prop ExecStart | sed -n 's/.*path=\([^ ;]*\).*/\1/p')"
+  case "$exec_node" in */node) p="$(dirname "$exec_node")${p:+:$p}" ;; esac
+  [ -n "$p" ] && export PATH="$p"
+  return 0
+}
+
+# Allowed: started by systemd as this unit (INVOCATION_ID is the unit's), the
+# unit not active, or no systemctl at all.
+refuse_beside_service() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl is-active --quiet "$SERVICE_UNIT" 2>/dev/null || return 0
+  if [ -n "${INVOCATION_ID:-}" ]; then
+    local own
+    own="$(unit_prop InvocationID)"
+    if [ -z "$own" ] || [ "$own" = "$INVOCATION_ID" ]; then return 0; fi
+  fi
+  log "safe-boot.sh is run by ${SERVICE_UNIT}.service; it is already running (PID $(unit_prop MainPID))." \
+    "Use \`crane update\` or \`systemctl restart ${SERVICE_UNIT}\`."
+  exit 3
+}
+
+adopt_service_path
 
 # --check-runtime prints the decision and exits, so the logic is testable
 # without booting AppCrane or touching apt.
@@ -494,6 +563,7 @@ if [ "${1:-}" = "--check-runtime" ]; then
   exit 0
 fi
 
+refuse_beside_service
 reconcile_runtime
 reconcile_native
 

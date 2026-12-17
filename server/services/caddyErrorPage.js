@@ -56,10 +56,12 @@ export function unavailableRespond(indent, page) {
  * it keeps handling app failures, and the page takes over only when the
  * upstream that failed was AppCrane itself, which that handler would proxy to.
  */
-export function unavailableErrors(indent, { page, cranePort = null, crane = '' }) {
+export function unavailableErrors(indent, { page, cranePort = null, crane = '', first = '' }) {
   const i2 = indent + '    ';
   const i3 = i2 + '    ';
   let s = `${indent}handle_errors {\n`;
+  // `first`: lines ahead of the matchers (caddyVisits.visitSkip on a site that counts visits).
+  s += first;
   s += `${i2}@appdown expression \`{err.status_code} in [502, 503, 504]\`\n`;
   if (crane && cranePort) {
     s += `${i2}@cranedown expression \`{err.status_code} in [502, 503, 504] && {http.reverse_proxy.upstream.port} == "${cranePort}"\`\n`;

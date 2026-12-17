@@ -206,15 +206,18 @@ test('a container with a reservation counts at it; one without at its limit; a r
   assert.equal(m.committedBytes, (512 + 768 + 256) * MiB);
 });
 
-test('a new app start counts at its guaranteed half; kinds started without a reservation count at their full max', async () => {
-  // 4096 capacity, 3000 committed: 1096 free. A 2048 MB app needs 1024 guaranteed and fits;
-  // the same 2048 MB as a coder, crew coder or kind-less start does not.
+test('a new app or database start counts at its guaranteed half; kinds started without a reservation count at their full max', async () => {
+  // 4096 capacity, 3000 committed: 1096 free. A 2048 MB app or managed database needs 1024
+  // guaranteed and fits; the same 2048 MB as a coder, crew coder, auto-patch or kind-less start does not.
   host({ containers: [{ ...app('big', 'production'), mb: 3000 }] });
   const ok = await adm.admitContainer({ name: 'appcrane-half-production', memoryMb: 2048, kind: 'app', slug: 'half', env: 'production', notify: async () => {} });
   assert.equal(ok.allowed, true);
   assert.equal(ok.verdict.newBytes, 1024 * MiB);
   assert.equal(ok.verdict.fits, true);
-  for (const kind of ['coder', 'crew-coder', 'db', 'auto-patch', undefined]) {
+  const dbStart = await adm.admitContainer({ name: 'appcrane-db-postgres', memoryMb: 2048, kind: 'db', notify: async () => {} });
+  assert.equal(dbStart.allowed, true);
+  assert.equal(dbStart.verdict.newBytes, 1024 * MiB, 'a managed database counts at half its cap');
+  for (const kind of ['coder', 'crew-coder', 'auto-patch', undefined]) {
     await assert.rejects(
       adm.admitContainer({ name: `full-${kind}`, memoryMb: 2048, kind, notify: async () => {} }),
       (e) => { assert.equal(e.code, 'INSUFFICIENT_MEMORY', String(kind)); assert.match(e.message, /needs 2048 MB, 1096 MB is free/); return true; },
@@ -265,7 +268,7 @@ test('refuse mode: over capacity throws INSUFFICIENT_MEMORY and the running cont
     (e) => {
       assert.equal(e.code, 'INSUFFICIENT_MEMORY');
       assert.equal(e.status, 409);
-      assert.match(e.message, /svc \(production\) needs 768 MB guaranteed \(max 1536 MB\), 512 MB is free \(3840\/4096 MB committed\)/);
+      assert.match(e.message, /svc \(production\) needs 768 MB guaranteed \(max 1536 MB\), 512 MB is free; committed after this deploy would be 4352\/4096 MB\./);
       assert.match(e.message, /Nothing was changed — the current version is still running\. Try again later/);
       return true;
     },

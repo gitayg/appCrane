@@ -93,10 +93,10 @@ function reset() {
       calls.osv++;
       calls.osvVersions.push(pkgs.map((p) => p.version));
       if (S.osvDown && pkgs.length > 1) return { ok: false, findings: [], error: 'down' };
-      const bad = (v) => (S.fixedHasAdvisory && v === '1.2.6') || (S.flagged || []).includes(v);
-      return { ok: true, findings: pkgs.filter((p) => bad(p.version)).map((p) => ({ ...FINDING, version: p.version, ids: ['GHSA-NEW1'] })) };
+      const bad = (p) => (S.fixedHasAdvisory && p.version === '1.2.6') || (S.flagged || []).includes(p.version) || (S.flaggedPkgs || []).includes(`${p.name}@${p.version}`);
+      return { ok: true, findings: pkgs.filter(bad).map((p) => ({ ...FINDING, name: p.name, version: p.version, ids: ['GHSA-NEW1'] })) };
     },
-    versionInfo: async () => ({ published: new Date(S.now - S.publishedAgoH * H), deprecated: S.deprecated || null }),
+    versionInfo: async (name) => ({ published: new Date(S.now - (S.agoByName?.[name] ?? S.publishedAgoH) * H), deprecated: S.deprecated || null }),
     versionList: async () => { if (S.listDown) throw new Error('down'); return (S.versions || []).map((v) => ({ version: v.v, deprecated: v.dep || null, published: new Date(S.now - (v.agoH ?? 48) * H) })); },
     productionBaseline: async () => S.baseline || { ok: true, scan_id: 1, findings: [FINDING, NOT_RCE] },
     branchHead: async () => S.tip,
@@ -271,6 +271,48 @@ test('a bump that moves an unrelated dependency is refused before anything is co
   const r = await run();
   assert.equal(r.action, 'fallback');
   assert.match(r.reason, /changed more than minimist/);
+  assert.equal(calls.push.length, 0);
+});
+
+// minimist 1.2.6 as if it required a new package of its own, minimist-core:
+// that entry is in minimist's chain, so it may move, after the same checks.
+function chainBump() {
+  const lock = JSON.parse(read('transitive.package-lock.json'));
+  lock.packages['node_modules/minimist'].dependencies = { 'minimist-core': '1.0.0' };
+  lock.packages['node_modules/minimist-core'] = { version: '1.0.0', resolved: 'https://registry.npmjs.org/minimist-core/-/minimist-core-1.0.0.tgz', license: 'MIT' };
+  return { packageJson: repoFiles['package.json'], packageLock: JSON.stringify(lock, null, 2) };
+}
+
+test('chain: a package the fixed version alone requires moves with it, after its own checks; the row, note, commit and e-mail name it', async () => {
+  S.bump = chainBump();
+  const r = await run();
+  assert.equal(r.action, 'applied', r.reason);
+  assert.equal(runRow().also_moved, '+minimist-core 1.0.0');
+  assert.deepEqual(calls.osvVersions.at(-1), ['1.0.0'], 'OSV was asked about the moved version');
+  assert.match(calls.push[0].opts.message, /Also moved by the resolver: \+minimist-core 1\.0\.0\./);
+  const note = db.prepare('SELECT body FROM enhancement_comments').get().body;
+  assert.match(note, /also moved what the fixed version requires: \+minimist-core 1\.0\.0/);
+  const mail = db.prepare("SELECT body_text FROM email_queue WHERE source = 'auto-patch'").get();
+  assert.match(mail.body_text, /Also moved, because the fixed version requires it: \+minimist-core 1\.0\.0/);
+  assert.equal(JSON.parse(audits('change.auto_approved')[0].detail).also_moved, '+minimist-core 1.0.0');
+});
+
+test('chain: a moved package inside the cooldown defers the run, naming it; nothing is pushed', async () => {
+  S.bump = chainBump();
+  S.agoByName = { 'minimist-core': 2 };
+  const r = await run();
+  assert.equal(r.action, 'deferred');
+  assert.match(r.reason, /also moves minimist-core@1\.0\.0 \(published [^)]+\), inside the policy's 24h cooldown/);
+  assert.equal(calls.push.length, 0);
+  assert.ok(runRow().retry_after);
+});
+
+test('chain: a moved package with an advisory of its own goes to a person, naming it; nothing is pushed', async () => {
+  S.bump = chainBump();
+  S.flaggedPkgs = ['minimist-core@1.0.0'];
+  const r = await run();
+  assert.equal(r.action, 'fallback');
+  assert.match(r.reason, /also moves minimist-core@1\.0\.0, which has advisories of its own \(GHSA-NEW1\)/);
   assert.equal(calls.push.length, 0);
 });
 

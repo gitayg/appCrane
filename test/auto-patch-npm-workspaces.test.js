@@ -240,7 +240,7 @@ test('verifyNpmBump (workspace): refused when the declaring member changed beyon
 
 test('verifyNpmBump (workspace): refused when a lock entry of a member that does not declare it moved', () => {
   const after = { ...vAfter, packageLock: lockOf('1.2.6', '^1.2.6', { dependencies: { ms: '2.1.3' } }) };
-  assert.ok(verifyNpmBump({ ...vArgs, after }).problems.includes('packages/b changed: an unrelated dependency moved'));
+  assert.ok(verifyNpmBump({ ...vArgs, after }).problems.includes('packages/b changed: outside minimist\'s dependencies'));
 });
 
 test('verifyNpmBump (workspace): refused when the root package.json moved though it does not declare it', () => {

@@ -62,6 +62,7 @@ export const JOBS = {
   'mongo-kernel':     { label: 'Managed MongoDB kernel check',      cadenceMs: 6 * HOUR },
   'node-runtime':     { label: 'AppCrane Node.js security check',   cadenceMs: 6 * HOUR },
   'env-sleeper':      { label: 'Environment sleep and wake',        cadenceMs: MIN },
+  'memory-guarantee': { label: 'Usage-based guaranteed memory',     cadenceMs: DAY },
   'capability-grants': { label: 'Capability grant expiry sweep',    cadenceMs: 5 * MIN },
   'domain-verification': { label: 'SSO domain DNS verification',   cadenceMs: HOUR },
 };

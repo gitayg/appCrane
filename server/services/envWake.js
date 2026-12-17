@@ -70,9 +70,18 @@ export async function probeServing(db, app, env) {
   }
 }
 
-async function defaultAdmit(app, env) {
+async function defaultAdmit(app, env, reservationMb = null) {
   const { admitAppStart } = await import('./deployer.js');
-  await admitAppStart({ app, env, automatic: true, what: 'wake', onWarn: 'silent' });
+  await admitAppStart({ app, env, automatic: true, what: 'wake', onWarn: 'silent', reservationMb });
+}
+
+// The guarantee a woken container gets (memoryGuarantee.js), the same figure
+// its admission counts: `docker start` keeps whatever reservation the container
+// had when it was stopped, so it is set again before the start.
+async function defaultGuarantee(db, app, env) {
+  const { appMemoryMb } = await import('./deployer.js');
+  const { startGuaranteeMb } = await import('./memoryGuarantee.js');
+  return startGuaranteeMb({ db, kind: 'app', appId: app.id, slug: app.slug, env, memoryMb: appMemoryMb(app) });
 }
 
 async function defaultVerifyTrust(app, env) {
@@ -104,6 +113,7 @@ function defaultDeps() {
     docker: dockerCmd,
     probe: probeServing,
     admit: defaultAdmit,
+    guarantee: defaultGuarantee,
     verifyTrust: defaultVerifyTrust,
     assertDisk: defaultAssertDisk,
     audit: defaultAudit,
@@ -137,6 +147,8 @@ export async function sleepEnv(app, env, reason, detail = {}) {
     setSleepState(d.db, app.id, env, {
       state: 'sleeping', reason, slept_at: sleptAt, last_error: null,
       inactive_days: reason === 'inactive' ? (detail.inactive_days ?? null) : null,
+      evicted_for: reason === 'memory' ? (detail.for ?? null) : null,
+      no_visits_since: reason === 'memory' ? (detail.no_visits_since ?? null) : null,
     });
     try {
       await d.docker(['stop', containerNameOf(app.slug, env)], 60_000);
@@ -175,8 +187,10 @@ export async function wakeEnv(app, env, { reason = 'request', userId = null } = 
   const promise = (async () => {
     const started = d.now();
     setSleepState(d.db, app.id, env, { state: 'waking', last_error: null });
+    let reservationMb = null;
     try {
-      await d.admit(app, env);
+      reservationMb = await d.guarantee(d.db, app, env);
+      await d.admit(app, env, reservationMb);
       await d.verifyTrust(app, env);
       // Its disk image (services/appDisk) mounted, or `docker start` would
       // bring it up on the empty directory underneath.
@@ -191,6 +205,11 @@ export async function wakeEnv(app, env, { reason = 'request', userId = null } = 
       // APPCRANE-DB: `docker start` can hand the container a new address, so
       // its database ports are held open until that address is on the list.
       const name = containerNameOf(app.slug, env);
+      if (reservationMb > 0) {
+        // docker update works on a stopped container and the value holds across the start (measured, Docker 29.9).
+        await d.docker(['update', `--memory-reservation=${reservationMb}m`, name], 30_000)
+          .catch((e) => log.warn(`[env-wake] ${app.slug} ${env}: guarantee not updated (${e.message}); it keeps its previous one`));
+      }
       await withDbAccessDuringStart(name, () => d.docker(['start', name], 60_000));
     } catch (e) {
       if (!/no such (object|container)/i.test(e.message)) {

@@ -7,7 +7,7 @@ import express from 'express';
 
 // Idle reclaim: the inactive_days rule of the env sleeper, on by default.
 // Visits only: the clock runs from the last request through the app's URL
-// (a deploy or a wake restarts it, so a fresh deploy is not stopped at once);
+// (only a visit restarts it; deploys and wakes do not);
 // blocked envs are never stopped; the last visitor is captured on the real
 // forward_auth -> noteRequest -> flushActivity path and shown by the sleep and
 // least-used APIs. Docker is a recorded fake, as in env-sleep.test.js.
@@ -67,7 +67,8 @@ wake._setWakeDepsForTests({
   sleep: async () => {},
 });
 const listContainers = async () => running;
-const run = (now) => sleeper.runSleeper({ now: () => now, listContainers, processStart: 0 });
+// Caddy is faked too (no request open), so no pass waits on its admin API.
+const run = (now) => sleeper.runSleeper({ now: () => now, listContainers, processStart: 0, inFlight: async () => new Map() });
 const up = (app) => { for (const e of ['sandbox', 'production']) running.set(`appcrane-${app.slug}-${e}`, 'running'); };
 const stops = (name) => calls.filter(c => c === `stop ${name}`).length;
 
@@ -117,16 +118,16 @@ test('a visit restarts the clock', async () => {
   assert.equal(sleeper.decide(db, app, 'production', T0 + 8 * DAY, { processStart: 0 }).action, 'sleep');
 });
 
-test('a fresh deploy is not stopped at once, even after weeks without visitors', () => {
+test('a deploy does not restart the clock: weeks without visitors stops even a fresh deploy', () => {
   const app = mkApp('fresh-deploy', { deployedAt: T0 - 30 * DAY });
   activity.ensureTracking(db, app.id, 'production', T0 - 30 * DAY);
   assert.equal(sleeper.decide(db, app, 'production', T0, { processStart: 0 }).action, 'sleep');
   db.prepare("INSERT INTO deployments (app_id, env, status, started_at, finished_at) VALUES (?, 'production', 'live', ?, ?)")
     .run(app.id, sql(T0), sql(T0));
-  assert.equal(sleeper.decide(db, app, 'production', T0 + MIN, { processStart: 0 }).action, 'none', 'stopped a minute after a deploy');
+  assert.equal(sleeper.decide(db, app, 'production', T0 + MIN, { processStart: 0 }).action, 'sleep', 'a deploy restarted the visit clock');
 });
 
-test('blocked envs are never stopped and their visits read "unknown"', async () => {
+test('blocked envs are never stopped; without the visits log their visits read "unknown"', async () => {
   const { lastVisitOf } = await import('../server/services/lastVisit.js');
   const headless = mkApp('blk-headless', { authMode: 'headless' });
   const bypass = mkApp('blk-bypass', { extra: { auth_bypass_paths: JSON.stringify(['/hook']) } });
@@ -140,7 +141,8 @@ test('blocked envs are never stopped and their visits read "unknown"', async () 
   for (const [a, env] of blocked) {
     assert.equal(stops(`appcrane-${a.slug}-${env}`), 0, `${a.slug} ${env} was stopped although AppCrane cannot see its visits`);
     assert.equal(sleeper.decide(db, a, env, T0 + 400 * DAY, { processStart: 0 }).action, 'none');
-    assert.equal(lastVisitOf(db, a, env).visits_unknown, true, `${a.slug} ${env} not reported as visits unknown`);
+    // Cron blocks the stop but hides no request: its visits are known.
+    assert.equal(lastVisitOf(db, a, env).visits_unknown, a !== cron, `${a.slug} ${env} visits_unknown is wrong`);
   }
   assert.equal(stops(`appcrane-${domain.slug}-sandbox`), 1, 'the custom domain blocks production only; its sandbox is reclaimed');
 });

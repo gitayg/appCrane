@@ -87,6 +87,7 @@ const PROTECTED_ELSEWHERE = [
   { key: 'managed_db_pg_stat_statements', route: 'PUT /api/managed-db/settings' },
   { key: 'memory_admission_mode', route: 'PUT /api/settings/server-capacity' },
   { key: 'memory_reserve_mb', route: 'PUT /api/settings/server-capacity' },
+  { key: 'memory_usage_guarantee', route: 'PUT /api/settings/server-capacity' },
   { key: 'cpu_admission_mode', route: 'PUT /api/settings/server-capacity' },
   { key: 'cpu_reserve_cores', route: 'PUT /api/settings/server-capacity' },
   { key: 'cpu_overcommit_ratio', route: 'PUT /api/settings/server-capacity' },

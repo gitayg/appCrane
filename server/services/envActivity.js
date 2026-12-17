@@ -2,7 +2,9 @@ import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 
 // Request activity per app and environment, recorded where Caddy's forward_auth
-// asks /api/identity/verify about a request (routes/identity.js). Counted in
+// asks /api/identity/verify about a request (routes/identity.js), and, for the
+// routes without forward_auth, from Caddy's visits log (visitLogTail.js, no
+// user). Counted in
 // memory and written in batches, so a page with forty assets costs one map
 // update per asset and one upsert per flush, not forty writes.
 //
@@ -26,12 +28,13 @@ export function fromSqlTime(s) {
   return Number.isFinite(t) ? t : null;
 }
 
-export function noteRequest(appId, env, userId = null, now = Date.now()) {
+/** count: false moves the last-visit clock only (a line an earlier process may already have counted). */
+export function noteRequest(appId, env, userId = null, now = Date.now(), { count = true } = {}) {
   if (!appId || (env !== 'sandbox' && env !== 'production')) return;
   const key = `${appId}:${env}:${dayOf(now)}`;
   let p = pending.get(key);
   if (!p) { p = { appId, env, day: dayOf(now), requests: 0, last: 0, lastUser: null, users: new Map() }; pending.set(key, p); }
-  p.requests++;
+  if (count) p.requests++;
   if (now >= p.last) { p.last = now; p.lastUser = userId == null ? null : Number(userId); }
   if (userId != null) p.users.set(Number(userId), (p.users.get(Number(userId)) || 0) + 1);
   if (!timer) {
@@ -64,7 +67,7 @@ export function flushActivity(db = getDb(), now = Date.now()) {
       for (const p of batch) {
         const at = toSqlTime(p.last);
         last.run(p.appId, p.env, at, at, p.lastUser);
-        daily.run(p.appId, p.env, p.day, p.requests);
+        if (p.requests) daily.run(p.appId, p.env, p.day, p.requests);
         for (const [u, n] of p.users) users.run(p.appId, p.env, p.day, u, n);
       }
     })();

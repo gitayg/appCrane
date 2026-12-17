@@ -4,6 +4,7 @@ import { sleepRow } from './envSleepState.js';
 import { wakeToken } from './sleepPolicy.js';
 import { wakeEnv } from './envWake.js';
 import { appHost, isolationEnabled } from './appOrigin.js';
+import { unavailablePage } from './caddyErrorPage.js';
 
 // A request for a sleeping environment. Caddy cannot reach the stopped
 // container, so its handle_errors rewrites the request to /api/_crashed<uri>
@@ -21,7 +22,7 @@ import { appHost, isolationEnabled } from './appOrigin.js';
 // Retry-After. Without the token nothing is woken.
 
 export const WAKE_HEADER = 'x-appcrane-wake';
-export const BROWSER_WAIT_MS = 5_000;
+export const BROWSER_WAIT_MS = 1_000;
 export const API_WAIT_MS = 25_000;
 let waits = { browser: BROWSER_WAIT_MS, api: API_WAIT_MS };
 export function _setWaitsForTests(w) { waits = { ...waits, ...w }; }
@@ -107,10 +108,26 @@ export async function handleSleepingRequest(req, res) {
     return true;
   }
   if (html) {
-    page(res, { title: `Waking up ${name}`, env, refresh: 2, lines: ['This app was asleep to save memory. It is starting now.', 'This page reloads by itself when it is ready.'] });
+    page(res, { title: `Waking up ${name}`, env, refresh: 2, lines: ['This app was asleep to save memory. It is starting now; this usually takes a few seconds.', 'This page opens the app by itself when it is ready.'] });
   } else {
     res.status(503).set('Retry-After', '5').set('Cache-Control', 'no-store')
       .json({ error: { code: 'WAKING', message: `${slug} (${env}) was asleep and is starting. Retry shortly.` } });
   }
+  return true;
+}
+
+/**
+ * A custom domain without AppCrane sign-in sends its failures to /api/_crashed
+ * only so a sleeping production can be woken (caddy.js). When the env is not
+ * asleep (handleSleepingRequest said no), its visitors, the app's own public,
+ * get Caddy's page with no link to the platform, as before. True when answered.
+ */
+export function handleUnsignedDomainCrash(db, req, res, slug) {
+  const row = slug ? db.prepare('SELECT name, domain, custom_domain_auth, auth_mode FROM apps WHERE slug = ?').get(slug) : null;
+  const domain = String(row?.domain || '').trim().toLowerCase();
+  const host = String(req.headers.host || '').toLowerCase().split(':')[0];
+  if (!domain || host !== domain || (row.custom_domain_auth && row.auth_mode !== 'headless')) return false;
+  res.status(503).set('Cache-Control', 'no-store').type('html')
+    .send(unavailablePage({ name: row.name || slug, env: 'production', link: null }));
   return true;
 }

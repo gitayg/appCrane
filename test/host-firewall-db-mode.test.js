@@ -312,7 +312,8 @@ test('wake: docker start runs with the app\'s database ports held open, and the 
     const r = await wake.wakeEnv({ id, slug: 'wk' }, 'production');
     assert.equal(r.ok, true, JSON.stringify(r));
   } finally { wake._setWakeDepsForTests(null); DC.disableDbChain(); }
-  assert.deepEqual(order, ['write:open', 'docker:start appcrane-wk-production:open', 'write:closed']);
+  // The guarantee update (memoryGuarantee.js) on the stopped container comes first and needs no port held open.
+  assert.deepEqual(order, ['docker:update --memory-reservation=256m appcrane-wk-production:undefined', 'write:open', 'docker:start appcrane-wk-production:open', 'write:closed']);
 });
 
 test('docker events reconnect: both chains are synced as soon as the stream is back, not at the 5-minute backstop', { timeout: 20_000 }, async () => {

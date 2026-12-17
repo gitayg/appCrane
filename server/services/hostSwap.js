@@ -66,11 +66,15 @@ export function hostSwapMb() {
   return readSwaps().reduce((t, s) => t + s.sizeMb, 0);
 }
 
-/** The --memory-swap value for an app container with this max. */
-export function appMemorySwapMb(memoryMb, swapMb = hostSwapMb()) {
+/**
+ * The --memory-swap value for an app container with this max and guarantee
+ * (half the max when not given): max + the part above the guarantee.
+ */
+export function appMemorySwapMb(memoryMb, swapMb = hostSwapMb(), guaranteeMb = null) {
   const max = Number(memoryMb);
   if (!(swapMb > 0)) return max;
-  return max + (max - guaranteedMb(max));
+  const g = guaranteeMb == null ? guaranteedMb(max) : Math.min(max, Math.max(0, Number(guaranteeMb)));
+  return max + (max - g);
 }
 
 const roundUp = (mb) => Math.ceil(mb / STEP_MB) * STEP_MB;

@@ -322,11 +322,11 @@ program
       // The runtime comes first, before the tree moves: a refusal here leaves
       // the host exactly as it was. Same policy and commands as self-update.
       const { planNodeUpgrade, verifyUpgrade, verifySecurityUpgrade } = await import('../server/services/nodeUpgrade.js');
-      const { serviceNode, pathFor, ensureNativeModules } = await import('../server/services/nativeModules.js');
+      const { serviceNode, rebuildEnv, ensureNativeModules, withAddonAside } = await import('../server/services/nativeModules.js');
       // The running server's own Node, so a second Node earlier on this shell's
       // PATH (a unit that starts safe-boot.sh picks one itself) is not used.
       const svcNode = svc?.node || serviceNode();
-      const svcEnv = { ...process.env, PATH: pathFor(svcNode) };
+      const svcEnv = rebuildEnv(svcNode);
       let floor = null;
       try {
         const m = String(JSON.parse(execFileSync('git', ['show', 'origin/main:package.json'], { cwd: projectDir, stdio: 'pipe' }).toString())?.engines?.node || '').match(/(\d+)/);
@@ -391,7 +391,9 @@ program
 
       out.info('Installing dependencies...');
       try {
-        execSync('npm install --omit=dev --prefer-offline', { cwd: projectDir, stdio: 'pipe', timeout: 600000, env: svcEnv });
+        // The server is still running: the live addon is renamed aside, never rewritten in place.
+        withAddonAside(projectDir, () => execSync('npm install --omit=dev --prefer-offline', { cwd: projectDir, stdio: 'pipe', timeout: 600000, env: svcEnv }),
+          { node: svcNode, onLog: (m) => out.info(m) });
         out.ok('Dependencies installed');
       } catch (e) {
         out.err('npm install failed, so AppCrane was not restarted (the running process still has the previous release): ' + e.message);

@@ -133,6 +133,7 @@ import { OOM_DB_FLAG } from './oomPriority.js';
 import { CPU_DB_FLAG } from './cpuPriority.js';
 import { managedDbCpuDrift } from './resourceDrift.js';
 import { admitContainer } from './memoryAdmission.js';
+import { dbGuarantee } from './memoryGuarantee.js';
 import { assertMongoKernelCompatible, dockerHostMongoCompat, isMongodKernelRefusal, mongoKernelError } from './kernelCompat.js';
 
 const execFileAsync = promisify(execFile);
@@ -1278,6 +1279,9 @@ async function createServerContainer(engine, cfg, port, adminPassword, tlsDir) {
     // silently doubles the real ceiling on any host that has swap. Same
     // reasoning as docker.js's app containers.
     `--memory-swap=${cfg.memoryMb}m`,
+    // Guaranteed half its cap (memoryGuarantee.js dbGuarantee), the figure
+    // memory admission counts for a database start; the cap stays the wall.
+    `--memory-reservation=${dbGuarantee(cfg.memoryMb).mb}m`,
     '--security-opt', 'no-new-privileges',
     '--cap-drop', 'NET_RAW',
     '--log-opt', 'max-size=10m',
@@ -1680,6 +1684,7 @@ async function createRedisContainer({ container, dbName, password, port, tlsDir 
     `--cpus=${ENGINES.redis.cpus}`,
     `--memory=${memoryMb}m`,
     `--memory-swap=${memoryMb}m`,
+    `--memory-reservation=${dbGuarantee(memoryMb).mb}m`,
     '--security-opt', 'no-new-privileges',
     '--cap-drop', 'NET_RAW',
     '--log-opt', 'max-size=10m',

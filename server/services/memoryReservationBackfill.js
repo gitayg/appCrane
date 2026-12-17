@@ -43,11 +43,14 @@ export function containersWithoutReservation(inspectOut, swapMb = 0) {
     const memBytes = Number(mem);
     if (!APP_NAME.test(name) || !Number.isFinite(memBytes) || memBytes <= 0) continue;
     const maxMb = Math.floor(memBytes / MiB);
-    const wantSwapMb = appMemorySwapMb(maxMb, swapMb);
     const hasReservation = Number(res) > 0;
+    // A container that has a reservation keeps it (memoryGuaranteePass.js may
+    // have set it from the app's use); only its swap allowance is matched to it.
+    const keepMb = hasReservation ? Math.floor(Number(res) / MiB) : guaranteedMb(maxMb);
+    const wantSwapMb = appMemorySwapMb(maxMb, swapMb, keepMb);
     const swapRight = swap === undefined || Number(swap) === wantSwapMb * MiB;
     if (hasReservation && swapRight) continue;
-    out.push({ name, guaranteedMb: guaranteedMb(maxMb), swapMb: swap === undefined ? null : wantSwapMb });
+    out.push({ name, guaranteedMb: keepMb, swapMb: swap === undefined ? null : wantSwapMb });
   }
   return out;
 }

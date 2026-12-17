@@ -10,10 +10,13 @@
 //             not, since all of them draw on the same RAM, of what that
 //             container is guaranteed: HostConfig.MemoryReservation when it has
 //             one (> 0 and not above its limit), otherwise HostConfig.Memory.
-//             An app container is started with a reservation of half its max
-//             (docker.js), so it counts at that half; the other half is burst
-//             room it can use while the host has memory free, shared with every
-//             other app and promised to none. A reservation above the limit is
+//             An app container is started with a reservation from its own
+//             memory use (memoryGuarantee.js: p95 of 7 days x 1.25, clamped to
+//             [64 MB, half its max]; half its max until it has 3 days of
+//             samples), and a managed database with half its cap, so each
+//             counts at that; the rest up to its max is burst room it can use
+//             while the host has memory free, shared with every other container
+//             and promised to none. A reservation above the limit is
 //             ignored and the container counts at its limit.
 //             A container with no limit (Memory=0) counts at its current usage
 //             (docker stats); when that cannot be read, at DEFAULT_UNLIMITED_MB.
@@ -24,10 +27,10 @@
 //
 // A start is allowed when committed - replaced + new <= capacity, where
 // `replaced` is what the running container of the same name counts (the version
-// a redeploy swaps out) and `new` is what the new one will be guaranteed: half
-// its max for an app container (kind 'app', the only kind started with a
-// reservation), its full max for every other kind (coder, crew-coder, db,
-// auto-patch), which get no reservation. It is also always allowed when new <= replaced: a start
+// a redeploy swaps out) and `new` is what the new one will be guaranteed:
+// memoryGuarantee.startGuaranteeMb for an app or managed database container
+// (kinds 'app' and 'db', the kinds started with a reservation), its full max
+// for every other kind (coder, crew-coder, auto-patch), which get no reservation. It is also always allowed when new <= replaced: a start
 // that does not raise the total cannot make things worse, and refusing it would
 // freeze every redeploy and rollback on a host that is already over-committed.
 //
@@ -35,6 +38,10 @@
 // tell the platform admins), off (no measurement at all). A measurement that
 // fails admits the start: this guards the host, it must never be the reason a
 // deploy cannot happen when Docker answers oddly.
+//
+// A start that does not fit (and raises the total) in refuse or warn mode first
+// stops the longest-idle app envs, through Idle reclaim's stop (memoryEviction.js),
+// until it fits; only then does it warn or refuse.
 
 import { execFile } from 'child_process';
 import { totalmem } from 'os';
@@ -44,6 +51,7 @@ import log from '../utils/logger.js';
 import { recordAdmissionEvent } from './eventStore.js';
 import { admitCpu } from './cpuAdmission.js';
 import { dockerInfo, runningContainers, invalidateDockerSnapshot, _resetDockerSnapshotForTests } from './dockerSnapshot.js';
+import { halfMb, startGuaranteeMb, usageGuaranteeEnabled } from './memoryGuarantee.js';
 
 export const MODE_KEY = 'memory_admission_mode';
 export const RESERVE_KEY = 'memory_reserve_mb';
@@ -56,8 +64,8 @@ export const REFUSED_CODE = 'INSUFFICIENT_MEMORY';
 const MiB = 1024 * 1024;
 const GiB = 1024 * MiB;
 const DOCKER_TIMEOUT_MS = 10_000;
-// Container kinds started with --memory-reservation (half the max, docker.js).
-export const RESERVED_KINDS = new Set(['app']);
+// Container kinds started with --memory-reservation (memoryGuarantee.js).
+export const RESERVED_KINDS = new Set(['app', 'db']);
 
 let cached = null;
 const reservations = new Map();
@@ -66,15 +74,20 @@ export function toMb(bytes) {
   return Math.floor(Number(bytes || 0) / MiB);
 }
 
-/** The guaranteed amount (--memory-reservation) for a container whose max is `maxMb`: half, rounded down. */
+/** Half the max, rounded down: the guarantee of a container with no usage history. */
 export function guaranteedMb(maxMb) {
-  return Math.floor(Math.max(0, Number(maxMb) || 0) / 2);
+  return halfMb(maxMb);
 }
 
-/** What a new start of `kind` with max `memoryMb` counts against capacity, in MB. */
-export function countedStartMb(kind, memoryMb) {
+/**
+ * What a new start of `kind` with max `memoryMb` counts against capacity, in MB:
+ * its reservation (`reservationMb`, else half the max) for a reserved kind,
+ * its max for every other kind.
+ */
+export function countedStartMb(kind, memoryMb, reservationMb = null) {
   const max = Math.max(0, Number(memoryMb) || 0);
-  return RESERVED_KINDS.has(kind) ? guaranteedMb(max) : max;
+  if (!RESERVED_KINDS.has(kind)) return max;
+  return reservationMb == null ? guaranteedMb(max) : Math.min(max, Math.max(0, Math.floor(reservationMb)));
 }
 
 function setting(db, key) {
@@ -87,7 +100,7 @@ export function getAdmissionSettings(db = getDb()) {
   const rawReserve = setting(db, RESERVE_KEY);
   const n = rawReserve === null || rawReserve === '' ? NaN : Number(rawReserve);
   const reserveMb = Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
-  return { mode, reserveMb };
+  return { mode, reserveMb, usageGuarantee: usageGuaranteeEnabled(db) };
 }
 
 export function defaultReserveBytes(totalBytes) {
@@ -254,19 +267,23 @@ export function needText(verdict) {
     : `${toMb(verdict.newBytes)} MB`;
 }
 
+// Every committed figure in a message or mail is the one after this start
+// (verdict.afterBytes: after any evictions and the start); the figure before it
+// is shown only labelled "before".
 export function refusalMessage({ subject, what, verdict, replacing }) {
   const tail = replacing
     ? 'Nothing was changed — the current version is still running.'
     : 'Nothing was started.';
   return `Not enough memory on the server for this ${what}: ${subject} needs ${needText(verdict)}, `
-    + `${toMb(verdict.freeBytes)} MB is free (${toMb(verdict.committedBytes)}/${toMb(verdict.capacityBytes)} MB committed). `
+    + `${toMb(verdict.freeBytes)} MB is free; committed after this ${what} would be `
+    + `${toMb(verdict.afterBytes)}/${toMb(verdict.capacityBytes)} MB. `
     + `${tail} Try again later, or ask a platform admin to free memory.`;
 }
 
 export function warningMessage({ subject, what, verdict }) {
   return `Memory warning: this ${what} takes the server past its memory capacity. ${subject} needs `
-    + `${needText(verdict)}, ${toMb(verdict.freeBytes)} MB was free; ${toMb(verdict.afterBytes)}/`
-    + `${toMb(verdict.capacityBytes)} MB is now committed. Started anyway (memory admission is set to warn only).`;
+    + `${needText(verdict)}, ${toMb(verdict.freeBytes)} MB was free; committed after this ${what}: ${toMb(verdict.afterBytes)}/`
+    + `${toMb(verdict.capacityBytes)} MB. Started anyway (memory admission is set to warn only).`;
 }
 
 /**
@@ -291,10 +308,13 @@ async function admitMemory({ name, memoryMb, ...ctx }) {
   if (measurement.error) return { mode, allowed: true, warned: false, unknown: true, error: measurement.error };
 
   const maxBytes = Math.max(0, Number(memoryMb) || 0) * MiB;
-  const verdict = {
-    ...decide({ measurement, name, newBytes: countedStartMb(ctx.kind, memoryMb) * MiB }),
-    maxBytes, guaranteed: RESERVED_KINDS.has(ctx.kind),
-  };
+  const reservationMb = RESERVED_KINDS.has(ctx.kind)
+    ? (ctx.reservationMb ?? startGuaranteeMb({ db, kind: ctx.kind, appId: ctx.appId, slug: ctx.slug, env: ctx.env, memoryMb }))
+    : null;
+  const newBytes = countedStartMb(ctx.kind, memoryMb, reservationMb) * MiB;
+  const verdictFor = (m) => ({ ...decide({ measurement: m, name, newBytes }), maxBytes, guaranteed: RESERVED_KINDS.has(ctx.kind) });
+  let verdict = verdictFor(measurement);
+  const beforeBytes = verdict.committedBytes;
   if (verdict.allowed) return { mode, allowed: true, warned: false, verdict, overCommitted: !verdict.fits };
 
   const subject = ctx.subject || (ctx.slug ? `${ctx.slug}${ctx.env ? ` (${ctx.env})` : ''}` : name);
@@ -302,18 +322,41 @@ async function admitMemory({ name, memoryMb, ...ctx }) {
   const replacing = verdict.replacedBytes > 0;
   const notify = ctx.notify || (await import('./memoryAdmissionMail.js')).notifyMemoryAdmission;
 
+  // Stop the longest-idle app envs until this start fits (memoryEviction.js).
+  const evict = ctx.evict || (await import('./memoryEviction.js')).evictForStart;
+  let evicted = [];
+  let after = measurement;
+  try {
+    const r = await evict({ db, measurement, verdictFor, name, slug: ctx.slug, env: ctx.env, subject });
+    evicted = r.evicted;
+    after = r.measurement;
+    verdict = r.verdict;
+  } catch (e) {
+    log.warn(`[memory-admission] eviction skipped: ${e.message}`);
+  }
+  verdict = { ...verdict, beforeBytes };
+  if (evicted.length && verdict.fits) {
+    const message = `${subject} needed ${needText(verdict)}; ${evicted.length} idle environment${evicted.length === 1 ? ' was' : 's were'} `
+      + `stopped to make room (${evicted.map((e) => `${e.slug} (${e.env})`).join(', ')}); committed after this ${what}: `
+      + `${toMb(verdict.afterBytes)}/${toMb(verdict.capacityBytes)} MB.`;
+    try { await notify({ db, outcome: 'evicted', message, verdict, measurement: after, name, subject, what, evicted, ...ctx }); } catch (e) { log.warn(`[memory-admission] notify failed: ${e.message}`); }
+    log.warn(`[memory-admission] ${message}`);
+    recordAdmissionEvent('evicted', ctx, message);
+    return { mode, allowed: true, warned: false, verdict, evicted, message, overCommitted: false };
+  }
+
   if (mode === 'warn') {
     const message = warningMessage({ subject, what, verdict });
-    if (ctx.onWarn !== 'silent') {
-      try { await notify({ db, outcome: 'warned', message, verdict, measurement, name, subject, what, ...ctx }); } catch (e) { log.warn(`[memory-admission] notify failed: ${e.message}`); }
+    if (ctx.onWarn !== 'silent' || evicted.length) {
+      try { await notify({ db, outcome: 'warned', message, verdict, measurement: after, name, subject, what, evicted, ...ctx }); } catch (e) { log.warn(`[memory-admission] notify failed: ${e.message}`); }
     }
     log.warn(`[memory-admission] ${message}`);
     recordAdmissionEvent('warned', ctx, message);
-    return { mode, allowed: true, warned: true, message, verdict };
+    return { mode, allowed: true, warned: true, message, verdict, evicted };
   }
 
   const message = refusalMessage({ subject, what, verdict, replacing });
-  try { await notify({ db, outcome: 'refused', message, verdict, measurement, name, subject, what, ...ctx }); } catch (e) { log.warn(`[memory-admission] notify failed: ${e.message}`); }
+  try { await notify({ db, outcome: 'refused', message, verdict, measurement: after, name, subject, what, evicted, ...ctx }); } catch (e) { log.warn(`[memory-admission] notify failed: ${e.message}`); }
   log.warn(`[memory-admission] refused ${name}: ${message}`);
   recordAdmissionEvent('refused', ctx, message);
   const err = new AppError(message, 409, REFUSED_CODE);

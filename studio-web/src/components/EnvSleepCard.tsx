@@ -25,6 +25,7 @@ interface EnvState {
   last_visitor_signed_in: boolean | null
   last_visitor_hidden: 'role' | 'aggregates_only' | null
   visits_unknown: boolean
+  visits_unknown_why?: string[]
   note: string | null
   not_eligible: string[]
 }
@@ -44,7 +45,7 @@ interface Props {
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const REASONS: Record<string, string> = { idle: 'idle', schedule: 'outside its schedule', inactive: 'no visitors for days' }
+const REASONS: Record<string, string> = { idle: 'idle', schedule: 'outside its schedule', inactive: 'no visitors for days', memory: 'stopped to free memory' }
 
 function when(iso: string | null): string {
   if (!iso) return 'never'
@@ -149,7 +150,7 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
           {e.last_error && <div style={{ color: 'var(--red)', fontSize: '.75rem' }}>{e.last_error}</div>}
           {e.not_eligible.length > 0 && <div style={{ color: 'var(--dim)', fontSize: '.75rem' }}>Never put to sleep: {e.not_eligible.join('; ')}</div>}
         </td>
-        <td style={{ color: 'var(--dim)' }} title={e.visits_unknown ? 'AppCrane does not see every request to this environment, so it never stops it for lack of visitors' : ''}>{lastVisit(e)}</td>
+        <td style={{ color: 'var(--dim)' }} title={e.visits_unknown ? `AppCrane does not see every request to this environment, so it never stops it for lack of visitors${e.visits_unknown_why?.length ? `: ${e.visits_unknown_why.join('; ')}` : ''}` : ''}>{lastVisit(e)}</td>
         <td>{e.state !== 'awake' && <button className="btn btn-sm" disabled={busy} onClick={() => wake(env)}>Wake</button>}</td>
       </tr>
     )
@@ -165,7 +166,7 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
         <div style={{ color: 'var(--dim)', fontSize: '.8rem', marginBottom: 8 }}>
           A sleeping environment's container is stopped to free memory. The first request wakes it: the visitor waits a few seconds
           and lands where they were going. Deploys wake it too. Any environment, production included, is stopped after the set number
-          of days without visitors; a deploy or a wake restarts that count. Nobody is e-mailed: the note shows here.
+          of days without visitors; only a visit restarts that count. Nobody is e-mailed: the note shows here.
         </div>
         {error ? (
           <span style={{ color: 'var(--red)' }}>{error}</span>

@@ -12,6 +12,7 @@ import { INGRESS_HEADER, privateApiPort } from '../utils/ingress.js';
 import { sleepEnabledAnywhere, wakeToken } from './sleepPolicy.js';
 import { unavailablePage, unavailableErrors } from './caddyErrorPage.js';
 import { applyCaddyfile, coalescedApply, startCaddyWatchdog } from './caddyApply.js';
+import { visitsLogPath, visitsLoggers, visitTag, visitSkip, setVisitsEmitted, ACCESS_LOGGER, VISITS_LOGGER } from './caddyVisits.js';
 import {
   isolationDomain, isolationTls, appHost, RESERVED_APP_PATH,
   APP_SESSION_COOKIE, HANDOFF_STATE_COOKIE, PLATFORM_SESSION_COOKIE_ISOLATED, PLATFORM_SESSION_COOKIE_LEGACY,
@@ -343,10 +344,13 @@ function redactedLogBody(indent) {
          accessLogOutput(indent);
 }
 
-function bypassAccessLog() {
+// Named (ACCESS_LOGGER) only on a site that also counts visits: a counted route
+// names both loggers with log_name (caddyVisits.js), and an unnamed logger has
+// no name it could use. Unnamed otherwise, so nothing changes without visits.
+function bypassAccessLog(named = false) {
   return `    # Access log with query strings redacted — an auth-bypass path carries its\n` +
          `    # token in the query, and this domain's log must not become a token store.\n` +
-         `    log {\n` +
+         `    log ${named ? ACCESS_LOGGER + ' ' : ''}{\n` +
          redactedLogBody('        ') +
          `    }\n`;
 }
@@ -478,7 +482,7 @@ const LEGACY_ORIGIN_HEADERS = [
   'NEL', 'Report-To', 'Reporting-Endpoints', 'Service-Worker-Allowed', 'Origin-Agent-Cluster',
   'Cross-Origin-*', 'Timing-Allow-Origin', 'Content-Security-Policy-Report-Only',
 ];
-function legacyMachineRoute(app, mount, port, bypassPaths, live = true) {
+function legacyMachineRoute(app, mount, port, bypassPaths, live = true, tag = '') {
   const paths = !live ? [] : app.auth_mode === 'headless' ? [`${mount}*`] : bypassPaths.map(p => `${mount}${p}*`);
   if (!paths.length) return '';
   return `        @legacy_machine {\n` +
@@ -486,6 +490,7 @@ function legacyMachineRoute(app, mount, port, bypassPaths, live = true) {
          `            not method GET HEAD\n` +
          `        }\n` +
          `        handle @legacy_machine {\n` +
+         tag +
          `            request_header -Cookie\n` +
          identityStrip('            ') +
          authMode('            ', 'bypass') +
@@ -506,9 +511,9 @@ function legacyMachineRoute(app, mount, port, bypassPaths, live = true) {
 /** The body of an isolated /<slug> handle: the 308, behind the legacy machine
  *  route when there is one. `redir` sorts ahead of `handle` inside a block, so
  *  with a machine route the redirect needs a handle of its own to come second. */
-function redirOrLegacy(app, mount, port, bypassPaths, host, live = true) {
+function redirOrLegacy(app, mount, port, bypassPaths, host, live = true, tag = '') {
   const redir = `redir https://${host}{uri} 308\n`;
-  const legacy = legacyMachineRoute(app, mount, port, bypassPaths, live);
+  const legacy = legacyMachineRoute(app, mount, port, bypassPaths, live, tag);
   if (!legacy) return `        ${redir}`;
   return legacy + `        handle {\n            ${redir}        }\n`;
 }
@@ -542,9 +547,14 @@ function isolatedSiteBody(o) {
     const lp = p.toLowerCase();
     return lp !== reserved && !lp.startsWith(reserved + '/');
   });
+  // o.visit {appId, env}: this site's routes without forward_auth (headless,
+  // bypass paths) are counted from Caddy's visits log (caddyVisits.js).
+  const counted = !!o.visit && (isHeadless || bypassPaths.length > 0);
+  const tag = (indent) => (counted ? visitTag(indent, o.visit.appId, o.visit.env, { accessLogged: bypassPaths.length > 0 }) : '');
   let s = BASELINE_HEADERS + '\n';
   if (o.refuseBrotli) s += o.refuseBrotli + '\n';
-  if (bypassPaths.length) s += bypassAccessLog();
+  if (bypassPaths.length) s += bypassAccessLog(counted);
+  if (counted) s += visitsLoggers('    ', { quiet: bypassPaths.length === 0 });
   s += '\n';
   if (prefix) s += `    @appcrane_compat path ${prefix} ${prefix}/*\n\n`;
 
@@ -559,6 +569,7 @@ function isolatedSiteBody(o) {
   for (const p of bypassPaths) {
     for (const mount of prefix ? [prefix, ''] : ['']) {
       s += `    handle ${mount}${p}* {\n`;
+      s += tag('        ');
       s += isolatedCookieStrip('        ');
       s += identityStrip('        ');
       s += authMode('        ', 'bypass');
@@ -578,6 +589,7 @@ function isolatedSiteBody(o) {
   s += `    handle {\n`;
   s += authMode('        ', isHeadless ? 'headless' : 'authenticated');
   if (isHeadless) {
+    s += tag('        ');
     s += isolatedCookieStrip('        ');
     s += identityStrip('        ');
     if (compat) s += `        ${compat}`;
@@ -611,7 +623,7 @@ function isolatedSiteBody(o) {
     crane += craneProxy('            ', cranePort, ingress);
     crane += `        }\n`;
   }
-  if (o.unavailable) s += '\n' + unavailableErrors('    ', { page: o.unavailable, cranePort, crane });
+  if (o.unavailable) s += '\n' + unavailableErrors('    ', { page: o.unavailable, cranePort, crane, first: counted ? visitSkip('        ') : '' });
   return s;
 }
 
@@ -693,6 +705,12 @@ export function generateCaddyfile() {
   const wakeHeader = sleepEnabledAnywhere(db)
     ? `            request_header X-AppCrane-Wake "${wakeToken(db)}"\n`
     : '';
+  // Visits on routes without forward_auth are counted from a log Caddy writes
+  // (services/caddyVisits.js), while something can sleep and the log's
+  // directory exists (Caddy refuses a config whose log file it cannot open).
+  // Without it those envs stay "visits unknown" and are never stopped.
+  const visits = !!wakeHeader && accessLogDirExists(dirname(visitsLogPath()));
+  setVisitsEmitted(visits);
 
   // Platform-default embedding allowlist (same registrable domain), merged into
   // every app's frame-ancestors unless an admin disabled it. v2.25.0.
@@ -771,7 +789,14 @@ export function generateCaddyfile() {
   // (legacyMachineRoute), so the log shows who has not moved yet.
   const anyHeadlessLive = apps.some(a => a.auth_mode === 'headless' &&
     (liveSet.has(`${a.id}:sandbox`) || liveSet.has(`${a.id}:production`)));
-  if (anyBypassRoute || (isoDomain && anyHeadlessLive)) caddyfile += bypassAccessLog() + '\n';
+  const craneLogged = anyBypassRoute || (isoDomain && anyHeadlessLive);
+  // Routes on this host without forward_auth: headless /<slug> routes and
+  // bypass routes, or, isolated, the machine route (legacyMachineRoute).
+  const craneCounted = visits && apps.some(a => (a.auth_mode === 'headless' || bypassByApp.get(a.id).length > 0) &&
+    (liveSet.has(`${a.id}:sandbox`) || liveSet.has(`${a.id}:production`)));
+  const craneTag = (indent, appId, env) => (craneCounted ? visitTag(indent, appId, env, { accessLogged: craneLogged }) : '');
+  if (craneLogged) caddyfile += bypassAccessLog(craneCounted) + '\n';
+  if (craneCounted) caddyfile += visitsLoggers('    ', { quiet: !craneLogged }) + '\n';
 
   for (const app of apps) {
     const ports = getPortsForSlot(app.slot);
@@ -790,7 +815,7 @@ export function generateCaddyfile() {
         for (const [env, mount] of [['sandbox', `/${alias}-sandbox`], ['production', `/${alias}`]]) {
           caddyfile += `    handle ${mount}* {\n`;
           caddyfile += redirOrLegacy(app, mount, env === 'sandbox' ? ports.sand_be : ports.prod_be,
-            bypassByApp.get(app.id), appHost(db, slug, env), liveSet.has(`${app.id}:${env}`));
+            bypassByApp.get(app.id), appHost(db, slug, env), liveSet.has(`${app.id}:${env}`), craneTag('            ', app.id, env));
           caddyfile += `    }\n\n`;
         }
       }
@@ -798,7 +823,7 @@ export function generateCaddyfile() {
         caddyfile += `    handle ${mount}* {\n`;
         if (liveSet.has(`${app.id}:${env}`)) {
           caddyfile += redirOrLegacy(app, mount, env === 'sandbox' ? ports.sand_be : ports.prod_be,
-            bypassByApp.get(app.id), appHost(db, slug, env));
+            bypassByApp.get(app.id), appHost(db, slug, env), true, craneTag('            ', app.id, env));
         } else {
           caddyfile += `        respond "Not deployed" 503\n`;
         }
@@ -976,8 +1001,9 @@ export function generateCaddyfile() {
     // "/agentclub". The bypass path P (e.g. "/ws/local-runner") is appended
     // to form the child handle path; the strip_prefix removes the SAME mount
     // so the app sees its native /ws/local-runner.
-    const emitBypass = (mountPrefix, bypassPath, port) => {
+    const emitBypass = (mountPrefix, bypassPath, port, env) => {
       caddyfile += `    handle ${mountPrefix}${bypassPath}* {\n`;
+      caddyfile += craneTag('        ', app.id, env);
       caddyfile += stripPlatformCookie;
       caddyfile += stripIncoming;
       caddyfile += authMode('        ', 'bypass');
@@ -992,14 +1018,15 @@ export function generateCaddyfile() {
       caddyfile += `    }\n\n`;
     };
     for (const p of bypassPaths) {
-      if (liveSet.has(`${app.id}:sandbox`))    emitBypass(`/${slug}-sandbox`, p, ports.sand_be);
-      if (liveSet.has(`${app.id}:production`)) emitBypass(`/${slug}`,         p, ports.prod_be);
+      if (liveSet.has(`${app.id}:sandbox`))    emitBypass(`/${slug}-sandbox`, p, ports.sand_be, 'sandbox');
+      if (liveSet.has(`${app.id}:production`)) emitBypass(`/${slug}`,         p, ports.prod_be, 'production');
     }
 
     caddyfile += `    handle /${slug}-sandbox* {\n`;
     if (liveSet.has(`${app.id}:sandbox`)) {
       caddyfile += stampAuthMode;
       if (isHeadless) {
+        caddyfile += craneTag('        ', app.id, 'sandbox');
         caddyfile += stripPlatformCookie;
         caddyfile += stripIncoming;
       } else {
@@ -1018,6 +1045,7 @@ export function generateCaddyfile() {
     if (liveSet.has(`${app.id}:production`)) {
       caddyfile += stampAuthMode;
       if (isHeadless) {
+        caddyfile += craneTag('        ', app.id, 'production');
         caddyfile += stripPlatformCookie;
         caddyfile += stripIncoming;
       } else {
@@ -1089,7 +1117,7 @@ export function generateCaddyfile() {
   crashHandler += craneProxy('            ', cranePort, ingress);
   crashHandler += `        }\n`;
   const platformPage = unavailablePage({ env: 'platform', link: '/dashboard' });
-  caddyfile += unavailableErrors('    ', { page: platformPage, cranePort, crane: crashHandler });
+  caddyfile += unavailableErrors('    ', { page: platformPage, cranePort, crane: crashHandler, first: craneCounted ? visitSkip('        ') : '' });
   caddyfile += `}\n`;
 
   // ── Private API port (APPCRANE_PRIVATE_API_PORT) ─────────────────────────
@@ -1132,6 +1160,7 @@ export function generateCaddyfile() {
           verifyUri: `/api/identity/verify?app=${app.slug}&env=${env}&host=isolated`,
           isHeadless: app.auth_mode === 'headless',
           bypassPaths: bypassByApp.get(app.id),
+          visit: visits ? { appId: app.id, env } : null,
         });
         caddyfile += `}\n`;
       }
@@ -1203,6 +1232,7 @@ export function generateCaddyfile() {
         verifyUri: `/api/identity/verify?app=${app.slug}&env=production&host=isolated`,
         isHeadless: false,
         bypassPaths: bypassByApp.get(app.id),
+        visit: visits ? { appId: app.id, env: 'production' } : null,
       });
       caddyfile += `}\n`;
       continue;
@@ -1216,6 +1246,9 @@ export function generateCaddyfile() {
     // true statement about it.
     caddyfile += BASELINE_HEADERS;
     caddyfile += refuseBrotli;
+    // Every request here skips forward_auth, so the whole site is counted from
+    // the visits log (caddyVisits.js).
+    if (visits) caddyfile += visitsLoggers('    ', { quiet: true }) + visitTag('    ', app.id, 'production', { accessLogged: false });
     caddyfile += identityStrip('    ');
     caddyfile += authMode('    ', 'bypass');
     // Belt-and-braces: cc_token is host-only (no Domain attribute), so a browser
@@ -1226,7 +1259,25 @@ export function generateCaddyfile() {
     caddyfile += `    reverse_proxy 127.0.0.1:${ports.prod_be}\n`;
     // No dashboard link: this site's visitors are the app's own public, and
     // nothing else on it names the platform host.
-    caddyfile += unavailableErrors('    ', { page: unavailablePage({ name: app.name || app.slug, env: 'production', link: null }) });
+    //
+    // While sleep is on somewhere, a failed request goes to AppCrane's crash
+    // route with the wake token, as on the signed-in custom domain, so a
+    // request here wakes a sleeping production; AppCrane answers it with the
+    // wake page, or, for an app that is down without sleeping, this same page
+    // with no dashboard link (index.js /api/_crashed). With AppCrane itself
+    // down, or with sleep off, Caddy serves the page.
+    let passCrane = '';
+    if (wakeHeader) {
+      passCrane += `        handle @appdown {\n`;
+      passCrane += `            rewrite * /api/_crashed/${app.slug}{uri}\n`;
+      passCrane += wakeHeader;
+      passCrane += craneProxy('            ', cranePort, ingress);
+      passCrane += `        }\n`;
+    }
+    caddyfile += unavailableErrors('    ', {
+      page: unavailablePage({ name: app.name || app.slug, env: 'production', link: null }),
+      cranePort: passCrane ? cranePort : null, crane: passCrane, first: visits ? visitSkip('        ') : '',
+    });
     caddyfile += `}\n`;
   }
 
@@ -1253,7 +1304,10 @@ export function generateCaddyfile() {
   }
 
   // Any site that access-logs also gets its error stream redacted; see bypassErrorLog.
-  if (caddyfile.includes(bypassAccessLog())) globalOpts += bypassErrorLog();
+  // The visits logger counts too: measured against caddy:2, a site with any
+  // logger sends a failed request's error line (http.log.error.<logger>) to the
+  // default logger, unfiltered, unless this one takes it.
+  if (caddyfile.includes(bypassAccessLog()) || caddyfile.includes(bypassAccessLog(true)) || caddyfile.includes(`    log ${VISITS_LOGGER} {\n`)) globalOpts += bypassErrorLog();
   return withGlobals(caddyfile);
 }
 

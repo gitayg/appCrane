@@ -6,6 +6,14 @@
 // recipient, app and environment per hour.
 // Refused or warned: every platform admin gets the numbers and the containers
 // holding the most memory, one mail per app per hour, plus an audit row.
+// Evicted (idle envs were stopped and the start then fitted): the platform
+// admins get a mail too, once per set of stopped envs per hour. Whenever envs
+// were stopped, the mail lists each (app, env, last visit, MB freed) and the
+// outcome. Owners of a stopped env get no mail: they see a note (envSleepState.js).
+//
+// Every committed figure (subject line, intro, list, audit committed_mb) is the
+// one after this start, evictions included (verdict.afterBytes); the figure
+// before it appears only labelled "before".
 //
 // Platform mail (app_id NULL), deduped by the idempotency key, which migration
 // 133 makes unique for source 'memory-admission'.
@@ -95,14 +103,23 @@ function containerLine(c) {
   return `${c.label}${image}: ${cap}, ${use}${counted}`;
 }
 
+function visitText(at) {
+  return at ? `last visit ${String(at).slice(0, 16).replace('T', ' ')} UTC` : 'no visit recorded';
+}
+
+export function evictedLines(evicted) {
+  return evicted.map((e) => `${e.slug} (${e.env}): ${visitText(e.lastVisitAt)}, ${e.freedMb} MB freed`);
+}
+
 export async function notifyMemoryAdmission({
-  db, outcome, message, verdict, measurement, subject, what, slug, env, appId = null, userId = null, automatic = false,
+  db, outcome, message, verdict, measurement, subject, what, slug, env, appId = null, userId = null, automatic = false, evicted = [],
 }) {
   const hour = hourBucket();
   const base = dashboardBaseUrl();
   const server = serverName();
   const sent = { users: [], admins: [] };
   const refused = outcome === 'refused';
+  const evictedOnly = outcome === 'evicted';
   // A start through docker.startApp without an admission context carries the slug only.
   const alertAppId = appId ?? (slug ? db.prepare('SELECT id FROM apps WHERE slug = ?').get(slug)?.id ?? null : null);
 
@@ -130,42 +147,61 @@ export async function notifyMemoryAdmission({
   }
 
   const top = await topContainers(measurement);
+  const beforeBytes = verdict.beforeBytes ?? verdict.committedBytes;
   const numbers = [
     `Server: ${server}`,
     `Needed: ${needText(verdict)}${verdict.replacedBytes ? ` (replacing ${toMb(verdict.replacedBytes)} MB)` : ''}`,
     `Free: ${toMb(verdict.freeBytes)} MB`,
-    `Committed (guaranteed amounts, or the cap where a container has none): ${toMb(verdict.committedBytes)} MB of ${toMb(verdict.capacityBytes)} MB capacity`,
+    `Committed after this ${what}${evicted.length ? ' and the stops below' : ''} (guaranteed amounts, or the cap where a container has none): ${toMb(verdict.afterBytes)} MB of ${toMb(verdict.capacityBytes)} MB capacity`,
+    `Committed before this ${what}: ${toMb(beforeBytes)} MB`,
     `Host memory: ${toMb(measurement.totalBytes)} MB (${measurement.totalSource === 'docker' ? 'from docker info' : 'docker info failed; this machine\'s RAM'}), reserve ${toMb(measurement.reserveBytes)} MB`,
   ];
-  const adminText = `${message}\n\n${numbers.join('\n')}\n\nContainers holding the most memory:\n`
+  const stopped = evictedLines(evicted);
+  const outcomeLine = evicted.length
+    ? `Outcome: ${verdict.fits ? 'fits now' : `still over capacity after stopping ${evicted.length} environment${evicted.length === 1 ? '' : 's'}`}`
+    : null;
+  const stoppedText = evicted.length
+    ? `Idle environments stopped to free memory (they start again on their next visit):\n${stopped.map((l) => `- ${l}`).join('\n')}\n${outcomeLine}\n\n`
+    : '';
+  const adminText = `${message}\n\n${stoppedText}${numbers.join('\n')}\n\nContainers holding the most memory:\n`
     + `${top.map((c) => `- ${containerLine(c)}`).join('\n') || '- (none running)'}\n\n`
     + 'Lower a container\'s memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.\n';
+  const stoppedHtml = evicted.length
+    ? `<p style="margin:14px 0 0;font-size:14px;font-weight:600;color:${BRAND.text};">Idle environments stopped to free memory</p>`
+      + bulletList(stopped)
+      + `<p style="margin:8px 0 0;font-size:14px;color:${BRAND.text};">${esc(outcomeLine)}. They start again on their next visit.</p>`
+    : '';
+  const adminSubject = evictedOnly
+    ? `Memory admission: stopped ${evicted.length} idle environment${evicted.length === 1 ? '' : 's'} to start ${subject}`
+    : `Memory admission ${refused ? 'refused' : 'warning'}: ${subject}`;
+  const evictKey = evicted.length ? `:evicted:${evicted.map((e) => `${e.slug}/${e.env}`).join(',')}` : '';
   for (const a of filterRecipients(db, platformAdmins(db), alertAppId, 'capacity')) {
     const ok = send({
       to: a.email,
-      subject: `[AppCrane: ${server}] Memory admission ${refused ? 'refused' : 'warning'}: ${subject}`,
+      subject: `[AppCrane: ${server}] ${adminSubject}`,
       text: adminText,
       html: renderBrandedEmail({
-        preheader: `${subject} on ${server}: ${refused ? 'refused' : 'started past capacity'}`,
+        preheader: `${subject} on ${server}: ${evictedOnly ? 'started after stopping idle environments' : refused ? 'refused' : 'started past capacity'}`,
         greeting: 'Hi,',
         intro: message,
-        bodyHtml: bulletList(numbers)
+        bodyHtml: stoppedHtml + bulletList(numbers)
           + `<p style="margin:14px 0 0;font-size:14px;font-weight:600;color:${BRAND.text};">Containers holding the most memory</p>`
           + bulletList(top.length ? top.map(containerLine) : ['(none running)'])
           + `<p style="margin:12px 0 0;font-size:13px;line-height:20px;color:${BRAND.dim};">${esc('Lower a container\'s memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.')}</p>`,
         cta: { label: 'Open Job Health', url: `${base}/settings#jobs` },
         footer: `You get this because you are a platform admin of the AppCrane at ${server}.`,
       }),
-      idempotencyKey: `memory-admission:admin:${slug || subject}:${hour}:${a.email.trim().toLowerCase()}`,
+      idempotencyKey: `memory-admission:admin:${slug || subject}${evictKey}:${hour}:${a.email.trim().toLowerCase()}`,
     });
     if (ok) sent.admins.push(a.email);
   }
 
   try {
-    logAudit(userId ?? null, appId ?? null, refused ? 'memory.admission.refused' : 'memory.admission.warned', {
+    logAudit(userId ?? null, appId ?? null, `memory.admission.${evictedOnly ? 'evicted' : refused ? 'refused' : 'warned'}`, {
       what, subject, env: env || null, automatic: !!automatic,
       need_mb: toMb(verdict.newBytes), free_mb: toMb(verdict.freeBytes),
-      committed_mb: toMb(verdict.committedBytes), capacity_mb: toMb(verdict.capacityBytes),
+      committed_mb: toMb(verdict.afterBytes), committed_before_mb: toMb(beforeBytes), capacity_mb: toMb(verdict.capacityBytes),
+      ...(evicted.length ? { evicted: evicted.map((e) => ({ slug: e.slug, env: e.env, last_visit_at: e.lastVisitAt, freed_mb: e.freedMb })), fits_now: !!verdict.fits } : {}),
     });
   } catch (e) {
     log.warn(`[memory-admission] audit row skipped: ${e.message}`);

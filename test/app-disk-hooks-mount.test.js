@@ -136,7 +136,8 @@ test('wake: with the disk ready the env is started', async () => {
   });
   const r = await wake.wakeEnv(app, 'sandbox');
   assert.equal(r.ok, true);
-  assert.deepEqual(started, [['start', 'appcrane-mt-a-sandbox']]);
+  // The stopped container is given its guarantee (memoryGuarantee.js; no history: half of 512) before the start.
+  assert.deepEqual(started, [['update', '--memory-reservation=256m', 'appcrane-mt-a-sandbox'], ['start', 'appcrane-mt-a-sandbox']]);
 });
 
 test('docker restart (health checker, after a database restore): refused before any docker call while the image is not mounted', async () => {

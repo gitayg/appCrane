@@ -3,6 +3,7 @@ import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { parseBypassPaths } from '../utils/authBypassPaths.js';
 import { getIngressForApp } from './tcpIngress.js';
+import { visitsMeasured } from './visitLogTail.js';
 
 // Who sleeps, and when.
 //
@@ -13,7 +14,8 @@ import { getIngressForApp } from './tcpIngress.js';
 //                         it, and it goes back to sleep after OUT_OF_WINDOW_IDLE_MIN.
 //   inactive_days         idle reclaim, either environment, production included:
 //                         stop after this many days without visitors (7-365,
-//                         0 off). A deploy or a wake restarts the clock.
+//                         0 off). The clock is the last visit (envSleeper.js
+//                         visitClock).
 //
 // Platform defaults: inactive_days 7 (migration 342), the rest off. An app
 // value of NULL inherits the platform's.
@@ -181,32 +183,53 @@ export function wakeToken(db = getDb()) {
 }
 
 /**
- * Can AppCrane see every request this env gets? Only then may it decide the
- * env is idle. Requests are counted at forward_auth, so anything that reaches
- * the container without it would look like silence:
- *   - a headless app (no forward_auth at all) and auth-bypass paths;
+ * The routes of this env that skip forward_auth, so their requests are counted
+ * only from Caddy's visits log (caddyVisits.js): a headless app, auth-bypass
+ * paths, and production on a custom domain without custom_domain_auth.
+ */
+export function caddyCountedRoutes(app, env) {
+  const out = [];
+  if (app.auth_mode === 'headless') out.push('headless');
+  else if (parseBypassPaths(app.auth_bypass_paths, () => {}).length) out.push('bypass');
+  if (env === 'production' && (app.domain || '').trim() && !(app.custom_domain_auth && app.auth_mode !== 'headless')) out.push('custom_domain');
+  return out;
+}
+
+const UNMEASURED = {
+  headless: 'the app is headless',
+  bypass: 'the app has auth-bypass paths',
+  custom_domain: 'production is served on a custom domain without AppCrane sign-in (custom_domain_auth)',
+};
+
+/**
+ * Requests AppCrane cannot see for this env, so its last visit is unknown:
  *   - a tcp or dual ingress, whose public port goes straight to the container;
- *   - production on a custom domain without custom_domain_auth (no
- *     forward_auth there, and no crash-page rewrite to wake it from). With
- *     custom_domain_auth the domain's requests pass forward_auth and its site
- *     block carries the wake rewrite (caddy.js), so it is not a blocker;
- *   - production with enabled cron jobs: their work is the app's use, and they
- *     cannot run while it sleeps.
+ *   - routes without forward_auth (caddyCountedRoutes) while Caddy's visits log
+ *     is not read (no log directory, unreadable file, sleep off everywhere, or
+ *     Caddy not managed by this process).
+ * Every request Caddy routes to the env is otherwise seen: at forward_auth, or
+ * in the visits log.
+ */
+export function visitBlindSpots(db, app, env) {
+  const reasons = [];
+  if (getIngressForApp(db, app.id).ingress_type !== 'http') reasons.push('the app publishes a raw TCP port that bypasses AppCrane');
+  const routes = caddyCountedRoutes(app, env);
+  if (routes.length && !visitsMeasured()) {
+    reasons.push(`${routes.map(r => UNMEASURED[r]).join(' and ')}, and AppCrane cannot read Caddy's visits log, so it does not see those requests`);
+  }
+  return reasons;
+}
+
+/**
+ * Why this env is never stopped for lack of visitors: every visit blind spot,
+ * and production with enabled cron jobs, whose work is the app's use and cannot
+ * run while it sleeps. A sleeping env is woken from every route that counts
+ * (the crash rewrite with the wake token is on each of their sites, caddy.js).
  */
 export function sleepBlockers(db, app, env) {
-  const reasons = [];
-  if (app.auth_mode === 'headless') reasons.push('the app is headless, so AppCrane does not see its requests');
-  if (app.auth_mode !== 'headless' && parseBypassPaths(app.auth_bypass_paths, () => {}).length) {
-    reasons.push('the app has auth-bypass paths, whose requests AppCrane does not see');
-  }
-  if (getIngressForApp(db, app.id).ingress_type !== 'http') reasons.push('the app publishes a raw TCP port that bypasses AppCrane');
-  if (env === 'production') {
-    if ((app.domain || '').trim() && !(app.custom_domain_auth && app.auth_mode !== 'headless')) {
-      reasons.push('production is served on a custom domain without AppCrane sign-in (custom_domain_auth), so AppCrane does not see its requests there and cannot wake it from it');
-    }
-    if (db.prepare("SELECT 1 FROM app_cron_jobs WHERE app_id = ? AND env = 'production' AND enabled = 1 LIMIT 1").get(app.id)) {
-      reasons.push('production has enabled cron jobs, which cannot run while it sleeps');
-    }
+  const reasons = visitBlindSpots(db, app, env);
+  if (env === 'production' && db.prepare("SELECT 1 FROM app_cron_jobs WHERE app_id = ? AND env = 'production' AND enabled = 1 LIMIT 1").get(app.id)) {
+    reasons.push('production has enabled cron jobs, which cannot run while it sleeps');
   }
   return reasons;
 }

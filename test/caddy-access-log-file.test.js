@@ -38,7 +38,8 @@ function logBlocks(text) {
   const out = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    if (!/^\s*log \{\s*$/.test(lines[i])) continue;
+    // Named appcrane_access on a site that also counts visits (caddyVisits.js).
+    if (!/^\s*log (appcrane_access )?\{\s*$/.test(lines[i])) continue;
     let depth = 0;
     const buf = [];
     for (let j = i; j < lines.length; j++) {

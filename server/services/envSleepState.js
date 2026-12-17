@@ -37,10 +37,19 @@ export function envIsSleeping(slug, env, db = getDb()) {
  * number of days that applied when it was stopped, not today's setting.
  */
 export function idleReclaimNote(row) {
+  if (row?.state === 'sleeping' && row.reason === 'memory') return memoryEvictionNote(row);
   if (!row || row.state !== 'sleeping' || row.reason !== 'inactive') return null;
   const days = row.inactive_days ? `${row.inactive_days} days` : 'days';
   const on = row.slept_at ? ` on ${String(row.slept_at).slice(0, 10)}` : '';
   return `Stopped after ${days} without visitors${on}. It starts again on the next visit.`;
+}
+
+/** The note for an env stopped to free memory for another start (memoryEviction.js). */
+export function memoryEvictionNote(row) {
+  const on = row.slept_at ? ` on ${String(row.slept_at).slice(0, 10)}` : '';
+  const forWhom = row.evicted_for ? ` for ${row.evicted_for}` : ' for another app';
+  const since = row.no_visits_since ? `; no visitors since ${String(row.no_visits_since).slice(0, 10)}` : '';
+  return `Stopped${on} to free memory${forWhom}${since}. It starts again on the next visit.`;
 }
 
 /** The health entry /api/apps shows for a sleeping env, or null when it is not asleep. */

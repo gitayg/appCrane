@@ -902,11 +902,12 @@ export function appMemoryMb(app) {
 }
 
 /** Memory admission for starting app+env's container (memoryAdmission.js). */
-export function admitAppStart({ app, env, userId = null, automatic = false, what = 'deploy', onWarn = 'notify' }) {
+export function admitAppStart({ app, env, userId = null, automatic = false, what = 'deploy', onWarn = 'notify', reservationMb = null, notify, evict }) {
   return admitContainer({
     name: `appcrane-${app.slug}-${env}`, memoryMb: appMemoryMb(app),
     cpus: parseResourceLimits(app?.resource_limits).max_cpu_percent / 100,
     kind: 'app', slug: app.slug, env, appId: app.id, userId, automatic, what, onWarn,
+    ...(reservationMb != null ? { reservationMb } : {}), ...(notify ? { notify } : {}), ...(evict ? { evict } : {}),
   });
 }
 

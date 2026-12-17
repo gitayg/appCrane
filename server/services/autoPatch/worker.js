@@ -23,6 +23,7 @@ import { trackJob, jobStarted, setJobDetail } from '../jobHealth.js';
 import { classifyAdvisory } from './classify.js';
 import { effectiveForApp, POLICY_NAME } from './policy.js';
 import { verifyNpmBump, NPM_HELPER_MEMORY_MB } from './npmBump.js';
+import { vetChain } from './chainVet.js';
 import { lockingNpmProjects } from './npmProjects.js';
 import { sendAutoPatchMail, runLockfiles, runClassification } from './mail.js';
 import { deploymentCommit, isFullSha } from './commits.js';
@@ -145,7 +146,7 @@ function beginRun(db, app, req, key) {
   const existing = db.prepare('SELECT * FROM auto_patch_runs WHERE request_id = ?').get(req.id);
   try {
     if (existing) {
-      const r = db.prepare(`UPDATE auto_patch_runs SET status = 'running', started_at = datetime('now'), finished_at = NULL, retry_after = NULL, lockfiles_json = NULL
+      const r = db.prepare(`UPDATE auto_patch_runs SET status = 'running', started_at = datetime('now'), finished_at = NULL, retry_after = NULL, lockfiles_json = NULL, also_moved = NULL
         WHERE id = ? AND status = 'deferred'`).run(existing.id);
       return r.changes ? db.prepare('SELECT * FROM auto_patch_runs WHERE id = ?').get(existing.id) : null;
     }
@@ -429,6 +430,7 @@ async function execute(db, app, req, run, key, d) {
   const bumped = [];
   let other = null;
   if (eco === 'npm') {
+    const chain = new Map();
     for (const p of projects) {
       await admit(NPM_HELPER_MEMORY_MB);
       let after;
@@ -439,7 +441,20 @@ async function execute(db, app, req, run, key, d) {
       }
       const verdict = verifyNpmBump({ before: { packageJson: p.pkgText, packageLock: p.lockText }, after, name: key.name, fromVersion: finding.version, toVersion: target, mode: p.mode, workspace: p.workspace });
       if (!verdict.ok) throw fallback(`the bump of ${p.lockPath} changed more than ${key.name}: ${verdict.problems.slice(0, 5).join('; ')}.`);
+      for (const m of verdict.moved) chain.set(`${m.name} ${m.from} ${m.to}`, m);
       bumped.push({ ...p, after });
+    }
+    // What the fix alone requires moved with it: each moved version passes the
+    // fixed version's own checks (chainVet.js) before anything is pushed.
+    if (chain.size) {
+      const vet = await vetChain({ target: `${key.name}@${target}`, moved: [...chain.values()], queryOsv, versionInfo: (n, v) => d.versionInfo(n, v, 'npm'), cooldownMs, now: d.now() });
+      if (!vet.ok && vet.kind === 'person') throw fallback(vet.reason);
+      if (!vet.ok) {
+        const o = defer(vet.reason, vet.retryAfterMs || RETRY_SOON_MS);
+        o.extra.note = !!vet.retryAfterMs;
+        throw o;
+      }
+      update(db, run, { also_moved: describeMoved([...chain.values()].map((m) => ({ module: m.name, from: m.from, to: m.to }))) });
     }
   } else {
     other = await bumpProjects({
@@ -447,7 +462,7 @@ async function execute(db, app, req, run, key, d) {
       admit: (mb) => admit(mb, eco === 'Go' ? 'Go' : 'Cargo'), runGoBump: d.runGoBump, runCargoBump: d.runCargoBump,
     });
     if (!other.ok) throw fallback(other.reason);
-    if (other.moved.length) run.also_moved = describeMoved(other.moved);
+    if (other.moved.length) update(db, run, { also_moved: describeMoved(other.moved) });
   }
 
   const late = await transientBlock(db, app, d);

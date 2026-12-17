@@ -26,7 +26,7 @@ interface CpuInfo {
 }
 
 interface Capacity {
-  settings: { mode: Mode; reserveMb: number | null; cpu: { mode: Mode; reserveCores: number | null; overcommitRatio: number }; thresholds: Thresholds }
+  settings: { mode: Mode; reserveMb: number | null; usageGuarantee: boolean; cpu: { mode: Mode; reserveCores: number | null; overcommitRatio: number }; thresholds: Thresholds }
   cpu: CpuInfo
   memory: {
     total_mb: number; total_source: 'docker' | 'os'; reserve_mb: number; reserve_source: string
@@ -62,6 +62,7 @@ export function ServerCapacity() {
   const [error, setError] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('refuse')
   const [reserve, setReserve] = useState('')
+  const [usageGuarantee, setUsageGuarantee] = useState(true)
   const [cpuMode, setCpuMode] = useState<Mode>('warn')
   const [cpuReserve, setCpuReserve] = useState('')
   const [cpuOvercommit, setCpuOvercommit] = useState('')
@@ -74,6 +75,7 @@ export function ServerCapacity() {
         setData(r); setError(null)
         setMode(r.settings.mode)
         setReserve(r.settings.reserveMb == null ? '' : String(r.settings.reserveMb))
+        setUsageGuarantee(r.settings.usageGuarantee !== false)
         setCpuMode(r.settings.cpu.mode)
         setCpuReserve(r.settings.cpu.reserveCores == null ? '' : String(r.settings.cpu.reserveCores))
         setCpuOvercommit(String(r.settings.cpu.overcommitRatio))
@@ -89,6 +91,7 @@ export function ServerCapacity() {
       await adminApi.put('/api/settings/server-capacity', {
         mode,
         reserve_mb: reserve.trim() === '' ? null : Number(reserve),
+        usage_guarantee: usageGuarantee,
         cpu_mode: cpuMode,
         cpu_reserve_cores: cpuReserve.trim() === '' ? null : Number(cpuReserve),
         cpu_overcommit_ratio: cpuOvercommit.trim() === '' ? null : Number(cpuOvercommit),
@@ -200,6 +203,13 @@ export function ServerCapacity() {
           </select>
           <label htmlFor="mem-reserve">Reserve for the host, MB (blank for the default)</label>
           <input id="mem-reserve" type="number" min={0} value={reserve} onChange={e => setReserve(e.target.value)} />
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
+            <input type="checkbox" checked={usageGuarantee} onChange={e => setUsageGuarantee(e.target.checked)} style={{ width: 'auto' }} />
+            Guarantee each app what it uses (p95 of 7 days x 1.25, 64 MB to half its max) instead of half its max
+          </label>
+          <p className="settings-hint" style={{ margin: '2px 0 6px' }}>
+            Applied daily without a restart, once an environment has 3 days of memory samples; until then, and with this off, it is guaranteed half its max. Managed databases are guaranteed half their cap.
+          </p>
           <label htmlFor="cpu-admission-mode">When a start does not fit the CPU</label>
           <select id="cpu-admission-mode" value={cpuMode} onChange={e => setCpuMode(e.target.value as Mode)}>
             <option value="refuse">Refuse it (the running version keeps serving)</option>

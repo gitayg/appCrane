@@ -32,6 +32,24 @@ other than the one the unit runs (a retired copy with `crane` still on PATH was
 reset instead of the live one on 2026-12-01), and it uses the running server's own
 Node binary rather than the first `node` on the shell's PATH.
 
+Never rewrite the live better-sqlite3 addon in place. prebuild-install (tar-fs) writes
+`better_sqlite3.node` with createWriteStream, which truncates and rewrites the same inode
+the running server has mapped: its next query runs the other build's code (SIGSEGV on a
+production server, twice, after `npm rebuild better-sqlite3` ran beside it under Node 22).
+Every rebuild or install that can write it while a server runs goes through
+`withAddonAside` (server/services/nativeModules.js; `crane update`'s `npm install` and
+`ensureNativeModules`) or `reconcile_native` in safe-boot.sh: rename the file to
+`better_sqlite3.node.<pid>.old`, rebuild, delete the aside copy once the new file loads,
+put it back otherwise. `test/native-addon-swap-live.test.js` reproduces the crash in Docker; it runs only with `APPCRANE_LIVE_ADDON_SWAP=1` (one case once failed in a full parallel run, cause not yet found).
+`scripts/safe-boot.sh` is the unit's ExecStart and nothing else: run by hand while
+appcrane.service is active (no `INVOCATION_ID`, or another unit's) it refuses before any
+apt/npm/node step; without systemctl it runs. Native probes and rebuilds use the Node the
+service runs: safe-boot takes the unit's PATH (Environment=PATH, else systemd's manager
+PATH, plus the directory of a node the unit runs directly) when started by hand, and
+`crane update` asks the unit (ExecStart node, the running process, or
+`safe-boot.sh --check-runtime`'s `node_path`). `npm rebuild` runs with that Node first on
+PATH and without `npm_config_target`/`nodedir`/`runtime`/`disturl` from the caller.
+
 ## Releasing: regenerate the MCP connector catalogue
 When an `appcrane_*` MCP tool is **added, renamed or removed**, or its **input schema
 changes** (a new or renamed argument), two things must be regenerated before the
@@ -199,6 +217,23 @@ Read apk versions from `/lib/apk/db/installed`: `apk info -v` prints description
 ## Auto-patch ecosystems (server/services/autoPatch/ecosystemPlan.js)
 Findings use OSV's ecosystem spelling: `npm`, `Go`, `crates.io`, `PyPI`; dispatch on exactly those. Go versions in findings carry the `v` (v0.10.0) while OSV `fixed` does not: the bare form goes to OSV and the registries, the `v` form to the bump, the run row and the scan. Go and Cargo helpers run confined like the npm one; their egress allow lists live in `helperEgress.js` (proxy.golang.org + sum.golang.org, index.crates.io). npm has three bump modes: `direct`, `transitive` and `scoped` (a transitive copy whose name some package.json declares at another version; `npmProjects.js` decides by Node resolution from each declaring folder, `resolvedFrom`). In a workspace npm 11 `--package-lock-only` often keeps a locked copy whatever an override says; `verifyNpmBump` then refuses ("nothing changed"), which is the intended outcome, never a looser check. Registry requests for runtime base images go through `pinnedFetch.js`, which dials the address `makeGuardedLookup` checked; never swap it for plain `fetch`, which resolves again and reopens DNS rebinding.
 
+## npm auto-patch: the fixed package's chain (server/services/autoPatch/npmChain.js, chainVet.js)
+`verifyNpmBump` lets a lockfile entry other than the target and the declarers change, appear or
+disappear only when it is in the target's chain (`targetChain`): installed entries reachable from
+the target's entries (dependencies, optionalDependencies, peerDependencies, resolved as Node does
+from each entry's folder) whose every dependent is the target or in the chain, the greatest such
+set. Added/changed entries must be in the after lockfile's chain, removed/changed ones in the
+before lockfile's, so every package that requires a moved entry, before and after, is the target
+or the chain. Anything else is refused as "outside <target>'s dependencies"; a chain entry must
+resolve from the public registry and is never a link; more than `MAX_CHAIN_MOVES` (25) refuses.
+All bump modes and workspaces; the v2 `dependencies` tree may differ only at those keys. The worker
+runs each moved version (`verdict.moved`) through `vetChain` with the same `queryOsv` and
+`versionInfo` the target uses: an advisory or an unpublished version goes to a person, inside the
+cooldown or an unreachable OSV/registry defers. The list is kept in `auto_patch_runs.also_moved`
+(migration 344; Go and Cargo write it too) and named in the commit, note, audit row and mail.
+Never loosen this to "any entry that moved": vite 8.3.4 -> 8.3.7 moves 24 chain entries, a sibling
+root dependency moving is still a refusal.
+
 ## Image auto-patch (server/services/autoPatch/imageWorker.js, imageTags.js)
 An image app (source_type 'image') with a fixable eligible advisory in its image scan is moved
 to a newer tag of the same image: same tag style only (imageTags.js header lists the rules;
@@ -245,12 +280,50 @@ request stored, exactly, port included; never use the loose match there.
 
 ## Idle reclaim (services/envSleeper.js inactive_days, on by default)
 An app env with no visitors for `inactive_days` (platform default 7 since migration 342; 0 off)
-is stopped until the next visit wakes it. A visit is only a forward_auth request
-(`envActivity.js noteRequest`); the clock is the newest of the last visit, tracking start, the
-last wake and the last deploy, and `decide()` and `inactivityForecast()` must read the same clock.
-Deploys and wakes are resets only so a fresh deploy is not stopped at once; never count other
-activity (probes, cron, MCP) as a visit. Any env with a `sleepBlockers()` reason is never stopped
-and reads "visits unknown". No e-mail: the note comes from `env_sleep` (`idleReclaimNote`,
-`inactive_days` column) and the stop's `env-sleep` audit row. The last visitor
-(`env_activity_last.last_user_id`) is shown only to owners, app admins and platform admins and
-never for an aggregates_only app (`lastVisit.js`); keep that when adding a reader.
+is stopped until the next visit wakes it. A visit is an HTTP request Caddy routes to the env,
+counted in `envActivity.js noteRequest` from two sources and never both for one route: forward_auth
+(`routes/identity.js`, with the signed-in user) on routes that have it, and Caddy's visits log
+(`caddyVisits.js` writes the Caddyfile lines, `visitLogTail.js` reads the file, no user) on routes
+without it: headless, auth-bypass paths, the isolated platform host's `legacyMachineRoute`, a custom
+domain without custom_domain_auth (`sleepPolicy.caddyCountedRoutes`). A new route kind that skips
+forward_auth must get `visitTag()`, or its env reads as idle. Measured on caddy:2 (2.11.9): `log_name`
+sends a line ONLY to the loggers it names (so a route on a site with the redacting access log names
+`appcrane_access` too), a site whose only logger is the `no_hostname` visits logger needs the
+`appcrane_quiet` discard logger or its other requests go to the default logger (the journal)
+unfiltered, the error logger (`bypassErrorLog`) must be emitted whenever the visits logger is, and a
+logger name defined in several sites keeps only the LAST definition, so every site emits the same
+block. Lines marked `appcrane_skip` (set in handle_errors: the wake rewrite to /api/_crashed, crash
+pages) are not visits; AppCrane's probes, wake probes and cron use the loopback port and never pass
+Caddy. The tail adds to the in-memory counts only; the 30 s flush writes them. A line is written when its request ENDS, so `runSleeper` skips any env Caddy is still proxying a request to (`caddyUpstreams.js`, admin API `/reverse_proxy/upstreams`, matched by upstream port), and a Caddy-counted env when that API does not answer. Never count other
+activity (probes, cron, MCP) as a visit. The clock is `visitClock()`: the last visit, else tracking
+start, and for a Caddy-counted env never before `settings.caddy_visits_since` (first read of the
+log); `decide()`, `inactivityForecast()` and `memoryEviction.js` must read it. Deploys and wakes do NOT restart it (user decision: count from visitors only). `visitBlindSpots()` (raw TCP or dual
+ingress; Caddy-counted routes while `visitsMeasured()` is false: no log directory, unreadable file,
+sleep off, or a Caddyfile without the logger) makes visits "unknown"; `sleepBlockers()` adds
+production with enabled cron jobs, which never stops but whose visits are known. No e-mail: the note
+comes from `env_sleep` (`idleReclaimNote`, `inactive_days` column) and the stop's `env-sleep` audit
+row. The last visitor (`env_activity_last.last_user_id`) comes from forward_auth only, is shown only
+to owners, app admins and platform admins and never for an aggregates_only app (`lastVisit.js`);
+keep that when adding a reader. A custom domain without sign-in sends failures to /api/_crashed
+while sleep is on (to wake); when not asleep `handleUnsignedDomainCrash` answers with the page with
+no dashboard link.
+
+## Guaranteed memory and eviction (memoryGuarantee.js, memoryGuaranteePass.js, memoryEviction.js)
+An app container's `--memory-reservation` is `memoryGuarantee.startGuaranteeMb`: p95 of the env's
+7 days of `metrics_history` samples x 1.25, clamped to [64 MB, half the max], only with samples on
+3+ distinct UTC days (else half the max, also when `memory_usage_guarantee` is 'off'); a managed
+database's is half its cap (no history exists for databases). Admission (`admitMemory`), `docker
+run` in `startApp`, `envWake` (which `docker update`s the stopped container before `docker start`)
+and `applyLimitsLive` must all take the number from that one function, so admission counts what the
+container gets; pass `reservationMb` through rather than computing it twice. The daily pass changes
+only the reservation and, for apps, the matching `--memory-swap` (`appMemorySwapMb(max, swap,
+guarantee)`); never `--memory`, never a database's swap. The boot backfill keeps an existing
+reservation and only matches the swap to it. A kind outside `RESERVED_KINDS` (app, db) counts at its cap.
+Eviction runs only when a start is not allowed, in warn or refuse mode, and stops envs through
+`envWake.sleepEnv(app, env, 'memory', ...)` (reason 'memory', `env_sleep.evicted_for` /
+`no_visits_since`, migration 343), never a bare `docker stop`: only that path makes the next visit
+wake it. Eligibility is Idle reclaim's (no `sleepBlockers`, awake, not busy, not the env being
+started) plus 24 h idle on the sleeper's clock; oldest first, stop at fit, at most 3. Owners get the
+note (`memoryEvictionNote`), not mail; platform admins get the admission mail listing each stop.
+Every committed figure in admission messages, mails and the audit `committed_mb` is the total after
+this start (`verdict.afterBytes`, evictions included); a before figure must say "before".

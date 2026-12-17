@@ -1,11 +1,14 @@
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob, setJobDetail } from './jobHealth.js';
-import { effectivePolicy, inSchedule, sleepBlockers, OUT_OF_WINDOW_IDLE_MIN } from './sleepPolicy.js';
+import { effectivePolicy, inSchedule, sleepBlockers, caddyCountedRoutes, OUT_OF_WINDOW_IDLE_MIN } from './sleepPolicy.js';
+import { pollVisitLog, startVisitLogTail, visitsMeasuredSince } from './visitLogTail.js';
 import { activityOf, ensureTracking, flushActivity, fromSqlTime } from './envActivity.js';
 import { sleepRow } from './envSleepState.js';
 import { sleepEnv, wakeEnv, opInFlight } from './envWake.js';
 import { automaticRecreateInFlight } from './containerRecreate.js';
+import { inFlightByPort } from './caddyUpstreams.js';
+import { getPortsForSlot } from './portAllocator.js';
 
 // The env-sleeper job (Job Health: 'env-sleeper'), once a minute:
 //   - sandbox idle: asleep after sandbox_idle_minutes with no request;
@@ -14,13 +17,13 @@ import { automaticRecreateInFlight } from './containerRecreate.js';
 //     is what put it to sleep;
 //   - idle reclaim (any env, production included): asleep after inactive_days
 //     without visitors (on by default, 7 days; migration 342). A visit is a
-//     request through the app's URL, counted at forward_auth.
+//     request Caddy routes to the env: counted at forward_auth where the route
+//     has it, else from Caddy's visits log (caddyVisits.js, visitLogTail.js).
 // Production never takes the minutes-scale idle or the schedule.
 //
-// The days rule measures time since the last visit. A deploy (any outcome) and
-// a wake also restart its clock, only so an env just deployed or just woken is
-// not stopped seconds later; tracking start counts too, so a fresh upgrade
-// never reads as a long silence. Idle is the newest of those four.
+// The days rule measures time since the last visit only (visitClock): deploys
+// and wakes do not restart it. An env never visited counts from tracking start.
+// A wake by a visit records that visit, so it is not stopped again right away.
 // The minutes rules also count from this process's start, which covers the
 // requests a restart lost before they were flushed; the days rule does not, or
 // a box that restarts weekly would never reach seven days.
@@ -44,13 +47,25 @@ function liveEnvs(db) {
     WHERE d.status = 'live' ORDER BY a.id, d.env`).all();
 }
 
-function lastDeployAt(db, appId, env) {
+export function lastDeployAt(db, appId, env) {
   const r = db.prepare('SELECT MAX(COALESCE(finished_at, started_at)) AS at FROM deployments WHERE app_id = ? AND env = ?').get(appId, env);
   return fromSqlTime(r?.at);
 }
 
 export function deployInFlight(db, appId, env) {
   return !!db.prepare("SELECT 1 FROM deployments WHERE app_id = ? AND env = ? AND status IN ('pending','building','deploying') LIMIT 1").get(appId, env);
+}
+
+/**
+ * The days rule's clock: the last visit, else tracking start (ms, or 0). An env
+ * with routes counted only from Caddy's visits log (caddyCountedRoutes) also
+ * counts from when that log was first read on this install, so the upgrade that
+ * starts counting them does not read their unseen past as silence.
+ */
+export function visitClock(db, app, env) {
+  const act = activityOf(db, app.id, env);
+  const since = caddyCountedRoutes(app, env).length ? visitsMeasuredSince(db) : 0;
+  return Math.max(act.lastRequestAt || 0, act.trackingSince || 0, since);
 }
 
 function idleBaseline(db, app, env, row) {
@@ -68,7 +83,7 @@ export function inactivityForecast(db, app, env) {
   const row = sleepRow(db, app.id, env);
   const state = row?.state || 'awake';
   const blockers = sleepBlockers(db, app, env);
-  const idleSince = Math.max(idleBaseline(db, app, env, row), lastDeployAt(db, app.id, env) || 0) || null;
+  const idleSince = visitClock(db, app, env) || null;
   const sleepsAt = days && !blockers.length && state === 'awake' && idleSince ? idleSince + days * DAY : null;
   return { inactive_days: days, state, blockers, idle_since: idleSince, sleeps_at: sleepsAt };
 }
@@ -98,9 +113,9 @@ export function decide(db, app, env, now, { processStart = PROCESS_START } = {})
 
   const baseline = idleBaseline(db, app, env, row);
   const sinceRequest = now - Math.max(baseline, processStart);
-  const sinceUseOrDeploy = now - Math.max(baseline, lastDeployAt(db, app.id, env) || 0);
+  const sinceVisit = now - visitClock(db, app, env);
 
-  if (days && sinceUseOrDeploy >= days * DAY) return { action: 'sleep', reason: 'inactive', why: `${days} days without visitors`, detail: { inactive_days: days } };
+  if (days && sinceVisit >= days * DAY) return { action: 'sleep', reason: 'inactive', why: `${days} days without visitors`, detail: { inactive_days: days } };
   if (schedule && !inSchedule(schedule, now) && sinceRequest >= OUT_OF_WINDOW_IDLE_MIN * MIN) {
     return { action: 'sleep', reason: 'schedule', why: 'outside the schedule window', detail: { schedule } };
   }
@@ -108,11 +123,26 @@ export function decide(db, app, env, now, { processStart = PROCESS_START } = {})
   return { action: 'none', why: 'active' };
 }
 
-/** One pass. deps: { db, now, listContainers, processStart } for tests. */
+/**
+ * Requests Caddy is proxying to this env right now: a number, or null when
+ * unknown. Asked once per pass, and only when something is to be stopped.
+ */
+function openRequestsReader(deps) {
+  let map;
+  return async (app, env) => {
+    if (map === undefined) map = await (deps.inFlight || inFlightByPort)();
+    if (!map) return null;
+    const ports = getPortsForSlot(app.slot);
+    return map.get(env === 'production' ? ports.prod_be : ports.sand_be) || 0;
+  };
+}
+
+/** One pass. deps: { db, now, listContainers, processStart, inFlight, skipVisitLog } for tests. */
 export async function runSleeper(deps = {}) {
   const db = deps.db || getDb();
   const now = (deps.now || Date.now)();
   const listContainers = deps.listContainers || defaultListContainers;
+  if (!deps.skipVisitLog) pollVisitLog({ db });
   flushActivity(db);
   const targets = liveEnvs(db);
   if (!targets.length) return { slept: [], woken: [], skipped: [] };
@@ -125,6 +155,7 @@ export async function runSleeper(deps = {}) {
   }
   const { restoreInProgress } = await import('./managedDbRestoreGuard.js');
   const slept = [], woken = [], skipped = [], failed = [];
+  const openRequests = openRequestsReader(deps);
   for (const t of targets) {
     const env = t.live_env;
     const app = { ...t };
@@ -139,6 +170,13 @@ export async function runSleeper(deps = {}) {
     }
     if (d.action === 'sleep') {
       if (containers.get(name) !== 'running') { skipped.push({ name, why: `container ${containers.get(name) || 'absent'}` }); continue; }
+      // A request still open (a WebSocket, an event stream) is use that neither
+      // forward_auth (counted at its start) nor the visits log (at its end) shows
+      // while it lasts. Unknown only holds back the envs counted from the log:
+      // the others slept on forward_auth alone before the log existed.
+      const open = await openRequests(app, env);
+      if (open > 0) { skipped.push({ name, why: `${open} request(s) open through Caddy` }); continue; }
+      if (open === null && caddyCountedRoutes(app, env).length) { skipped.push({ name, why: 'open requests unknown (Caddy admin API did not answer)' }); continue; }
       const r = await sleepEnv(app, env, d.reason, d.detail);
       (r.ok ? slept : failed).push({ name, reason: d.reason, error: r.error });
     } else {
@@ -154,6 +192,7 @@ export async function runSleeper(deps = {}) {
 export function startEnvSleeper() {
   if (timer) return;
   jobStarted('env-sleeper', { cadenceMs: TICK_MS });
+  startVisitLogTail();
   const tick = async () => {
     if (running) return;
     running = true;

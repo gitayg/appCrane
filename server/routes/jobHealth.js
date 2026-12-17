@@ -8,6 +8,7 @@ import { getLastHostSample, getThresholds, THRESHOLD_DEFAULTS } from '../service
 import { getCpuAdmissionSettings, measureCpu, containersWithoutWeight, CPU_MODES, CPU_MODE_KEY, CPU_RESERVE_KEY, CPU_OVERCOMMIT_KEY } from '../services/cpuAdmission.js';
 import { getHostCpuPriority, readBuildCapStatus } from '../services/cpuPriority.js';
 import { logAudit } from '../middleware/audit.js';
+import { USAGE_GUARANTEE_KEY } from '../services/memoryGuarantee.js';
 import log from '../utils/logger.js';
 
 enableJobHealthAlerts();
@@ -84,6 +85,10 @@ router.put('/server-capacity', requireAuth, requirePlatformAdmin, (req, res, nex
     else if (!Number.isInteger(body.reserve_mb) || body.reserve_mb < 0 || body.reserve_mb > 1048576) {
       return next(new AppError('reserve_mb must be a whole number of MB (0 to 1048576), or null for the default', 400, 'VALIDATION'));
     } else writes.push([RESERVE_KEY, String(body.reserve_mb)]);
+  }
+  if (body.usage_guarantee !== undefined) {
+    if (typeof body.usage_guarantee !== 'boolean') return next(new AppError('usage_guarantee must be true or false', 400, 'VALIDATION'));
+    writes.push([USAGE_GUARANTEE_KEY, body.usage_guarantee ? 'on' : 'off']);
   }
   if (body.cpu_mode !== undefined) {
     if (!CPU_MODES.includes(body.cpu_mode)) return next(new AppError(`cpu_mode must be one of ${CPU_MODES.join(', ')}`, 400, 'VALIDATION'));

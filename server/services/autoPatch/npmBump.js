@@ -1,5 +1,8 @@
 // The npm bump: npm's own resolver, in a confined helper container, then a
-// diff of the lockfile that refuses anything but the one package moving.
+// diff of the lockfile that refuses anything but the one package moving and
+// what that package alone requires (its chain, npmChain.js), at most 25
+// entries; the worker then holds each moved chain version to the same
+// cooldown and advisory check as the fix (chainVet.js).
 //
 // Measured with npm 10 before this was written:
 //   direct dependency:     `npm install --package-lock-only <name>@<fixed>`
@@ -51,6 +54,7 @@ import { randomBytes } from 'crypto';
 import { OOM_APP_FLAG } from '../oomPriority.js';
 import { CPU_BUILD_FLAG } from '../cpuPriority.js';
 import { startEgressProxy } from './egress.js';
+import { targetChain, outsideDependent, isTargetPath, isInstalled, entryName, MAX_CHAIN_MOVES } from './npmChain.js';
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org/';
 // node:24-slim's multi-arch index (npm 11.21.3), resolved 2026-12-14 from
@@ -364,8 +368,6 @@ export function dependencyMode(pkg, name) {
   return 'transitive';
 }
 
-const isTargetPath = (key, name) => key === `node_modules/${name}` || key.endsWith(`/node_modules/${name}`);
-
 function withoutTarget(obj, name) {
   const out = {};
   for (const s of Object.keys(obj || {})) {
@@ -383,19 +385,56 @@ function sectionOf(obj, name) {
   return SECTIONS.find((s) => obj?.[s] && Object.prototype.hasOwnProperty.call(obj[s], name)) || null;
 }
 
-function compareLegacy(before, after, name, path, problems) {
+// The lockfile v2 `dependencies` tree mirrors node_modules: "a > b" is
+// node_modules/a/node_modules/b. A node whose packages entry is an accepted
+// chain move (`allowed`) may differ the same way.
+function compareLegacy(before, after, name, path, problems, allowed = new Set(), at = '') {
   const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
   for (const k of keys) {
     const b = before?.[k];
     const a = after?.[k];
     const here = `${path}${k}`;
+    const key = `${at ? `${at}/` : ''}node_modules/${k}`;
     if (k === name) continue;
+    if (allowed.has(key)) { compareLegacy(b?.dependencies || {}, a?.dependencies || {}, name, `${here} > `, problems, allowed, key); continue; }
     if (!b || !a) { problems.push(`${here} was ${b ? 'removed' : 'added'}`); continue; }
     const { dependencies: bd, ...bRest } = b;
     const { dependencies: ad, ...aRest } = a;
     if (!same(bRest, aRest)) problems.push(`${here} changed`);
-    compareLegacy(bd || {}, ad || {}, name, `${here} > `, problems);
+    compareLegacy(bd || {}, ad || {}, name, `${here} > `, problems, allowed, key);
   }
+}
+
+/**
+ * The entries outside the target and the declarers that moved, sorted into
+ * the target's own chain (`moved`, each { key, name, from, to }) and the rest
+ * (problems). A chain entry that is added or changed must be in the chain of
+ * the after lockfile; one that is removed or changed, in the chain of the
+ * before lockfile (npmChain.js): so every package that requires it, before
+ * and after, is the target or in its chain.
+ */
+function chainMoves(bp, ap, others, name, problems) {
+  const moved = [];
+  if (!others.length) return moved;
+  const views = { before: targetChain(bp, name), after: targetChain(ap, name) };
+  for (const { key, b, a } of others) {
+    const what = !b ? 'was added' : !a ? 'was removed' : 'changed';
+    const outside = (!isInstalled(key) ? 'the root or a workspace' : null)
+      || (a && !views.after.chain.has(key) ? outsideDependent(views.after, key) || 'not required by it' : null)
+      || (b && !views.before.chain.has(key) ? outsideDependent(views.before, key) || 'not required by it' : null);
+    if (outside) {
+      const why = outside === 'not required by it' || outside === 'the root or a workspace' ? '' : ` (also required by ${outside})`;
+      problems.push(`${key || '(root)'} ${what}: outside ${name}'s dependencies${why}`);
+      continue;
+    }
+    if (a && (a.link || (typeof a.resolved === 'string' && !a.resolved.startsWith(NPM_REGISTRY)))) {
+      problems.push(`${key} resolves outside the public registry`);
+      continue;
+    }
+    moved.push({ key, name: entryName(key, a || b), from: b?.version ?? null, to: a?.version ?? null });
+  }
+  if (moved.length > MAX_CHAIN_MOVES) problems.push(`the fix moves ${moved.length} of ${name}'s dependencies; more than ${MAX_CHAIN_MOVES} goes to a person`);
+  return moved;
 }
 
 /** What may differ in a package.json that declares `name`: its range there, and nothing else. */
@@ -411,12 +450,14 @@ function declarerProblems(bPkg, aPkg, name, toVersion, label, ovMoved) {
 }
 
 /**
- * Accept the bump only if nothing but `name` moved. With `workspace` (as for
+ * Accept the bump only if nothing but `name` and its own dependency chain
+ * moved (chainMoves: at most MAX_CHAIN_MOVES entries, each from the public
+ * registry; the caller vets each moved version's age and advisories). With `workspace` (as for
  * runNpmBump), `after.members` holds every member's package.json after npm: a
  * member that declares `name` may change only that range, any other member not
  * at all, and the lockfile entries of the declaring packages ('' for the root,
  * the member's folder otherwise) only in that range.
- * @returns {{ ok: boolean, problems: string[], changed: string[] }}
+ * @returns {{ ok: boolean, problems: string[], changed: string[], moved: Array<{ key: string, name: string, from: string|null, to: string|null }> }}
  */
 export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mode, workspace = null }) {
   const problems = [];
@@ -425,7 +466,7 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
     bPkg = JSON.parse(before.packageJson); aPkg = JSON.parse(after.packageJson);
     bLock = JSON.parse(before.packageLock); aLock = JSON.parse(after.packageLock);
   } catch (e) {
-    return { ok: false, problems: [`a manifest is not valid JSON: ${e.message}`], changed: [] };
+    return { ok: false, problems: [`a manifest is not valid JSON: ${e.message}`], changed: [], moved: [] };
   }
 
   const ovMoved = rewritable(bPkg, name);
@@ -458,6 +499,7 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
   if (!same(bTop, aTop)) problems.push('package-lock.json top-level fields changed (lockfileVersion, name or requires)');
 
   const changed = [];
+  const others = [];
   for (const key of new Set([...Object.keys(bp), ...Object.keys(ap)])) {
     const b = bp[key];
     const a = ap[key];
@@ -471,10 +513,10 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
       if (!same(withoutTarget(b, name), withoutTarget(a, name))) problems.push(key === '' ? 'the lockfile root changed beyond the range of ' + name : `the lockfile entry of the workspace ${key} changed beyond the range of ${name}`);
       continue;
     }
-    if (!b || !a) { problems.push(`${key || '(root)'} was ${b ? 'removed' : 'added'}: an unrelated dependency moved`); continue; }
-    if (!same(b, a)) problems.push(`${key || '(root)'} changed: an unrelated dependency moved`);
+    if (!b || !a || !same(b, a)) others.push({ key, b, a });
   }
-  if (bd || ad) compareLegacy(bd || {}, ad || {}, name, '', problems);
+  const moved = chainMoves(bp, ap, others, name, problems);
+  if (bd || ad) compareLegacy(bd || {}, ad || {}, name, '', problems, new Set(moved.map((m) => m.key)));
 
   const targets = Object.entries(ap).filter(([k]) => k !== '' && isTargetPath(k, name));
   if (targets.some(([, v]) => v.version === fromVersion)) problems.push(`${name}@${fromVersion} is still in the lockfile`);
@@ -484,5 +526,5 @@ export function verifyNpmBump({ before, after, name, fromVersion, toVersion, mod
     if (typeof ap[k].resolved === 'string' && !ap[k].resolved.startsWith(NPM_REGISTRY)) problems.push(`${k} resolves outside the public registry`);
   }
   if (changed.length === 0) problems.push('nothing changed');
-  return { ok: problems.length === 0, problems, changed };
+  return { ok: problems.length === 0, problems, changed, moved };
 }

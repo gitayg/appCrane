@@ -53,7 +53,7 @@ export function IdleReclaimSettingsCard() {
       <div className="am-card">
         <div style={{ color: 'var(--dim)', fontSize: '.8rem', marginBottom: 8 }}>
           An app environment, production included, that nobody visits for this many days is stopped to free memory. A visit is a
-          request through the app's URL; a deploy or a wake also restarts the count. The next visit starts it again, and the app's
+          request through the app's URL; deploys do not restart the count. The next visit starts it again, and the app's
           owners see a note on the app. Nobody is e-mailed. Environments AppCrane cannot fully see (headless apps, auth-bypass paths,
           raw TCP ports, production on a custom domain without AppCrane sign-in, production with cron jobs) are never stopped.
           Apps can set their own value on their Sleep card.
