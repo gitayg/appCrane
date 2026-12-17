@@ -1,4 +1,9 @@
 {
+  "2.177.2": [
+    "Sleeping apps wake again: the wake request was refused before it reached the code that starts the app, so a visit showed \"refused to connect\". The waking page now also shows inside the dashboard's app frame.",
+    "The weekly cleanup no longer deletes a sleeping app's container (it took them for leftover build containers); an app it already removed is recreated from its live release on the next visit.",
+    "The Launch tab opens leftmost in the tab strip, and Manage's search also finds apps by owner name or e-mail."
+  ],
   "2.177.1": [
     "Launch in the sidebar opens the app picker as its own tab beside the apps you have open, instead of bringing back the last app; + at the end of the tab strip does the same.",
     "In an app's frame, Sandbox is greyed out while nothing has been deployed there, instead of opening an address that fails with \"invalid response\"."

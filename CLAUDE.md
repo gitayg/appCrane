@@ -292,7 +292,7 @@ sends a line ONLY to the loggers it names (so a route on a site with the redacti
 `appcrane_quiet` discard logger or its other requests go to the default logger (the journal)
 unfiltered, the error logger (`bypassErrorLog`) must be emitted whenever the visits logger is, and a
 logger name defined in several sites keeps only the LAST definition, so every site emits the same
-block. Lines marked `appcrane_skip` (set in handle_errors: the wake rewrite to /api/_crashed, crash
+block. The wake arrives at `/api/_crashed` with no session cookie (Caddy strips it), so that route is registered before every router mounted at bare `/api` with a pathless requireAuth (`test/crash-route-order.test.js`), and its answer drops X-Frame-Options for the app's own frame-ancestors (`frameLikeApp`). A stopped app container still runs from a bare `sha256:` image id: `buildLeftovers.js` must keep anything named `appcrane-*` or labelled `appcrane=true`, or the sweep deletes sleeping envs (it did, 2026-12-17). Lines marked `appcrane_skip` (set in handle_errors: the wake rewrite to /api/_crashed, crash
 pages) are not visits; AppCrane's probes, wake probes and cron use the loopback port and never pass
 Caddy. The tail adds to the in-memory counts only; the 30 s flush writes them. A line is written when its request ENDS, so `runSleeper` skips any env Caddy is still proxying a request to (`caddyUpstreams.js`, admin API `/reverse_proxy/upstreams`, matched by upstream port), and a Caddy-counted env when that API does not answer. Never count other
 activity (probes, cron, MCP) as a visit. The clock is `visitClock()`: the last visit, else tracking

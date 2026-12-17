@@ -41,6 +41,19 @@ test('a leftover younger than MIN_AGE_MS is kept: a build may be running it now'
   assert.deepEqual(leftoversFrom(out, now), ['a1', 'e5']);
 });
 
+test('a stopped AppCrane container is never a leftover, though it runs from a bare image id', () => {
+  const now = Date.parse('2026-12-17T01:05:00Z');
+  const old = new Date(now - MIN_AGE_MS - 1000).toISOString();
+  const bare = `sha256:${'c'.repeat(64)}`;
+  const out = [
+    `app1\t${old}\t["node","server.js"]\t${bare}\t/appcrane-outlink-web-production\ttrue`,
+    `app2\t${old}\t["node","server.js"]\t${bare}\t/appcrane-bookstack-sandbox\t`,
+    `app3\t${old}\t["node","server.js"]\t${bare}\t/someone\ttrue`,
+    `step\t${old}\t["/bin/sh","-c","npm ci"]\t${bare}\t/eager_lovelace\t<no value>`,
+  ].join('\n');
+  assert.deepEqual(leftoversFrom(out, now), ['step']);
+});
+
 test('removes only the leftovers, then prunes untagged images', async () => {
   const now = Date.parse('2026-10-31T12:00:00Z');
   const old = new Date(now - MIN_AGE_MS - 1000).toISOString();

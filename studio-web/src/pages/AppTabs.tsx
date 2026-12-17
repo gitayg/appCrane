@@ -29,6 +29,19 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props
   return (
     <div className="app-tabs">
       <div className="app-tabs-bar" role="tablist">
+        {activeSlug === null ? (
+          <div role="tab" aria-selected className="app-tab active" title="Launch">
+            <span className="app-tab-name">Launch</span>
+            <button
+              className="app-tab-close"
+              onClick={() => onSelect(tabs[tabs.length - 1].slug)}
+              aria-label="Close Launch"
+              title="Close Launch"
+            >×</button>
+          </div>
+        ) : (
+          <button className="app-tab app-tab-new" onClick={onLaunch} aria-label="Open Launch" title="Open Launch">+</button>
+        )}
         {tabs.map(t => (
           <div
             key={t.slug}
@@ -48,19 +61,6 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props
             >×</button>
           </div>
         ))}
-        {activeSlug === null ? (
-          <div role="tab" aria-selected className="app-tab active" title="Launch">
-            <span className="app-tab-name">Launch</span>
-            <button
-              className="app-tab-close"
-              onClick={() => onSelect(tabs[tabs.length - 1].slug)}
-              aria-label="Close Launch"
-              title="Close Launch"
-            >×</button>
-          </div>
-        ) : (
-          <button className="app-tab app-tab-new" onClick={onLaunch} aria-label="Open Launch" title="Open Launch">+</button>
-        )}
       </div>
       <div className="app-tabs-body">
         {tabs.map(t => (

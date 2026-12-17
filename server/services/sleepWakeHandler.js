@@ -5,6 +5,8 @@ import { wakeToken } from './sleepPolicy.js';
 import { wakeEnv } from './envWake.js';
 import { appHost, isolationEnabled } from './appOrigin.js';
 import { unavailablePage } from './caddyErrorPage.js';
+import { platformEmbedAncestors, mergeAncestors } from '../utils/embed.js';
+import { safeFrameAncestors } from '../utils/frameAncestors.js';
 
 // A request for a sleeping environment. Caddy cannot reach the stopped
 // container, so its handle_errors rewrites the request to /api/_crashed<uri>
@@ -69,6 +71,19 @@ export function originalTarget(db, req, slug, env, firstSeg) {
 }
 
 /** Returns true when the request was about a sleeping env and has been answered. */
+// The wake answer stands in for the app, so it may be framed wherever the app
+// may (caddy.js gives an app host the same list). Without this AppCrane's
+// global X-Frame-Options: SAMEORIGIN made the dashboard's app frame show
+// "refused to connect" instead of the waking page.
+export function frameLikeApp(db, app, res) {
+  const appFa = mergeAncestors(platformEmbedAncestors(db), safeFrameAncestors(app.frame_ancestors));
+  if (!appFa) return;
+  const crane = process.env.CRANE_DOMAIN;
+  const fa = appFa === "'none'" || !crane ? appFa : mergeAncestors(appFa, `https://${crane}`);
+  res.removeHeader('X-Frame-Options');
+  res.set('Content-Security-Policy', `frame-ancestors ${fa}`);
+}
+
 export async function handleSleepingRequest(req, res) {
   const rest = req.originalUrl.slice('/api/_crashed'.length);
   const firstSeg = rest.split(/[/?#]/).filter(Boolean)[0] || '';
@@ -81,6 +96,7 @@ export async function handleSleepingRequest(req, res) {
   const row = sleepRow(db, app.id, env);
   if (!row || (row.state !== 'sleeping' && row.state !== 'waking')) return false;
   const name = app.name || slug;
+  frameLikeApp(db, app, res);
 
   if (!tokenOk(db, req.headers[WAKE_HEADER])) {
     page(res, { title: `${name} is asleep`, env, lines: ['This app is asleep to save memory on the server.', 'Open it from its own address to wake it.'] });

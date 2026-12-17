@@ -21,6 +21,12 @@
 // metadata step, which nothing else uses. Only stopped ones (created or exited)
 // older than MIN_AGE_MS are removed, so a build that is running right now keeps
 // its own. Then untagged images that nothing uses any more are pruned.
+//
+// AppCrane's own containers are never step containers, whatever their image:
+// an app container is started from its image's bare id too, so a stopped one
+// (an env put to sleep by Idle reclaim) matched the rule above and was removed
+// on 2026-12-17, 19 envs on three hosts. Anything named appcrane-* or labelled
+// appcrane=true is kept; the builder names its step containers at random.
 
 import { runDocker, parseReclaimed } from './buildCachePrune.js';
 import { withPrune } from './buildGate.js';
@@ -34,15 +40,20 @@ export function isBuildStepLeftover(cmd, image = '') {
   return Array.isArray(cmd) && cmd[0] === '/bin/sh' && cmd[1] === '-c' && String(cmd[2] ?? '').startsWith('#(nop)');
 }
 
-/** Parse `docker inspect` lines of "<id>\t<created ISO>\t<cmd json>\t<image>". */
+export function isAppCraneContainer(name = '', label = '') {
+  return /^\/?appcrane-/.test(String(name)) || String(label) === 'true';
+}
+
+/** Parse `docker inspect` lines of "<id>\t<created ISO>\t<cmd json>\t<image>\t<name>\t<appcrane label>". */
 export function leftoversFrom(inspectOut, now = Date.now()) {
   const ids = [];
   for (const line of String(inspectOut || '').split('\n')) {
-    const [id, created, cmdJson, image] = line.split('\t');
+    const [id, created, cmdJson, image, name, label] = line.split('\t');
     if (!id || !created) continue;
     let cmd = null;
     try { cmd = JSON.parse(cmdJson); } catch (_) { continue; }
     const age = now - Date.parse(created);
+    if (isAppCraneContainer(name, label)) continue;
     if (isBuildStepLeftover(cmd, image) && age >= MIN_AGE_MS) ids.push(id);
   }
   return ids;
@@ -58,7 +69,7 @@ async function sweep({ run = runDocker, now = Date.now() } = {}) {
   const candidates = list.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
   let ids = [];
   if (candidates.length) {
-    const info = await run(['inspect', '--format', '{{.Id}}\t{{.Created}}\t{{json .Config.Cmd}}\t{{.Config.Image}}', ...candidates]);
+    const info = await run(['inspect', '--format', '{{.Id}}\t{{.Created}}\t{{json .Config.Cmd}}\t{{.Config.Image}}\t{{.Name}}\t{{index .Config.Labels "appcrane"}}', ...candidates]);
     ids = leftoversFrom(info.stdout, now);
   }
   let removed = 0;

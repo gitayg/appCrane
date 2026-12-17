@@ -1163,7 +1163,13 @@ STEP 3 - In any terminal run \`claude\`, then paste:
     if (filter.vis  && visOf(a) !== filter.vis) return false
     if (filter.tag  && (a.category || '') !== filter.tag) return false
     if (filter.code && (a.code_source || 'none') !== filter.code) return false
-    if (filter.name && !(a.name || '').toLowerCase().includes(filter.name.toLowerCase())) return false
+    if (filter.name) {
+      // Name, slug, or any owner's name or e-mail.
+      const q = filter.name.toLowerCase()
+      const owners = a.owners?.length ? a.owners : a.owner ? [a.owner] : []
+      const hay = [a.name, a.slug, ...owners.flatMap(o => [o.name, o.email])]
+      if (!hay.some(v => (v || '').toLowerCase().includes(q))) return false
+    }
     if (filter.ramMin && ramOf(a) < Number(filter.ramMin)) return false
     if (filter.cpuMin && cpuOf(a) < Number(filter.cpuMin)) return false
     return true
@@ -1297,7 +1303,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
           type="text"
           autoFocus
           autoComplete="off"
-          placeholder="Search applications by name…"
+          placeholder="Search by app name or owner…"
           value={filter.name}
           onChange={e => setFilter(f => ({ ...f, name: e.target.value }))}
           style={{
