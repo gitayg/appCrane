@@ -1295,6 +1295,8 @@ textarea:focus { border-color: var(--accent); }
 .app-tab-close:hover { color: var(--text); background: var(--surface2); }
 .app-tabs-body { flex: 1; min-height: 0; position: relative; }
 .app-tabs-body .lstage-frame { height: 100%; }
+.app-tabs-launch { height: 100%; overflow: auto; }
+.app-tab-new { background: none; font-size: 1rem; }
 .persistent-app-tabs .lstage-empty { min-height: 0; flex: 1; }
 @media (max-width: 900px) { .persistent-app-tabs { left: 0; top: 0; } }
 

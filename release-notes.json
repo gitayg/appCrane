@@ -1,4 +1,8 @@
 {
+  "2.177.1": [
+    "Launch in the sidebar opens the app picker as its own tab beside the apps you have open, instead of bringing back the last app; + at the end of the tab strip does the same.",
+    "In an app's frame, Sandbox is greyed out while nothing has been deployed there, instead of opening an address that fails with \"invalid response\"."
+  ],
   "2.177.0": [
     "Apps are stopped after 7 days without visitors counted from the last visit only (a deploy no longer restarts the count), and visits are now also counted on headless apps, webhook paths and custom domains without sign-in, so those can be stopped and woken too. A visitor to a waking app sees \"Waking up\" within a second, with a note that it takes a few seconds.",
     "Memory is guaranteed from what each app actually uses (7-day peak plus a margin) instead of half its limit, and managed databases count at half their cap. When a deploy does not fit, the app with the oldest last visit is stopped first (at most 3, never one visited in the last 24 hours) and platform admins are e-mailed what was stopped; the memory warning now shows one committed figure.",

@@ -18,7 +18,9 @@ export function PersistentAppTabs() {
   const onLaunch = location.pathname === '/launch' || location.pathname.startsWith('/launch/')
   const m = location.pathname.match(/^\/launch\/([^/]+)/)
   const urlSlug = m ? decodeURIComponent(m[1]) : null
-  const activeSlug = urlSlug ?? (openTabs.length ? openTabs[openTabs.length - 1].slug : null)
+  // Bare /launch (the sidebar's Launch) is its own tab, the picker, beside any
+  // open apps; it no longer reopens the last app.
+  const activeSlug = urlSlug
 
   // Direct load / refresh / bookmark of /launch/:slug — the tab was never
   // opened via the sidebar, so add it here, named by its slug for now.
@@ -56,7 +58,7 @@ export function PersistentAppTabs() {
 
   return (
     <div className="persistent-app-tabs" style={{ display: onLaunch ? 'flex' : 'none' }}>
-      <AppTabs tabs={openTabs} activeSlug={activeSlug} onSelect={onSelect} onClose={onClose} />
+      <AppTabs tabs={openTabs} activeSlug={activeSlug} onSelect={onSelect} onClose={onClose} onLaunch={() => navigate('/launch')} />
     </div>
   )
 }

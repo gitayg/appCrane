@@ -60,6 +60,8 @@ interface Stage {
   url: string; prodUrl: string; sandUrl: string; prodVersion: string; sandVersion: string
   /** Sandbox is hidden from users but this viewer still gets it: show the hint. */
   sandHidden: boolean
+  /** Nothing was ever deployed to Sandbox: its switch is shown greyed out. */
+  sandUndeployed: boolean
 }
 
 function buildStage(app: AppRow): Stage {
@@ -94,6 +96,7 @@ function buildStage(app: AppRow): Stage {
     prodVersion: app.production?.deploy?.version || '',
     sandVersion: sandboxOffered ? (app.sandbox?.deploy?.version || '') : '',
     sandHidden: sandboxOffered && app.show_sandbox === false,
+    sandUndeployed: !app.sandbox?.deploy,
   }
 }
 
@@ -374,6 +377,7 @@ export function AppFrame({ slug, active, onClose }: Props) {
             prod-url={stage.prodUrl}
             sand-url={stage.sandUrl}
             {...(stage.sandHidden ? { 'sand-hidden': '' } : {})}
+            {...(stage.sandUndeployed ? { 'sand-undeployed': '' } : {})}
             env={stage.env}
             current-url={stage.url}
             {...(stage.canRelease || platformAdmin ? { 'releases-url': `/app?slug=${encodeURIComponent(stage.slug)}&tab=releases` } : {})}

@@ -15,9 +15,11 @@ interface Props {
   activeSlug: string | null
   onSelect: (slug: string) => void
   onClose: (slug: string) => void
+  /** Opens the launcher tab (bare /launch). */
+  onLaunch: () => void
 }
 
-export function AppTabs({ tabs, activeSlug, onSelect, onClose }: Props) {
+export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props) {
   // v2.32.0: with nothing open, show the apps this user can actually open as
   // tiles instead of telling them to go find the sidebar. `onSelect` already
   // navigates to /launch/<slug>, which opens the tab.
@@ -46,11 +48,27 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose }: Props) {
             >×</button>
           </div>
         ))}
+        {activeSlug === null ? (
+          <div role="tab" aria-selected className="app-tab active" title="Launch">
+            <span className="app-tab-name">Launch</span>
+            <button
+              className="app-tab-close"
+              onClick={() => onSelect(tabs[tabs.length - 1].slug)}
+              aria-label="Close Launch"
+              title="Close Launch"
+            >×</button>
+          </div>
+        ) : (
+          <button className="app-tab app-tab-new" onClick={onLaunch} aria-label="Open Launch" title="Open Launch">+</button>
+        )}
       </div>
       <div className="app-tabs-body">
         {tabs.map(t => (
           <AppFrame key={t.slug} slug={t.slug} active={t.slug === activeSlug} onClose={() => onClose(t.slug)} />
         ))}
+        {activeSlug === null && (
+          <div className="app-tabs-launch"><AppPicker onOpen={onSelect} /></div>
+        )}
       </div>
     </div>
   )
