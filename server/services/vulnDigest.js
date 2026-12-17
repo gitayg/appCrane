@@ -20,7 +20,8 @@ import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import { scanApp, fleetScanSummary } from './appScan.js';
 import { assertFindings } from './scanShapes.js';
-import { vulnRequestIdFor, requestUrl } from './vulnRequests.js';
+import { vulnRequestIdFor, requestUrl, dashboardBaseUrl } from './vulnRequests.js';
+import { renderBrandedEmail } from './mail/brandedLayout.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
 
@@ -245,12 +246,14 @@ function renderDigest(recipient, date) {
     `</div>`;
   }).join('');
 
-  const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#111827;">` +
-    `<p style="font-size:15px;margin:0 0 4px;">Hi${recipient.name ? ' ' + esc(recipient.name) : ''},</p>` +
-    `<p style="font-size:14px;color:#374151;margin:0;">${esc(scopeLine)}</p>` +
-    `${sections}` +
-    `<p style="font-size:12px;color:#9ca3af;margin-top:24px;">Scans are report-only &mdash; nothing here blocked or failed a deploy.</p>` +
-  `</div>`;
+  const html = renderBrandedEmail({
+    preheader: `${nFindings} vulnerable ${nFindings === 1 ? 'package' : 'packages'} across ${nApps} ${appWord}.`,
+    greeting: `Hi${recipient.name ? ' ' + recipient.name : ''},`,
+    intro: scopeLine,
+    bodyHtml: sections,
+    cta: { label: 'Open Requests', url: `${dashboardBaseUrl()}/requests` },
+    footer: 'Scans are report-only \u2014 nothing here blocked or failed a deploy.',
+  });
 
   return { subject, text, html };
 }

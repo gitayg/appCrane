@@ -307,7 +307,7 @@ function platformAdminEmails(db) {
  * day fails the insert instead of sending twice.
  */
 export function alertAdmins(id, status, error) {
-  return import('./emailQueue.js').then(({ enqueueEmail }) => {
+  return Promise.all([import('./emailQueue.js'), import('./mail/brandedLayout.js'), import('./vulnRequests.js')]).then(([{ enqueueEmail }, { brandedFromText }, { dashboardBaseUrl }]) => {
     const db = getDb();
     const day = new Date().toISOString().slice(0, 10);
     const label = JOBS[id]?.label || id;
@@ -315,9 +315,15 @@ export function alertAdmins(id, status, error) {
     const text = status === 'failing'
       ? `The background job "${label}" failed its last run.\n\nError: ${error || '(none)'}\n\nSee Settings > Job Health.`
       : `The background job "${label}" has not run within its expected window.\n\nSee Settings > Job Health.`;
+    const html = brandedFromText({
+      text,
+      preheader: `The background job "${label}" is ${status}.`,
+      cta: { label: 'Open Job Health', url: `${dashboardBaseUrl()}/settings#jobs` },
+      footer: 'You get this because you are a platform admin of this AppCrane.',
+    });
     for (const to of filterRecipients(db, platformAdminEmails(db), null, 'jobs')) {
       try {
-        enqueueEmail({ to, subject, text, appId: null, source: 'job-health',
+        enqueueEmail({ to, subject, text, html, appId: null, source: 'job-health',
           idempotencyKey: `job-health:${id}:${status}:${day}:${to}` });
       } catch (e) {
         if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[job-health] alert to admin skipped: ${e.message}`);

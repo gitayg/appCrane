@@ -69,6 +69,8 @@ import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { logAudit } from '../middleware/audit.js';
 import { enqueueEmail } from './emailQueue.js';
+import { brandedFromText } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
 import { getManagedDbSettings } from './managedDbSettings.js';
 import * as redis from './managedRedis.js';
 import { jobStarted, trackJob } from './jobHealth.js';
@@ -431,7 +433,7 @@ export function evaluateAlerts(db, {
       '',
       'Passwords are never logged by the database engines and are not part of this alert. You will get at most one of these per login per hour; when several logins cross the threshold at once they arrive as one digest.',
     ].join('\n');
-    pending.push({ subject, text, key: `${g.engine}:${g.login}` });
+    pending.push({ subject, text, html: authAlertHtml(text, `${g.engine} refused login "${g.login}" ${g.failures} times in ${WINDOW_MINUTES} minutes.`), key: `${g.engine}:${g.login}` });
     raised.push(detail);
   }
 
@@ -446,13 +448,15 @@ export function evaluateAlerts(db, {
       ? [{
         subject: `[AppCrane] Repeated failed database logins for ${pending.length} logins`,
         text: [`${pending.length} logins crossed the failed-login alert threshold in this pass:`, '', ...pending.map(p => `----\n${p.subject}\n\n${p.text}`)].join('\n'),
+        html: authAlertHtml([`${pending.length} logins crossed the failed-login alert threshold in this pass:`, '', ...pending.map(p => `----\n${p.subject}\n\n${p.text}`)].join('\n'),
+          `${pending.length} logins crossed the failed-login alert threshold.`),
         key: `digest:${pending.map(p => p.key).sort().join('|').slice(0, 200)}`,
       }]
       : pending;
     for (const m of mails) {
       for (const a of admins) {
         try {
-          sendMail({ to: a.email, subject: m.subject, text: m.text, appId: null, idempotencyKey: `db-auth-alert:${m.key}:${hour}:${String(a.email).toLowerCase()}`, source: 'db-auth-alert' });
+          sendMail({ to: a.email, subject: m.subject, text: m.text, html: m.html, appId: null, idempotencyKey: `db-auth-alert:${m.key}:${hour}:${String(a.email).toLowerCase()}`, source: 'db-auth-alert' });
         } catch (e) {
           log.warn(`[db-auth-alerts] mail to a platform admin skipped: ${e.message}`);
         }
@@ -460,6 +464,15 @@ export function evaluateAlerts(db, {
     }
   }
   return raised;
+}
+
+function authAlertHtml(text, preheader) {
+  return brandedFromText({
+    text,
+    preheader,
+    cta: { label: 'Open Managed databases', url: `${dashboardBaseUrl()}/settings` },
+    footer: 'You get this because you are a platform admin of this AppCrane.',
+  });
 }
 
 // ---------------------------------------------------------------------------

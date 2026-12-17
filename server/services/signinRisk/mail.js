@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { hashApiKey } from '../encryption.js';
 import { enqueueEmail } from '../emailQueue.js';
 import { dashboardBaseUrl } from '../vulnRequests.js';
+import { brandedFromText } from '../mail/brandedLayout.js';
 
 // Platform mail for sign-in risk signals, through the e-mail queue (which
 // only ever mails active registered users). Each function returns true when
@@ -21,25 +22,31 @@ export function sendNewDeviceMail(db, user, { devicePublicId, ua, ip, method }) 
   try {
     const link = createReportLink(db, user.id, devicePublicId);
     const when = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+    const text = [
+      'Your AppCrane account was just signed in to from a browser it has not seen before.',
+      '',
+      `When: ${when}`,
+      `Browser: ${ua || 'Unknown browser'}`,
+      `IP address: ${ip || 'unknown'}`,
+      ...(method ? [`Method: ${method}`] : []),
+      '',
+      'If this was you, there is nothing to do.',
+      '',
+      'Not you? Open this link to sign out every session and forget every remembered device on your account,',
+      `then change your password (or ask your platform admin to reset it): ${link}`,
+      `The link works once and expires in ${REPORT_TTL_DAYS} days.`,
+    ].join('\n');
     enqueueEmail({
       appId: null,
       source: 'signin-risk',
       to: user.email,
       subject: '[AppCrane] New sign-in to your account',
-      text: [
-        'Your AppCrane account was just signed in to from a browser it has not seen before.',
-        '',
-        `When: ${when}`,
-        `Browser: ${ua || 'Unknown browser'}`,
-        `IP address: ${ip || 'unknown'}`,
-        ...(method ? [`Method: ${method}`] : []),
-        '',
-        'If this was you, there is nothing to do.',
-        '',
-        'Not you? Open this link to sign out every session and forget every remembered device on your account,',
-        `then change your password (or ask your platform admin to reset it): ${link}`,
-        `The link works once and expires in ${REPORT_TTL_DAYS} days.`,
-      ].join('\n'),
+      text,
+      html: brandedFromText({
+        text,
+        preheader: 'Your AppCrane account was signed in to from a new browser.',
+        footer: 'You get this because your AppCrane account was signed in to from a new browser.',
+      }),
     });
     return true;
   } catch (_) {
@@ -49,18 +56,24 @@ export function sendNewDeviceMail(db, user, { devicePublicId, ua, ip, method }) 
 
 export function sendLockedMail(user, { untilIso, minutes, ip }) {
   try {
+    const text = [
+      `Too many wrong passwords were entered for your AppCrane account, so password sign-in is paused for ${minutes} minute(s), until ${untilIso.replace('T', ' ').slice(0, 16)} UTC.`,
+      `Last attempt from IP address: ${ip || 'unknown'}`,
+      '',
+      'You can still sign in with single sign-on, or with your password from a browser you have signed in from before. Sessions you already have keep working.',
+      'A platform admin can lift the pause early. If these attempts were not you, consider changing your password.',
+    ].join('\n');
     enqueueEmail({
       appId: null,
       source: 'signin-risk',
       to: user.email,
       subject: '[AppCrane] Password sign-in to your account was paused',
-      text: [
-        `Too many wrong passwords were entered for your AppCrane account, so password sign-in is paused for ${minutes} minute(s), until ${untilIso.replace('T', ' ').slice(0, 16)} UTC.`,
-        `Last attempt from IP address: ${ip || 'unknown'}`,
-        '',
-        'You can still sign in with single sign-on, or with your password from a browser you have signed in from before. Sessions you already have keep working.',
-        'A platform admin can lift the pause early. If these attempts were not you, consider changing your password.',
-      ].join('\n'),
+      text,
+      html: brandedFromText({
+        text,
+        preheader: `Password sign-in to your account is paused for ${minutes} minute(s).`,
+        footer: 'You get this because too many wrong passwords were entered for your AppCrane account.',
+      }),
     });
     return true;
   } catch (_) {

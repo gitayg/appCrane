@@ -21,6 +21,8 @@ import {
 } from '../services/itSetup/changes.js';
 import { addDomain, getDomain, listDomains, checkDomain, domainView } from '../services/domainVerification.js';
 import { recentScimRequests } from '../services/scimRequestLog.js';
+import { brandedFromText } from '../services/mail/brandedLayout.js';
+import { dashboardBaseUrl } from '../services/vulnRequests.js';
 
 // Two routers:
 //  - adminRouter (mounted at /api): platform admins create, list, revoke and
@@ -281,8 +283,14 @@ function notifyAdmins(link, applied) {
       : ['- No change was applied.'];
     const text = `The IT setup link "${link.label}" (id ${link.id}) was marked complete.\n\nApplied changes:\n${lines.join('\n')}\n\n`
       + 'Review them, or roll the last one back, in Settings > IT setup links. The link no longer works.';
+    const html = brandedFromText({
+      text,
+      preheader: `IT setup link "${link.label}" was completed: ${applied.length} change(s) applied.`,
+      cta: { label: 'Open Settings', url: `${dashboardBaseUrl()}/settings` },
+      footer: 'You get this because you are a platform admin of this AppCrane.',
+    });
     for (const { email } of db.prepare("SELECT email FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL").all()) {
-      try { enqueueEmail({ to: email, subject: `[AppCrane] IT setup completed: ${link.label}`, text, appId: null, source: 'it-setup' }); }
+      try { enqueueEmail({ to: email, subject: `[AppCrane] IT setup completed: ${link.label}`, text, html, appId: null, source: 'it-setup' }); }
       catch (e) { log.warn(`[it-setup] completion mail to an admin skipped: ${e.message}`); }
     }
   }).catch((e) => log.warn(`[it-setup] completion mail failed: ${e.message}`));

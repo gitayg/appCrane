@@ -8,6 +8,7 @@ import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJobSync } from './jobHealth.js';
+import { BRAND, renderBrandedEmail } from './mail/brandedLayout.js';
 
 function getSetting(db, key, fallback) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -149,16 +150,14 @@ export function sendPendingRequestDigests() {
       `</div>`;
     }).join('');
 
-    const btn = reviewLink
-      ? `<a href="${esc(reviewLink)}" style="display:inline-block;margin-top:24px;background:#3b82f6;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:10px 18px;border-radius:6px;">Review in AppCrane</a>`
-      : '';
-
-    const html = `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:640px;margin:0 auto;color:#111827;">` +
-      `<p style="font-size:15px;margin:0 0 4px;">Hi${data.name ? ' ' + esc(data.name) : ''},</p>` +
-      `<p style="font-size:14px;color:#374151;margin:0;">You have <strong>${total}</strong> open ${reqWord} awaiting action across <strong>${data.apps.length}</strong> ${appWord}.</p>` +
-      `${sections}${btn}` +
-      `<p style="font-size:12px;color:#9ca3af;margin-top:24px;">You're receiving this because you own or administer these apps.</p>` +
-    `</div>`;
+    const html = renderBrandedEmail({
+      preheader: `${total} open ${reqWord} awaiting action across ${data.apps.length} ${appWord}.`,
+      greeting: `Hi${data.name ? ' ' + data.name : ''},`,
+      bodyHtml: `<p style="margin:0 0 4px;font-size:14px;line-height:21px;color:${BRAND.text};">You have <strong>${total}</strong> open ${reqWord} awaiting action across <strong>${data.apps.length}</strong> ${appWord}.</p>`
+        + sections,
+      cta: reviewLink ? { label: 'Review in AppCrane', url: reviewLink } : null,
+      footer: 'You\'re receiving this because you own or administer these apps.',
+    });
 
     try { enqueueEmail({ to: email, subject, text, html, source: 'request-digest' }); sent++; }
     catch (_) { /* skip bad recipient */ }

@@ -195,10 +195,18 @@ router.put('/mail/config', requireAuth, requirePlatformAdmin, (req, res) => {
 router.post('/mail/test', requireAuth, requirePlatformAdmin, async (req, res) => {
   if (!req.user.email) throw new Error('Your account has no email address to send a test to');
   const { enqueueEmail } = await import('../services/emailQueue.js');
+  const { brandedFromText } = await import('../services/mail/brandedLayout.js');
+  const { dashboardBaseUrl } = await import('../services/vulnRequests.js');
   const { id } = enqueueEmail({
     to: req.user.email,
     subject: '[AppCrane] Mail configuration test',
     text: 'This is a test email from AppCrane. If you received it, the mail service is configured correctly.',
+    html: brandedFromText({
+      text: 'This is a test email from AppCrane. If you received it, the mail service is configured correctly.',
+      preheader: 'The AppCrane mail service is configured correctly.',
+      cta: { label: 'Open Settings', url: `${dashboardBaseUrl()}/settings` },
+      footer: 'You get this because you sent a test from Settings > Mail.',
+    }),
     source: 'test',
   });
   res.json({ message: `Test email queued to ${req.user.email} (queue #${id}). Check your inbox shortly.`, queue_id: id });

@@ -288,13 +288,23 @@ async function alertFailure(db, runId, rows) {
     data: { run_id: runId, sources: bad.map((r) => ({ source: r.source, status: r.status, failed_checks: r.checks.filter((c) => c.status === 'fail').map((c) => c.id) })) },
   });
   const { enqueueEmail } = await import('./emailQueue.js');
+  const { brandedFromText } = await import('./mail/brandedLayout.js');
+  const { dashboardBaseUrl } = await import('./vulnRequests.js');
   const day = new Date().toISOString().slice(0, 10);
+  const text = `A restore drill could not prove that a backup restores.\n\n${lines.join('\n')}\n\nNothing live was touched. See Settings > Backup > Restore drills.`;
+  const html = brandedFromText({
+    text,
+    preheader: 'A restore drill could not prove that a backup restores.',
+    cta: { label: 'Open Backup settings', url: `${dashboardBaseUrl()}/settings#backup` },
+    footer: 'You get this because you are a platform admin of this AppCrane.',
+  });
   for (const to of filterRecipients(db, platformAdminEmails(db), null, 'jobs')) {
     try {
       enqueueEmail({
         to, appId: null, source: 'restore-drill', idempotencyKey: `restore-drill:${day}:${to}`,
         subject: 'AppCrane restore drill failed',
-        text: `A restore drill could not prove that a backup restores.\n\n${lines.join('\n')}\n\nNothing live was touched. See Settings > Backup > Restore drills.`,
+        text,
+        html,
       });
     } catch (e) {
       if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[restore-drill] alert skipped: ${e.message}`);

@@ -224,6 +224,8 @@ async function notifyOwners(db, app, r, out) {
   if (r?.last_notified_key === key) return;
   const { enqueueEmail } = await import('./emailQueue.js');
   const { appOwners } = await import('./memoryAdmissionMail.js');
+  const { brandedFromText } = await import('./mail/brandedLayout.js');
+  const { dashboardBaseUrl } = await import('./vulnRequests.js');
   const seen = new Set();
   for (const u of appOwners(db, app.id)) {
     const k = u.email.trim().toLowerCase();
@@ -236,6 +238,13 @@ async function notifyOwners(db, app, r, out) {
         text: `Hi${u.name ? ` ${u.name}` : ''},\n\nAppCrane did not pull ${app.name || app.slug} from GitHub.\n\n${out.message}\n\n` +
           'Nothing was overwritten and nothing was deployed. The app\'s GitHub settings show this status too.\n\n' +
           `You get this because you own ${app.slug}.\n`,
+        html: brandedFromText({
+          text: `Hi${u.name ? ` ${u.name}` : ''},\n\nAppCrane did not pull ${app.name || app.slug} from GitHub.\n\n${out.message}\n\n`
+            + 'Nothing was overwritten and nothing was deployed. The app\'s GitHub settings show this status too.',
+          preheader: `AppCrane did not pull ${app.slug} from GitHub. Nothing was overwritten.`,
+          cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}` },
+          footer: `You get this because you own ${app.slug}.`,
+        }),
       });
     } catch (e) {
       log.warn(`[github-pull] mail to an owner of ${app.slug} skipped: ${e.message}`);

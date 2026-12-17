@@ -33,6 +33,8 @@ import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { brandedFromText } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -348,6 +350,12 @@ export async function notifyRecovery(db, t, outcome, detail) {
         appId: t.app_id, env: t.env, to: u.email, source: MAIL_SOURCE,
         subject: `[AppCrane] ${t.slug} (${t.env}): container ${outcome === 'recovered' ? 'recovered' : 'down, recovery failed'}`,
         text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${what}\n\nYou get this because you own ${t.slug} or administer this AppCrane.\n`,
+        html: brandedFromText({
+          text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${what}`,
+          preheader: `${t.slug} (${t.env}): container ${outcome === 'recovered' ? 'recovered' : 'down, recovery failed'}.`,
+          cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(t.slug)}` },
+          footer: `You get this because you own ${t.slug} or administer this AppCrane.`,
+        }),
         idempotencyKey: `${MAIL_SOURCE}:${t.env}:${t.live_id}:${u.email.trim().toLowerCase()}`,
       });
     } catch (e) {

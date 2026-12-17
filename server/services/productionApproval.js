@@ -30,6 +30,7 @@ import log from '../utils/logger.js';
 import { appOwners, platformAdmins } from './memoryAdmissionMail.js';
 import { enqueueEmail } from './emailQueue.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
+import { brandedFromText } from './mail/brandedLayout.js';
 
 export const REQUEST_TTL_DAYS = 7;
 export const OPEN_STATUSES = Object.freeze(['pending', 'promoting']);
@@ -379,10 +380,16 @@ export function notifyApprovers(db, app, row) {
     '',
     `Approve or reject it on the app page: ${url}`,
   ].join('\n');
+  const html = brandedFromText({
+    text,
+    preheader: `${app.slug}: a production release is waiting for ${waiting}.`,
+    cta: { label: 'Approve or reject', url },
+    footer: `You get this because you own ${app.slug} or are a platform admin of this AppCrane.`,
+  });
   let sent = 0;
   for (const p of people.values()) {
     try {
-      const r = enqueueEmail({ appId: app.id, to: p.email, subject, text, source: 'production-approval', idempotencyKey: `promotion-request:${row.id}:${needOwner ? 'o' : ''}${needAdmin ? 'a' : ''}:${p.id}` });
+      const r = enqueueEmail({ appId: app.id, to: p.email, subject, text, html, source: 'production-approval', idempotencyKey: `promotion-request:${row.id}:${needOwner ? 'o' : ''}${needAdmin ? 'a' : ''}:${p.id}` });
       if (!r.deduped) sent++;
     } catch (e) {
       log.warn(`[production-approval] mail to user ${p.id} skipped: ${e.message}`);

@@ -18,6 +18,7 @@ interface CraneAppTopbarAttrs extends HTMLAttributes<HTMLElement> {
   'folded'?:       string | boolean
   'sand-hidden'?:  string | boolean
   'sand-undeployed'?: string | boolean
+  'prod-undeployed'?: string | boolean
   'releases-url'?: string
   children?:       ReactNode
 }

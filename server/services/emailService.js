@@ -1,5 +1,9 @@
 import log from '../utils/logger.js';
 import { withServerName } from './mailServerName.js';
+import { brandedFromText } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
+
+const appPageUrl = (slug) => `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(slug)}`;
 
 let transporter = null;
 
@@ -153,12 +157,18 @@ export async function notifySecretReveal(app, env, actor, keys) {
   body += `\nIf this was expected, no action is needed.\n`;
   body += `If it was not, treat every key listed above as exposed and rotate it.\n`;
   body += `The full record is in the app's audit log (action: env-reveal).\n`;
+  const html = brandedFromText({
+    text: body,
+    preheader: `${who} read ${keys.length} secret value(s) of ${app.slug} ${env}.`,
+    cta: { label: 'Open the app', url: appPageUrl(app.slug) },
+    footer: `You get this because you own ${app.slug}, or administer this AppCrane and the app has no owner.`,
+  });
 
   for (const to of recipients) {
     // Platform identity, not app.name: a notice ABOUT an app must not look like
     // it came FROM that app, or a compromised app could pass off forgeries as
     // AppCrane security mail.
-    await sendEmail({ to, subject, text: body, fromName: 'AppCrane Security' }).catch(e => {
+    await sendEmail({ to, subject, text: body, html, fromName: 'AppCrane Security' }).catch(e => {
       log.error(`Failed to send secret-reveal notification to ${to}: ${e.message}`);
     });
   }
@@ -171,7 +181,7 @@ const MB = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
  * the audit action: disk-soft-limit, disk-hard-limit-near, disk-not-mounted,
  * disk-layer-soft-limit, disk-layer-hard-limit or disk-layer-hard-limit-stop.
  */
-export function diskLimitMail(app, env, kind, d) {
+function diskLimitText(app, env, kind, d) {
   const head = `App: ${app.name} (${app.slug})\nEnvironment: ${env}\n`;
   const time = `Time: ${new Date().toISOString()}\n`;
   if (kind === 'disk-soft-limit') {
@@ -223,6 +233,20 @@ export function diskLimitMail(app, env, kind, d) {
   return { subject: `[AppCrane] CONTAINER STOPPED (LAYER HARD LIMIT) - ${app.slug} ${env}`, text };
 }
 
+export function diskLimitMail(app, env, kind, d) {
+  const { subject, text } = diskLimitText(app, env, kind, d);
+  return {
+    subject,
+    text,
+    html: brandedFromText({
+      text,
+      preheader: `${text.split('\n')[0]} ${app.slug} ${env}.`,
+      cta: { label: 'Open the app', url: appPageUrl(app.slug) },
+      footer: `You get this because you own ${app.slug} or are a platform admin of this AppCrane.`,
+    }),
+  };
+}
+
 /**
  * Tell an app's owners AND the platform admins that an app env crossed a disk
  * limit. Platform admins are on it because an unenforced limit or a writable
@@ -240,9 +264,9 @@ export async function notifyDiskLimit(app, env, kind, detail) {
   const recipients = filterRecipients(db, [...new Set([...securityRecipients(db, app.id), ...admins])], app.id, 'disk');
   if (!recipients.length) return;
 
-  const { subject, text } = diskLimitMail(app, env, kind, detail);
+  const { subject, text, html } = diskLimitMail(app, env, kind, detail);
   for (const to of recipients) {
-    await sendEmail({ to, subject, text, fromName: 'AppCrane Security' }).catch(e => {
+    await sendEmail({ to, subject, text, html, fromName: 'AppCrane Security' }).catch(e => {
       log.error(`Failed to send ${kind} notification to ${to}: ${e.message}`);
     });
   }
@@ -271,6 +295,12 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
   if (errorMsg) {
     body += `\nError: ${errorMsg}\n`;
   }
+  const html = brandedFromText({
+    text: body,
+    preheader: `${app.slug} ${env} deploy of ${version}: ${status}.`,
+    cta: { label: 'Open the app', url: appPageUrl(app.slug) },
+    footer: `You get this because ${app.slug}'s deploy notifications are sent to this address.`,
+  });
 
   for (const config of configs) {
     // v2.21.29: send as the app's own name ("AgentClub <appcrane@example.com>").
@@ -278,7 +308,7 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
     // client falls back to the shared mailbox's directory name ("AIMI"), so
     // every app's notifications looked identical. The address stays
     // platform-controlled — only the display name is per-app.
-    await sendEmail({ to: config.email, subject, text: body, fromName: app.name }).catch(e => {
+    await sendEmail({ to: config.email, subject, text: body, html, fromName: app.name }).catch(e => {
       log.error(`Failed to send deploy notification to ${config.email}: ${e.message}`);
     });
   }
@@ -310,6 +340,12 @@ export async function notifyHealthChange(appId, env, status) {
   if (status === 'down') {
     body += `\nACTION REQUIRED: Check app logs and consider rollback.\n`;
   }
+  const html = brandedFromText({
+    text: body,
+    preheader: `${app.slug} ${env} is ${icon}.`,
+    cta: { label: 'Open the app', url: appPageUrl(app.slug) },
+    footer: `You get this because ${app.slug}'s health notifications are sent to this address.`,
+  });
 
   for (const config of configs) {
     // v2.21.29: send as the app's own name ("AgentClub <appcrane@example.com>").
@@ -317,7 +353,7 @@ export async function notifyHealthChange(appId, env, status) {
     // client falls back to the shared mailbox's directory name ("AIMI"), so
     // every app's notifications looked identical. The address stays
     // platform-controlled — only the display name is per-app.
-    await sendEmail({ to: config.email, subject, text: body, fromName: app.name }).catch(e => {
+    await sendEmail({ to: config.email, subject, text: body, html, fromName: app.name }).catch(e => {
       log.error(`Failed to send health notification to ${config.email}: ${e.message}`);
     });
   }
@@ -362,9 +398,16 @@ export async function notifyRestartLoop({ db, appId, env, episode, rule, restart
   const sent = [];
   for (const u of wanted) {
     try {
+      const why = `You get this because you ${owners.length ? 'own' : 'administer the AppCrane that runs'} ${app.slug}.`;
       enqueueEmail({
         appId, env, to: u.email, source: RESTART_LOOP_MAIL_SOURCE, fromName: 'AppCrane',
-        subject, text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${body}\nYou get this because you ${owners.length ? 'own' : 'administer the AppCrane that runs'} ${app.slug}.\n`,
+        subject, text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${body}\n${why}\n`,
+        html: brandedFromText({
+          text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${body}`,
+          preheader: `${app.slug} (${env}) restarted ${restarts} times; automatic restarts are slowed down.`,
+          cta: { label: 'Open restart history', url: appPageUrl(app.slug) },
+          footer: why,
+        }),
         idempotencyKey: `${RESTART_LOOP_MAIL_SOURCE}:${env}:${episode}:${u.email.trim().toLowerCase()}`,
       });
       sent.push(u.email);

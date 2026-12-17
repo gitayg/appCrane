@@ -118,6 +118,7 @@ import {
   newOpaqueId, revokeRulesForAgent, auditRulesRevokedByBlock, ruleSummary,
 } from './crewRules.js';
 import log from '../utils/logger.js';
+import { brandedFromText } from './mail/brandedLayout.js';
 import { jobStarted, trackJobSync } from './jobHealth.js';
 import { syncAppCoderAgents, isReservedAppCoderName, APP_CODER_SUFFIX } from './crewAppCoderAgents.js';
 import { planQuestion, renderQuestion } from './crewQuestionView.js';
@@ -780,6 +781,12 @@ function firstContactEmail(db, conn, from, to, title) {
       to: receiver.email,
       subject: `[AppCrane] ${senderName}'s agent wants to work with your agent`,
       text,
+      html: brandedFromText({
+        text,
+        preheader: `${from.name} asked to send tasks to ${to.name}. Decide in AppCrane.`,
+        cta: { label: 'Decide in Crew', url: link },
+        footer: `This is the only e-mail Crew sends about ${from.name}.`,
+      }),
       source: 'crew-first-contact',
       // Belt to notified_at's braces. emailQueue dedupes only per app, so
       // notified_at (set once, in the transaction that creates the

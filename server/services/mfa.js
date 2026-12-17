@@ -157,16 +157,23 @@ export async function adminReset(db, admin, target, { ip = null, mail = defaultR
 async function defaultResetMail(target, admin) {
   if (!target.email) return false;
   const { enqueueEmail } = await import('./emailQueue.js');
+  const { brandedFromText } = await import('./mail/brandedLayout.js');
   const by = admin.name || admin.username || 'A platform admin';
+  const text = `${by} reset two-factor sign-in on your AppCrane account. `
+    + 'Your authenticator app and recovery codes no longer work. '
+    + 'If your instance requires two-factor sign-in, you will set it up again the next time you sign in with your password. '
+    + 'If you did not ask for this, contact your platform admin.';
   enqueueEmail({
     appId: null,
     source: 'mfa',
     to: target.email,
     subject: '[AppCrane] Your two-factor sign-in was reset',
-    text: `${by} reset two-factor sign-in on your AppCrane account. `
-      + 'Your authenticator app and recovery codes no longer work. '
-      + 'If your instance requires two-factor sign-in, you will set it up again the next time you sign in with your password. '
-      + 'If you did not ask for this, contact your platform admin.',
+    text,
+    html: brandedFromText({
+      text,
+      preheader: 'Your authenticator app and recovery codes no longer work.',
+      footer: 'You get this because two-factor sign-in on your AppCrane account was reset.',
+    }),
   });
   return true;
 }

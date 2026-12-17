@@ -77,3 +77,62 @@ export function renderBrandedEmail({ preheader = '', greeting = '', intro = '', 
     + `</td></tr>`
     + `</table></td></tr></table></div>`;
 }
+
+const LINK_RE = /https?:\/\/[^\s<>"']+[^\s<>"'.,;:)]/g;
+const FIELD_RE = /^([A-Z][A-Za-z0-9 ()/'_-]{0,32}):(\s.*)$/;
+const BULLET_RE = /^\s*(?:[-*]|\d+\.)\s+/;
+
+function inline(line) {
+  const field = line.match(FIELD_RE);
+  const linked = (s) => esc(s).replace(LINK_RE, (u) => `<a href="${u}" style="color:${BRAND.accentStrong};">${u}</a>`);
+  return field ? `<strong>${esc(field[1])}:</strong>${linked(field[2])}` : linked(line);
+}
+
+/**
+ * A plain-text mail body as card HTML, word for word: blank lines start a
+ * paragraph, "- " lines become a bulleted list, "Label: value" lines keep one
+ * line each with the label in bold, and a line hard-wrapped at ~70+ characters
+ * runs on into the next. For mails whose text part is the whole message.
+ */
+export function textBlocks(text) {
+  const out = [];
+  for (const para of String(text ?? '').replace(/\r/g, '').split(/\n[ \t]*\n/)) {
+    const lines = [];
+    for (const raw of para.split('\n')) {
+      const line = raw.replace(/\s+$/, '');
+      if (!line.trim()) continue;
+      const prev = lines[lines.length - 1];
+      if (prev && !prev.bullet && prev.text.length >= 70 && !BULLET_RE.test(line) && !FIELD_RE.test(line.trim())) {
+        prev.text += ` ${line.trim()}`;
+      } else if (prev?.bullet && /^\s{2,}\S/.test(line) && !BULLET_RE.test(line)) {
+        prev.text += ` ${line.trim()}`;
+      } else {
+        lines.push({ bullet: BULLET_RE.test(line), text: line.replace(BULLET_RE, '').trim() });
+      }
+    }
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const items = run.map((l) => `<li style="margin:0 0 6px;">${inline(l.text)}</li>`).join('');
+      out.push(`<ul style="margin:6px 0 0;padding-left:20px;font-size:14px;line-height:21px;color:${BRAND.text};">${items}</ul>`);
+      run = [];
+    };
+    let prose = [];
+    const flushProse = () => {
+      if (!prose.length) return;
+      out.push(`<p style="margin:12px 0 0;font-size:14px;line-height:21px;color:${BRAND.text};">${prose.map(inline).join('<br>')}</p>`);
+      prose = [];
+    };
+    for (const l of lines) {
+      if (l.bullet) { flushProse(); run.push(l); } else { flush(); prose.push(l.text); }
+    }
+    flushProse();
+    flush();
+  }
+  return out.join('');
+}
+
+/** A mail whose plain text is the whole message, in the branded frame. */
+export function brandedFromText({ text, preheader = '', cta = null, footer }) {
+  return renderBrandedEmail({ preheader, bodyHtml: textBlocks(text), cta, footer });
+}

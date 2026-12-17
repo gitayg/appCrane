@@ -65,10 +65,18 @@ router.post('/:slug/notifications/test', requireAppUser, async (req, res) => {
 
   try {
     const { sendEmail } = await import('../services/emailService.js');
+    const { brandedFromText } = await import('../services/mail/brandedLayout.js');
+    const { dashboardBaseUrl } = await import('../services/vulnRequests.js');
     await sendEmail({
       to: config.email,
       subject: `[DeployHub] Test notification for ${req.appRow.name}`,
       text: `This is a test notification from DeployHub for app "${req.appRow.name}" (${req.appRow.slug}).\n\nIf you received this, notifications are working correctly.`,
+      html: brandedFromText({
+        text: `This is a test notification from DeployHub for app "${req.appRow.name}" (${req.appRow.slug}).\n\nIf you received this, notifications are working correctly.`,
+        preheader: `Notifications for ${req.appRow.slug} are working.`,
+        cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(req.appRow.slug)}` },
+        footer: `You get this because you asked for a test of ${req.appRow.slug}'s notifications.`,
+      }),
       // v2.21.29: match the real notifications — send as the app's own name.
       fromName: req.appRow.name,
     });

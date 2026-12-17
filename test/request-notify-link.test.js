@@ -45,7 +45,9 @@ test('new request mail links to the request page when CRANE_DOMAIN is set', () =
   assert.equal(rows.length, 1);
   assert.ok(rows[0].body_text.includes(`Open the request: https://crane.example.test/requests/${id}\n`), rows[0].body_text);
   assert.ok(!rows[0].body_text.includes('Review it in AppCrane -> Requests.'), rows[0].body_text);
-  assert.equal(rows[0].body_html, null, 'plain-text mail; no HTML part to keep in step');
+  // The branded HTML part carries the same link, inline and as its button.
+  assert.ok(rows[0].body_html.includes(`<a href="https://crane.example.test/requests/${id}"`), rows[0].body_html);
+  assert.ok(rows[0].body_html.includes('>Open the request</a>'), rows[0].body_html);
 });
 
 test('new request mail uses BASE_URL when there is no CRANE_DOMAIN', () => {
@@ -63,6 +65,8 @@ test('no public address: no link, the old sentence stays', () => {
   assert.ok(row.body_text.includes('Review it in AppCrane -> Requests.'), row.body_text);
   assert.ok(!row.body_text.includes('Open the request'), row.body_text);
   assert.ok(!row.body_text.includes('localhost'), row.body_text);
+  assert.ok(row.body_html.includes('Review it in AppCrane -&gt; Requests.'), row.body_html);
+  assert.ok(!row.body_html.includes('localhost') && !row.body_html.includes('Open the request'), row.body_html);
 });
 
 test('platform request mail links to the request page, and keeps the sentence without an address', () => {

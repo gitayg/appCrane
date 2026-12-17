@@ -121,6 +121,15 @@ tag's first run, pin what it printed: the x64 provider hash in
 image digests in `FIPS_IMAGE_TAGS`. See docs/FIPS.md, docs/FIPS-GO.md and
 docs/FIPS-IMAGES.md.
 
+## Every e-mail uses the branded layout (server/services/mail/brandedLayout.js)
+Every mail AppCrane writes has an html part from `renderBrandedEmail` (built with `esc`/`bulletList`,
+a preheader, a cta to the relevant dashboard page and a "You get this because" footer), or from
+`brandedFromText` when the plain text is the whole message (`textBlocks` renders it word for word:
+paragraphs, `- ` lists, bold `Label:`, links). The text part stays the full message. `test/email-branded.test.js`
+reads every object literal in server/ and cli/ with `subject` and `text`/`html` keys and fails on one with no
+html or with html not built by those two; exemptions there, each with its reason: the transport, the queue
+worker, app-written mail from `POST /api/service/email` (never branded: AppCrane did not write it).
+
 ## The app row is `req.appRow`
 `requireAppAccess` and `requireAppUser` put the apps row on `req.appRow`. Never on
 `req.app`: that is Express's own application handle, and `req.query`, `req.ip`,

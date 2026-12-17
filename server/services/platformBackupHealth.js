@@ -23,6 +23,8 @@ import { enqueueEmail } from './emailQueue.js';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { filterRecipients } from './alertPrefs.js';
+import { brandedFromText } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
 
 export const JOB_ID = 'platform-backup-offsite';
 const CHECK_MS = 60 * 60 * 1000;
@@ -72,10 +74,16 @@ function mailAdmins(health, now) {
     ? 'AppCrane background job failing: Platform backup off-site copy (no S3 destination configured)'
     : 'AppCrane background job failing: Platform backup off-site copy';
   const text = mailText(health);
+  const html = brandedFromText({
+    text,
+    preheader: 'The platform backup off-site check is failing.',
+    cta: { label: 'Open Backup settings', url: `${dashboardBaseUrl()}/settings#backup` },
+    footer: 'You get this because you are a platform admin of this AppCrane.',
+  });
   const admins = db.prepare("SELECT email FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL").all();
   for (const { email } of filterRecipients(db, admins, null, 'jobs')) {
     try {
-      enqueueEmail({ to: email, subject, text, appId: null, source: 'job-health', idempotencyKey: `job-health:${JOB_ID}:failing:${day}:${email}` });
+      enqueueEmail({ to: email, subject, text, html, appId: null, source: 'job-health', idempotencyKey: `job-health:${JOB_ID}:failing:${day}:${email}` });
     } catch (e) {
       if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[backup-health] alert to admin skipped: ${e.message}`);
     }

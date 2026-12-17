@@ -26,6 +26,8 @@
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
+import { BRAND, esc, renderBrandedEmail } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
 import { recordEvent } from './eventStore.js';
 import { hostCores, CPU_SHARES } from './cpuPriority.js';
 import { dockerInfo, runningContainers, _resetDockerSnapshotForTests } from './dockerSnapshot.js';
@@ -164,6 +166,13 @@ async function defaultNotify({ db, outcome, message, subject, appId = null, slug
         to: email, appId: null, source: 'host-resources',
         subject: `[AppCrane] CPU admission ${outcome === 'refused' ? 'refused' : 'warning'}: ${subject}`,
         text: `${message}\n\nLower a container's CPU limit, stop an unused sandbox, or change CPU admission in Settings > Job Health.\n`,
+        html: renderBrandedEmail({
+          preheader: `CPU admission ${outcome === 'refused' ? 'refused' : 'warning'}: ${subject}`,
+          intro: message,
+          bodyHtml: `<p style="margin:12px 0 0;font-size:13px;line-height:20px;color:${BRAND.dim};">${esc('Lower a container\'s CPU limit, stop an unused sandbox, or change CPU admission in Settings > Job Health.')}</p>`,
+          cta: { label: 'Open Job Health', url: `${dashboardBaseUrl()}/settings#jobs` },
+          footer: 'You get this because you are a platform admin of this AppCrane.',
+        }),
         idempotencyKey: `cpu-admission:${subject}:${hour}:${email.trim().toLowerCase()}`,
       });
       sent.push(email);

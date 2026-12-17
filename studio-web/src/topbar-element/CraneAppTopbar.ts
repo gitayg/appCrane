@@ -115,6 +115,7 @@ button.fold:hover { color: var(--text, #e4e4e7); border-color: var(--accent, #3b
 // Visibility only, and the hint says so: an owner who hides Sandbox must not
 // read it as having locked the sandbox URL.
 export const SAND_UNDEPLOYED_HINT = 'Nothing is deployed to Sandbox yet'
+export const PROD_UNDEPLOYED_HINT = 'Nothing is deployed to Production yet'
 export const SAND_HIDDEN_HINT = "Users won't see Sandbox in the launcher; the sandbox URL still works for anyone with access"
 
 function esc(s: string | null | undefined): string {
@@ -142,7 +143,7 @@ export class CraneAppTopbar extends HTMLElement {
       'app-name', 'app-icon-url', 'app-slug',
       'prod-version', 'sand-version',
       'prod-url', 'sand-url', 'env',
-      'current-url', 'show-evict', 'folded', 'sand-hidden', 'sand-undeployed', 'releases-url',
+      'current-url', 'show-evict', 'folded', 'sand-hidden', 'sand-undeployed', 'prod-undeployed', 'releases-url',
     ]
   }
 
@@ -230,6 +231,7 @@ export class CraneAppTopbar extends HTMLElement {
     const showEvict   = this.hasAttribute('show-evict')
     const sandHidden  = this.hasAttribute('sand-hidden')
     const sandNone    = this.hasAttribute('sand-undeployed') && env !== 'sandbox'
+    const prodNone    = this.hasAttribute('prod-undeployed') && env !== 'production'
     const releasesUrl = this.getAttribute('releases-url') ? safeUrl(this.getAttribute('releases-url')) : ''
     const version     = env === 'sandbox' ? sandVersion : prodVersion
     const showSwitch  = !!(prodUrl && sandUrl)
@@ -262,7 +264,7 @@ export class CraneAppTopbar extends HTMLElement {
       : ` <span class="ev">${verPill(v)}</span>`
     const envHtml = showSwitch ? `
       <div class="env">
-        <button data-action="env-prod" class="${env === 'production' ? 'active-prod' : ''}">Production${verLabel(prodVersion)}</button>
+        <button data-action="env-prod" class="${env === 'production' ? 'active-prod' : ''}"${prodNone ? ` disabled title="${esc(PROD_UNDEPLOYED_HINT)}"` : ''}>Production${verLabel(prodVersion)}</button>
         <button data-action="env-sand" class="${env === 'sandbox'    ? 'active-sand' : ''}"${sandNone ? ` disabled title="${esc(SAND_UNDEPLOYED_HINT)}"` : sandHidden ? ` title="${esc(SAND_HIDDEN_HINT)}"` : ''}>Sandbox${verLabel(sandVersion)}${sandHidden ? '<span class="hid">hidden from users</span>' : ''}</button>
       </div>` : ''
     const evictHtml = showEvict

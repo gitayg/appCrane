@@ -15,6 +15,7 @@
 
 import { getDb } from '../db.js';
 import { sendEmail } from './emailService.js';
+import { brandedFromText } from './mail/brandedLayout.js';
 import log from '../utils/logger.js';
 import { filterRecipients } from './alertPrefs.js';
 import { jobStarted, trackJob, noteJobFailure } from './jobHealth.js';
@@ -238,10 +239,15 @@ async function deadLetter(db, row) {
     `Queue id: ${row.id}\nApp id: ${row.app_id ?? '(platform)'}  env: ${row.env ?? '-'}\n` +
     `To: ${row.to_email}\nSubject: ${row.subject}\nSource: ${row.source}\n` +
     `Last error: ${row.error || '(none recorded)'}\n`;
+  const html = brandedFromText({
+    text,
+    preheader: `A queued email to ${row.to_email} could not be delivered.`,
+    footer: 'You get this because you are a platform admin of this AppCrane.',
+  });
   for (const a of filterRecipients(db, admins, null, 'jobs')) {
     // Send directly (not via the queue) so a queue/transport fault can't
     // swallow its own alarm.
-    await sendEmail({ to: a.email, subject, text }).catch(e =>
+    await sendEmail({ to: a.email, subject, text, html }).catch(e =>
       log.error(`[email] dead-letter notice to ${a.email} failed: ${e.message}`));
   }
 }

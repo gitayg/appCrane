@@ -8,7 +8,14 @@ import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import log from '../utils/logger.js';
 import { stripNoteControls, DONE_NOTE_MAX } from './requestDoneNote.js';
-import { requestUrl } from './vulnRequests.js';
+import { requestUrl, dashboardBaseUrl } from './vulnRequests.js';
+import { brandedFromText } from './mail/brandedLayout.js';
+
+// The button under a request mail: the request's page when the server has a public address.
+function requestCta(requestId) {
+  if (!process.env.CRANE_DOMAIN && !process.env.BASE_URL) return null;
+  return { label: 'Open the request', url: requestUrl(requestId) };
+}
 
 // Where a new-request mail sends its reader: the request's own page
 // (/requests/<id>), built like the dependency-scan mails. With no public
@@ -84,7 +91,13 @@ export function notifyRequesterFulfilled(enhancementId, actorUserId) {
           `${wontDo ? "closed as won't-do" : 'completed'} by ${signer}.\n\n  "${requestText}"\n\n` +
           noteBlock + `— ${signer}`;
       }
-      try { enqueueEmail({ to, subject, text, source: 'request-fulfilled' }); } catch (_) { /* skip bad recipient */ }
+      const html = brandedFromText({
+        text,
+        preheader: `Request #${row.id} for ${appName}: ${wontDo ? "closed as won't-do" : 'completed'}.`,
+        cta: requestCta(row.id),
+        footer: forRequester ? `You get this because you submitted this request for ${appName}.` : 'You get this because you are a platform admin of this AppCrane.',
+      });
+      try { enqueueEmail({ to, subject, text, html, source: 'request-fulfilled' }); } catch (_) { /* skip bad recipient */ }
     }
     log.info(`[request-notify] queued ${wontDo ? "won't-do" : 'fulfillment'} email for request ${row.id} → ${recipients.size} recipient(s)`);
   } catch (e) {
@@ -155,7 +168,13 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
           `${who} submitted a new request for ${appName}:\n\n` +
           `  "${msg.slice(0, 500)}"\n\n` +
           `${reviewLine(row.id)}\n\n— AppCrane`;
-      try { enqueueEmail({ to: a.email, subject, text, source: isAccess ? 'access-request' : 'new-request' }); } catch (_) { /* skip bad recipient */ }
+      const html = brandedFromText({
+        text,
+        preheader: isAccess ? `${who} has requested access to ${appName}.` : `${who} submitted a new request for ${appName}.`,
+        cta: isAccess ? { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(row.app_slug)}` } : requestCta(row.id),
+        footer: `You get this because you ${isAccess ? 'grant access to' : 'own'} ${appName}, or administer this AppCrane.`,
+      });
+      try { enqueueEmail({ to: a.email, subject, text, html, source: isAccess ? 'access-request' : 'new-request' }); } catch (_) { /* skip bad recipient */ }
     }
     log.info(`[request-notify] notified ${recipients.length} recipient(s) of ${isAccess ? 'access' : 'new'} request #${row.id} for ${appName}`);
   } catch (e) {
@@ -181,7 +200,13 @@ export function notifyPlatformAdminsOfPlatformRequest(enhancementId) {
       const text = `Hi${a.name ? ' ' + a.name : ''},\n\n` +
         `${who} submitted a request for the AppCrane platform itself:\n\n  "${msg}"\n\n` +
         `${reviewLine(row.id)}\n\n— AppCrane`;
-      try { enqueueEmail({ to: a.email, subject: 'New AppCrane platform request', text, source: 'platform-request' }); } catch (_) { /* skip bad recipient */ }
+      const html = brandedFromText({
+        text,
+        preheader: `${who} submitted a request for the AppCrane platform itself.`,
+        cta: requestCta(row.id),
+        footer: 'You get this because you are a platform admin of this AppCrane.',
+      });
+      try { enqueueEmail({ to: a.email, subject: 'New AppCrane platform request', text, html, source: 'platform-request' }); } catch (_) { /* skip bad recipient */ }
     }
     log.info(`[request-notify] notified ${admins.length} platform admin(s) of platform request #${row.id}`);
   } catch (e) {

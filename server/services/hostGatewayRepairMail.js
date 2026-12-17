@@ -10,6 +10,7 @@ export async function notifyHostGatewayRepair({ db, appId, env, outcome, lineBef
   const { enqueueEmail } = await import('./emailQueue.js');
   const { appOwners, platformAdmins } = await import('./memoryAdmissionMail.js');
   const { dashboardBaseUrl } = await import('./vulnRequests.js');
+  const { brandedFromText } = await import('./mail/brandedLayout.js');
   const app = db.prepare('SELECT id, name, slug FROM apps WHERE id = ?').get(appId);
   if (!app) return [];
   const owners = appOwners(db, appId);
@@ -42,6 +43,12 @@ export async function notifyHostGatewayRepair({ db, appId, env, outcome, lineBef
       enqueueEmail({
         appId, env, to: u.email, source: HOST_GATEWAY_REPAIR_MAIL_SOURCE, fromName: 'AppCrane',
         subject, text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${body}\nYou get this because you ${owners.length ? 'own' : 'administer the AppCrane that runs'} ${app.slug}.\n`,
+        html: brandedFromText({
+          text: `Hi${u.name ? ` ${u.name}` : ''},\n\n${body}`,
+          preheader: `${app.slug} (${env}) was restarted to repair host.docker.internal: ${fixed ? 'fixed' : 'still broken'}.`,
+          cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}` },
+          footer: `You get this because you ${owners.length ? 'own' : 'administer the AppCrane that runs'} ${app.slug}.`,
+        }),
         idempotencyKey: `${HOST_GATEWAY_REPAIR_MAIL_SOURCE}:${env}:${at}:${u.email.trim().toLowerCase()}`,
       });
       sent.push(u.email);

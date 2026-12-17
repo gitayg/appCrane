@@ -1,4 +1,8 @@
 {
+  "2.178.0": [
+    "Every AppCrane e-mail now uses the AppCrane design: the 44 that were plain text (credential FAILING alerts, disk and CPU limits, deploy and health alerts, host limits, backups, sign-in, requests and more) get the same header, card and button as the rest. Wording, recipients and the plain-text part are unchanged.",
+    "In an app's frame, Production is greyed out with \"Nothing is deployed to Production yet\" for an app only ever deployed to sandbox, as Sandbox already was."
+  ],
   "2.177.3": [
     "The page that stands in for a stopped or sleeping app no longer names the app or says it is asleep unless the request came through Caddy; called directly, it shows a plain \"not available\" page."
   ],

@@ -20,6 +20,8 @@ import {
   detectRunMode, expectedInstalledCopy, claimRun, releaseRun, runScript, writeLastRun,
 } from './hostHardening.js';
 import log from '../utils/logger.js';
+import { BRAND, esc, renderBrandedEmail } from './mail/brandedLayout.js';
+import { dashboardBaseUrl } from './vulnRequests.js';
 
 export const JOB_ID = 'host-hardening-auto';
 export const SETTING_KEY = 'host_hardening_auto_apply';
@@ -186,6 +188,13 @@ function mailStale(db, version, message) {
           to: email, appId: null, source: MAIL_SOURCE,
           subject: `AppCrane ${version}: host limits were not applied automatically`,
           text: `${message}\n\nSee Settings > Job Health > Host limits.`,
+          html: renderBrandedEmail({
+            preheader: `Host limits were not applied automatically for AppCrane ${version}.`,
+            intro: message,
+            bodyHtml: `<p style="margin:12px 0 0;font-size:14px;line-height:21px;color:${BRAND.text};">${esc('See Settings > Job Health > Host limits.')}</p>`,
+            cta: { label: 'Open Job Health', url: `${dashboardBaseUrl()}/settings#jobs` },
+            footer: 'You get this because you are a platform admin of this AppCrane.',
+          }),
           idempotencyKey: `${MAIL_SOURCE}:stale:${version}:${email}`,
         });
       } catch (e) {

@@ -57,6 +57,8 @@ export async function recordRefusal(q) {
     logAudit(null, app.id, 'image-trust-refused', { env: q.env, what: q.what || null, image_ref: q.image || null, image_id: q.imageId || null, reason: q.reason, count: ev.count });
     if (!ev.notify) return { ...ev, mailed: [] };
     const { enqueueEmail } = await import('../emailQueue.js');
+    const { brandedFromText } = await import('../mail/brandedLayout.js');
+    const { dashboardBaseUrl } = await import('../vulnRequests.js');
     const day = new Date().toISOString().slice(0, 10);
     const mailed = [];
     const text = `AppCrane refused to ${q.what === 'restart' ? 'restart' : 'start'} ${app.slug} ${q.env}.\n\n`
@@ -65,12 +67,18 @@ export async function recordRefusal(q) {
       + `The container was left as it was: if it was unhealthy or stopped, it still is.\n\n`
       + `To fix it: redeploy ${app.slug} ${q.env} (a deploy signs its image), or have a platform admin sign the running images `
       + `(Settings > Security > Image signing, "Sign running unsigned images"), or switch image trust to warn.\n`;
+    const html = brandedFromText({
+      text,
+      preheader: `AppCrane refused to ${q.what === 'restart' ? 'restart' : 'start'} ${app.slug} ${q.env}: its image is not signed.`,
+      cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}` },
+      footer: `You get this because you own ${app.slug} or are a platform admin of this AppCrane.`,
+    });
     for (const to of recipientsFor(db, app.id)) {
       try {
         enqueueEmail({
           to, appId: app.id, env: q.env, source: 'image-trust', fromName: 'AppCrane Security',
           subject: `[AppCrane] IMAGE REFUSED - ${app.slug} ${q.env} ${q.what || 'start'} (enforce mode)`,
-          text, idempotencyKey: `image-trust-refused:${q.env}:${q.imageId || q.image || ''}:${day}:${to.trim().toLowerCase()}`,
+          text, html, idempotencyKey: `image-trust-refused:${q.env}:${q.imageId || q.image || ''}:${day}:${to.trim().toLowerCase()}`,
         });
         mailed.push(to);
       } catch (e) {

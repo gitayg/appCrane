@@ -5,6 +5,7 @@
 
 import { enqueueEmail } from '../emailQueue.js';
 import { dashboardBaseUrl } from '../vulnRequests.js';
+import { brandedFromText } from '../mail/brandedLayout.js';
 import log from '../../utils/logger.js';
 import { capabilityDef } from './registry.js';
 
@@ -13,8 +14,9 @@ export const CAPABILITY_MAIL_SOURCE = 'capability-request';
 const label = (cap) => capabilityDef(cap)?.label || cap;
 const queueUrl = () => `${dashboardBaseUrl()}/capability-approvals`;
 
-function send(to, subject, text, key) {
-  try { enqueueEmail({ to, subject, text, appId: null, source: CAPABILITY_MAIL_SOURCE, idempotencyKey: key }); }
+function send(to, subject, text, key, { preheader, cta, footer }) {
+  const html = brandedFromText({ text, preheader, cta, footer });
+  try { enqueueEmail({ to, subject, text, html, appId: null, source: CAPABILITY_MAIL_SOURCE, idempotencyKey: key }); }
   catch (e) { log.warn(`[capabilities] mail to a recipient skipped: ${e.message}`); }
 }
 
@@ -27,7 +29,9 @@ export function mailNewRequest(db, app, capability, id, requester, reason, scope
       send(a.email, `[AppCrane] ${app.name || app.slug} asks for: ${label(capability)}`,
         `Hi${a.name ? ` ${a.name}` : ''},\n\n${who}${requester.kind === 'agent' ? ' (an agent identity)' : ''} asked for "${label(capability)}" on ${app.name || app.slug}.\n\n`
         + `Scope: ${JSON.stringify(scope)}\nReason: ${reason}\n\nApprove, narrow or deny it in AppCrane: ${queueUrl()}\n\n- AppCrane`,
-        `capability:${id}:new:${a.id}`);
+        `capability:${id}:new:${a.id}`,
+        { preheader: `${who} asked for "${label(capability)}" on ${app.name || app.slug}.`, cta: { label: 'Review the request', url: queueUrl() },
+          footer: 'You get this because you are a platform admin of this AppCrane.' });
     }
   } catch (e) { log.warn(`[capabilities] new-request mail failed: ${e.message}`); }
 }
@@ -42,7 +46,9 @@ export function mailDecision(db, app, row, approved) {
     const note = row.decision_note ? `\nNote: ${row.decision_note}` : '';
     send(u.email, `[AppCrane] ${label(row.capability)} for ${app?.name || 'your app'}: ${approved ? 'approved' : 'denied'}`,
       `Hi${u.name ? ` ${u.name}` : ''},\n\nYour request #${row.id} for "${label(row.capability)}" was ${approved ? 'approved' : 'denied'}.${scope}${until}${note}\n\n- AppCrane`,
-      `capability:${row.id}:decision`);
+      `capability:${row.id}:decision`,
+      { preheader: `Your request #${row.id} was ${approved ? 'approved' : 'denied'}.`, cta: app?.slug ? { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}` } : null,
+        footer: 'You get this because you made this capability request.' });
   } catch (e) { log.warn(`[capabilities] decision mail failed: ${e.message}`); }
 }
 
@@ -55,7 +61,9 @@ export function mailEnded(db, row, how, effect) {
     for (const o of owners) {
       send(o.email, `[AppCrane] ${label(row.capability)} on ${app.name || app.slug} ${how}`,
         `Hi${o.name ? ` ${o.name}` : ''},\n\nThe grant #${row.id} for "${label(row.capability)}" on ${app.name || app.slug} was ${how}: ${effect}.\n\nRequest it again from the app's Capabilities card if it is still needed.\n\n- AppCrane`,
-        `capability:${row.id}:${how}:${o.id}`);
+        `capability:${row.id}:${how}:${o.id}`,
+        { preheader: `The grant #${row.id} for "${label(row.capability)}" was ${how}.`, cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}` },
+          footer: `You get this because you own ${app.name || app.slug}.` });
     }
   } catch (e) { log.warn(`[capabilities] end mail failed: ${e.message}`); }
 }
