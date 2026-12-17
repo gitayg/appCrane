@@ -1173,8 +1173,16 @@ app.use('/api/scim/v2', scimRoutes);
 // to /api/_crashed<original-uri> so we can identify the app from the URL and
 // render a useful page instead of a blank upstream error.
 app.all('/api/_crashed/*splat', async (req, res) => {
-  const { handleSleepingRequest } = await import('./services/sleepWakeHandler.js');
+  const { handleSleepingRequest, tokenOk, WAKE_HEADER } = await import('./services/sleepWakeHandler.js');
   if (await handleSleepingRequest(req, res)) return;
+  // Reachable without signing in (see above), so without Caddy's token nothing
+  // about the app is named: not whether the slug exists, not its name.
+  let fromCaddy = false;
+  try { fromCaddy = tokenOk(getDb(), req.headers[WAKE_HEADER]); } catch (_) {}
+  if (!fromCaddy) {
+    return res.status(503).set('Cache-Control', 'no-store').type('html')
+      .send('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>App unavailable</title></head><body style="background:#0f1117;color:#e4e4e7;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0"><p>This app is not available right now.</p></body></html>');
+  }
   const rawSplat = req.params.splat;
   const rest = Array.isArray(rawSplat) ? rawSplat.join('/') : (rawSplat || '');
   const firstSeg = rest.split(/[/?#]/).filter(Boolean)[0] || '';

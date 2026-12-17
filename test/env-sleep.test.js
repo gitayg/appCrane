@@ -362,8 +362,9 @@ test('a request to /api/_crashed without the Caddy token does not wake anything'
   try {
     const before = starts(`appcrane-${authzApp.slug}-sandbox`);
     const r = await fetch(`http://127.0.0.1:${srv.address().port}/api/_crashed/${authzApp.slug}-sandbox/`, { headers: { 'X-AppCrane-Wake': 'guessed', Accept: 'text/html' } });
-    assert.equal(r.status, 503);
-    assert.match(await r.text(), /is asleep/);
+    // Not handled: the route answers with its anonymous page, which names no app.
+    assert.equal(r.status, 599);
+    assert.doesNotMatch(await r.text(), /asleep/);
     assert.equal(starts(`appcrane-${authzApp.slug}-sandbox`), before, 'a forged token woke the sandbox');
     assert.equal(sleepRow(db, authzApp.id, 'sandbox').state, 'sleeping');
   } finally {

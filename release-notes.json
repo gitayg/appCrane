@@ -1,4 +1,7 @@
 {
+  "2.177.3": [
+    "The page that stands in for a stopped or sleeping app no longer names the app or says it is asleep unless the request came through Caddy; called directly, it shows a plain \"not available\" page."
+  ],
   "2.177.2": [
     "Sleeping apps wake again: the wake request was refused before it reached the code that starts the app, so a visit showed \"refused to connect\". The waking page now also shows inside the dashboard's app frame.",
     "The weekly cleanup no longer deletes a sleeping app's container (it took them for leftover build containers); an app it already removed is recreated from its live release on the next visit.",

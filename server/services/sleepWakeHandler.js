@@ -32,7 +32,7 @@ export function _setWaitsForTests(w) { waits = { ...waits, ...w }; }
 const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-function tokenOk(db, got) {
+export function tokenOk(db, got) {
   if (typeof got !== 'string' || !got) return false;
   const want = Buffer.from(wakeToken(db));
   const g = Buffer.from(got);
@@ -98,10 +98,9 @@ export async function handleSleepingRequest(req, res) {
   const name = app.name || slug;
   frameLikeApp(db, app, res);
 
-  if (!tokenOk(db, req.headers[WAKE_HEADER])) {
-    page(res, { title: `${name} is asleep`, env, lines: ['This app is asleep to save memory on the server.', 'Open it from its own address to wake it.'] });
-    return true;
-  }
+  // Only Caddy's rewrite carries the token; anyone else could read app names
+  // and sleep state here, so they get the route's anonymous page instead.
+  if (!tokenOk(db, req.headers[WAKE_HEADER])) return false;
 
   const html = wantsHtml(req);
   const wake = wakeEnv(app, env, { reason: 'request' });
