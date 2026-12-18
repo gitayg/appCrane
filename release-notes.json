@@ -1,4 +1,9 @@
 {
+  "2.179.0": [
+    "Agents can upload a large local file with one curl and no API key in the command: appcrane_stage_upload_url returns a link that works once, for 10 minutes, for those exact bytes only.",
+    "Add Application shows its options as tabs, with a new one, Your own build (no repository): deploy bundles you build, or a prebuilt image, without handing AppCrane your source.",
+    "An app created with no repository stays that way: it is no longer converted to a Crane-hosted repository at the next restart."
+  ],
   "2.178.0": [
     "Every AppCrane e-mail now uses the AppCrane design: the 44 that were plain text (credential FAILING alerts, disk and CPU limits, deploy and health alerts, host limits, backups, sign-in, requests and more) get the same header, card and button as the rest. Wording, recipients and the plain-text part are unchanged.",
     "In an app's frame, Production is greyed out with \"Nothing is deployed to Production yet\" for an app only ever deployed to sandbox, as Sandbox already was."

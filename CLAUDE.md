@@ -121,6 +121,17 @@ tag's first run, pin what it printed: the x64 provider hash in
 image digests in `FIPS_IMAGE_TAGS`. See docs/FIPS.md, docs/FIPS-GO.md and
 docs/FIPS-IMAGES.md.
 
+## One-shot staged uploads (services/stageUpload.js, routes/stageUpload.js)
+`appcrane_stage_upload_url` issues a token (32 random bytes, only its SHA-256 stored in
+`stage_upload_tokens`, migration 345) bound to one user, one app, one filename, an exact size and
+SHA-256, valid 10 minutes. `PUT /api/stage/upload` takes it ONLY from `Authorization: Bearer`, never
+from the URL (any query string is refused before the token is read) and never from a custom header:
+Caddy's access log writes every request header verbatim except Authorization, Cookie and
+Proxy-Authorization (measured on caddy 2.11.9). It is single use, claimed by `UPDATE ... WHERE used_at
+IS NULL AND expires_at > now RETURNING`, and a failed upload spends it too. The route is mounted at
+'/api/stage' before both global body parsers (the body is a raw stream) and before every '/api' router
+with a pathless requireAuth; `test/stage-upload-url.test.js` checks that order.
+
 ## Every e-mail uses the branded layout (server/services/mail/brandedLayout.js)
 Every mail AppCrane writes has an html part from `renderBrandedEmail` (built with `esc`/`bulletList`,
 a preheader, a cta to the relevant dashboard page and a "You get this because" footer), or from
@@ -336,3 +347,10 @@ started) plus 24 h idle on the sleeper's clock; oldest first, stop at fit, at mo
 note (`memoryEvictionNote`), not mail; platform admins get the admission mail listing each stop.
 Every committed figure in admission messages, mails and the audit `committed_mb` is the total after
 this start (`verdict.afterBytes`, evictions included); a before figure must say "before".
+
+## Upload apps created on purpose stay upload apps (services/uploadConversion.js)
+The boot conversion turns every `source_type='upload'` app into a Crane-hosted repository and then
+refuses its bundles with 409; it was written to move apps that predate repositories (v2.76.0). An app
+created as `upload` (`appcrane_create_app`, `POST /api/apps`) gets `markKeptUpload` right after its
+insert, an `upload_conversions` row with status `kept_upload` that `candidateApps` skips. A new path
+that creates an upload app must call it too (`test/upload-source-mcp.test.js`).

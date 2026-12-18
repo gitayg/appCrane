@@ -1,5 +1,5 @@
 {
-  "count": 77,
+  "count": 78,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -358,6 +358,11 @@
     },
     {
       "name": "appcrane_stage_from_url",
+      "requiredRole": "any",
+      "readOnly": false
+    },
+    {
+      "name": "appcrane_stage_upload_url",
       "requiredRole": "any",
       "readOnly": false
     },

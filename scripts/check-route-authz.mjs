@@ -120,6 +120,12 @@ export const ALLOWLIST = {
     'RFC 9728 protected-resource metadata: an OAuth client reads it BEFORE it has a token, so it '
     + 'must be unauthenticated. Returns the resource URL, issuer and scopes only: no app name, and the same answer whether or not the app exists; '
     + 'every call that touches the app itself goes through the authenticated MCP front door.',
+  'stageUpload.js PUT /upload':
+    'No session and no API key on purpose: its only credential is the single-use upload token from '
+    + 'appcrane_stage_upload_url, in the Authorization header. The token was issued after that tool\'s '
+    + 'getAppForUser + assertWriteCaller check and is bound to that user, app, size and SHA-256 '
+    + '(services/stageUpload.js claims it with UPDATE ... WHERE used_at IS NULL AND expires_at > now). '
+    + 'Unknown, used and expired tokens get one 401 that names no app.',
   'catalog.js GET /:slug/versions':
     'The :slug is a CATALOGUE slug (a curated public project like `odoo`), not an AppCrane app '
     + 'slug — there is no per-app permission that could apply, because the catalogue is identical '

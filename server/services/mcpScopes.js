@@ -72,7 +72,7 @@ const GROUPS = {
   [SCOPE.SECRETS]: ['appcrane_reveal_secret', 'appcrane_cat'],
   [ENV_DEPLOY]: ['appcrane_deploy', 'appcrane_rollback', 'appcrane_deploy_artifact'],
   [SCOPE.DEPLOY]: ['appcrane_promote'],
-  [`${SCOPE.DEPLOY_SANDBOX}|${SCOPE.APP_WRITE}`]: ['appcrane_stage_from_url', 'appcrane_stage_chunk', 'appcrane_stage_assemble'],
+  [`${SCOPE.DEPLOY_SANDBOX}|${SCOPE.APP_WRITE}`]: ['appcrane_stage_from_url', 'appcrane_stage_upload_url', 'appcrane_stage_chunk', 'appcrane_stage_assemble'],
   [SCOPE.APP_WRITE]: [
     'appcrane_set_request_status', 'appcrane_rename_app', 'appcrane_append_app_context', 'appcrane_set_app_context',
     'appcrane_set_app_meta', 'appcrane_set_app_icon', 'appcrane_push_to_managed_app', 'appcrane_managed_push_chunk',

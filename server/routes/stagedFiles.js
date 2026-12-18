@@ -32,16 +32,16 @@ const META = 'upload.json';
 export function stagedMaxBytes() {
   return parseInt(process.env.STAGED_MAX_BYTES || String(200 * 1024 * 1024), 10);
 }
-function ttlMs() {
+export function stagedTtlMs() {
   return parseInt(process.env.STAGED_TTL_MIN || '10', 10) * 60 * 1000;
 }
-function stagedRoot() {
+export function stagedRoot() {
   return join(resolve(process.env.DATA_DIR || './data'), 'staged');
 }
 function sqlTime(ms) {
   return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 }
-function sanitizeFilename(name) {
+export function sanitizeFilename(name) {
   const s = String(name || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
   return s && s !== '.' && s !== '..' ? s : 'file';
 }
@@ -96,7 +96,7 @@ router.post('/chunked', smallJson, (req, res) => {
   chmodSync(root, 0o700);
   const dir = join(root, handle);
   mkdirSync(dir, { mode: 0o700 });
-  const expires = Date.now() + ttlMs();
+  const expires = Date.now() + stagedTtlMs();
   writeFileSync(join(dir, name), '', { mode: 0o600 });
   writeFileSync(join(dir, META), JSON.stringify({ user_id: req.user.id, app_id: app.id, slug: app.slug, filename: name, expires_ms: expires }), { mode: 0o600 });
   logAudit(req.user.id, app.id, 'file-stage-chunked-start', { filename: name });
@@ -175,7 +175,7 @@ router.post('/:handle/finalize', smallJson, async (req, res) => {
   if (got !== want) {
     return res.status(422).json({ error: { code: 'SHA256_MISMATCH', message: `the ${size} bytes received hash to ${got}, not ${want}; nothing was staged` }, received_bytes: size });
   }
-  const expiresAt = sqlTime(Date.now() + ttlMs());
+  const expiresAt = sqlTime(Date.now() + stagedTtlMs());
   getDb().prepare(`
     INSERT INTO staged_files (token, user_id, filename, size_bytes, sha256, scratch_path, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)

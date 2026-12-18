@@ -1766,6 +1766,37 @@ const TOOLS = [
     },
   },
   {
+    name: 'appcrane_stage_upload_url',
+    description:
+      'Get a one-shot upload URL to stage a LOCAL file with one curl, when you have a shell. The bytes go '
+      + 'from disk to AppCrane and never pass through your context, no public link is needed, and no API key '
+      + 'appears in the command. Give the app, the file name, its exact size in bytes and its SHA-256 (hex; '
+      + '`shasum -a 256 <file>` or `sha256sum <file>`). Returns the URL, a token and a ready curl: replace '
+      + '<file> with the path and run it once. The token is in the Authorization header, works for one PUT '
+      + 'within 10 minutes, and only for bytes of that size and hash; a failed PUT uses it up, so call this '
+      + 'tool again. The PUT answers with staged_token, which this reply already names: pass it as token to '
+      + 'appcrane_push_staged_file or appcrane_deploy_artifact, or as staged_token to appcrane_push_to_managed_app.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug:     { type: 'string', description: 'App the file is staged for.' },
+        filename: { type: 'string', description: 'Name to stage it under. Characters outside A-Z a-z 0-9 . _ - become _. For a deploy it must end in .zip, .tar.gz or .tgz.' },
+        size:     { type: 'integer', minimum: 1, description: 'Exact file size in bytes.' },
+        sha256:   { type: 'string', description: 'Hex SHA-256 of the whole file. The upload is refused unless the bytes match it.' },
+      },
+      required: ['slug', 'filename', 'size', 'sha256'],
+      additionalProperties: false,
+    },
+    requiredRole: 'any',
+    handler: async (user, args) => {
+      const { assertWriteCaller } = await import('./mcpGaps/access.js');
+      assertWriteCaller(user, 'stage uploads');
+      const app = getAppForUser(user, args.slug);
+      const { issueUploadToken } = await import('./stageUpload.js');
+      return issueUploadToken({ user, app, filename: args.filename, size: args.size, sha256: args.sha256 });
+    },
+  },
+  {
     name: 'appcrane_stage_chunk',
     description:
       'Upload one part of a SMALL file to AppCrane over MCP. For anything bigger than a few KB use '
@@ -1810,8 +1841,9 @@ const TOOLS = [
           + 'Every byte here is emitted by the model, so a large file costs output tokens per character '
           + 'and fails on a single typo. Instead: appcrane_stage_from_url { url, sha256 } has AppCrane '
           + 'download it (bytes never touch your context), or, if you have a shell, '
-          + '`curl -F file=@<file> -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged` '
-          + '— that endpoint accepts MCP keys. Both return a token for appcrane_deploy_artifact.',
+          + 'appcrane_stage_upload_url { slug, filename, size, sha256 } returns a one-shot curl with no API key in it '
+          + '(or `curl -F file=@<file> -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged`, '
+          + 'which accepts MCP keys). All return a token for appcrane_deploy_artifact.',
         );
       }
 
@@ -2386,9 +2418,11 @@ const TOOLS = [
   {
     name: 'appcrane_create_app',
     description:
-      'Register a new app in AppCrane, either from a GitHub repository or from a prebuilt container image. ' +
+      'Register a new app in AppCrane, from a GitHub repository, from a prebuilt container image, or as an ' +
+      'upload-only app whose releases arrive as built bundles (source_type=\'upload\', no repo: deploy each ' +
+      'release with appcrane_deploy_artifact, not appcrane_deploy). ' +
       'Use this only after the user has explicitly confirmed they want to onboard a new app and told you ' +
-      'which source to use — a real github URL, or an image reference for source_type=\'image\'. ' +
+      'which source to use — a real github URL, an image reference for source_type=\'image\', or upload. ' +
       'Allocates ports, creates the data directories, configures Caddy routing, and starts health checks. ' +
       'After this returns, call appcrane_set_secret to set any required secrets, then appcrane_deploy to ship the first build. ' +
       'For an image app there is nothing to build: the deploy pulls image_ref and starts it, so also pass ' +
@@ -2402,11 +2436,12 @@ const TOOLS = [
         // No source_type existed here before v2.59.0 — this tool hardcoded
         // 'github' and required github_url, so the image source was
         // unreachable through MCP no matter what the other two enums allowed.
-        // 'managed' and 'upload' are deliberately NOT offered: a managed app is
-        // created by appcrane_create_managed_app (it also creates the repo),
-        // and an upload app is created through the artifact flow.
-        source_type: { type: 'string', enum: ['github', 'image'], description: "'github' (default) clones and builds a repo; 'image' runs a prebuilt image and never builds. Implied when image_ref is passed." },
-        github_url:  { type: 'string', description: 'GitHub repo URL, e.g. https://github.com/me/mysite. Required unless source_type is \'image\'.' },
+        // 'managed' is deliberately NOT offered: a managed app is created by
+        // appcrane_create_managed_app (it also creates the repo). 'upload' is:
+        // a holder of only an MCP key had no other way to create an app whose
+        // code never goes to a repository.
+        source_type: { type: 'string', enum: ['github', 'image', 'upload'], description: "'github' (default) clones and builds a repo; 'image' runs a prebuilt image and never builds. Implied when image_ref is passed. 'upload' has no repo: each release is a bundle deployed with appcrane_deploy_artifact." },
+        github_url:  { type: 'string', description: 'GitHub repo URL, e.g. https://github.com/me/mysite. Required when source_type is \'github\'.' },
         branch:      { type: 'string', description: 'Branch to track. Default: main', default: 'main' },
         image_ref:      { type: 'string', description: IMAGE_REF_DESC },
         container_port: { type: 'integer', minimum: 1, maximum: 65535, description: CONTAINER_PORT_DESC },
@@ -2443,8 +2478,14 @@ const TOOLS = [
       if (sourceType === 'managed' && !isAdmin(user)) {
         throw new Error("source_type='managed' with a chosen github_url is limited to platform admins; use appcrane_create_managed_app");
       }
+      if (!['github', 'image', 'upload', 'managed'].includes(sourceType)) {
+        throw new Error(`source_type must be 'github', 'image' or 'upload' — '${sourceType}' is not supported`);
+      }
       const image = await validateImageFields(args);
-      if (sourceType === 'image') {
+      if (sourceType === 'upload') {
+        if (github_url) throw new Error("source_type='upload' takes no github_url — an upload app has no repo; deploy bundles with appcrane_deploy_artifact");
+        if (image.image_ref) throw new Error("source_type='upload' takes no image_ref — use source_type='image' to run a prebuilt image");
+      } else if (sourceType === 'image') {
         if (!image.image_ref) throw new Error("source_type='image' requires image_ref");
         if (github_url) throw new Error("source_type='image' takes no github_url — an image app has no repo to clone");
       } else {
@@ -2481,6 +2522,10 @@ const TOOLS = [
         image.image_ref ?? null, image.container_port ?? null, image.health_path ?? null,
         DEFAULT_IMAGE_RETENTION);
       const appId = result.lastInsertRowid;
+      if (sourceType === 'upload') {
+        const { markKeptUpload } = await import('./uploadConversion.js');
+        markKeptUpload(db, { id: appId, slug });
+      }
       if (domainCheck) recordImplicit(db, { app: { id: appId }, user, via: 'mcp' }, [domainCheck]);
 
       for (const env of ['production', 'sandbox']) {

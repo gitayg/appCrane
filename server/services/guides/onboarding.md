@@ -77,6 +77,11 @@ key or an OAuth sign-in covers agent work without one.
      Settings → GitHub. If `appcrane_create_managed_app` returns
      "service-account is disabled / no token", fall back to paths (a)–(c)
      and ask the user for a PAT.
+   - **(e)** "I don't want to share my code" → no repository at all:
+     `appcrane_create_app({ name, slug, source_type: "upload" })`, then each
+     release is a bundle built on the user's machine and deployed with
+     `appcrane_deploy_artifact` (see Path (e)). With a prebuilt container
+     image instead, `source_type: "image"` and `image_ref`.
 
 2. **PAT** — the value they configured in their `claude mcp add` command.
    You need it once to pass as `github_token` to `appcrane_create_app`
@@ -152,6 +157,22 @@ wrote without asking.
    valid health endpoint the deploy will be rejected.
 2. `appcrane_create_app`
 3. As above (`set_env`, `deploy`, `get_logs`).
+
+### Path (e) — your own build, no repository
+
+1. `appcrane_create_app({ name, slug, source_type: "upload" })`. No PAT,
+   no github_url. It stays an upload app (never converted to a repository).
+2. Build on the user's machine. Pack only what the app needs to run
+   (`deployhub.json`, the build output, `package.json` for its start
+   script) into a .zip or .tar.gz. Never pack `.env`, `.git` or keys.
+   For Node, Python or PHP the build output is still readable code; say so
+   if the user expects otherwise.
+3. Stage the bundle with `appcrane_stage_upload_url` (one curl, no API key
+   in the command) and call
+   `appcrane_deploy_artifact({ slug, env: "sandbox", token })`. Compare the
+   returned sha256 with the one you computed locally.
+4. Every later release repeats steps 2-3. `appcrane_deploy` only redeploys
+   the release already on disk.
 
 ### Path (d) — AppCrane-managed code (no user PAT needed)
 

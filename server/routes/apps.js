@@ -1,4 +1,5 @@
 import { isPlatformAdmin } from '../utils/roles.js';
+import { markKeptUpload } from '../services/uploadConversion.js';
 import { Router } from 'express';
 import { requireStepUp } from '../services/stepUp.js';
 import { purgeRevokedTenants } from '../services/tenants.js';
@@ -764,6 +765,7 @@ router.post('/', requireAuth, auditMiddleware('app-create'), async (req, res) =>
 
   const appId = result.lastInsertRowid;
   if (domainCheck) recordImplicit(db, { app: { id: appId }, user: req.user, via: 'api', channel: req.auth_kind }, [domainCheck]);
+  if (source_type === 'upload') markKeptUpload(db, { id: appId, slug });
 
   // Create health configs for both envs
   for (const env of ['production', 'sandbox']) {

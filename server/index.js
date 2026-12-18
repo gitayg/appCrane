@@ -90,6 +90,8 @@ import userAppKeysRoutes from './routes/userAppKeys.js';
 import meRoutes from './routes/me.js';
 import filesRoutes, { sweepStagedFiles } from './routes/files.js';
 import stagedFilesRoutes, { sweepChunkedUploads } from './routes/stagedFiles.js';
+import stageUploadRoutes from './routes/stageUpload.js';
+import { sweepUploadTokens } from './services/stageUpload.js';
 import githubServiceRoutes from './routes/githubService.js';
 import githubAppRoutes from './routes/githubApp.js';
 import githubAppWebhookRoutes, { rawWebhookBody } from './routes/githubAppWebhook.js';
@@ -192,7 +194,7 @@ const apiRateLimit = createApiRateLimit();
 // MCP-E (v2.2.18): reap expired staged_files rows + their scratch dirs every
 // 5 minutes. Idempotent; safe across server restarts (the row's expires_at
 // is the source of truth, not in-memory state).
-setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} }, 5 * 60_000);
+setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} try { sweepUploadTokens(); } catch (_) {} }, 5 * 60_000);
 
 /**
  * v2.36.0: `script-src` no longer allows 'unsafe-inline'.
@@ -373,6 +375,7 @@ app.use('/git', gitHttpRoutes);
 app.use('/api/service/connections', (await import('./routes/connections.js')).default); // Connections gateway for hosted apps (service-token auth, internal-only, raw body; before the 50 MB parser)
 app.use('/api/service/llm', (await import('./routes/llmGateway.js')).default); // LLM gateway for hosted apps (gateway-token auth, internal-only, own body limit; before the 50 MB parser)
 app.use('/api/service/audit', (await import('./routes/appAuditService.js')).default); // app audit events write path (service-token auth, internal-only, own 32 KB parser; before the 50 MB parser)
+app.use('/api/stage', stageUploadRoutes); // PUT /api/stage/upload: single-use token in Authorization is its only credential (appcrane_stage_upload_url); raw streamed body, so before both global parsers
 app.use('/api', clientErrorsRoutes); // POST /api/client-errors: browser error reports, own 8 KB parser (before the 50 MB one)
 app.use(express.json({ limit: '50mb', type: ['application/json', 'application/scim+json'] }));
 app.use(express.urlencoded({ extended: true }));

@@ -92,8 +92,29 @@ export function conversionDisabledReason(db) {
   return null;
 }
 
+// An app created as source_type 'upload' on purpose (appcrane_create_app, POST
+// /api/apps) has no repository by its owner's choice. The boot conversion was
+// written to move apps that were uploads before Crane-hosted repositories
+// existed; turning a deliberate one into a repository would refuse its next
+// bundle with 409. Such an app is recorded once, at creation, and skipped here.
+export const KEPT_UPLOAD = 'kept_upload';
+
+export function markKeptUpload(db, app) {
+  db.prepare(`
+    INSERT INTO upload_conversions (app_id, slug, status, attempts, detail_json, finished_at)
+    VALUES (?, ?, ?, 0, ?, ?)
+    ON CONFLICT(app_id) DO UPDATE SET status = excluded.status, slug = excluded.slug,
+      detail_json = excluded.detail_json, finished_at = excluded.finished_at
+  `).run(app.id, app.slug, KEPT_UPLOAD, JSON.stringify({ original_source_type: 'upload', reason: 'created as an upload app' }), new Date().toISOString());
+}
+
 export function candidateApps(db) {
-  return db.prepare("SELECT * FROM apps WHERE source_type IN ('upload', 'managed_legacy') ORDER BY id").all();
+  return db.prepare(`
+    SELECT a.* FROM apps a
+    WHERE a.source_type IN ('upload', 'managed_legacy')
+      AND NOT EXISTS (SELECT 1 FROM upload_conversions c WHERE c.app_id = a.id AND c.status = '${KEPT_UPLOAD}')
+    ORDER BY a.id
+  `).all();
 }
 
 /**

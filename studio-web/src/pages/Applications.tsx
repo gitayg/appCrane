@@ -283,6 +283,7 @@ export function Applications() {
   const [frame, setFrame] = useState<FrameState>({ open: false, url: '', title: '' })
   const [framePanel, setFramePanel] = useState<'ask' | 'request' | 'bug' | null>(null)
   const [promptModal, setPromptModal] = useState<PromptModal>({ open: false })
+  const [promptTab, setPromptTab] = useState(0)
   const [scaffoldTemplate, setScaffoldTemplate] = useState<ScaffoldTemplateId | null>('node-react')
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
   function copyText(text: string, label: string) {
@@ -1038,6 +1039,31 @@ STEP 3 - In any terminal run \`claude\`, then paste:
   topic="onboarding" to fetch the latest playbook. Then ask me the inputs the
   guide lists, and walk through paths (a)/(b)/(c) accordingly.`
 
+    // Your own build — no repository: an upload app (bundles) or an image app.
+    const ownBuildPrompt = `YOUR OWN BUILD - no repository. Your source code stays on your machine;
+AppCrane receives only what you build.
+
+STEP 1 - Wire AppCrane MCP into your local Claude Code (run once in any terminal):
+
+  claude mcp add --transport http appcrane ${origin}/api/mcp \\
+    --header "X-API-Key: ${key}"
+
+STEP 2 - In your project folder run \`claude\`, then paste:
+
+  Onboard my app to AppCrane from my own build, with no repository. Call
+  appcrane_get_guide topic="onboarding" first. Create the app with
+  appcrane_create_app source_type="upload", build it here, pack only the build
+  output into a .zip or .tar.gz (no source files, no .env), stage it and deploy
+  it to sandbox with appcrane_deploy_artifact.
+
+Already have a container image? Ask for appcrane_create_app source_type="image"
+with image_ref=<registry/image:tag> instead. An image in a private registry needs a
+platform admin to sign the server in to that registry first.
+
+What AppCrane holds: for Node, Python or PHP the build output is still readable
+code. Only a compiled build (Go, Rust, Java) keeps the source itself off the server.`
+
+    setPromptTab(0)
     setPromptModal({
       open: true,
       title: 'Add Application',
@@ -1046,6 +1072,7 @@ STEP 3 - In any terminal run \`claude\`, then paste:
       sections: [
         { label: 'Managed Code', text: managedPrompt },
         { label: 'Unmanaged (GitHub)', text: githubPrompt },
+        { label: 'Your own build (no repository)', text: ownBuildPrompt },
       ],
     })
   }
@@ -1241,8 +1268,24 @@ STEP 3 - In any terminal run \`claude\`, then paste:
         >
           {copiedLabel === 'key' ? 'Copied ✓' : 'Copy key'}
         </button>
-        {promptModal.sections && promptModal.sections.map(section => (
-          <div key={section.label} style={{ marginBottom: 18, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+        {promptModal.sections && promptModal.sections.length > 1 && (
+          <div className="phase-tab-strip" role="tablist" style={{ marginTop: 4 }}>
+            {promptModal.sections.map((section, i) => (
+              <button
+                key={section.label}
+                type="button"
+                role="tab"
+                aria-selected={i === promptTab}
+                className={'phase-tab' + (i === promptTab ? ' active' : '')}
+                onClick={() => setPromptTab(i)}
+              >
+                {section.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {promptModal.sections && promptModal.sections.filter((_, i) => promptModal.sections!.length === 1 || i === Math.min(promptTab, promptModal.sections!.length - 1)).map(section => (
+          <div key={section.label} role="tabpanel" style={{ marginBottom: 18 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
               <div style={{ fontWeight: 700, fontSize: '.9rem' }}>{section.label}</div>
               <button

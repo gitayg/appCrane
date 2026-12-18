@@ -113,17 +113,24 @@ Renaming the squatter is non-destructive and reversible; deleting is neither.
 For an app with no GitHub repo — or when the repo path is broken — bytes reach
 AppCrane over MCP with no curl:
 
-**Pick by where the bytes are, not by habit.** All three end in a staged token
+**Pick by where the bytes are, not by habit.** All of them end in a staged token
 for `appcrane_deploy_artifact`; they differ enormously in cost.
 
 1. **The file is reachable at a URL** (release asset, S3/R2 presigned link) —
    `appcrane_stage_from_url { url, sha256 }`. AppCrane downloads it. Costs the
    same few dozen tokens whatever the size. Prefer this.
-2. **You have a shell** —
-   `curl -F file=@dist.zip -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged`.
-   That endpoint accepts MCP keys, so this is not a workaround around key scope;
-   it is the supported upload channel, and the bytes never enter the agent's
-   context.
+2. **You have a shell** — `appcrane_stage_upload_url { slug, filename, size, sha256 }`
+   returns a URL, a token and a ready curl:
+   `curl --fail-with-body -sS -X PUT -H "Authorization: Bearer <token>" -H "Content-Type: application/octet-stream" --data-binary @<file> https://<host>/api/stage/upload`.
+   Run it once. No API key appears in the command and the bytes never enter
+   your context. The token works for one PUT within 10 minutes and only for
+   bytes of exactly that size and SHA-256; a refused PUT (400 SIZE_MISMATCH or
+   SHA256_MISMATCH) uses it up, so call the tool again. Never put the token in
+   the URL: a request with a query string is refused. The reply's
+   `staged_token` (already named by the tool) goes to the next step below.
+   The older channel still works:
+   `curl -F file=@dist.zip -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged`
+   (that endpoint accepts MCP keys).
 3. **Neither, and the file is small** — `appcrane_stage_chunk` +
    `appcrane_stage_assemble`. Capped at 8 parts on purpose: every byte here is
    emitted by the model, one base64 character at a time, so a large file costs
@@ -767,6 +774,7 @@ Settings → Backup than passed through an agent.
 | `appcrane_push_staged_file` | Move a previously-staged file (uploaded via POST /api/files/staged) into a running container at a path under /app or /data |
 | `appcrane_deploy_artifact` | Deploy a release from a staged bundle (.zip/.tar.gz/.tgz) instead of from git. Identified by a SHA-256 AppCrane computes over the bytes, recorded as `commit_hash = sha256:<digest>` |
 | `appcrane_stage_from_url` | Have AppCrane download a file and stage it. The cheap path for artifacts — bytes never enter the agent's context |
+| `appcrane_stage_upload_url` | One-shot upload URL + token + ready curl for a LOCAL file (agent with a shell). No API key in the command; single use, 10 minutes, bound to size and SHA-256 |
 | `appcrane_stage_chunk` | Upload one part of a SMALL file over MCP. Max 8 parts; the model emits every byte |
 | `appcrane_stage_assemble` | Join the parts into a staged file and return its token, verifying the whole-file SHA-256 |
 | `appcrane_rename_app` | Rename an app's slug. Not destructive — history, env vars, ports and grants key off the app id |
