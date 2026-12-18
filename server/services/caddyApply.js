@@ -17,7 +17,7 @@
 // running and at most once a minute, put the last good file back when a load
 // fails, and coalesce bursts of reload requests into one.
 
-import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, statSync } from 'fs';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
 
@@ -35,6 +35,19 @@ const DEFAULTS = () => ({
   fetch: (...a) => fetch(...a),
   livePath: '/etc/caddy/Caddyfile',
   tmpPath: '/tmp/Caddyfile.appcrane-validate',
+  // Running as root, `caddy validate` creates every log file the config names,
+  // owned by root, and the reload that follows then fails with "permission
+  // denied" for as long as the file stays that way (flybox, 2026-12-17 to -18:
+  // 44 refused reloads after the visits logger first appeared). So as root,
+  // validate as the caddy user, as hostUpdate.js does for a new Caddy binary.
+  isRoot: () => typeof process.getuid === 'function' && process.getuid() === 0,
+  // The log files AppCrane itself adds; one a root validate already created is
+  // handed back to caddy before the next validate.
+  ownedLogFiles: async () => {
+    const { visitsLogPath } = await import('./caddyVisits.js');
+    return [visitsLogPath()];
+  },
+  statOwner: (path) => { try { return statSync(path).uid; } catch (_) { return null; } },
   backupDir: '/etc/caddy/.appcrane-backups',
   windowMs: Number(process.env.CADDY_RELOAD_DEBOUNCE_MS) || 750,
   maxWaitMs: 5000,
@@ -118,12 +131,28 @@ async function validate(caddyfile) {
   // does. It runs as AppCrane's user, not caddy's, so a file only caddy can
   // read fails here with "permission denied" and proves nothing about the
   // config; the reload below is then the check, and Caddy rolls it back.
+  const asRoot = deps.isRoot();
+  if (asRoot) {
+    for (const file of await deps.ownedLogFiles()) {
+      if (deps.statOwner(file) !== 0) continue;
+      try {
+        await deps.run('chown', ['caddy:caddy', file], { timeout: 5000 });
+        log.warn(`[caddy] ${file} was owned by root, which Caddy cannot open; handed back to caddy`);
+      } catch (e) { log.warn(`[caddy] ${file} is owned by root and could not be handed to caddy: ${detailOf(e)}`); }
+    }
+  }
+  const [cmd, args] = asRoot
+    ? ['runuser', ['-u', 'caddy', '--', 'caddy', 'validate', '--config', deps.tmpPath, '--adapter', 'caddyfile']]
+    : ['caddy', ['validate', '--config', deps.tmpPath, '--adapter', 'caddyfile']];
   try {
-    await deps.run('caddy', ['validate', '--config', deps.tmpPath, '--adapter', 'caddyfile'], { timeout: 15000 });
+    await deps.run(cmd, args, { timeout: 15000 });
     return { ok: true };
   } catch (e) {
     const detail = detailOf(e);
     if (/permission denied/i.test(detail)) return { ok: true, provisioningUnchecked: detail };
+    // No caddy user to validate as (a Caddy not installed from its package):
+    // `adapt` above has checked the syntax, and the reload is the check.
+    if (asRoot && /runuser: user .* does not exist|unknown user|no such user/i.test(detail)) return { ok: true, provisioningUnchecked: detail };
     return { ok: false, error: `Generated Caddyfile is invalid: ${detail}` };
   }
 }

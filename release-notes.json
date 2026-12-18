@@ -1,4 +1,7 @@
 {
+  "2.179.1": [
+    "On a server where AppCrane runs as root, routing changes reach Caddy again: checking a new config as root created Caddy's visits log owned by root, and every Caddy reload after it failed. AppCrane now checks the config as Caddy's own user and hands a root-owned log back to Caddy."
+  ],
   "2.179.0": [
     "Agents can upload a large local file with one curl and no API key in the command: appcrane_stage_upload_url returns a link that works once, for 10 minutes, for those exact bytes only.",
     "Add Application shows its options as tabs, with a new one, Your own build (no repository): deploy bundles you build, or a prebuilt image, without handing AppCrane your source.",

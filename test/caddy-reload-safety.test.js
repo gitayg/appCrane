@@ -37,6 +37,11 @@ function stubRun(file, args) {
   const fail = (stderr, stdout = '') => Promise.reject(Object.assign(new Error(`Command failed: ${cmd}`), { stderr, stdout }));
   if (file === 'caddy' && args[0] === 'adapt') return host.adapt === true ? Promise.resolve({ stdout: '{}' }) : fail(host.adapt);
   if (file === 'caddy' && args[0] === 'validate') return host.validate === true ? Promise.resolve({ stdout: '' }) : fail(host.validate);
+  if (file === 'runuser' && args.slice(0, 5).join(' ') === '-u caddy -- caddy validate') {
+    if (host.caddyUser === false) return fail('runuser: user caddy does not exist or the user entry does not contain all the required fields');
+    return host.validate === true ? Promise.resolve({ stdout: '' }) : fail(host.validate);
+  }
+  if (file === 'chown' && args[0] === 'caddy:caddy') return Promise.resolve({ stdout: '' });
   if (cmd === 'systemctl is-active caddy') {
     return host.state === 'active' ? Promise.resolve({ stdout: 'active\n' }) : fail('', `${host.state}\n`);
   }
@@ -67,6 +72,9 @@ function reset(over = {}) {
     now: () => clock,
     sleep: async () => {},
     audit: async (action, detail) => { audits.push({ action, detail }); },
+    isRoot: () => !!host.root,
+    ownedLogFiles: async () => ['/var/log/caddy/appcrane-visits.log'],
+    statOwner: () => host.logOwner ?? 997,
   });
   caddy._setCaddyLinuxCheckForTests(() => true);
 }
@@ -243,4 +251,44 @@ test('caddy.js has no restart left anywhere', () => {
       .split('\n').filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join('\n');
     assert.doesNotMatch(code, /'restart'/, `${f} still issues systemctl restart`);
   }
+});
+
+// flybox, 2026-12-17: AppCrane runs as root there, so `caddy validate` (which
+// provisions loggers) created the new visits log owned by root, and every reload
+// after it failed with "permission denied" until the file was handed back.
+test('as root, the validate runs as the caddy user, never as root', async () => {
+  host.root = true;
+  const r = await CA.applyCaddyfile('new config as root\n');
+  assert.equal(r.success, true, JSON.stringify(r));
+  assert.equal(count(/^runuser -u caddy -- caddy validate /), 1, calls.join(' | '));
+  assert.equal(count(/^caddy validate /), 0, calls.join(' | '));
+});
+
+test('as root, a visits log already owned by root is handed back to caddy before the validate', async () => {
+  host.root = true; host.logOwner = 0;
+  await CA.applyCaddyfile('new config, root-owned log\n');
+  const chown = calls.indexOf('chown caddy:caddy /var/log/caddy/appcrane-visits.log');
+  const validate = calls.findIndex((c) => /^runuser -u caddy -- caddy validate /.test(c));
+  assert.ok(chown >= 0, calls.join(' | '));
+  assert.ok(chown < validate, calls.join(' | '));
+});
+
+test('as root, a log caddy already owns is left alone', async () => {
+  host.root = true; host.logOwner = 997;
+  await CA.applyCaddyfile('new config, caddy-owned log\n');
+  assert.equal(count(/^chown /), 0, calls.join(' | '));
+});
+
+test('as root with no caddy user, the apply still goes ahead on the adapt check', async () => {
+  host.root = true; host.caddyUser = false;
+  const r = await CA.applyCaddyfile('new config, no caddy user\n');
+  assert.equal(r.success, true, JSON.stringify(r));
+  assert.equal(count(/^systemctl reload caddy$/), 1, calls.join(' | '));
+});
+
+test('not root: the validate is unchanged and nothing is chowned', async () => {
+  host.root = false; host.logOwner = 0;
+  await CA.applyCaddyfile('new config, not root\n');
+  assert.equal(count(/^caddy validate /), 1, calls.join(' | '));
+  assert.equal(count(/^(runuser|chown) /), 0, calls.join(' | '));
 });

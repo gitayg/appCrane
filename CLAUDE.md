@@ -354,3 +354,9 @@ refuses its bundles with 409; it was written to move apps that predate repositor
 created as `upload` (`appcrane_create_app`, `POST /api/apps`) gets `markKeptUpload` right after its
 insert, an `upload_conversions` row with status `kept_upload` that `candidateApps` skips. A new path
 that creates an upload app must call it too (`test/upload-source-mcp.test.js`).
+
+## Never run `caddy validate` as root (services/caddyApply.js, hostUpdate.js)
+`caddy validate` provisions every logger, creating each log file the config names. As root that file is
+root-owned and Caddy, running as `caddy`, cannot open it: every reload fails until it is handed back
+(flybox: 44 refused reloads, 2026-12-17 to -18, after the visits log appeared). As root, validate with
+`runuser -u caddy -- caddy validate`; `caddyApply.validate` also chowns a root-owned visits log to caddy first.
