@@ -1,6 +1,6 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, readdirSync, symlinkSync, linkSync, lstatSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
@@ -41,7 +41,7 @@ function stubRun(file, args) {
     if (host.caddyUser === false) return fail('runuser: user caddy does not exist or the user entry does not contain all the required fields');
     return host.validate === true ? Promise.resolve({ stdout: '' }) : fail(host.validate);
   }
-  if (file === 'chown' && args[0] === 'caddy:caddy') return Promise.resolve({ stdout: '' });
+  if (file === 'chown' && args.join(' ').startsWith('-h caddy:caddy ')) return Promise.resolve({ stdout: '' });
   if (cmd === 'systemctl is-active caddy') {
     return host.state === 'active' ? Promise.resolve({ stdout: 'active\n' }) : fail('', `${host.state}\n`);
   }
@@ -267,7 +267,7 @@ test('as root, the validate runs as the caddy user, never as root', async () => 
 test('as root, a visits log already owned by root is handed back to caddy before the validate', async () => {
   host.root = true; host.logOwner = 0;
   await CA.applyCaddyfile('new config, root-owned log\n');
-  const chown = calls.indexOf('chown caddy:caddy /var/log/caddy/appcrane-visits.log');
+  const chown = calls.indexOf('chown -h caddy:caddy /var/log/caddy/appcrane-visits.log');
   const validate = calls.findIndex((c) => /^runuser -u caddy -- caddy validate /.test(c));
   assert.ok(chown >= 0, calls.join(' | '));
   assert.ok(chown < validate, calls.join(' | '));
@@ -291,4 +291,21 @@ test('not root: the validate is unchanged and nothing is chowned', async () => {
   await CA.applyCaddyfile('new config, not root\n');
   assert.equal(count(/^caddy validate /), 1, calls.join(' | '));
   assert.equal(count(/^(runuser|chown) /), 0, calls.join(' | '));
+});
+
+// The log directory is caddy's own: a symlink or hard link there to a root-owned
+// file must never be chowned to caddy by a root AppCrane.
+test('the owner check never follows a symlink or a hard link', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crane-caddy-own-'));
+  const target = join(dir, 'secret'); writeFileSync(target, 'x');
+  const link = join(dir, 'visits.log'); symlinkSync(target, link);
+  const other = join(dir, 'other'); writeFileSync(other, 'y');
+  const hard = join(dir, 'hard.log'); linkSync(other, hard);
+  const plain = join(dir, 'plain.log'); writeFileSync(plain, '');
+  CA._resetCaddyApplyForTests();
+  const own = CA._caddyApplyDepsForTests().statOwner;
+  assert.equal(own(link), null, 'a symlink was followed');
+  assert.equal(own(hard), null, 'a hard-linked file was accepted');
+  assert.equal(own(plain), lstatSync(plain).uid);
+  reset();
 });

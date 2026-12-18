@@ -359,4 +359,5 @@ that creates an upload app must call it too (`test/upload-source-mcp.test.js`).
 `caddy validate` provisions every logger, creating each log file the config names. As root that file is
 root-owned and Caddy, running as `caddy`, cannot open it: every reload fails until it is handed back
 (flybox: 44 refused reloads, 2026-12-17 to -18, after the visits log appeared). As root, validate with
-`runuser -u caddy -- caddy validate`; `caddyApply.validate` also chowns a root-owned visits log to caddy first.
+`runuser -u caddy -- caddy validate`; `caddyApply.validate` also chowns a root-owned visits log to caddy first: lstat, a plain file with one
+link only, `chown -h` (the log directory is caddy's, so a link there must never get a root file chowned).

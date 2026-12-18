@@ -17,7 +17,7 @@
 // running and at most once a minute, put the last good file back when a load
 // fails, and coalesce bursts of reload requests into one.
 
-import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, statSync } from 'fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync, unlinkSync, lstatSync } from 'fs';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
 
@@ -47,7 +47,15 @@ const DEFAULTS = () => ({
     const { visitsLogPath } = await import('./caddyVisits.js');
     return [visitsLogPath()];
   },
-  statOwner: (path) => { try { return statSync(path).uid; } catch (_) { return null; } },
+  // lstat, never stat: the log directory belongs to caddy, so the path could be
+  // a symlink (or a hard link) to a root-owned file, and handing THAT to caddy
+  // as root would be a privilege escalation. Only a plain file with one link.
+  statOwner: (path) => {
+    try {
+      const st = lstatSync(path);
+      return st.isFile() && st.nlink === 1 ? st.uid : null;
+    } catch (_) { return null; }
+  },
   backupDir: '/etc/caddy/.appcrane-backups',
   windowMs: Number(process.env.CADDY_RELOAD_DEBOUNCE_MS) || 750,
   maxWaitMs: 5000,
@@ -69,6 +77,7 @@ let lastFailure = null;
 let lastSuccessAt = null;
 
 export function _setCaddyApplyDepsForTests(over) { deps = { ...deps, ...over }; }
+export function _caddyApplyDepsForTests() { return deps; }
 export function _resetCaddyApplyForTests() {
   deps = DEFAULTS(); lastStartAt = -Infinity; lastFailure = null; lastSuccessAt = null;
   pending = null; inflight = null;
@@ -136,7 +145,7 @@ async function validate(caddyfile) {
     for (const file of await deps.ownedLogFiles()) {
       if (deps.statOwner(file) !== 0) continue;
       try {
-        await deps.run('chown', ['caddy:caddy', file], { timeout: 5000 });
+        await deps.run('chown', ['-h', 'caddy:caddy', file], { timeout: 5000 });
         log.warn(`[caddy] ${file} was owned by root, which Caddy cannot open; handed back to caddy`);
       } catch (e) { log.warn(`[caddy] ${file} is owned by root and could not be handed to caddy: ${detailOf(e)}`); }
     }

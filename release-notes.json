@@ -1,4 +1,7 @@
 {
+  "2.179.2": [
+    "The Caddy log repair in 2.179.1 never follows a link: it only hands a plain, single-link file back to Caddy, so a link placed in Caddy's log folder cannot get a root-owned file handed to Caddy."
+  ],
   "2.179.1": [
     "On a server where AppCrane runs as root, routing changes reach Caddy again: checking a new config as root created Caddy's visits log owned by root, and every Caddy reload after it failed. AppCrane now checks the config as Caddy's own user and hands a root-owned log back to Caddy."
   ],
