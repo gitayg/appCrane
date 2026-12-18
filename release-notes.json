@@ -1,4 +1,7 @@
 {
+  "2.179.3": [
+    "The admin dashboard is built with Vite 8.2.6, which fixes a critical flaw in the Vite development server (versions 8.2.0 to 8.2.4). Production servers never run that development server; only machines building AppCrane from source did."
+  ],
   "2.179.2": [
     "The Caddy log repair in 2.179.1 never follows a link: it only hands a plain, single-link file back to Caddy, so a link placed in Caddy's log folder cannot get a root-owned file handed to Caddy."
   ],
