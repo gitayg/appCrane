@@ -158,14 +158,15 @@ function patchRuns(db, now) {
   }));
 }
 
+// [id, area, read]: id is unique per source (two sources share the Server area).
 const SOURCES = [
-  ['Apps', (db) => appsDown(db)],
-  ['Security patches', (db, now) => patchRuns(db, now)],
-  ['Server', () => server()],
-  ['Background jobs', () => jobs()],
-  ['Decisions', (db) => [...approvals(db), ...capabilities(db), ...campaigns(db)]],
-  ['Ownership', (db) => ownership(db)],
-  ['Server', (db) => reconcile(db)],
+  ['apps-down', 'Apps', (db) => appsDown(db)],
+  ['patch-runs', 'Security patches', (db, now) => patchRuns(db, now)],
+  ['server-resources', 'Server', () => server()],
+  ['jobs', 'Background jobs', () => jobs()],
+  ['decisions', 'Decisions', (db) => [...approvals(db), ...capabilities(db), ...campaigns(db)]],
+  ['ownership', 'Ownership', (db) => ownership(db)],
+  ['reconcile', 'Server', (db) => reconcile(db)],
 ];
 
 /**
@@ -174,13 +175,13 @@ const SOURCES = [
  */
 export function collectNeedsAttention(db = getDb(), { now = Date.now(), sources = SOURCES } = {}) {
   const items = [];
-  for (const [area, read] of sources) {
+  for (const [id, area, read] of sources) {
     try {
       items.push(...read(db, now));
     } catch (e) {
-      log.warn(`[needs-attention] ${area} could not be read: ${e.message}`);
+      log.warn(`[needs-attention] ${id} could not be read: ${e.message}`);
       items.push({
-        key: `unreadable:${area}`, area, severity: 'warning',
+        key: `unreadable:${id}`, area, severity: 'warning',
         title: `${area}: could not be checked`, detail: e.message, since: null, link: null,
       });
     }
@@ -317,10 +318,16 @@ export async function sendAttentionDigest(db = getDb(), { now = new Date() } = {
 let _timer = null;
 export const TICK_MS = 10 * 60 * 1000;
 
+/**
+ * The day is marked done only once a mail was queued. A send that throws, or a
+ * list that is empty at the first check, is tried again on the next tick that
+ * day; the per-day, per-address idempotency key keeps that from mailing twice.
+ */
 export async function attentionTick(db = getDb(), now = new Date()) {
   if (!digestDue(db, now)) return null;
-  setSetting(db, K.lastRun, localDay(now));
-  return sendAttentionDigest(db, { now });
+  const result = await sendAttentionDigest(db, { now });
+  if (result.sent.length) setSetting(db, K.lastRun, localDay(now));
+  return result;
 }
 
 export function startAttentionDigestScheduler() {

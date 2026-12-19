@@ -66,11 +66,12 @@ test('a rolled-back patch is listed until a later run for the app applies', () =
 
 test('a source that throws becomes an item instead of hiding the others', () => {
   const r = na.collectNeedsAttention(db, { sources: [
-    ['Broken', () => { throw new Error('no such column: x'); }],
-    ['Fine', () => [{ key: 'ok', area: 'Fine', severity: 'info', title: 't' }]],
+    ['broken-a', 'Server', () => { throw new Error('no such column: x'); }],
+    ['broken-b', 'Server', () => { throw new Error('no such table: y'); }],
+    ['fine', 'Fine', () => [{ key: 'ok', area: 'Fine', severity: 'info', title: 't' }]],
   ] });
-  assert.deepEqual(r.items.map((i) => i.key), ['unreadable:Broken', 'ok']);
-  assert.deepEqual(r.counts, { critical: 0, warning: 1, info: 1 });
+  assert.deepEqual(r.items.map((i) => i.key), ['unreadable:broken-a', 'unreadable:broken-b', 'ok'], 'two failing sources in one area keep separate keys');
+  assert.deepEqual(r.counts, { critical: 0, warning: 2, info: 1 });
 });
 
 test('digest: due once per local day at or after the hour, never when off', () => {
@@ -90,9 +91,31 @@ test('digest: due once per local day at or after the hour, never when off', () =
   setSetting('attention_digest_hour', '8');
 });
 
+test('the day is marked done only after a mail was queued', async () => {
+  setSetting('attention_digest_enabled', '1');
+  setSetting('attention_digest_hour', '8');
+  setSetting('attention_digest_last_run', '');
+  const day = new Date(2026, 11, 21, 8, 10);
+  const lastRun = () => db.prepare("SELECT value FROM settings WHERE key = 'attention_digest_last_run'").get()?.value;
+  const admins = db.prepare("SELECT id FROM users WHERE role = 'platform_admin' AND active = 1").all();
+  db.prepare("UPDATE users SET active = 0 WHERE role = 'platform_admin'").run();
+  try {
+    const r = await na.attentionTick(db, day);
+    assert.deepEqual(r.sent, []);
+    assert.equal(lastRun(), '', 'nobody mailed: the day stays open for the next tick');
+  } finally {
+    for (const a of admins) db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(a.id);
+  }
+  const r = await na.attentionTick(db, new Date(2026, 11, 21, 8, 20));
+  assert.ok(r.sent.includes(PA.email));
+  assert.equal(lastRun(), na.localDay(day));
+  assert.equal(await na.attentionTick(db, new Date(2026, 11, 21, 9, 0)), null, 'done for the day');
+});
+
 test('digest mail: one per admin per day, branded, nothing when the list is empty', async () => {
   const now = new Date(2026, 11, 19, 8, 1);
-  const rows = () => db.prepare("SELECT * FROM email_queue WHERE source = 'needs-attention' AND to_email = ?").all(PA.email);
+  const rows = () => db.prepare("SELECT * FROM email_queue WHERE source = 'needs-attention' AND to_email = ? AND idempotency_key LIKE ?")
+    .all(PA.email, `needs-attention:${na.localDay(now)}:%`);
   const first = await na.sendAttentionDigest(db, { now });
   assert.ok(first.items > 0);
   assert.ok(first.sent.includes(PA.email));
