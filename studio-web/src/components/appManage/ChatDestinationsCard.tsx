@@ -1,3 +1,4 @@
+import { PasswordInput } from '../secret/PasswordInput'
 import { serverDate } from '../../utils/serverDate'
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
@@ -74,7 +75,7 @@ export function ChatDestinationsCard({ slug, reload, onMsg }: { slug: string; re
           <option value="slack">Slack</option>
           <option value="teams">Teams</option>
         </select>
-        <input className="am-input" style={{ flex: '1 1 320px' }} type="password" autoComplete="off" placeholder="webhook URL" value={url} onChange={e => setUrl(e.target.value)} />
+        <PasswordInput label="Webhook URL" className="am-input" style={{ flex: '1 1 320px' }} autoComplete="off" placeholder="webhook URL" value={url} onChange={e => setUrl(e.target.value)} />
         <button className="btn btn-sm" disabled={busy || !name || !url} onClick={add}>Add</button>
       </div>
     </div>
