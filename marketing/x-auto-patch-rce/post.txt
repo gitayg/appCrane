@@ -1,0 +1,12 @@
+A critical code-execution advisory landed on vite. AppCrane patched it in production without a person, and told the owner what it did.
+
+What ran, in order:
+- Bumped only vite (6.4.5 -> 6.4.6) in the app's lockfile, inside a confined container
+- Waited until the fix had been on npm for 24 hours with no advisory of its own
+- Shipped only if production was exactly the branch tip: no unreviewed code rides along
+- Sandbox, release check, production, health check, automatic rollback on failure
+- Audited as approved by policy, not a person. Owners e-mailed; one switch turns it off per app
+
+Patch time is the exposure window. AI-built apps multiply both.
+
+Self-hosted: appcrane.dev

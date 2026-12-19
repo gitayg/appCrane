@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0E1B2C"/>
+      <stop offset="1" stop-color="#13283D"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#1E3550" stroke-width="1"/>
+    </pattern>
+    <style>
+      .t { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
+      .h1 { font-size: 58px; font-weight: 700; fill: #F2F5F8; letter-spacing: -0.5px; }
+      .sub { font-size: 25px; fill: #A9BACB; }
+      .k { font-size: 15px; font-weight: 700; fill: #F2B544; letter-spacing: 2.5px; }
+      .name { font-size: 23px; font-weight: 700; fill: #F2F5F8; }
+      .desc { font-size: 17.5px; fill: #A9BACB; }
+      .foot { font-size: 20px; fill: #F2F5F8; font-weight: 700; }
+      .card { fill: #16304A; stroke: #2A4A6B; stroke-width: 1.5; }
+      .ic { fill: none; stroke: #5CC8D7; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="675" fill="url(#bg)"/>
+  <rect width="1200" height="675" fill="url(#grid)" opacity="0.55"/>
+
+  <g class="t">
+    <text x="64" y="84" class="k">APPCRANE 2.142 · SELF-HOSTED DEPLOYS FOR AI-BUILT APPS</text>
+    <text x="64" y="152" class="h1">The security review, built in.</text>
+    <text x="64" y="194" class="sub">For AI-built apps that ship faster than anyone can review them.</text>
+  </g>
+
+  <!-- row 1 -->
+  <g class="t">
+    <rect x="64" y="232" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(88,256)"><rect class="ic" x="4" y="12" width="24" height="18" rx="3"/><path class="ic" d="M9 12V8a7 7 0 0114 0v4"/><path class="ic" d="M16 19v4"/></g>
+    <text x="88" y="320" class="name">Stolen sessions fall short</text>
+    <text x="88" y="350" class="desc">SSO changes and secret reveals ask</text>
+    <text x="88" y="374" class="desc">you to confirm it's you again.</text>
+
+    <rect x="429" y="232" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(453,256)"><circle class="ic" cx="11" cy="11" r="7"/><circle class="ic" cx="23" cy="21" r="7"/><path class="ic" d="M20 21l2.5 2.5L27 19"/></g>
+    <text x="453" y="320" class="name">Risky settings need a yes</text>
+    <text x="453" y="350" class="desc">Public access, bypass paths, ports</text>
+    <text x="453" y="374" class="desc">wait for an admin. Scoped, expiring.</text>
+
+    <rect x="794" y="232" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(818,256)"><circle class="ic" cx="10" cy="16" r="7"/><path class="ic" d="M17 16h15M27 16v6M32 16v4"/></g>
+    <text x="818" y="320" class="name">Apps never hold API keys</text>
+    <text x="818" y="350" class="desc">A gateway adds the credential, so a</text>
+    <text x="818" y="374" class="desc">leaked app has nothing to leak.</text>
+  </g>
+
+  <!-- row 2 -->
+  <g class="t">
+    <rect x="64" y="418" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(88,442)"><circle class="ic" cx="16" cy="16" r="13"/><path class="ic" d="M3 16h26M16 3c4 4 4 22 0 26M16 3c-4 4-4 22 0 26"/></g>
+    <text x="88" y="506" class="name">Outbound on a short leash</text>
+    <text x="88" y="536" class="desc">Per-app allow-list for the hosts</text>
+    <text x="88" y="560" class="desc">an app may reach. Nothing else.</text>
+
+    <rect x="429" y="418" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(453,442)"><path class="ic" d="M16 3l12 5v8c0 7-5 12-12 14C9 28 4 23 4 16V8z"/><rect class="ic" x="11" y="12" width="10" height="9" rx="1.5"/></g>
+    <text x="453" y="506" class="name">gVisor sandbox, opt-in</text>
+    <text x="453" y="536" class="desc">Untrusted apps get their own user-</text>
+    <text x="453" y="560" class="desc">space kernel. No silent fallback.</text>
+
+    <rect x="794" y="418" width="342" height="166" rx="10" class="card"/>
+    <g transform="translate(818,442)"><path class="ic" d="M6 4h16l6 6v18H6z"/><path class="ic" d="M11 15h12M11 20h12M11 25h7"/></g>
+    <text x="818" y="506" class="name">Audit your SIEM can read</text>
+    <text x="818" y="536" class="desc">Apps write their own events; owners</text>
+    <text x="818" y="560" class="desc">stream them. Plus new-device alerts.</text>
+  </g>
+
+  <g class="t">
+    <text x="64" y="634" class="foot">appcrane.dev</text>
+    <text x="1136" y="634" class="desc" text-anchor="end">Open source · runs on your own server</text>
+  </g>
+</svg>

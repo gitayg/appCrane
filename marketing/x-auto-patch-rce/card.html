@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root{--ink:#14202b;--paper:#eef2f0;--rule:#c6d1cc;--steel:#2f5d73;--signal:#d9822b;--dim:#5b6b73;--ok:#2e7d4f}
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:675px;background:var(--paper);color:var(--ink);font-family:"Avenir Next","Helvetica Neue",Arial,sans-serif;padding:52px 64px;display:flex;flex-direction:column;gap:26px;
+ background-image:linear-gradient(var(--rule) 1px,transparent 1px),linear-gradient(90deg,var(--rule) 1px,transparent 1px);background-size:32px 32px;background-position:-1px -1px}
+header{display:flex;flex-direction:column;gap:10px}
+.eyebrow{font-family:"SF Mono",Menlo,monospace;font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--steel)}
+h1{font-size:44px;line-height:1.08;font-weight:700;letter-spacing:-.01em;max-width:1072px}
+h1 em{font-style:normal;color:var(--signal)}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;flex:1}
+.step{background:#fff;border:2px solid var(--ink);padding:18px 16px;display:flex;flex-direction:column;gap:8px;box-shadow:6px 6px 0 var(--ink)}
+.tag{font-family:"SF Mono",Menlo,monospace;font-size:12px;color:var(--steel);letter-spacing:.08em;text-transform:uppercase}
+.step b{font-size:20px;line-height:1.2}
+.step span{font-size:15px;line-height:1.4;color:var(--dim)}
+.mail{font-family:"SF Mono",Menlo,monospace;font-size:16px;background:var(--ink);color:#e8eeeb;padding:14px 18px;display:flex;justify-content:space-between}
+.mail i{font-style:normal;color:var(--ok)}
+footer{display:flex;justify-content:space-between;font-family:"SF Mono",Menlo,monospace;font-size:15px;color:var(--dim)}
+footer strong{color:var(--ink)}
+</style></head><body>
+<header>
+ <div class="eyebrow">Critical RCE advisory &middot; vite 6.4.5 &rarr; 6.4.6</div>
+ <h1>Patched in production <em>without a person.</em> Every guardrail held.</h1>
+</header>
+<div class="flow">
+ <div class="step"><div class="tag">1 &middot; Bump</div><b>One package</b><span>Only vite moves in the lockfile, done by npm in a confined container.</span></div>
+ <div class="step"><div class="tag">2 &middot; Cooldown</div><b>24 h on npm</b><span>The fixed version must have been on the registry a day, with no advisory of its own.</span></div>
+ <div class="step"><div class="tag">3 &middot; Scope</div><b>Nothing rides along</b><span>Runs only when the branch tip is exactly what production runs.</span></div>
+ <div class="step"><div class="tag">4 &middot; Ship</div><b>Sandbox first</b><span>Release check, production, health check, rollback if it fails.</span></div>
+ <div class="step"><div class="tag">5 &middot; Record</div><b>Approved by policy</b><span>Audited as policy, not a person. Owners e-mailed. Opt out per app.</span></div>
+</div>
+<div class="mail"><span>Approved by: AppCrane security auto-patch policy, not a person</span><i>production &check;</i></div>
+<footer><span><strong>AppCrane</strong> &middot; self-hosted</span><span>appcrane.dev</span></footer>
+</body></html>

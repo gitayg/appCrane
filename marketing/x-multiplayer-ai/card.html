@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root{--ink:#14202b;--paper:#eef2f0;--rule:#c6d1cc;--steel:#2f5d73;--signal:#d9822b;--dim:#5b6b73}
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:675px;background:var(--paper);color:var(--ink);font-family:"Avenir Next","Helvetica Neue",Arial,sans-serif;padding:56px 64px;display:flex;flex-direction:column;gap:28px;
+ background-image:linear-gradient(var(--rule) 1px,transparent 1px),linear-gradient(90deg,var(--rule) 1px,transparent 1px);background-size:32px 32px;background-position:-1px -1px}
+header{display:flex;flex-direction:column;gap:10px}
+.eyebrow{font-family:"SF Mono",Menlo,monospace;font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--steel)}
+h1{font-size:46px;line-height:1.08;font-weight:700;letter-spacing:-.01em;max-width:1072px}
+h1 em{font-style:normal;color:var(--signal)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;flex:1}
+.cell{background:#fff;border:2px solid var(--ink);padding:20px 22px;display:flex;flex-direction:column;gap:8px;box-shadow:6px 6px 0 var(--ink)}
+.cell b{font-size:22px}
+.cell span{font-size:17px;line-height:1.4;color:var(--dim)}
+.tag{font-family:"SF Mono",Menlo,monospace;font-size:13px;color:var(--steel);letter-spacing:.08em;text-transform:uppercase}
+footer{display:flex;justify-content:space-between;font-family:"SF Mono",Menlo,monospace;font-size:15px;color:var(--dim)}
+footer strong{color:var(--ink)}
+</style></head><body>
+<header>
+ <div class="eyebrow">Multiplayer AI is an infrastructure problem</div>
+ <h1>Not 10,000 private AI accounts. <em>One governed layer</em> the company shares.</h1>
+</header>
+<div class="grid">
+ <div class="cell"><div class="tag">Spend</div><b>One LLM gateway</b><span>Apps never hold provider keys. Budgets per app, usage per app, model and person.</span></div>
+ <div class="cell"><div class="tag">Approval</div><b>Two keys to production</b><span>With dual approval on, production changes only after an app owner and a platform admin both approve.</span></div>
+ <div class="cell"><div class="tag">Memory</div><b>Shared context lives in the repo</b><span>What the coding agent learns goes into CLAUDE.md, reviewed and released like code.</span></div>
+ <div class="cell"><div class="tag">Team</div><b>One agent history per app</b><span>Everyone on the app continues the same coder conversation, not a private chat each.</span></div>
+</div>
+<footer><span><strong>AppCrane</strong> &middot; self-hosted</span><span>appcrane.dev</span></footer>
+</body></html>

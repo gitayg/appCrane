@@ -1,0 +1,9 @@
+AppCrane 2.142: secure by default for AI-built apps.
+
+- Stale or stolen session? Can't touch SSO or secrets
+- Risky settings need an admin's yes
+- Apps use APIs without holding keys
+- Per-app outbound allow-list
+- Opt-in gVisor sandbox
+
+Open source: appcrane.dev

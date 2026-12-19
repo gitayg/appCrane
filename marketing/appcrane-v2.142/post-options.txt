@@ -1,0 +1,34 @@
+[A]
+Your team ships AI-built apps faster than security can review.
+
+AppCrane 2.142 builds the review in:
+- apps never see your API keys
+- risky settings need an admin's yes
+- unreviewed code runs in a gVisor sandbox
+- audit streams to your SIEM
+
+appcrane.dev
+
+=====
+
+[B]
+Vibe-coded app + hardcoded API key = next week's incident.
+
+AppCrane 2.142: the app never holds the key. A gateway adds it on the way out, and the app only reaches hosts you allow.
+
+Unreviewed code? gVisor sandbox.
+
+Open source, self-hosted: appcrane.dev
+
+=====
+
+[C]
+Security teams: stop being the reason AI-built apps don't ship.
+
+AppCrane 2.142 turns "no" into "yes, with guardrails":
+- no API keys inside apps
+- outbound only to hosts you allow
+- a second yes for risky settings
+- gVisor for untrusted code
+
+appcrane.dev
