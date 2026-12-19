@@ -1,4 +1,7 @@
 {
+  "2.182.0": [
+    "A platform admin can cap how many apps one person may hold: Settings, Security, Apps per person. A person's apps are the ones they created or own; creating one more is refused with a clear message, in the dashboard, the API and the AppCrane MCP tools alike, until they delete one. Platform admins are not counted, and 0, the default, means no limit. It is a protected setting: raising it or setting 0 needs a recent sign-in, and every change is audited. Written for a server anyone can sign up to; GET /api/auth/me now shows each person's count and limit."
+  ],
   "2.181.3": [
     "Every AppCrane version is published as a GitHub release again, with its SBOM (CycloneDX and SPDX), a source archive and signed build provenance attached, so a supplier review can verify exactly what a server runs. Publishing had been a manual step and stopped after v2.134.0; a version bump on main now publishes the release by itself."
   ],

@@ -8,8 +8,14 @@ import { checkLicence, LICENCE_SETTING } from '../pro/index.js';
 // higher limit, never a lower one). The count is the rows in `apps`: one slug
 // is one app, sandbox and production together, and app delete removes the row.
 //
-// Every INSERT INTO apps calls assertMayCreateApp(db) right before it, with no
-// await in between; test/app-limit-gate.test.js lists the sites.
+// Every INSERT INTO apps calls assertMayCreateApp(db, user) right before it, with
+// no await in between; test/app-limit-gate.test.js lists the sites.
+//
+// Per-person quota (v2.182.0): the protected setting apps_per_user_limit caps the
+// apps one person may hold, counted as the apps they created or own (so handing
+// an app to someone else does not free a slot while they still created it).
+// 0 or unset is no quota, the default. Platform admins are not counted against
+// it. Written for a public install (cloud.appcrane.dev) where anyone can sign up.
 
 export const FREE_APP_LIMIT = 5;
 export const LICENCE_CONTACT_URL = 'https://appcrane.dev/contact.html#pro-licence';
@@ -44,7 +50,44 @@ export function appLimitStatus(db = getDb()) {
   };
 }
 
-export function assertMayCreateApp(db = getDb()) {
+export const USER_APP_LIMIT_SETTING = 'apps_per_user_limit';
+export const USER_APP_LIMIT_MAX = 100_000;
+
+/** The per-person quota, or null when there is none (0, unset or unreadable). */
+export function userAppLimit(db = getDb()) {
+  let raw = null;
+  try { raw = db.prepare('SELECT value FROM settings WHERE key = ?').get(USER_APP_LIMIT_SETTING)?.value ?? null; } catch (_) { raw = null; }
+  const n = Number(raw);
+  return raw != null && raw !== '' && Number.isInteger(n) && n > 0 && n <= USER_APP_LIMIT_MAX ? n : null;
+}
+
+/** Apps the person created or owns; one slug counts once. */
+export function userAppCount(db, userId) {
+  return db.prepare(`
+    SELECT COUNT(*) AS n FROM apps a
+    WHERE a.created_by = ?
+       OR EXISTS (SELECT 1 FROM app_user_roles r WHERE r.app_id = a.id AND r.user_id = ? AND r.app_role = 'owner')
+  `).get(userId, userId).n;
+}
+
+export function userAppLimitStatus(db = getDb(), user = null) {
+  const limit = userAppLimit(db);
+  const exempt = !user || user.role === 'platform_admin';
+  const count = user?.id != null ? userAppCount(db, user.id) : 0;
+  return { count, limit, exempt, at_limit: limit !== null && !exempt && count >= limit };
+}
+
+export function assertMayCreateApp(db = getDb(), user = null) {
+  const u = userAppLimitStatus(db, user);
+  if (u.at_limit) {
+    const err = new AppError(
+      `You have ${u.count} app${u.count === 1 ? '' : 's'}, and this server allows ${u.limit} per person. ` +
+      'Delete an app you no longer need, or ask a platform admin to raise the limit.',
+      403, 'USER_APP_LIMIT',
+    );
+    err.publicDetails = { limit: u.limit, count: u.count };
+    throw err;
+  }
   const s = appLimitStatus(db);
   if (!s.at_limit) return;
   const err = new AppError(

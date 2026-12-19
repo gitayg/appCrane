@@ -82,6 +82,8 @@ export const SPEC = Object.freeze({
   app_disk_auto_new: onOff('1', '0', (r) => ['0', 'false', 'off'].includes(lower(r))),
   // Dormant owners (services/ownership/state.js DORMANT_DAYS): a longer window is weaker.
   owner_dormant_after_days: int(14, 730, 90, 'raised'),
+  // Apps per person (services/appLimit.js): 0 is no quota, so a higher number and 0 are both weaker.
+  apps_per_user_limit: { ...int(0, 100_000, 0, 'raised'), weakens: (from, to) => (to === 0 ? from !== 0 : from !== 0 && to > from) },
   db_allowlist_mode: {
     kind: 'enum', values: DB_ALLOWLIST_MODES, default: DEFAULT_DB_ALLOWLIST_MODE,
     parse(v) {

@@ -2460,7 +2460,7 @@ const TOOLS = [
     handler: async (user, args) => {
       // Mirror server/routes/apps.js POST / validation rules
       const { name, slug, github_url } = args;
-      assertMayCreateApp();
+      assertMayCreateApp(getDb(), user);
       const { submitIntake, normalizeIntake } = await import('./appIntake.js');
       normalizeIntake(args.intake || {});
       if (!name || !slug) throw new Error('name and slug are required');
@@ -2513,7 +2513,7 @@ const TOOLS = [
       const branch = args.branch || 'main';
       const domainCheck = refuseDomainAtCreate(db, user, args.domain);
 
-      assertMayCreateApp(db); // no await between this and the insert
+      assertMayCreateApp(db, user); // no await between this and the insert
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, image_ref, container_port, health_path, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -4061,7 +4061,7 @@ const TOOLS = [
       }
       { const slugTaken = slugTakenRefusal(db, slug); if (slugTaken) throw new Error(slugTaken); }
       // Before the repo is created; checked again right before the insert.
-      assertMayCreateApp(db);
+      assertMayCreateApp(db, user);
 
       // Create the GitHub repo first — if this fails (token misconfigured,
       // owner is wrong, slug collides), bail before touching the DB so we
@@ -4090,7 +4090,7 @@ const TOOLS = [
       });
       const branch = args.branch || repo.default_branch || 'main';
 
-      assertMayCreateApp(db); // no await between this and the insert
+      assertMayCreateApp(db, user); // no await between this and the insert
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, repo_backend, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, 'managed', ?, ?, NULL, ?, ?, ?, ?)

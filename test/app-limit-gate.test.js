@@ -47,7 +47,7 @@ const lineOf = (src, i) => src.slice(0, i).split('\n').length;
 test('every INSERT INTO apps in server/ is gated or exempt with a reason', () => {
   const found = sites();
   const unlisted = Object.keys(found).filter((f) => !(f in GATED) && !(f in EXEMPT));
-  assert.deepEqual(unlisted, [], `new INSERT INTO apps site(s): call assertMayCreateApp(db) right before the insert and list the file in GATED, or list it in EXEMPT with a reason: ${unlisted.join(', ')}`);
+  assert.deepEqual(unlisted, [], `new INSERT INTO apps site(s): call assertMayCreateApp(db, user) right before the insert and list the file in GATED, or list it in EXEMPT with a reason: ${unlisted.join(', ')}`);
   for (const [f, reason] of Object.entries(EXEMPT)) {
     assert.ok(found[f], `${f} is listed as exempt but has no INSERT INTO apps; remove the stale entry`);
     assert.ok(reason.length > 20, `${f}: give a reason`);
@@ -62,11 +62,14 @@ test('each gated insert is preceded by assertMayCreateApp with no await in betwe
     assert.equal(idx.length, n, `${f}: expected ${n} INSERT INTO apps site(s), found ${idx.length}; update GATED`);
     for (const i of idx) {
       const before = src.slice(0, i);
-      const check = before.lastIndexOf('assertMayCreateApp(db)');
-      assert.ok(check >= 0, `${f}:${lineOf(src, i)}: no assertMayCreateApp(db) before this INSERT INTO apps`);
+      const check = before.lastIndexOf('assertMayCreateApp(db');
+      assert.ok(check >= 0, `${f}:${lineOf(src, i)}: no assertMayCreateApp(db, user) before this INSERT INTO apps`);
+      // v2.182.0: the creator goes in too, or the per-person quota (apps_per_user_limit) is skipped.
+      assert.match(src.slice(check, check + 60), /^assertMayCreateApp\(db, (req\.)?user\)/,
+        `${f}:${lineOf(src, i)}: pass the creating user, assertMayCreateApp(db, user), so the per-person quota applies`);
       const between = src.slice(check, i).replace(/\/\/[^\n]*/g, '');
       assert.ok(!/\bawait\b/.test(between), `${f}:${lineOf(src, i)}: an await sits between assertMayCreateApp and the insert`);
-      assert.ok(between.split('\n').length <= 4, `${f}:${lineOf(src, i)}: assertMayCreateApp(db) must sit right before the INSERT INTO apps (line ${lineOf(src, check)})`);
+      assert.ok(between.split('\n').length <= 4, `${f}:${lineOf(src, i)}: assertMayCreateApp(db, user) must sit right before the INSERT INTO apps (line ${lineOf(src, check)})`);
     }
   }
 });
