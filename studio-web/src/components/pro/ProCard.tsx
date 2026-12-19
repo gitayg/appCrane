@@ -82,8 +82,10 @@ export function ProCard() {
     <div className="setting-card">
       <h3>AppCrane licence</h3>
       <p>
-        Every AppCrane feature is free. Without a licence this server can have up to {freeLimit} apps; a licence
-        removes that limit. Apps above the limit keep running and deploying; only adding a new app is refused.
+        Every AppCrane feature is free except backups. Without a licence this server can have up to {freeLimit} apps
+        and takes no backups (scheduled or on demand); a licence removes the app limit and turns backups on.
+        Apps above the limit keep running and deploying; only adding a new app is refused. Restoring, downloading
+        and listing existing backups always stay free.
       </p>
       {status && (
         <div style={{ fontSize: '.85rem', marginBottom: 8 }}>

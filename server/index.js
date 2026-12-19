@@ -2093,7 +2093,8 @@ app.listen(PORT, HOST, async () => {
     // matters.
     const { offSiteState } = await import('./services/backupScheduler.js');
     const offSite = offSiteState();
-    if (offSite.notice) log.warn(`[backup] ${offSite.notice} Configure a destination in Settings → Backup.`);
+    if (offSite.backups_licence && !offSite.backups_licence.licensed) log.warn(`[backup] ${offSite.backups_licence.notice} Add a licence in Settings → Security.`);
+    else if (offSite.notice) log.warn(`[backup] ${offSite.notice} Configure a destination in Settings → Backup.`);
   } catch (e) {
     log.error('Local backup scheduler failed to start: ' + e.message);
   }

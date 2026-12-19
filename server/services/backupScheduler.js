@@ -33,6 +33,7 @@ import {
 import log from '../utils/logger.js';
 import { jobStarted, trackJob, setJobDetail } from './jobHealth.js';
 import { recoveryKeyStatus, RECOVERY_KEY_NOT_DOWNLOADED } from './recoveryKey.js';
+import { backupsLicence, backupsLicensed, assertBackupsLicensed, noteLicence, BACKUPS_LICENCE_NOTICE } from './backupLicence.js';
 
 const K = {
   enabled: 'backup_s3_enabled', bucket: 'backup_s3_bucket', region: 'backup_s3_region',
@@ -107,6 +108,7 @@ export function offSiteState() {
     has_off_site_copy: hasCopy,
     notice: hasCopy ? null : `${NO_OFFSITE_NOTICE} ${reason}`,
     health: offSiteHealth(cfg),
+    backups_licence: cfg.backups_licence,
   };
 }
 
@@ -124,13 +126,25 @@ export const OFFSITE_MAX_AGE_HOURS = 26;
  * because these backups do not carry ENCRYPTION_KEY. `fix` says exactly what to
  * configure or do, and travels into the daily admin e-mail.
  */
-export function offSiteHealth(cfg = getBackupConfig(), now = Date.now(), rk = recoveryKeyStatus()) {
+export function offSiteHealth(cfg = getBackupConfig(), now = Date.now(), rk = recoveryKeyStatus(), licensed = backupsLicensed()) {
+  // v2.187.0: without a licence no off-site upload runs, so the verdict is
+  // neither "failing" nor "not configured" but its own state, which Job
+  // Health shows as disabled and which mails nobody.
+  if (!licensed) {
+    return {
+      ok: false, severity: 'needs_licence', reason: 'needs-licence', message: BACKUPS_LICENCE_NOTICE, fix: LICENCE_FIX,
+      max_age_hours: OFFSITE_MAX_AGE_HOURS, last_success_at: cfg.last_run || null, age_hours: null, missing: [], warnings: [],
+      recovery_key: { fingerprint: rk?.fingerprint ?? null, downloaded_for_current_key: !!rk?.downloaded_for_current_key, downloaded_at: rk?.downloaded_at ?? null },
+    };
+  }
   const v = offSiteVerdict(cfg, now);
   const keyMissing = !!rk?.available && !rk.downloaded_for_current_key;
   const recovery_key = { fingerprint: rk?.fingerprint ?? null, downloaded_for_current_key: !!rk?.downloaded_for_current_key, downloaded_at: rk?.downloaded_at ?? null };
   const warnings = keyMissing ? [RECOVERY_KEY_NOT_DOWNLOADED] : [];
   return { ...v, severity: !v.ok ? 'failing' : warnings.length ? 'warning' : 'ok', warnings, recovery_key };
 }
+
+const LICENCE_FIX = 'A platform admin adds an AppCrane Pro licence (or starts a 30-day trial) in Settings > Security. The nightly upload resumes with the saved configuration; restoring from the bucket works without one.';
 
 const HOW_TO_CONFIGURE = [
   'Settings > Backup > Scheduled off-site backup (S3), as a platform admin:',
@@ -212,6 +226,7 @@ export function getBackupConfig() {
     covers: OFFSITE_COVERS,
     excludes: OFFSITE_EXCLUDES,
     encryption_warning: ENCRYPTION_WARNING,
+    backups_licence: backupsLicence(),
   };
 }
 
@@ -277,6 +292,9 @@ async function uploadFile(conn, objectKey, path, { key, sse, partSize }) {
  * opts (tests): { at, partSize, managedDbOps }
  */
 export function runS3Backup(opts = {}) {
+  // Refused before the job run is recorded: a missing licence is not a failed
+  // upload, so neither Job Health nor last_error records one.
+  try { assertBackupsLicensed(); } catch (e) { return Promise.reject(e); }
   return trackJob('offsite-backup', () => doS3Backup(opts));
 }
 
@@ -316,14 +334,16 @@ async function doS3Backup(opts) {
       await rm(path, { force: true });
     };
 
-    const data = await exportDataArchive({ dest: join(work, 'data.tar.gz'), at, managedDbOps: opts.managedDbOps, separateKey: true });
+    const { excludedApps } = await import('./appBackupPrefs.js');
+    const excluded = excludedApps();
+    const data = await exportDataArchive({ dest: join(work, 'data.tar.gz'), at, managedDbOps: opts.managedDbOps, separateKey: true, excludeApps: excluded });
     warnings.push(...(data.warnings || []));
     await put('data', 'data.tar.gz', data.path);
 
     let repos = { included: false, exported: 0, failed: [] };
     if (cfg.include_repos) {
       const { exportRepoArchives } = await import('./repoArchive.js');
-      const r = await exportRepoArchives({ at, dir: join(work, 'repos') });
+      const r = await exportRepoArchives({ at, dir: join(work, 'repos'), exclude: new Set(excluded.map((a) => a.slug)) });
       for (const f of r.failed) warnings.push(`repository ${f.slug} was not archived: ${f.error}`);
       for (const ex of r.exported) {
         await put('repo', `repos/${basename(ex.path)}`, ex.path, { slug: ex.slug, fingerprint: ex.fingerprint, head_sha: ex.head_sha });
@@ -347,6 +367,7 @@ async function doS3Backup(opts) {
         repo_set: dm.repo_set ? { count: dm.repo_set.count, fingerprint: dm.repo_set.fingerprint } : null,
       },
       repos,
+      excluded_apps: excluded.map((a) => a.slug),
       warnings,
     };
     const manifestKey = base + MANIFEST_NAME;
@@ -486,6 +507,7 @@ export function startBackupScheduler() {
       const db = getDb();
       const cfg = getBackupConfig();
       if (!cfg.enabled) return;
+      if (!noteLicence('offsite-backup')) return;
       const today = new Date().toISOString().slice(0, 10);
       if ((get(db, K.lastRun) || '').slice(0, 10) !== today && new Date().getHours() >= cfg.hour) {
         await runS3Backup().catch(() => { /* last_error already recorded */ });
@@ -494,7 +516,7 @@ export function startBackupScheduler() {
       log.warn(`[backup-s3] scheduler tick failed: ${e.message}`);
     }
   };
-  jobStarted('offsite-backup', { enabled: () => getBackupConfig().enabled });
+  jobStarted('offsite-backup', { enabled: () => getBackupConfig().enabled && backupsLicensed() });
   import('./platformBackupHealth.js').then((m) => m.startPlatformBackupHealth()).catch((e) => log.warn(`[backup-s3] off-site health check not started: ${e.message}`));
   tick();
   _timer = setInterval(() => { tick().catch(() => {}); }, 60 * 60 * 1000);

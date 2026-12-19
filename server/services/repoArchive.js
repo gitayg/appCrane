@@ -272,8 +272,9 @@ export async function exportRepoArchive(slug, { at = new Date(), dir: destDir } 
 }
 
 /** Every repo (or `slugs`), one archive each. One failure does not stop the rest. */
-export async function exportRepoArchives({ slugs, at = new Date(), onProgress, dir } = {}) {
-  const targets = slugs && slugs.length ? slugs : listLocalRepoSlugs();
+export async function exportRepoArchives({ slugs, at = new Date(), onProgress, dir, exclude = null } = {}) {
+  // exclude: slugs switched out of backups (appBackupPrefs.js); the off-site set passes it.
+  const targets = (slugs && slugs.length ? slugs : listLocalRepoSlugs()).filter((s) => !exclude || !exclude.has(s));
   const exported = [];
   const failed = [];
   for (const slug of targets) {
