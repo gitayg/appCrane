@@ -119,6 +119,29 @@ distribution (a registry or `docker save` push), cross-host routing (Caddy on th
 control plane reverse-proxying to workers over a private network or WireGuard) and
 placement and failover rules. Each of the services above needs a per-host form.
 
+**Hybrid: on-prem and AppCrane Cloud hosts under one control plane** (owner,
+2026-12-19). Whatever design is chosen, a fleet must be able to mix hosts the
+customer runs on its own premises with managed hosts on cloud.appcrane.dev, and
+govern both together: one list of apps, one set of users, SSO and roles, one
+audit chain, the same approvals and governance views. Placement then has a
+location as well as a host: an app (or a data class, e.g. restricted) can be
+pinned to on-prem, and a sandbox can run in the cloud while its production stays
+on-prem. What that adds to the cost above:
+- the link crosses the internet, not a private network: the worker dials out
+  to the control plane (mutual TLS or WireGuard, no inbound port at the
+  customer), and either side may be the control plane;
+- a cloud host is metered and billed (the "Plans and usage billing" entry), an
+  on-prem host is covered by the server's licence; the licence and the app
+  limit need a rule for apps that move between the two;
+- moving an app between locations moves its data: disk image, managed database
+  dump and secrets, re-encrypted for the target, with the audit trail recording
+  where each copy went;
+- the attestation report and evidence pack must say which host and location
+  each measurement came from, and never merge the two into one claim;
+- the cloud side needs per-customer isolation (no shared database servers or
+  networks across tenants), which the single shared cloud.appcrane.dev install
+  does not have today.
+
 **Options weighed, none chosen yet.**
 - *Worker agent per host* (Komodo/Portainer pattern): smallest change to the
   model; the control plane keeps the database and the audit chain.
