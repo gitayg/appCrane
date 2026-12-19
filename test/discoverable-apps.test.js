@@ -168,8 +168,10 @@ test('the Launch picker lists owned apps, then your apps, then Request access', 
 });
 
 test('owned apps are not repeated under Your apps', () => {
-  assert.match(pickerSrc, /const owned = visibleOpenable\.filter\(isOwned\)/);
-  assert.match(pickerSrc, /const others = visibleOpenable\.filter\(a => !isOwned\(a\)\)/);
+  // Favorites (v2.180.0) lead the page and are not repeated below either.
+  assert.match(pickerSrc, /const favorites = visibleOpenable\.filter\(a => a\.favorite\)/);
+  assert.match(pickerSrc, /const owned = visibleOpenable\.filter\(a => !a\.favorite && isOwned\(a\)\)/);
+  assert.match(pickerSrc, /const others = visibleOpenable\.filter\(a => !a\.favorite && !isOwned\(a\)\)/);
 });
 
 test('no-access apps are never openable and the count covers only openable apps', () => {
