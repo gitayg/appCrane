@@ -49,6 +49,7 @@ const AuditIntegrity = lazyPage(() => import('./pages/AuditIntegrity'), 'AuditIn
 const Governance = lazyPage(() => import('./pages/Governance'), 'Governance')
 const OwnershipReport = lazyPage(() => import('./pages/OwnershipReport'), 'OwnershipReport')
 const Reconcile = lazyPage(() => import('./pages/Reconcile'), 'Reconcile')
+const NeedsAttention = lazyPage(() => import('./pages/NeedsAttention'), 'NeedsAttention')
 
 function attemptStore(): AttemptStore | null {
   try { return window.sessionStorage } catch { return null }
@@ -304,6 +305,7 @@ export function AdminApp() {
           <Route path="/governance" element={<Layout><Governance /></Layout>} />
           <Route path="/ownership" element={<Layout><OwnershipReport /></Layout>} />
           <Route path="/reconcile" element={<Layout><Reconcile /></Layout>} />
+          <Route path="/needs-attention" element={<Layout><NeedsAttention /></Layout>} />
           <Route path="/requests/:id" element={<Layout><RequestDetail /></Layout>} />
           <Route path="/my-requests" element={<Navigate to="/requests" replace />} />
           <Route path="/builders"    element={<Navigate to="/requests" replace />} />

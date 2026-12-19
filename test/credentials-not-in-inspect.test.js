@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync } from 'fs';
 import { tmpdir } from 'os';
@@ -32,6 +32,16 @@ const { initDb } = await import('../server/db.js');
 initDb();
 const ra = await import('../server/services/llm/runAgent.js');
 const { setCredentials } = await import('../server/services/claudeCredentials.js');
+const { stopEgressProxy } = await import('../server/services/egress/proxy.js');
+const { stopSweep } = await import('../server/services/egress/helperContainer.js');
+
+// The LIVE cases start real agents, and an agent's sandbox flags start the
+// coder egress proxy (observe mode by default since v2.150.0), a server
+// listening on the egress network's gateway. Left open it kept this file's
+// process alive after every test passed, so `npm test` never finished on a
+// runner with docker and the studio image (Watchdog checks cancelled at 20
+// minutes on every push from 29 Nov 2026).
+after(async () => { stopSweep(); await stopEgressProxy(); });
 
 const KEY = 'sk-ant-api03-FAKE-KEY-FOR-INSPECT-TEST-5150';
 const TOKEN = 'sk-ant-oat01-FAKE-TOKEN-FOR-INSPECT-TEST-8080';

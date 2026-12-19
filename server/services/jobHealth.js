@@ -25,6 +25,7 @@ export const JOBS = {
   'local-backup':     { label: 'Nightly local backup',             cadenceMs: DAY },
   'offsite-backup':   { label: 'Nightly off-site (S3) backup',      cadenceMs: DAY },
   'request-digest':   { label: 'Daily pending-request digest',      cadenceMs: DAY },
+  'needs-attention-mail': { label: 'Daily Needs attention mail to platform admins', cadenceMs: 10 * MIN },
   'credential-check': { label: 'Platform credential checker',       cadenceMs: 15 * MIN },
   'metrics-sampler':  { label: 'Container metrics sampler',         cadenceMs: 5 * MIN },
   'github-pr-poller': { label: 'GitHub PR poller',                  cadenceMs: 5 * MIN },

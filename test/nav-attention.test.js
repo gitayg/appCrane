@@ -11,7 +11,7 @@ const { governanceOverview } = await import('../server/services/governance/overv
 const { ownershipSummary } = await import('../server/services/ownership/report.js');
 const { createCampaign } = await import('../server/services/accessReviews/campaigns.js');
 
-const ADMIN_IDS = ['governance', 'ownership', 'intake', 'capability-approvals', 'access-review-campaigns', 'reconcile'];
+const ADMIN_IDS = ['governance', 'ownership', 'intake', 'capability-approvals', 'access-review-campaigns', 'reconcile', 'needs-attention'];
 
 let server;
 let BASE;
