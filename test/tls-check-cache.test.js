@@ -52,10 +52,14 @@ globalThis.fetch = async (url, init) => {
   calls.push(entry);
   await new Promise(r => setTimeout(r, PROBE_MS));
   entry.end = Date.now();
+  // The domain probe answers 502 (HTTPS not working) and hstspreload.org says
+  // 'preloaded': with the default ACME mode that pair makes the route emit an
+  // HSTS_PRELOADED_ACME warning (a preloaded domain whose HTTPS works gets none).
+  const domainProbe = u.startsWith('https://crane.test.local/');
   return {
-    ok: true,
-    status: 200,
-    // 'preloaded' on purpose. With the default ACME mode this makes the route
+    ok: !domainProbe,
+    status: domainProbe ? 502 : 200,
+    // 'preloaded' on purpose. Together with the failing HTTPS probe this makes the route
     // emit an HSTS_PRELOADED_ACME warning, so `warnings` is a NON-EMPTY array
     // that the cache has to carry. An earlier fixture answered 'unknown', which
     // left warnings empty in both the live and cached payloads — the parity test

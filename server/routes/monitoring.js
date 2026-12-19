@@ -456,18 +456,6 @@ router.get('/server/tls-check', requireAdmin, async (req, res) => {
     }),
   ]);
 
-  // HSTS preload check — hstspreload.org unreachable just means no answer.
-  if (hsts.status === 'fulfilled' && hsts.value) {
-    hstsPreloaded = hsts.value.status === 'preloaded';
-    if (hstsPreloaded && !manualTls) {
-      warnings.push({
-        level: 'error',
-        code: 'HSTS_PRELOADED_ACME',
-        message: `${domain} is HSTS-preloaded. ACME (Let's Encrypt) requires port 80 for HTTP challenges, which HSTS-preloaded browsers will refuse. Provide a manual TLS certificate instead.`,
-      });
-    }
-  }
-
   // Cert validity — what the domain's HTTPS endpoint looks like from outside.
   if (cert.status === 'fulfilled') {
     certValid = cert.value.ok || cert.value.status < 500;
@@ -485,6 +473,24 @@ router.get('/server/tls-check', requireAdmin, async (req, res) => {
         level: 'warn',
         code: 'DOMAIN_UNREACHABLE',
         message: `${domain} is not reachable — DNS may not be pointed at this server yet, or ports 80/443 are blocked.`,
+      });
+    }
+  }
+
+  // HSTS preload — hstspreload.org unreachable just means no answer. Preloading
+  // binds browsers only: they refuse plain HTTP to the domain. Let's Encrypt's
+  // HTTP-01 validator is not a browser and still reaches port 80, so ACME works
+  // on a preloaded domain (every .dev name is one; appcrane.dev itself gets its
+  // certificate this way). It matters only when HTTPS is not working, because
+  // then browsers have no plain-HTTP fallback. It once warned on every preloaded
+  // domain with a working certificate, telling admins to give up ACME for nothing.
+  if (hsts.status === 'fulfilled' && hsts.value) {
+    hstsPreloaded = hsts.value.status === 'preloaded';
+    if (hstsPreloaded && !manualTls && certValid === false) {
+      warnings.push({
+        level: 'error',
+        code: 'HSTS_PRELOADED_ACME',
+        message: `${domain} is HSTS-preloaded, so browsers only open it over HTTPS, and HTTPS is not working yet. Keep ports 80 and 443 open to the internet so Caddy can get a Let's Encrypt certificate, or provide a TLS certificate yourself.`,
       });
     }
   }
