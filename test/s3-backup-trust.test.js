@@ -21,6 +21,8 @@ process.env.APPCRANE_NO_RESTART_AFTER_IMPORT = '1';
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const sets = await import('../server/services/backupS3Sets.js');
 const crypt = await import('../server/services/backupCrypto.js');

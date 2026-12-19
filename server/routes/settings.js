@@ -533,6 +533,9 @@ router.put('/backup/s3', requireAuth, requirePlatformAdmin, async (req, res) => 
 
 router.post('/backup/s3/run', requireAuth, requirePlatformAdmin, async (_req, res) => {
   const { runS3Backup } = await import('../services/backupScheduler.js');
+  // 402 PRO_REQUIRED without a licence (v2.187.0), not the 200 { ok: false }
+  // of a failed upload: nothing was attempted.
+  (await import('../services/backupLicence.js')).assertBackupsLicensed();
   try {
     const r = await runS3Backup();
     res.json({ ok: true, ...r });
@@ -673,6 +676,7 @@ router.put('/backup/local', requireAuth, requirePlatformAdmin, async (req, res) 
 
 router.post('/backup/local/run', requireAuth, requirePlatformAdmin, async (_req, res) => {
   const { runLocalBackup, listLocalBackups } = await import('../services/localBackup.js');
+  (await import('../services/backupLicence.js')).assertBackupsLicensed();
   try {
     const r = await runLocalBackup();
     res.json({ ok: true, ...r, archives: await listLocalBackups() });

@@ -10,6 +10,7 @@ import { getHostCpuPriority, readBuildCapStatus } from '../services/cpuPriority.
 import { logAudit } from '../middleware/audit.js';
 import { USAGE_GUARANTEE_KEY } from '../services/memoryGuarantee.js';
 import log from '../utils/logger.js';
+import { assertBackupsLicensed } from '../services/backupLicence.js';
 
 enableJobHealthAlerts();
 
@@ -21,6 +22,12 @@ const RUN_NOW = {
   'credential-check': async () => (await import('../services/credentialChecker.js')).runCredentialCheckOnce(),
   'local-backup': async () => (await import('../services/localBackup.js')).runLocalBackup(),
   'mongo-kernel': async () => (await import('../services/mongoKernelCheck.js')).runMongoKernelCheck(),
+};
+
+// Run-now jobs that need a licence: refused with 402 PRO_REQUIRED before a
+// run is recorded, so a missing licence never shows as a failing run.
+const LICENSED_RUNS = {
+  'local-backup': () => assertBackupsLicensed(),
 };
 
 // GET /api/settings/* is public at the global gate (settings reads classify
@@ -35,6 +42,9 @@ router.post('/job-health/:id/run', requireAuth, requirePlatformAdmin, (req, res,
   if (!JOBS[id]) return next(new AppError('Unknown job', 404, 'NOT_FOUND'));
   const run = RUN_NOW[id];
   if (!run) return next(new AppError('This job cannot be run on demand', 400, 'NOT_RUNNABLE'));
+  if (LICENSED_RUNS[id]) {
+    try { LICENSED_RUNS[id](); } catch (e) { return next(e); }
+  }
   if (isJobRunning(id)) return next(new AppError('This job is already running', 409, 'ALREADY_RUNNING'));
   trackJob(id, run).catch(e => log.warn(`[job-health] run-now ${id} failed: ${e.message}`));
   res.status(202).json({ started: true, id });
@@ -120,6 +130,20 @@ router.put('/server-capacity', requireAuth, requirePlatformAdmin, (req, res, nex
   db.transaction(() => { for (const [k, v] of writes) up.run(k, v, req.user.id); })();
   try { logAudit(req.user.id, null, 'settings.server-capacity', Object.fromEntries(writes)); } catch (_) {}
   res.json({ settings: { ...getAdmissionSettings(db), cpu: getCpuAdmissionSettings(db), thresholds: getThresholds(db) } });
+});
+
+// Give running AppCrane containers created before the CPU weights their
+// weight now, in place (docker update --cpu-shares: nothing restarts).
+router.post('/server-capacity/apply-cpu-weights', requireAuth, requirePlatformAdmin, async (req, res, next) => {
+  try {
+    const { applyCpuWeights } = await import('../services/cpuWeightApply.js');
+    const out = await applyCpuWeights();
+    try { logAudit(req.user.id, null, 'settings.cpu-weights-applied', { applied: out.applied.map((a) => `${a.name}:${a.from}->${a.to}`), failed: out.failed.map((f) => f.name) }); } catch (_) {}
+    res.json(out);
+  } catch (e) {
+    if (e.code === 'DOCKER_UNAVAILABLE') return next(new AppError(`Could not read the running containers: ${e.message}`, 503, 'DOCKER_UNAVAILABLE'));
+    next(e);
+  }
 });
 
 export default router;

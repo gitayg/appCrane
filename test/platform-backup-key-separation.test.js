@@ -39,6 +39,7 @@ for (const line of (existsSync('.env') ? readFileSync('.env', 'utf8') : '').spli
 }
 const { initDb } = await import('./server/db.js');
 const db = initDb(process.env.DATA_DIR);
+(await import('./server/pro/index.js'))._setLicensedForTests(true);
 const { encrypt, decrypt } = await import('./server/services/encryption.js');
 const backup = await import('./server/services/configBackup.js');
 const local = await import('./server/services/localBackup.js');

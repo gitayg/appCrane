@@ -152,7 +152,7 @@ export function managedDbCpuDrift(configuredCpus, facts, wantShares = CPU_SHARES
     findings.push({
       resource: 'cpu_weight', state: 'not_applied', expected_shares: wantShares, actual_shares: shares,
       message: `The server runs at CPU weight ${shares || 'default (1024)'}, not ${wantShares}, so under contention it competes with ` +
-        'Caddy and sshd on equal terms. It applies the next time the server is created.',
+        'Caddy and sshd on equal terms. Apply it without a restart: Settings > Job Health > Apply CPU weights (POST /api/settings/server-capacity/apply-cpu-weights), or it applies the next time the server is created.',
     });
   }
   return { applied: findings.length === 0, findings };

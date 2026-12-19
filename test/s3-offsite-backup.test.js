@@ -31,6 +31,8 @@ process.env.PATH = `${SHIM_DIR}:${REAL_PATH}`;
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const s3 = await import('../server/services/s3.js');
 const sets = await import('../server/services/backupS3Sets.js');
@@ -264,6 +266,43 @@ test('a run uploads data archive + managed DB dumps + every repo bundle + a mani
   assert.ok(cfg.last_duration_ms >= 0);
   assert.equal(r.retention.applied, true);
   assert.equal([...readdirSync(join(ROOT, 'backups'))].filter((n) => n.startsWith('appcrane-repo-')).length, 0, 'repo archives for the upload are not left in DATA_DIR/backups');
+});
+
+test('an app switched out of backups is left out of the off-site set: no /data, no database dumps, no repository; back on, it is in again', async () => {
+  const prefs = await import('../server/services/appBackupPrefs.js');
+  const blog = appId('blog');
+  try {
+    assert.equal(prefs.appBackupEnabled(A), true, 'on by default');
+    prefs.setAppBackupEnabled(A, false);
+    prefs.setAppBackupEnabled(blog, false);
+    resetBucket();
+    configure({ encrypt: false });
+    const r = await sched.runS3Backup({ partSize: 64 * 1024, managedDbOps: ops(), at: new Date('2026-10-22T03:00:00.000Z') });
+    assert.deepEqual(objectsOf(r.set).map((k) => k.replace(/-[0-9a-f]{12}-\d{4}-\d{2}-\d{2}\.tar$/, '-<fp>.tar')),
+      ['data.tar.gz', 'manifest.json', 'repos/appcrane-repo-shop-<fp>.tar'], 'the excluded app\'s repository is not uploaded');
+    const manifest = JSON.parse(fake.objects.get(`nightly/${r.set}/manifest.json`).body);
+    assert.deepEqual(manifest.excluded_apps, ['blog', 's3-a']);
+    assert.equal(manifest.data.managed_db.databases, 0, 's3-a\'s two databases are not dumped');
+    const dataFile = join(ROOT, 'dl-excl.tar.gz');
+    writeFileSync(dataFile, fake.objects.get(`nightly/${r.set}/data.tar.gz`).body);
+    const members = execFileSync('tar', ['-tzf', dataFile]).toString().split('\n');
+    assert.ok(members.includes('deployhub.db'), 'the platform database is always in');
+    assert.ok(!members.some((m) => m.startsWith('apps/s3-a/')), 'no member of the excluded app');
+    assert.ok(!members.some((m) => m.startsWith('managed-db/')));
+
+    prefs.setAppBackupEnabled(A, true);
+    prefs.setAppBackupEnabled(blog, true);
+    resetBucket();
+    const again = await sched.runS3Backup({ partSize: 64 * 1024, managedDbOps: ops(), at: new Date('2026-10-23T03:00:00.000Z') });
+    const m2 = JSON.parse(fake.objects.get(`nightly/${again.set}/manifest.json`).body);
+    assert.deepEqual(m2.excluded_apps, []);
+    assert.equal(m2.data.managed_db.databases, 2);
+    assert.deepEqual(m2.artifacts.filter((a) => a.kind === 'repo').map((a) => a.slug).sort(), ['blog', 'shop']);
+  } finally {
+    db.prepare('DELETE FROM app_backup_prefs').run();
+    db.prepare('DELETE FROM apps WHERE id = ?').run(blog);
+    resetBucket();
+  }
 });
 
 test('Job Health records a failed run, without the secret in the error', async () => {

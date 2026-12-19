@@ -751,6 +751,24 @@ swap, so several apps bursting at once can still end in a kernel OOM kill.
 Coder, auto-patch and managed database containers get no guaranteed amount and
 are counted at their full cap.
 
+**Backups need an AppCrane Pro licence (v2.187.0).** Without a valid licence
+(a trial and the 14-day grace after expiry count as valid) the server takes no
+backups at all: the nightly local archive and the off-site upload are skipped,
+and "Back up now" (per app, local, off-site, MCP `appcrane_run_backup_now`) is
+refused with 402 `PRO_REQUIRED`. Job Health shows the two backup rows and the
+off-site copy check as disabled with the notice "Backups need an AppCrane Pro
+licence", not failing, and no failure mail is sent. Restoring, listing and
+downloading existing backups stay free, so a server whose licence lapses keeps
+its data. The saved configuration is kept and resumes once a licence is added
+in Settings → Security. Per app, "Include in backups" (on by default, owner or
+platform admin, `PUT /api/apps/<slug>/backup-settings`) leaves an app's /data,
+volumes, database dumps and repository out of both schedules and refuses its
+Back up now (409 `APP_EXCLUDED_FROM_BACKUPS`); deployhub.db and .env are always
+backed up, and the archives' manifests list the app in `excluded_apps`.
+Internal safety copies (pre-update snapshots,
+auto-patch database dumps, key-rotation and import backups) and the manual
+full-data export are not backups in this sense and never need a licence.
+
 Off-site backup has existed since v2.21.9 and is a no-op until a bucket and
 credentials are entered, which made it easy to believe there was no backup
 feature at all. These make the state answerable without opening Settings:
@@ -770,9 +788,9 @@ schedule that has never finished, are both `has_off_site_copy: false`.
 
 | Tool | What it does |
 |---|---|
-| `appcrane_get_backup_status` | Is off-site backup configured, enabled, and when did it last actually run? Never returns the secret |
+| `appcrane_get_backup_status` | Is off-site backup configured, enabled, licensed (`backups_licence`), and when did it last actually run? Never returns the secret |
 | `appcrane_set_backup_config` | Set bucket / region / prefix / endpoint / key / schedule. Refuses to enable an incomplete config |
-| `appcrane_run_backup_now` | Run it immediately to prove the credentials work, rather than finding out at 03:00 |
+| `appcrane_run_backup_now` | Run it immediately to prove the credentials work, rather than finding out at 03:00. Needs a licence (`code: PRO_REQUIRED` without one) |
 
 The off-site upload covers `deployhub.db`, `.env`, icons and appdata; the local
 nightly archive covers `deployhub.db` and `.env` only. Either one is a copy of

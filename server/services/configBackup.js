@@ -119,7 +119,7 @@ async function isRealDir(p) {
 }
 
 /** The members under DATA_DIR/apps that a data archive holds, plus their byte total. */
-async function collectAppTrees() {
+async function collectAppTrees(excludeSlugs = new Set()) {
   const appsDir = join(dataDir(), 'apps');
   const members = [];
   const skipped = [];
@@ -128,6 +128,7 @@ async function collectAppTrees() {
   if (!(await isRealDir(appsDir))) return { members, skipped, bytes, dataVolumes };
   for (const slug of (await readdir(appsDir)).sort()) {
     if (!SLUG_RE.test(slug)) { skipped.push(slug); continue; }
+    if (excludeSlugs.has(slug)) continue;
     const appDir = join(appsDir, slug);
     if (!(await isRealDir(appDir))) continue;
     for (const f of await readdir(appDir)) {
@@ -181,6 +182,10 @@ async function collectAppTrees() {
  *              local archive and the off-site set pass it (v2.145.0); see
  *              backupKeySeparation.js. importDataArchive then takes the key
  *              from this host or an admin-supplied recovery key.
+ *   excludeApps — [{ id, slug }] switched out of backups (appBackupPrefs.js,
+ *              v2.187.0): their icons, /data, volumes and managed-database
+ *              dumps are left out and the manifest lists them in
+ *              `excluded_apps`. deployhub.db and .env are always included.
  * @returns {{ path, file, bytes, manifest, warnings }}
  */
 export function exportDataArchive(opts = {}) {
@@ -195,6 +200,9 @@ async function writeDataArchive(opts) {
   const withManagedDb = opts.managedDb === undefined ? !platformOnly : Boolean(opts.managedDb);
   const version = opts.version || await craneVersion();
   const db = getDb();
+  const excluded = Array.isArray(opts.excludeApps) ? opts.excludeApps : [];
+  const excludeSlugs = new Set(excluded.map((a) => a.slug));
+  const excludeAppIds = new Set(excluded.map((a) => Number(a.id)));
   await ensureBackupsDir();
   const stage = await newWorkDir('data-export');
   try {
@@ -222,7 +230,7 @@ async function writeDataArchive(opts) {
     traceBackup('trees:start');
     const trees = platformOnly
       ? { members: [], skipped: [], bytes: 0, dataVolumes: 0 }
-      : await collectAppTrees();
+      : await collectAppTrees(excludeSlugs);
     traceBackup('trees:end');
 
     // Managed databases, dumped into the stage so tar packs them with the
@@ -231,7 +239,7 @@ async function writeDataArchive(opts) {
     if (withManagedDb) {
       traceBackup('managed-db:start');
       const { dumpAll } = await import('./managedDbBackup.js');
-      managedDb = await dumpAll(stage, { ops: opts.managedDbOps || null });
+      managedDb = await dumpAll(stage, { ops: opts.managedDbOps || null, excludeAppIds });
       traceBackup('managed-db:end');
     }
 
@@ -291,6 +299,7 @@ async function writeDataArchive(opts) {
         databases: managedDb.databases.map(({ engine, db_name, app_id, tenant, member, bytes }) => ({ engine, db_name, app_id, tenant, member, bytes })),
         failed: managedDb.failed,
       },
+      excluded_apps: [...excludeSlugs].sort(),
       repos_included: false,
       repo_set: repoSet,
       image_set: imageSet,

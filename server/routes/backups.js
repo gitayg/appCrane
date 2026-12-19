@@ -14,6 +14,8 @@ import { runWithAppStopped, envsForRestore, restoreStatus, describeSteps } from 
 import { logAudit } from '../middleware/audit.js';
 import { isPlatformAdmin } from '../utils/roles.js';
 import { isDiskFull, diskFullError, assertDataMounted } from '../services/appDataWrite.js';
+import { assertBackupsLicensed, backupsLicence } from '../services/backupLicence.js';
+import { appBackupEnabled, setAppBackupEnabled } from '../services/appBackupPrefs.js';
 
 const router = Router();
 const execFileAsync = promisify(execFile);
@@ -58,8 +60,14 @@ router.post('/:slug/backup/:env', requireAppUser, auditMiddleware('backup-create
   if (!['production', 'sandbox'].includes(env)) {
     throw new AppError('env must be production or sandbox', 400, 'INVALID_ENV');
   }
+  // v2.187.0: taking a backup needs a licence (402 PRO_REQUIRED); listing and
+  // restoring the backups that exist stay free (the routes below).
+  assertBackupsLicensed();
   const db = getDb();
   const app = req.appRow;
+  if (!appBackupEnabled(app.id, db)) {
+    throw new AppError(`${app.slug} is switched out of backups ("Include in backups" is off), so no backup is taken. An app owner or a platform admin can switch it back on on the app's Backups card or with PUT /api/apps/${app.slug}/backup-settings.`, 409, 'APP_EXCLUDED_FROM_BACKUPS');
+  }
   const dataDir = process.env.DATA_DIR || './data';
 
   const sourceDir = join(dataDir, 'apps', app.slug, env, 'shared', 'data');
@@ -157,7 +165,38 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
       const databases = databasesView(b.databases);
       return { ...b, databases, includes_database: databases.length > 0 };
     }),
+    // Whether "Back up now" can work on this server (v2.187.0).
+    backups_licence: backupsLicence(),
+    include_in_backups: appBackupEnabled(req.appRow.id),
   });
+});
+
+/**
+ * GET /api/apps/:slug/backup-settings - Whether the app is included in backups
+ * PUT /api/apps/:slug/backup-settings { include_in_backups } - owner or platform admin
+ *
+ * On by default (v2.187.0). Off leaves the app out of the scheduled local and
+ * off-site backups and refuses its "Back up now"; restoring existing backups
+ * is unaffected. Saving it needs no licence: it is a preference, and it takes
+ * effect whenever the server takes backups.
+ */
+router.get('/:slug/backup-settings', requireAppAccess, (req, res) => {
+  res.json({ include_in_backups: appBackupEnabled(req.appRow.id), backups_licence: backupsLicence() });
+});
+
+// requireAppAccess, not requireAppUser: the switch is a preference, not app
+// data, so a platform admin needs no app assignment to change it; anyone else
+// must be the owner (checked below).
+router.put('/:slug/backup-settings', requireAppAccess, (req, res) => {
+  const v = (req.body || {}).include_in_backups;
+  if (typeof v !== 'boolean') throw new AppError('include_in_backups must be true or false', 400, 'VALIDATION');
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
+    throw new AppError('Only the app owner or a platform admin can change whether this app is backed up', 403, 'FORBIDDEN');
+  }
+  const before = appBackupEnabled(req.appRow.id);
+  const after = setAppBackupEnabled(req.appRow.id, v, req.user.id);
+  if (before !== after) logAudit(req.user.id, req.appRow.id, 'backup-include-change', { from: before, to: after });
+  res.json({ include_in_backups: after, backups_licence: backupsLicence() });
 });
 
 /**

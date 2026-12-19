@@ -274,9 +274,11 @@ export async function dumpScope({ appId, tenant }, dir, base, { ops = null } = {
  * failure is returned (and logged) so the manifest says exactly which
  * database is missing.
  */
-export async function dumpAll(stageDir, { ops = null } = {}) {
+export async function dumpAll(stageDir, { ops = null, excludeAppIds = null } = {}) {
   const { mkdir } = await import('fs/promises');
-  const rows = getDb().prepare('SELECT * FROM managed_databases ORDER BY engine, db_name').all();
+  // excludeAppIds: apps switched out of backups (appBackupPrefs.js).
+  const rows = getDb().prepare('SELECT * FROM managed_databases ORDER BY engine, db_name').all()
+    .filter((r) => !excludeAppIds || !excludeAppIds.has(Number(r.app_id)));
   const databases = [];
   const failed = [];
   for (const row of rows) {

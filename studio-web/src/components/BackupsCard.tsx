@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { BackupsLicenceNotice, backupsBlocked, type BackupsLicence } from './pro/BackupsLicenceNotice'
 
 // Per-app backups for one environment (/api/apps/:slug/backups), with the
 // app's managed databases included since v2.102.0. Rendered inside
@@ -39,14 +40,18 @@ function fmtBytes(n: number) {
 
 export function BackupsCard({ slug, env, reload, onMsg }: Props) {
   const [backups, setBackups] = useState<Backup[] | null>(null)
+  const [licence, setLicence] = useState<BackupsLicence | null>(null)
+  // "Include in backups" (v2.187.0): on by default; owners and platform admins
+  // change it, and the server relays a refusal to anyone else.
+  const [included, setIncluded] = useState(true)
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState<Backup | null>(null)
   const [includeDb, setIncludeDb] = useState(true)
   const [phase, setPhase] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    adminApi.get<{ backups: Backup[] }>(`/api/apps/${slug}/backups`)
-      .then(r => setBackups(r.backups))
+    adminApi.get<{ backups: Backup[]; backups_licence?: BackupsLicence; include_in_backups?: boolean }>(`/api/apps/${slug}/backups`)
+      .then(r => { setBackups(r.backups); setLicence(r.backups_licence ?? null); setIncluded(r.include_in_backups !== false) })
       .catch(() => setBackups(null))
   }, [slug])
 
@@ -58,6 +63,19 @@ export function BackupsCard({ slug, env, reload, onMsg }: Props) {
       const r = await adminApi.post<{ message?: string }>(`/api/apps/${slug}/backup/${env}`, {})
       onMsg({ text: r.message || 'Backup created.', ok: true })
       load()
+    } catch (e) {
+      onMsg({ text: (e as Error).message, ok: false })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setInclude(next: boolean) {
+    setBusy(true)
+    try {
+      const r = await adminApi.put<{ include_in_backups: boolean }>(`/api/apps/${slug}/backup-settings`, { include_in_backups: next })
+      setIncluded(r.include_in_backups)
+      onMsg({ text: r.include_in_backups ? 'This app is included in backups again.' : 'This app is now left out of backups.', ok: true })
     } catch (e) {
       onMsg({ text: (e as Error).message, ok: false })
     } finally {
@@ -96,8 +114,21 @@ export function BackupsCard({ slug, env, reload, onMsg }: Props) {
     <div className="am-card">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <h3>Backups ({env})</h3>
-        <button className="btn btn-sm" disabled={busy} onClick={backupNow}>Back up now</button>
+        <button className="btn btn-sm" disabled={busy || backupsBlocked(licence) || !included} onClick={backupNow}
+          title={backupsBlocked(licence) ? 'Backups need an AppCrane Pro licence' : !included ? 'This app is left out of backups' : undefined}>Back up now</button>
       </div>
+      {/* No licence: no new backup can be taken; the ones below can still be restored. */}
+      <BackupsLicenceNotice licence={licence} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.8rem', marginBottom: 6 }}
+        title={backupsBlocked(licence) ? 'Backups need an AppCrane Pro licence' : undefined}>
+        <input type="checkbox" checked={included} disabled={busy || backupsBlocked(licence)} onChange={e => setInclude(e.target.checked)} />
+        Include in backups
+      </label>
+      {!included && (
+        <div style={{ fontSize: '.75rem', color: 'var(--yellow, #f59e0b)', marginBottom: 8 }}>
+          This app is excluded from backups: the nightly local and off-site backups leave out its /data, volumes, databases and repository, and Back up now is off. Existing backups can still be restored.
+        </div>
+      )}
       <div style={{ fontSize: '.75rem', color: 'var(--dim)', marginBottom: 8 }}>
         A backup holds this environment's /data and a dump of each managed database it uses. Taken on demand; there is no automatic expiry.
       </div>

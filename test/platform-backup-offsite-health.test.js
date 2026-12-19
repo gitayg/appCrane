@@ -17,6 +17,8 @@ process.env.LOG_LEVEL = 'error';
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { setBackupConfig } = await import('../server/services/backupScheduler.js');
