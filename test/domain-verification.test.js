@@ -21,6 +21,8 @@ delete process.env.CRANE_DOMAIN;
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// Outside sign-in and SCIM need a licence (v2.189.0); these tests use them, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const dv = await import('../server/services/domainVerification.js');
 const oidcRoutes = (await import('../server/routes/oidc.js')).default;

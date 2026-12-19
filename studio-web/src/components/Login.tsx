@@ -49,7 +49,9 @@ import { SSO_POPUP_PARAM, capturingMfaStep, tellOpenerFrame, type SsoMfaStep } f
  */
 const ssoBtnLayout = { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 } as const
 
-interface SsoCfg { enabled?: boolean; provider_name?: string; google?: boolean }
+// reason 'unlicensed' + help: a provider is saved but this server has no AppCrane
+// Pro licence, so SSO is off (server/services/ssoLicence.js, v2.189.0).
+interface SsoCfg { enabled?: boolean; provider_name?: string; google?: boolean; reason?: string; help?: string }
 
 type PopupState = 'idle' | 'waiting' | 'blocked' | 'failed' | 'timeout'
 // Second step of password or SSO sign-in (server/routes/mfa.js). The first step
@@ -371,6 +373,11 @@ export function Login() {
           {ssoOnly ? 'Single sign-on is required for this instance.' : 'Email or username and password.'}
         </p>
         {error && <div className="login-error">{error}</div>}
+        {!ssoOnly && !(oidc.enabled || saml.enabled) && (oidc.reason === 'unlicensed' || saml.reason === 'unlicensed') && (
+          <p role="note" style={{ color: 'var(--dim)', fontSize: '.82rem', margin: '0 0 14px', lineHeight: 1.45 }}>
+            {oidc.help || saml.help}
+          </p>
+        )}
 
         {plan.showPassword && (
           <>

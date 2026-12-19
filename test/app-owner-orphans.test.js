@@ -30,6 +30,8 @@ for (const lvl of ['warn', 'info', 'debug']) logger[lvl] = () => {};
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Outside sign-in and SCIM need a licence (v2.189.0); these tests use them, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');

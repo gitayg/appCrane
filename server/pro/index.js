@@ -13,12 +13,16 @@ import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence
 // licence's own `features` list is not consulted). Since v2.187.0 that is
 // backups: scheduled and on-demand backups stop without a licence, while
 // restoring, downloading and listing existing backups stay free
-// (services/backupLicence.js). The licence also lifts the app limit (at most
+// (services/backupLicence.js). Since v2.189.0 also 'sso': sign-in through an
+// outside identity provider (OIDC, the Google/Microsoft/Okta presets, SAML)
+// and SCIM provisioning; AppCrane's own sign-in (password + two-factor, API
+// keys, forward_auth in front of apps) stays free (services/ssoLicence.js).
+// The licence also lifts the app limit (at most
 // FREE_APP_LIMIT apps without one, services/appLimit.js); this file verifies
 // and reports it.
 
-export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups']);
-export const LICENSED_FEATURES = Object.freeze(['backups']);
+export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso']);
+export const LICENSED_FEATURES = Object.freeze(['backups', 'sso']);
 export const LICENCE_SETTING = 'pro_licence';
 export const CONTACT_URL = 'https://appcrane.dev/contact.html';
 export const LICENCE_REQUEST_URL = `${CONTACT_URL}#pro-licence`;
@@ -137,6 +141,7 @@ export function has(feature) {
 
 export const REQUIRED_MESSAGES = Object.freeze({
   backups: 'Backups need an AppCrane Pro licence. This server has no valid licence, so it takes no scheduled or on-demand backups. Restoring, downloading and listing existing backups stay free.',
+  sso: 'Single sign-on needs an AppCrane Pro licence. This server has no valid licence, so sign-in through an outside identity provider (OIDC, Google, Microsoft, Okta, SAML) and SCIM provisioning are off. Saved settings are kept and work again once a licence is added. AppCrane\'s own sign-in (password and two-factor, API keys, and the sign-in in front of every app) stays free.',
 });
 
 export function requirePro(feature) {

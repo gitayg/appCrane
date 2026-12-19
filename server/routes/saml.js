@@ -8,7 +8,8 @@ import { getDb } from '../db.js';
 import { encrypt, decrypt, generateSessionToken, hashApiKey } from '../services/encryption.js';
 import { requireAuth, requirePlatformAdmin } from '../middleware/auth.js';
 import { setSessionCookie, readCookie } from '../utils/sessionCookie.js';
-import { readBrowserBinding, ensureBrowserBinding, browserMismatch, issueSsoHandoff } from './oidc.js';
+import { readBrowserBinding, ensureBrowserBinding, browserMismatch, issueSsoHandoff, requireSsoLicence, refuseUnlicensedSignIn } from './oidc.js';
+import { ssoLicensed, ssoLicence, assertSsoLicensed, SSO_SIGNIN_HELP } from '../services/ssoLicence.js';
 import { safeRedirectTarget } from '../utils/safeRedirect.js';
 import { POPUP_MODE, requestedMode, makePopupRelayState, isPopupRelayState, sendPopupComplete, sendPopupFailed, loginErrorCode } from '../utils/ssoPopup.js';
 import { ssoLoginMfaStep } from '../services/ssoMfa.js';
@@ -117,6 +118,10 @@ function upsertSetting(db, key, value, adminId) {
  */
 router.get('/config', (req, res) => {
   const cfg = getSamlConfig();
+  // Without a licence the button is hidden (services/ssoLicence.js).
+  if (!ssoLicensed()) {
+    return res.json({ enabled: false, provider_name: cfg.provider_name, ...(cfg.enabled && { reason: 'unlicensed', help: SSO_SIGNIN_HELP }) });
+  }
   res.json({ enabled: cfg.enabled, provider_name: cfg.provider_name });
 });
 
@@ -131,13 +136,14 @@ router.get('/admin-config', requireAuth, requirePlatformAdmin, (req, res) => {
     idp_cert_set:   cfg.idp_cert_set,
     provider_name:  cfg.provider_name,
     auto_provision: cfg.auto_provision,
+    sso_licence:    ssoLicence(),
   });
 });
 
 /**
  * PUT /api/auth/saml/config — admin: save SAML settings
  */
-router.put('/config', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
+router.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requireStepUp('security_settings'), (req, res) => {
   const { enabled, idp_sso_url, idp_cert, provider_name, auto_provision } = req.body || {};
   const db = getDb();
   const save = (k, v) => upsertSetting(db, k, v, req.user.id);
@@ -175,6 +181,10 @@ router.get('/metadata', (req, res) => {
  * GET /api/auth/saml/start — redirect user to Okta
  */
 router.get('/start', async (req, res) => {
+  if (!ssoLicensed()) {
+    auditLogin(null, 'failed', { method: 'saml', reason: 'unlicensed', ip: req.ip }, { dedupeKey: `sso-unlicensed:saml:${req.ip}` });
+    return refuseUnlicensedSignIn(res, { popup: requestedMode(req.query) === POPUP_MODE, base: craneBaseUrl(), param: 'saml_error' });
+  }
   const cfg = getSamlConfig();
   if (!cfg.enabled || !cfg.idp_sso_url || !cfg.idp_cert) {
     return res.status(400).send('SAML not configured');
@@ -208,6 +218,7 @@ router.get('/start', async (req, res) => {
  * step-up request; the signed response's InResponseTo finds it again.
  */
 export async function startSamlStepUp(req, res, request) {
+  assertSsoLicensed();
   const cfg = getSamlConfig();
   if (!cfg.enabled || !cfg.idp_sso_url || !cfg.idp_cert) throw new Error('SAML not configured');
   const binding = ensureBrowserBinding(req, res, SAML_BIND_COOKIE);
@@ -231,6 +242,11 @@ router.post('/callback', async (req, res) => {
   // genuine RelayState counts here; the success path below still requires a
   // fresh one. See ssoPopup.js.
   const popupFailing = isPopupRelayState(req.body?.RelayState, { allowExpired: true });
+  // No response is validated and no account is looked up without a licence.
+  if (!ssoLicensed()) {
+    auditLogin(null, 'failed', { method: 'saml', reason: 'unlicensed', ip: req.ip }, { dedupeKey: `sso-unlicensed:saml:${req.ip}` });
+    return refuseUnlicensedSignIn(res, { popup: popupFailing, base, param: 'saml_error' });
+  }
   try {
     const cfg = getSamlConfig();
     if (!cfg.enabled) throw new Error('SAML not enabled');

@@ -3,7 +3,7 @@
 // service that enforces it, so the report shows the effective value (defaults
 // and clamping applied), not the raw setting row.
 
-import { isSsoOnly, ssoProviderConfigured, ssoRequired } from '../../authPolicy.js';
+import { isSsoOnly, ssoProviderConfigured, ssoProviderSaved, ssoRequired } from '../../authPolicy.js';
 import { requiredLevel } from '../../mfa.js';
 import { readPolicy as sessionPolicy } from '../../sessionPolicy.js';
 import { readPolicy as signinPolicy } from '../../signinRisk/config.js';
@@ -15,6 +15,8 @@ const mins = (n) => (n % 60 === 0 ? `${n / 60} h` : `${n} min`);
 
 export function identitySection(db) {
   const provider = ssoProviderConfigured(db);
+  // Saved but off: outside sign-in needs a licence (v2.189.0, services/ssoLicence.js).
+  const savedUnlicensed = !provider && ssoProviderSaved(db);
   const required = ssoRequired(db);
   const level = requiredLevel(db);
   const admins = db.prepare(`SELECT u.id, COALESCE(u.kind, 'human') AS kind,
@@ -30,7 +32,7 @@ export function identitySection(db) {
   return [
     item({
       id: 'identity.sso_provider', label: 'Single sign-on provider', source: 'authPolicy.ssoProviderConfigured',
-      value: provider ? 'configured (OIDC or SAML enabled)' : 'none configured', status: provider ? 'ok' : 'attention',
+      value: provider ? 'configured (OIDC or SAML enabled)' : savedUnlicensed ? 'saved, but off: this server has no valid AppCrane Pro licence' : 'none configured', status: provider ? 'ok' : 'attention',
       detail: provider ? null : 'People sign in with an AppCrane password.',
     }),
     item({

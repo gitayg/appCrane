@@ -35,6 +35,8 @@ const { requireAuth } = await import('../server/middleware/auth.js');
 const { SAML } = await import('@node-saml/node-saml');
 
 initDb();
+// Outside sign-in and SCIM need a licence (v2.189.0); these tests use them, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const setSetting = (k, v) => db.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
 

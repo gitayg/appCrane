@@ -21,6 +21,7 @@ export const SSO_ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   expired: 'The sign-in took too long.',
   unavailable: 'The identity provider could not be reached.',
   failed: 'Sign-in could not be completed.',
+  unlicensed: 'Single sign-on needs an AppCrane Pro licence, and this server has none. Sign in with your AppCrane password and two-factor code. No AppCrane password yet? Ask a platform admin to set one, or use "Have an API key?" on the sign-in page to set one.',
   step_up_wrong_account: 'You confirmed with a different account than the one signed in. Use your own account.',
   step_up_not_fresh: 'The identity provider did not ask you to sign in again, so this could not confirm it is you. Try again.',
   step_up_expired: 'The confirmation took too long. Start again.',

@@ -39,6 +39,7 @@ import { afterOwnershipWrite } from '../services/appOwnership.js';
 import { revokeAllGrantsForUser } from '../services/oauthStore.js';
 import { revokeAllDevices } from '../services/trustedDevices.js';
 import log from '../utils/logger.js';
+import { ssoLicensed, ssoLicence, assertSsoLicensed, SSO_LICENCE_NOTICE } from '../services/ssoLicence.js';
 
 const router = Router();
 
@@ -101,6 +102,15 @@ function requireScimToken(req, res, next) {
   if (!row || !timingSafeEqual(storedHash, tokenHash)) {
     return res.status(401).json(scimError(401, 'Invalid SCIM token'));
   }
+  // SCIM is provisioning from an outside identity provider: licensed since
+  // v2.189.0 (services/ssoLicence.js). Users and groups it already wrote stay.
+  if (!ssoLicensed()) return res.status(402).json(scimError(402, SSO_LICENCE_NOTICE));
+  next();
+}
+
+/** Admin writes without a licence: 402 PRO_REQUIRED before the step-up. */
+function requireSsoLicence(_req, _res, next) {
+  assertSsoLicensed();
   next();
 }
 
@@ -1009,7 +1019,7 @@ export const scimAdminRouter = Router();
  * POST /api/auth/scim/token — generate a new SCIM bearer token (admin only)
  * Returns the plaintext token ONCE — it is never stored.
  */
-scimAdminRouter.post('/token', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
+scimAdminRouter.post('/token', requireAuth, requirePlatformAdmin, requireSsoLicence, requireStepUp('security_settings'), (req, res) => {
   const db    = getDb();
   const token = generateApiKey('scim');
   const hash  = hashApiKey(token);
@@ -1027,7 +1037,7 @@ scimAdminRouter.post('/token', requireAuth, requirePlatformAdmin, requireStepUp(
 /**
  * PUT /api/auth/scim/config — enable/disable SCIM (admin only)
  */
-scimAdminRouter.put('/config', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
+scimAdminRouter.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requireStepUp('security_settings'), (req, res) => {
   const { enabled } = req.body || {};
   const db = getDb();
   db.prepare(`INSERT INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, datetime('now'))
@@ -1046,6 +1056,7 @@ scimAdminRouter.get('/config', requireAuth, requirePlatformAdmin, (req, res) => 
   res.json({
     enabled:          cfg.scim_enabled === '1',
     token_created_at: cfg.scim_token_created_at || null,
+    sso_licence:      ssoLicence(),
     base_url:         (process.env.CRANE_DOMAIN ? 'https://' + process.env.CRANE_DOMAIN : 'http://localhost:' + (process.env.PORT || 5001)) + '/api/scim/v2',
   });
 });
@@ -1089,6 +1100,9 @@ scimAdminRouter.get('/groups', requireAuth, requirePlatformAdmin, (req, res) => 
  * SCIM bearer token cannot reach this route — it requires an authenticated
  * platform_admin session — which is what stops "rename a group in Okta" from
  * being a route to production env vars.
+ *
+ * Not licence-gated (v2.189.0): it decides what AppCrane grants, and a platform
+ * admin must always be able to take a group's access away.
  */
 scimAdminRouter.put('/groups/:id/apps', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
   const db    = getDb();

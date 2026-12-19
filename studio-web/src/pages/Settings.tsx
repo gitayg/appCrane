@@ -60,6 +60,7 @@ import { SignupRequestsCard } from '../components/sso/SignupRequestsCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { ImageTrustPolicyCard } from '../components/imageTrust/ImageTrustPolicyCard'
 import { TableScroll } from '../components/TableScroll'
+import { SsoLicenceNotice, ssoBlocked, type SsoLicence } from '../components/pro/SsoLicenceNotice'
 
 function SecurityTab() {
   const [certFile, setCertFile] = useState('')
@@ -89,6 +90,10 @@ function SecurityTab() {
     idp_cert_set: false, auto_provision: false,
   })
   const [samlCert, setSamlCert] = useState('')
+  // v2.189.0: outside sign-in (OIDC, SAML, SCIM) needs a licence; the admin
+  // payloads carry sso_licence (server/services/ssoLicence.js).
+  const [ssoLicence, setSsoLicence] = useState<SsoLicence | null>(null)
+  const ssoOff = ssoBlocked(ssoLicence)
   const [samlSaved, flashSamlSaved] = useFlash()
 
   const [catalogEnabled, setCatalogEnabled] = useState(true)
@@ -116,8 +121,9 @@ function SecurityTab() {
     adminApi.get<{ value?: string }>('/api/settings/tls_cert_file').then(r => { if (r?.value) setCertFile(r.value) }).catch(() => {})
     adminApi.get<{ value?: string }>('/api/settings/tls_key_file').then(r => { if (r?.value) setKeyFile(r.value) }).catch(() => {})
     adminApi.get<typeof tlsCheck>('/api/server/tls-check').then(setTlsCheck).catch(() => {})
-    adminApi.get<typeof oidc & { client_secret_set: boolean }>('/api/auth/oidc/admin-config').then(r => {
+    adminApi.get<typeof oidc & { client_secret_set: boolean; sso_licence?: SsoLicence }>('/api/auth/oidc/admin-config').then(r => {
       if (r) setOidc({ enabled: r.enabled, provider_name: r.provider_name, discovery_url: r.discovery_url, client_id: r.client_id, client_secret_set: r.client_secret_set, auto_provision: r.auto_provision, allowed_domains: r.allowed_domains ?? '', redirect_uri: r.redirect_uri ?? '' })
+      if (r?.sso_licence) setSsoLicence(r.sso_licence)
     }).catch(() => {})
     adminApi.get<typeof saml>('/api/auth/saml/admin-config').then(r => {
       if (r) setSaml({ enabled: r.enabled, provider_name: r.provider_name, idp_sso_url: r.idp_sso_url, idp_cert_set: r.idp_cert_set, auto_provision: r.auto_provision })
@@ -298,8 +304,9 @@ function SecurityTab() {
       <div className="setting-card">
         <h3>OIDC / SSO</h3>
         <p>Configure OpenID Connect single sign-on for your users, or let people sign in and sign up with Google.</p>
+        <SsoLicenceNotice licence={ssoLicence} />
         <div style={{ ...fieldWrap, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <button className="btn" onClick={() => setOidc(v => ({
+          <button className="btn" disabled={ssoOff} onClick={() => setOidc(v => ({
             ...v, enabled: true, provider_name: 'Google', auto_provision: true,
             discovery_url: 'https://accounts.google.com/.well-known/openid-configuration',
           }))}>Set up Google sign-in</button>
@@ -321,7 +328,7 @@ function SecurityTab() {
           </div>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <input type="checkbox" id="oidc-enabled" checked={oidc.enabled} onChange={e => setOidc(v => ({ ...v, enabled: e.target.checked }))} />
+          <input type="checkbox" id="oidc-enabled" disabled={ssoOff} checked={oidc.enabled} onChange={e => setOidc(v => ({ ...v, enabled: e.target.checked }))} />
           <label htmlFor="oidc-enabled" style={{ fontSize: '.85rem' }}>Enable SSO login</label>
         </div>
         <div style={fieldWrap}>
@@ -364,8 +371,8 @@ function SecurityTab() {
           </div>
         )}
         <div className="save-row">
-          <button className="btn" onClick={testOidc}>Test Connection</button>
-          <button className="btn btn-accent" onClick={saveOidc}>Save</button>
+          <button className="btn" disabled={ssoOff} onClick={testOidc}>Test Connection</button>
+          <button className="btn btn-accent" disabled={ssoOff} onClick={saveOidc}>Save</button>
           {oidcSaved && <span className="saved-msg">Saved ✓</span>}
           {oidcError && <span style={{ fontSize: '.82rem', color: 'var(--red)' }}>{oidcError}</span>}
           {oidcTest && (
@@ -384,8 +391,9 @@ function SecurityTab() {
           Configure SAML single sign-on. SP metadata available at{' '}
           <a href="/api/auth/saml/metadata" target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>/api/auth/saml/metadata</a>.
         </p>
+        <SsoLicenceNotice licence={ssoLicence} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <input type="checkbox" id="saml-enabled" checked={saml.enabled} onChange={e => setSaml(v => ({ ...v, enabled: e.target.checked }))} />
+          <input type="checkbox" id="saml-enabled" disabled={ssoOff} checked={saml.enabled} onChange={e => setSaml(v => ({ ...v, enabled: e.target.checked }))} />
           <label htmlFor="saml-enabled" style={{ fontSize: '.85rem' }}>Enable SAML login</label>
         </div>
         <div style={fieldWrap}>
@@ -410,7 +418,7 @@ function SecurityTab() {
           <label htmlFor="saml-provision" style={{ fontSize: '.85rem' }}>Auto-provision new users</label>
         </div>
         <div className="save-row">
-          <button className="btn btn-accent" onClick={saveSaml}>Save</button>
+          <button className="btn btn-accent" disabled={ssoOff} onClick={saveSaml}>Save</button>
           {samlSaved && <span className="saved-msg">Saved ✓</span>}
         </div>
       </div>
@@ -442,6 +450,8 @@ function SecurityTab() {
         <div style={{ fontSize: '.82rem', color: 'var(--dim)', marginBottom: 8 }}>
           {!ssoOnly
             ? 'Off: password sign-in is allowed.'
+            : ssoOff
+              ? 'No effect: single sign-on is off without an AppCrane Pro licence, so password sign-in works.'
             : (oidc.enabled || saml.enabled)
               ? 'In force: only SSO sign-in is accepted.'
               : 'No effect yet: no SSO provider is enabled, so password sign-in still works. It takes effect when OIDC or SAML is turned on.'}
@@ -555,8 +565,9 @@ function SecurityTab() {
       <div className="setting-card">
         <h3>SCIM Provisioning</h3>
         <p>Automate user provisioning and de-provisioning via SCIM 2.0.</p>
+        <SsoLicenceNotice licence={ssoLicence} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-          <input type="checkbox" id="scim-enabled" checked={scim.enabled} onChange={e => setScim(v => ({ ...v, enabled: e.target.checked }))} />
+          <input type="checkbox" id="scim-enabled" disabled={ssoOff} checked={scim.enabled} onChange={e => setScim(v => ({ ...v, enabled: e.target.checked }))} />
           <label htmlFor="scim-enabled" style={{ fontSize: '.85rem' }}>Enable SCIM provisioning</label>
         </div>
         {scim.base_url && (
@@ -584,8 +595,8 @@ function SecurityTab() {
           </div>
         )}
         <div className="save-row">
-          <button className="btn btn-accent" onClick={saveScim}>Save</button>
-          <button className="btn" onClick={generateScimToken}>Generate New Token</button>
+          <button className="btn btn-accent" disabled={ssoOff} onClick={saveScim}>Save</button>
+          <button className="btn" disabled={ssoOff} onClick={generateScimToken}>Generate New Token</button>
           {scimSaved && <span className="saved-msg">Saved ✓</span>}
         </div>
 
