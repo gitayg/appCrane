@@ -1,5 +1,9 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requirePlatformAdmin } from '../middleware/auth.js';
+import { logAudit } from '../middleware/audit.js';
+import { AppError } from '../utils/errors.js';
+import { getDb } from '../db.js';
+import { autoRegisterMode, setAutoRegisterMode, MODES as AUTO_REGISTER_MODES, SETTING_KEY as AUTO_REGISTER_KEY } from '../services/crewAutoRegister.js';
 import {
   roster, crewLog, registerAgent, removeAgent, decideConnection,
   blockAgent, listBlocks, unblock, assertCrewCaller,
@@ -43,6 +47,26 @@ router.use(requireAuth);
 // any channel, the dashboard included (services/crew.js assertCrewCaller).
 router.use((req, _res, next) => {
   try { assertCrewCaller(req.user, 'dashboard'); next(); } catch (e) { next(e); }
+});
+
+// v2.185.0: automatic registration on MCP connect (services/crewAutoRegister.js).
+// Everyone may read it (the Crew page says whether their agents appear on their
+// own); only a platform admin changes it. Not a protected setting: it decides
+// what the roster says about people, and grants no access to anything.
+router.get('/settings', (req, res) => {
+  res.json({ auto_register: autoRegisterMode(getDb()), modes: AUTO_REGISTER_MODES });
+});
+
+router.put('/settings', requirePlatformAdmin, (req, res) => {
+  const mode = (req.body || {}).auto_register;
+  if (!AUTO_REGISTER_MODES.includes(mode)) {
+    throw new AppError(`auto_register must be one of ${AUTO_REGISTER_MODES.join(', ')}`, 400, 'VALIDATION');
+  }
+  const db = getDb();
+  const from = autoRegisterMode(db);
+  setAutoRegisterMode(db, mode);
+  if (from !== mode) logAudit(req.user.id, null, 'settings.crew-auto-register', { key: AUTO_REGISTER_KEY, from, to: mode }, 'human');
+  res.json({ auto_register: mode, modes: AUTO_REGISTER_MODES });
 });
 
 router.get('/roster', (req, res) => {
