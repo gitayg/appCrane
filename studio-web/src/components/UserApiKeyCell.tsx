@@ -9,7 +9,7 @@ interface Props {
 
 // Users page: when a user's API key expires, and an admin Rotate
 // (POST /api/users/:id/regenerate-key). Platform admins' keys are rotated by
-// their owner (Settings > Account) or `crane regenerate-key` on the server.
+// their owner (Your account (/account)) or `crane regenerate-key` on the server.
 // Accounts start with no key (has_api_key 0): the same call issues a first one
 // and, unlike a rotation, leaves the user signed in.
 export function UserApiKeyCell({ user, onRotated }: Props) {

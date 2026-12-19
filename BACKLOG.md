@@ -29,8 +29,12 @@ Pro: our hardware cost + 20% + $1 per app per month, everything billed by use:
 - backups on by default, the owner can turn them off per app; stored backup
   space billed (~$0.018 per GB-month);
 - sleep time set by the owner (minimum 15 minutes, default 1 day);
-- a monthly spending limit per owner, so a leak is not a surprise bill;
+- a monthly spending limit per owner (default $25), so a leak is not a surprise bill;
 - prepaid credit top-ups keep card fees off small invoices.
+Unlimited: our hardware cost + 15% + $2 per app per month, billed by use like
+Pro, with a higher per-app ceiling (about the whole server minus the system
+reserve, so it needs a bigger or second host) and a spending limit default of
+$50.
 
 **What it needs.**
 1. Per-plan sleep timing: idle reclaim counts whole days (`inactive_days`,

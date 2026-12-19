@@ -8,7 +8,8 @@ import { WhatsNewModal, type WhatsNewChange } from './WhatsNewModal'
 import { useAppTabs } from './AppTabsContext'
 import { CredentialAlertBanner } from './CredentialAlertBanner'
 import { ViewAsBanner } from './ViewAsBanner'
-import { ViewAsControl } from './ViewAsControl'
+import { AccountMenu, type AccountUser } from './account/AccountMenu'
+import { useViewAsOptions } from './ViewAsControl'
 import { useTaskCount } from './tasks/useTaskCount'
 import { UpdateBlockedDialog } from './UpdateBlockedDialog'
 import { LastUpdateNotice } from './LastUpdateNotice'
@@ -184,7 +185,9 @@ export function Layout({ children, subItems, activeSub }: Props) {
   const appsLimit = useAppsLimit()
   const licensed = appsLimit?.source === 'licence' || appsLimit?.source === 'trial'
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
-  const [userName, setUserName] = useState('')
+  // The signed-in person, for the account button (top right).
+  const [account, setAccount] = useState<AccountUser | null>(null)
+  const viewAs = useViewAsOptions()
   // v2.5.9: AppCrane version + update info is platform_admin-only. We
   // capture role here from /api/auth/me and gate every version-related
   // render on it; non-platform-admins never see the pill or the badge.
@@ -241,15 +244,12 @@ export function Layout({ children, subItems, activeSub }: Props) {
 
   useEffect(() => {
     if (!isAuthed) return
-    adminApi.get<{ user: { name: string; email?: string; role: string; can_create_apps?: boolean } }>('/api/auth/me')
+    adminApi.get<{ user: { name: string; email?: string; role: string; can_create_apps?: boolean; avatar_url?: string | null } }>('/api/auth/me')
       .then(d => {
-        // v2.7.16: show "email (humanized role)" in the topbar, e.g.
-        // "maintainer@example.com (platform admin)". Falls back to name if
-        // the user has no email; omits the parens when role is empty.
+        // v2.188.0: name, e-mail and role are shown in the account menu (top
+        // right) instead of an "email (role)" line in the sidebar footer.
         const role = d.user.role || ''
-        const roleLabel = role.replace(/_/g, ' ')
-        const who = d.user.email || d.user.name || ''
-        setUserName(who ? (roleLabel ? `${who} (${roleLabel})` : who) : '')
+        setAccount({ name: d.user.name, email: d.user.email, role, avatar_url: d.user.avatar_url || null })
         setUserRole(role)
         setCanCreate(role === 'platform_admin' || d.user.can_create_apps === true)
       })
@@ -734,7 +734,10 @@ export function Layout({ children, subItems, activeSub }: Props) {
         <a href="/dashboard" style={{ fontWeight: 700, fontSize: '1.05rem', textDecoration: 'none', color: 'var(--text)' }}>
           App<span style={{ color: 'var(--accent)' }}>Crane</span>
         </a>
-        <button className="hamburger" onClick={() => setMobileOpen(o => !o)} aria-label="Menu" aria-expanded={mobileOpen} aria-controls="mainSidebar">&#9776;</button>
+        <div className="mobile-topbar-actions">
+          <AccountMenu user={account} theme={theme} onToggleTheme={toggleTheme} onSignOut={signOut} viewAs={viewAs} />
+          <button className="hamburger" onClick={() => setMobileOpen(o => !o)} aria-label="Menu" aria-expanded={mobileOpen} aria-controls="mainSidebar">&#9776;</button>
+        </div>
       </div>
 
       {/* Overlay */}
@@ -934,9 +937,9 @@ export function Layout({ children, subItems, activeSub }: Props) {
           {gatedNav.filter(p => BOTTOM_NAV.has(p.id)).map(renderNavItem)}
         </nav>
 
-        {/* Footer — user + sign out (moved here from the topbar in v2.14.3). */}
+        {/* Footer — notifications and the pin. Who you are, View as..., the
+            theme and Sign out moved to the account menu (top right) in v2.188.0. */}
         <div className="sidebar-footer">
-          {!collapsed && userName && <div className="sidebar-user" title={userName}>{userName}</div>}
           <div className="sidebar-footer-row">
             {/* v2.21.0: notifications live here now (moved from the topbar),
                 owner-scoped — only shown to owners, only about their apps. */}
@@ -963,13 +966,6 @@ export function Layout({ children, subItems, activeSub }: Props) {
                 </div>
               </div>
             )}
-            {!collapsed && <ViewAsControl className="theme-btn" />}
-            <button className="sidebar-signout" onClick={signOut} title="Sign out" aria-label="Sign out">
-              {collapsed ? '⎋' : 'Sign out'}
-            </button>
-            <button className="theme-btn" onClick={toggleTheme} title="Toggle theme">
-              {theme === 'dark' ? '☀' : '🌙'}
-            </button>
             <button
               className="sidebar-collapse-btn"
               onClick={togglePin}
@@ -998,6 +994,11 @@ export function Layout({ children, subItems, activeSub }: Props) {
 
       {/* Page content */}
       <main className={`admin-content${pinned ? '' : ' collapsed'}`}>
+        {/* Desktop top bar: the account button, top right. Below 900px it sits
+            in the mobile top bar instead (one of the two is shown). */}
+        <div className="content-topbar">
+          <AccountMenu user={account} theme={theme} onToggleTheme={toggleTheme} onSignOut={signOut} viewAs={viewAs} />
+        </div>
         <ViewAsBanner />
         <CredentialAlertBanner />
         <Suspense fallback={null}>{children}</Suspense>

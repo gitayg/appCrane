@@ -214,8 +214,8 @@ export function coderGaps(app, user) {
       title: "You haven't connected a Claude account",
       detail: "The coder runs on your own Claude subscription, this app's stored credentials, or a platform-wide "
         + 'key. None of them is set up for you.',
-      fix: 'Run `claude setup-token` and save the token in Settings → Account — or ask a platform admin to set a platform key.',
-      href: '/settings#account',
+      fix: 'Run `claude setup-token` and save the token in Your account (/account) — or ask a platform admin to set a platform key.',
+      href: '/account',
     });
   }
 

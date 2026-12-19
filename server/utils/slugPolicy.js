@@ -21,7 +21,7 @@ export const PLATFORM_PATHS = [
   'login-legacy', 'mcp', 'my-requests', 'oauth', 'portal', 'public', 'raiseme', 'requests', 'settings',
   'events', 'skills', 'studio', 'surveys', 'tasks', 'users-page', 'adopt', 'intake', 'access-reviews',
   'audit-integrity', 'owner-transfers', 'governance', 'ownership', '__appcrane', 'step-up', 'capability-approvals', 'it-setup', 'reconcile',
-  'needs-attention',
+  'needs-attention', 'account',
 ];
 
 /**

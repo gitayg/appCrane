@@ -375,10 +375,88 @@ body.resizing-sidebar .admin-sidebar, body.resizing-sidebar .admin-content { tra
   line-height: 1;
 }
 
+/* ── Account menu (v2.188.0) ─────────────────────── */
+/* Desktop: a slim bar over the page with the account button at its right.
+   Below 900px it is hidden and the button sits in .mobile-topbar instead. */
+.content-topbar {
+  display: flex; align-items: center; justify-content: flex-end;
+  height: 52px; padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+.mobile-topbar-actions { display: flex; align-items: center; gap: 4px; }
+.account-menu { position: relative; display: inline-flex; }
+.account-menu button.account-btn,
+.account-menu button.account-btn:hover:not(:disabled) {
+  background: none; border: none; padding: 2px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.account-menu button.account-btn:hover .account-avatar,
+.account-menu button.account-btn[aria-expanded="true"] .account-avatar { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+.account-menu button.account-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account-avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  border-radius: 50%; object-fit: cover; overflow: hidden;
+  background: var(--accent); color: #fff; font-weight: 600; letter-spacing: 0; line-height: 1;
+  user-select: none;
+}
+.account-dropdown, .account-viewas {
+  position: fixed; z-index: 1000;
+  width: 280px; max-width: calc(100vw - 16px);
+}
+.account-dropdown {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.35); padding: 6px 0;
+  max-height: calc(100dvh - 72px); overflow-y: auto;
+}
+.account-dropdown-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px 8px; }
+.account-dropdown-who { min-width: 0; }
+.account-dropdown-name { font-weight: 600; font-size: .9rem; color: var(--text); }
+.account-dropdown-email { font-size: .8rem; color: var(--dim); overflow-wrap: anywhere; }
+.account-dropdown-role {
+  display: inline-block; margin-top: 5px; padding: 1px 8px; border-radius: 99px;
+  border: 1px solid var(--border); color: var(--dim); font-size: .72rem;
+}
+.account-dropdown-sep { height: 1px; background: var(--border); margin: 6px 0; }
+.account-dropdown button.account-dropdown-item,
+.account-dropdown button.account-dropdown-item:hover:not(:disabled) {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 38px; padding: 8px 14px;
+  background: none; border: none; border-radius: 0; text-align: left;
+  color: var(--text); font-size: .86rem; cursor: pointer;
+}
+.account-dropdown button.account-dropdown-item:hover:not(:disabled),
+.account-dropdown button.account-dropdown-item:focus { background: var(--surface2); outline: none; }
+.account-dropdown button.account-dropdown-item:focus-visible { box-shadow: inset 2px 0 0 var(--accent); }
+.account-dropdown-hint { color: var(--dim); font-size: .85rem; }
+
+/* ── Your account page ───────────────────────────── */
+.account-page { max-width: 900px; }
+.account-page-title { margin-bottom: 8px; }
+.account-page .setting-card a { color: var(--accent); }
+.account-page-nav { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 20px; font-size: .85rem; }
+.account-page-nav a { color: var(--dim); text-decoration: none; }
+.account-page-nav a:hover { color: var(--text); text-decoration: underline; }
+.account-page section { scroll-margin-top: 72px; }
+.account-section-title {
+  font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .5px;
+  color: var(--dim); margin: 24px 0 10px;
+}
+.account-page section:first-of-type .account-section-title { margin-top: 0; }
+.account-profile { display: flex; align-items: flex-start; gap: 20px; }
+.account-profile-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; font-size: .88rem; margin: 0; }
+.account-profile-facts dt { color: var(--dim); }
+.account-profile-facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .account-profile { flex-direction: column; gap: 12px; }
+  .account-profile-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .account-profile-facts dd { margin-bottom: 8px; }
+}
+
 /* 900px: NARROW_QUERY in components/Layout.tsx and responsive.css use the same number. */
 @media (max-width: 900px) {
   .admin-layout { flex-direction: column; }
   .mobile-topbar { display: flex; }
+  .content-topbar { display: none; }
   .admin-sidebar {
     transform: translateX(-100%);
     transition: transform .22s ease;
@@ -1289,7 +1367,8 @@ textarea:focus { border-color: var(--accent); }
 
 /* ── Persistent multi-app tabs (v2.15.0) — overlays the content area ── */
 .persistent-app-tabs {
-  position: fixed; top: 0; left: var(--content-left, 220px); right: 0; bottom: 0;
+  /* top: below .content-topbar (52px + its border), whose account button stays reachable. */
+  position: fixed; top: 53px; left: var(--content-left, 220px); right: 0; bottom: 0;
   flex-direction: column; background: var(--bg, #0e0e0e); z-index: 5;
 }
 .app-tabs { display: flex; flex-direction: column; height: 100%; min-height: 0; }

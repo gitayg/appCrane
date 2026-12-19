@@ -120,7 +120,7 @@ function day(sqliteTs) {
   return (sqliteToIso(sqliteTs) || '').slice(0, 10);
 }
 
-export function expiredMessage(sqliteTs, where = 'Settings → Account') {
+export function expiredMessage(sqliteTs, where = 'Your account (/account)') {
   return `This API key expired on ${day(sqliteTs)}. Create a new one in ${where}.`;
 }
 
@@ -209,7 +209,7 @@ function dueCredentials(db) {
 }
 
 const WHERE_TO_ROTATE = {
-  user: { text: 'Settings > Account', path: '/settings#account' },
+  user: { text: 'Your account', path: '/account' },
   mcp: { text: 'the MCP page', path: '/mcp' },
   crew: { text: 'My agents', path: '/crew' },
 };

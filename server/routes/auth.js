@@ -6,6 +6,11 @@ import { userAppLimitStatus } from '../services/appLimit.js';
 
 const router = Router();
 
+function httpsUrlOrNull(v) {
+  if (typeof v !== 'string' || v.length > 2048) return null;
+  try { return new URL(v).protocol === 'https:' ? v : null; } catch { return null; }
+}
+
 /**
  * GET /api/auth/me
  * Return current user info based on API key.
@@ -34,7 +39,7 @@ router.get('/me', requireAuth, (req, res) => {
   const q = userAppLimitStatus(db, req.user);
   const app_quota = { count: q.count, limit: q.exempt ? null : q.limit, at_limit: q.at_limit };
   // v2.18.0: surface the directory attributes inherited from the IdP (SCIM).
-  const dir = db.prepare("SELECT department, region, location, (password_hash IS NOT NULL AND password_hash != '') AS has_password FROM users WHERE id = ?").get(id) || {};
+  const dir = db.prepare("SELECT department, region, location, avatar_url, (password_hash IS NOT NULL AND password_hash != '') AS has_password FROM users WHERE id = ?").get(id) || {};
   res.json({
     user: {
       id, name, email, role, created_at, can_create_apps, app_quota,
@@ -42,6 +47,9 @@ router.get('/me', requireAuth, (req, res) => {
       region:     dir.region || null,
       location:   dir.location || null,
       has_password: !!dir.has_password,
+      // The account button's picture (v2.188.0). Only an https address: the
+      // dashboard's CSP allows https: images and nothing else from outside.
+      avatar_url: httpsUrlOrNull(dir.avatar_url),
     },
     apps,
   });

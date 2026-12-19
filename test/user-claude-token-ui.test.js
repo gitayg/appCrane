@@ -23,6 +23,7 @@ const web = (p) => readFileSync(new URL(`../studio-web/src/${p}`, import.meta.ur
 
 const card     = web('components/ClaudeTokenCard.tsx');
 const settings = web('pages/Settings.tsx');
+const account  = web('pages/Account.tsx');
 const adminApp = web('AdminApp.tsx');
 const meRoute  = readFileSync(new URL('../server/routes/me.js', import.meta.url), 'utf8');
 const store    = readFileSync(new URL('../server/services/userClaudeToken.js', import.meta.url), 'utf8');
@@ -159,24 +160,16 @@ async function importCard() {
 
 // ------------------------------------------------------------ reachability
 
-test('Account is a Settings tab, and an ungated one', () => {
-  assert.match(settings, /import \{ ClaudeTokenCard \} from '\.\.\/components\/ClaudeTokenCard'/);
-  assert.match(settings, /const VALID_TABS: Tab\[\] = \['account',/,
-    "'account' must be a valid hash or /settings#account falls through to Security");
-  assert.match(adminApp, /\{ id: 'account',\s+label: 'Account',\s+href: '#account' \}/,
-    'the sub-nav entry must carry no role flag — Layout hides platformAdminOnly/adminOnly/ownerOrAdmin entries');
-  assert.match(adminApp, /const valid = \['account',/,
-    'SettingsRoute must accept #account or the sub-nav never highlights it');
-});
-
-test('a non-platform-admin actually gets the card rendered', () => {
-  // Settings has two return paths. The platform-admin one renders every tab
-  // through panel(); the other renders MCP (+ Skills) only — and a personal
-  // credential page that only platform admins can open is the one shape of
-  // this feature that would be useless.
-  assert.match(settings, /const showAccount = tab === 'account'/);
-  assert.match(settings, /\{showAccount && <AccountTab \/>\}/,
-    'the non-platform-admin branch must render the Account tab');
-  assert.match(settings, /\{panel\('account', <AccountTab \/>\)\}/,
-    'the platform-admin branch must render it too');
+test('the card is on Your account, which every role reaches', () => {
+  // v2.188.0: the Account tab of Settings became its own page, /account. The
+  // Settings sidebar entry is for app owners and platform admins, so a page a
+  // plain user can reach only through it would be the one shape of this feature
+  // that is useless; the account menu (top right) links /account for everyone.
+  assert.match(account, /import \{ ClaudeTokenCard \} from '\.\.\/components\/ClaudeTokenCard'/);
+  assert.match(account, /<ClaudeTokenCard \/>/);
+  assert.match(adminApp, /<Route path="\/account"\s+element=\{<Layout><Account \/><\/Layout>\} \/>/,
+    '/account must be a route with no role gate');
+  assert.match(adminApp, /if \(hash === 'account'\) return <Navigate to="\/account" replace \/>/,
+    'old /settings#account links must land on /account');
+  assert.doesNotMatch(settings, /ClaudeTokenCard/, 'the card must not be rendered twice');
 });

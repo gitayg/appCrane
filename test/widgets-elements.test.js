@@ -77,7 +77,7 @@ const ME = {
   user: { id: 2, name: '<img src=x onerror=alert(1)> Ada Lovelace', email: 'ada@t.test', avatar_url: null },
   app: { slug: 'hub', name: 'Hub', env: 'production' },
   app_role: 'user', can_manage_members: false, access_requested: false, scopes: ['me', 'sessions', 'members', 'access', 'app-keys'],
-  links: { sign_out: '/__appcrane/logout', account: 'https://crane.example.test/settings#account' },
+  links: { sign_out: '/__appcrane/logout', account: 'https://crane.example.test/account' },
 };
 
 test('registers all five elements and fetches the token same-origin with the widget header', async () => {

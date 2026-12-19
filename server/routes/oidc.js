@@ -592,7 +592,7 @@ router.get('/callback', async (req, res) => {
       }
     }
     if (!user && cfg.auto_provision && !refusal) {
-      // No API key: a person gets one only by asking (Settings > Account).
+      // No API key: a person gets one only by asking (Your account (/account)).
       const result = db.prepare(
         "INSERT INTO users (name, email, role, sso_sub, created_at) VALUES (?, ?, 'user', ?, datetime('now'))"
       ).run(displayName, email || null, sub);
