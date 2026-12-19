@@ -16,18 +16,18 @@ Newest first.
 **Status:** planned (owner decision 2026-12-19), not built. For cloud.appcrane.dev.
 
 **Plans.** Free: 3 apps per person, 256 MB and 1/4 CPU per app, 2 GB storage,
-production asleep after 3 hours without visitors, coding agent with the
+production asleep after 15 minutes without visitors, coding agent with the
 person's own Claude licence, no backups. Pro: our hardware cost + 20% + $1 per app per
 month: CPU actually used (~$0.0082 per vCPU-hour), guaranteed memory per hour
 while awake (~$0.002 per GB-hour), storage used (minimum 2 GB per app, ~$0.048
 per GB-month), backup storage (~$0.018 per GB-month; backups on by default, the owner can turn
 them off per app); sleep time set by the owner
-(minimum 3 hours, default 1 day).
+(minimum 15 minutes, default 1 day).
 Prepaid credit top-ups keep card fees off small invoices.
 
 **What it needs.**
 1. Per-plan sleep timing: idle reclaim counts whole days (`inactive_days`,
-   envSleeper.js `decide()`); production needs an hours setting: fixed 3 h on free, owner-set on Pro (min 3 h, default 24 h); the
+   envSleeper.js `decide()`); production needs a minutes setting: fixed 15 min on free, owner-set on Pro (min 15 min, default 1 day); the
    plan is read once, and `visitClock()`, `inactivityForecast()` and
    memoryEviction.js must read the same number.
 2. A plan per person (free/pro) that sets the app count, per-app memory/CPU
