@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
 import { personLabel, scopeText, type AppCapabilities, type AppCapability } from './types'
+import { TableScroll } from '../TableScroll'
 
 interface Props {
   slug: string
@@ -70,7 +71,7 @@ export function CapabilitiesCard({ slug, reload = 0, onMsg }: Props) {
       <div style={{ fontSize: '.75rem', color: 'var(--dim)', marginBottom: 10 }}>
         Sensitive settings a platform admin approves first. A grant covers exactly its scope; anything more needs a new request.
       </div>
-      <table style={{ width: '100%', fontSize: '.85rem' }}>
+      <TableScroll><table style={{ width: '100%', fontSize: '.85rem' }}>
         <tbody>
           {entries.map(([id, cap]) => (
             <tr key={id} style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top' }}>
@@ -129,7 +130,7 @@ export function CapabilitiesCard({ slug, reload = 0, onMsg }: Props) {
             </tr>
           )}
         </tbody>
-      </table>
+      </table></TableScroll>
     </div>
   )
 }

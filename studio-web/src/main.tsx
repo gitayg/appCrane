@@ -6,6 +6,7 @@ import { installClientErrorReporter } from './lib/clientErrors'
 import { authHeaders } from './adminApi'
 import './admin.css'
 import './styles.css'
+import './responsive.css'
 
 installClientErrorReporter({ source: 'admin', headers: authHeaders })
 

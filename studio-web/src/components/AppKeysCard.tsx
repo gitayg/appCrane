@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { adminApi } from '../adminApi'
 import { serverDate } from '../utils/serverDate'
+import { TableScroll } from './TableScroll'
 
 // Personal app sign-in keys (dhk_uak_*), v2.124.0. Each one signs its owner in
 // to ONE app's gate — for a script or a cron job that has no browser — and is
@@ -79,7 +80,7 @@ export function AppKeysCard() {
       </p>
 
       {keys && keys.length > 0 && (
-        <table style={{ width: '100%', fontSize: '.8rem', marginBottom: 12 }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.8rem', marginBottom: 12 }}>
           <thead>
             <tr><th style={th}>App</th><th style={th}>Label</th><th style={th}>Last used</th><th style={th}>Expires</th><th style={th}>Status</th><th></th></tr>
           </thead>
@@ -104,7 +105,7 @@ export function AppKeysCard() {
               )
             })}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

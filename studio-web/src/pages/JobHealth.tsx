@@ -4,6 +4,7 @@ import { serverDate } from '../utils/serverDate'
 import { HostLimitsCard } from '../components/HostLimitsCard'
 import { HostNetworkCard } from '../components/HostNetworkCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
+import { TableScroll } from '../components/TableScroll'
 
 type JobStatus = 'ok' | 'warning' | 'late' | 'failing' | 'never-run' | 'disabled'
 
@@ -129,7 +130,7 @@ function JobRow({ job, onRun }: { job: Job; onRun: (id: string) => void }) {
               Since this process started: {job.since_boot.runs} run(s), {job.since_boot.failures} failure(s).
               Recent history (frequent jobs record a run when the outcome changes and at most every 10 minutes otherwise):
             </div>
-            <table style={{ width: '100%', fontSize: '.8rem' }}>
+            <TableScroll><table style={{ width: '100%', fontSize: '.8rem' }}>
               <tbody>
                 {job.history.map((h, i) => (
                   <tr key={i}>
@@ -140,7 +141,7 @@ function JobRow({ job, onRun }: { job: Job; onRun: (id: string) => void }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableScroll>
           </td>
         </tr>
       )}
@@ -192,7 +193,7 @@ export function JobHealth() {
             {unhealthy ? `${unhealthy} job(s) need attention` : 'All running jobs are healthy'}
             {loadedAt && <span style={{ color: 'var(--dim)', fontWeight: 400 }}> | updated {loadedAt.toLocaleTimeString()}</span>}
           </p>
-          <table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse' }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--dim)' }}>
                 <th style={{ padding: '6px' }}>Status</th>
@@ -205,7 +206,7 @@ export function JobHealth() {
             <tbody>
               {sorted.map(j => <JobRow key={j.id} job={j} onRun={runNow} />)}
             </tbody>
-          </table>
+          </table></TableScroll>
         </>
       )}
       <HostLimitsCard />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { useFlash } from '../components/formHelpers'
+import { TableScroll } from '../components/TableScroll'
 
 type Mode = 'refuse' | 'warn' | 'off'
 type Level = 'ok' | 'warning' | 'critical' | 'unknown'
@@ -137,7 +138,7 @@ export function ServerCapacity() {
           {m.containers.length > 0 && (
             <details style={{ marginTop: 8 }}>
               <summary style={{ cursor: 'pointer', fontSize: '.85rem' }}>Largest commitments</summary>
-              <table style={{ fontSize: '.8rem', marginTop: 6 }}>
+              <TableScroll><table style={{ fontSize: '.8rem', marginTop: 6 }}>
                 <tbody>
                   {m.containers.map(c => (
                     <tr key={c.name}>
@@ -147,7 +148,7 @@ export function ServerCapacity() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></TableScroll>
             </details>
           )}
         </>

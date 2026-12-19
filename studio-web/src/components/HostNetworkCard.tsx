@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { serverDate } from '../utils/serverDate'
+import { TableScroll } from './TableScroll'
 
 type Severity = 'high' | 'medium' | 'low' | 'info'
 
@@ -110,7 +111,7 @@ export function HostNetworkCard() {
           {findings.length === 0
             ? <p style={{ fontWeight: 600, color: 'var(--green)' }}>No findings.</p>
             : (
-              <table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse', marginBottom: 12 }}>
+              <TableScroll><table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse', marginBottom: 12 }}>
                 <tbody>
                   {findings.map(f => (
                     <tr key={f.id} style={{ borderTop: '1px solid var(--border)' }}>
@@ -122,7 +123,7 @@ export function HostNetworkCard() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></TableScroll>
             )}
 
           <h4 style={{ margin: '12px 0 6px' }}>Published ports</h4>

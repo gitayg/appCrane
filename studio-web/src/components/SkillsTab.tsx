@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { parseFrontmatter } from '../lib/parseFrontmatter'
 import { useMe } from '../hooks/useMe'
+import { TableScroll } from './TableScroll'
 
 interface Skill {
   id: number
@@ -207,7 +208,7 @@ export function SkillsTab() {
       <h3 style={{ marginTop: 24, marginBottom: 8, fontSize: '.95rem' }}>Installed skills</h3>
       {loading ? <div style={{ color: 'var(--dim)' }}>Loading…</div> :
        skills.length === 0 ? <div style={{ color: 'var(--dim)' }}>No skills installed yet.</div> :
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
               <th style={{ textAlign: 'left',  padding: 6, borderBottom: '1px solid var(--border)' }}>Enabled</th>
@@ -265,7 +266,7 @@ export function SkillsTab() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       }
 
       <h3 style={{ marginTop: 32, marginBottom: 8, fontSize: '.95rem' }}>Add a skill</h3>

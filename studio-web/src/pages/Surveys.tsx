@@ -3,6 +3,7 @@ import { adminApi, ApiError } from '../adminApi'
 import { useMe } from '../hooks/useMe'
 import { SurveyAdmin } from '../components/surveys/SurveyAdmin'
 import { Distribution, StatTiles, Trend, npsText, type NpsStats } from '../components/surveys/NpsCharts'
+import { TableScroll } from '../components/TableScroll'
 
 // NPS & surveys: results for the apps the caller may see (platform admins: all;
 // app owners: their own -- GET /api/surveys/results enforces it), and, for
@@ -146,7 +147,7 @@ export function Surveys() {
               {results.apps.length > 1 && (
                 <>
                   <h3 style={{ fontSize: '.95rem' }}>By app</h3>
-                  <table>
+                  <TableScroll><table>
                     <thead><tr><th>App</th><th>Answers</th><th>NPS</th><th>Promoters</th><th>Passives</th><th>Detractors</th></tr></thead>
                     <tbody>
                       {results.apps.map(a => (
@@ -156,7 +157,7 @@ export function Surveys() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></TableScroll>
                 </>
               )}
             </>
@@ -165,7 +166,7 @@ export function Surveys() {
           <h3 style={{ fontSize: '.95rem' }}>Answers{responses.length ? ` (${responses.length})` : ''}</h3>
           {!responses.length && !loading && <p style={{ color: 'var(--dim)' }}>No answers yet.</p>}
           {responses.length > 0 && (
-            <table>
+            <TableScroll><table>
               <thead><tr><th>When</th><th>App</th><th>Who</th><th>NPS</th><th>Answers</th></tr></thead>
               <tbody>
                 {responses.map(r => (
@@ -182,7 +183,7 @@ export function Surveys() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></TableScroll>
           )}
         </>
       )}

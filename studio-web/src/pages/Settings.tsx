@@ -58,6 +58,7 @@ import { UserAppQuotaCard } from '../components/UserAppQuotaCard'
 import { SignupRequestsCard } from '../components/sso/SignupRequestsCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { ImageTrustPolicyCard } from '../components/imageTrust/ImageTrustPolicyCard'
+import { TableScroll } from '../components/TableScroll'
 
 function SecurityTab() {
   const [certFile, setCertFile] = useState('')
@@ -687,7 +688,7 @@ function RolesTab() {
           checked against the user's global role instead — there's no app yet — so the per-app OWNER column doesn't apply.
         </p>
 
-        <table style={{ width: '100%', fontSize: '.85rem', marginTop: 12 }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.85rem', marginTop: 12 }}>
           <thead>
             <tr>
               <th style={{ textAlign: 'left', color: 'var(--dim)', fontWeight: 500, padding: '6px 8px' }}>Permission</th>
@@ -736,7 +737,7 @@ function RolesTab() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
 
         <div className="save-row" style={{ marginTop: 16, justifyContent: 'space-between' }}>
           <button className="btn" onClick={resetAll} disabled={busy}>Reset all to defaults</button>
@@ -910,7 +911,7 @@ function GithubTab() {
         {containers.length === 0 ? (
           <div style={{ color: 'var(--dim)', fontSize: '.85rem', padding: '8px 0' }}>No containers running.</div>
         ) : (
-          <table style={{ width: '100%', fontSize: '.85rem', marginTop: 8 }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.85rem', marginTop: 8 }}>
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', color: 'var(--dim)', fontWeight: 500, padding: '4px 8px' }}>User ID</th>
@@ -937,7 +938,7 @@ function GithubTab() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         )}
       </div>
 

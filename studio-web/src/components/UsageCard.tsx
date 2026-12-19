@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { BarChart, Funnel, LineChart } from './UsageCharts'
+import { TableScroll } from './TableScroll'
 
 // Usage of one app over time (/api/apps/:slug/usage): DAU, WAU and MAU, daily
 // requests, new vs returning users per week, the adoption funnel and the top
@@ -176,7 +177,7 @@ export function UsageCard({ slug, reload = 0, onMsg }: Props) {
                 ) : data.top_users.length === 0 ? (
                   <div style={{ fontSize: '.8rem', color: 'var(--dim)' }}>No signed-in use in this range.</div>
                 ) : (
-                  <table>
+                  <TableScroll><table>
                     <thead><tr><th>User</th><th>Requests</th><th>Active days</th><th>Last seen</th></tr></thead>
                     <tbody>
                       {data.top_users.map(u => (
@@ -188,7 +189,7 @@ export function UsageCard({ slug, reload = 0, onMsg }: Props) {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></TableScroll>
                 )}
               </>
             )}

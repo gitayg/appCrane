@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
 import { personLabel, scopeText, type CapabilityPolicy, type CapabilityRequest } from './types'
+import { TableScroll } from '../TableScroll'
 
 type View = 'pending' | 'unreviewed' | 'active' | 'flagged'
 
@@ -79,7 +80,7 @@ export function CapabilityQueue() {
         </div>
         <div style={{ fontSize: '.75rem', color: 'var(--dim)', marginBottom: 8 }}>{hint}</div>
         {!rows ? null : rows.length === 0 ? <div style={{ color: 'var(--dim)' }}>Nothing here.</div> : (
-          <table style={{ width: '100%', fontSize: '.85rem' }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.85rem' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--dim)' }}><th>App</th><th>Capability</th><th>Scope</th><th>Who and why</th><th /></tr>
             </thead>
@@ -118,14 +119,14 @@ export function CapabilityQueue() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         )}
       </div>
 
       {policy && (
         <div className="am-card">
           <h3 style={{ marginBottom: 6 }}>Which capabilities need approval</h3>
-          <table style={{ width: '100%', fontSize: '.85rem' }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.85rem' }}>
             <tbody>
               {Object.entries(policy).map(([id, p]) => (
                 <tr key={id} style={{ borderTop: '1px solid var(--border)' }}>
@@ -139,7 +140,7 @@ export function CapabilityQueue() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         </div>
       )}
     </>

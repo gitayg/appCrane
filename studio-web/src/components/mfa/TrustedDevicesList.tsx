@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { TableScroll } from '../TableScroll'
 
 // Settings -> Account, under two-factor sign-in: the browsers this person
 // ticked "Remember this device" on. GET/DELETE /api/identity/mfa/trusted-devices
@@ -37,7 +38,7 @@ export function TrustedDevicesList() {
       <h4 style={{ fontSize: '.85rem', margin: '0 0 6px' }}>Remembered devices</h4>
       {!data.devices.length && <p style={{ color: 'var(--dim)', fontSize: '.78rem' }}>None. Tick "Remember this device" at the code step to skip it on that browser.</p>}
       {data.devices.length > 0 && (
-        <table style={{ fontSize: '.8rem', borderCollapse: 'collapse', width: '100%' }}>
+        <TableScroll><table style={{ fontSize: '.8rem', borderCollapse: 'collapse', width: '100%' }}>
           <thead>
             <tr style={{ color: 'var(--dim)', textAlign: 'left' }}>
               <th style={{ padding: '2px 8px 2px 0' }}>Device</th>
@@ -58,7 +59,7 @@ export function TrustedDevicesList() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
       {data.devices.length > 1 && (
         <button className="btn btn-xs" disabled={busy} style={{ marginTop: 6 }} onClick={() => forget('/api/identity/mfa/trusted-devices')}>Forget all</button>

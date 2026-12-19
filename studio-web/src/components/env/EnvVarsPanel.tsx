@@ -4,6 +4,7 @@ import { StoreInSecretsManager } from './StoreInSecretsManager'
 import { PasswordInput } from '../secret/PasswordInput'
 import { ApiError } from '../../adminApi'
 import { loadMaskedEnv, revealEnvVar, setEnvVar, deleteEnvVar, loadSecretsProviderStatus, type EnvName, type EnvStore, type MaskedEnvList } from './envVarsApi'
+import { TableScroll } from '../TableScroll'
 
 export interface EnvVarsPanelProps {
   slug: string
@@ -113,7 +114,7 @@ export function EnvVarsPanel({ slug, env, reload, onMsg, onChanged, compact }: E
           {!canReveal && data.reveal_refusal && (
             <div style={{ color: 'var(--dim)', fontSize: '.78rem', marginBottom: 6 }}>{data.reveal_refusal}</div>
           )}
-          <table style={{ width: '100%' }}>
+          <TableScroll><table style={{ width: '100%' }}>
             <thead>
               <tr><th>Key</th><th>Value</th><th></th></tr>
             </thead>
@@ -133,7 +134,7 @@ export function EnvVarsPanel({ slug, env, reload, onMsg, onChanged, compact }: E
                 />
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
           {data.warnings?.map((w, i) => (
             <div key={i} style={{ color: 'var(--yellow)', fontSize: '.8rem', marginTop: 6 }}>⚠ {w}</div>
           ))}

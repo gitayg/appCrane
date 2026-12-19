@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
 import { REASON_LABEL, ageText, type OrphanedApp } from './types'
+import { TableScroll } from '../TableScroll'
 
 // Platform admins: every app without an active owner, oldest first.
 export function OrphanedAppsCard() {
@@ -24,7 +25,7 @@ export function OrphanedAppsCard() {
         Open the app to nominate or assign a new owner.
       </div>
       {apps.length === 0 ? <div style={{ color: 'var(--green)' }}>Every app has an owner.</div> : (
-        <table style={{ width: '100%', fontSize: '.85rem' }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.85rem' }}>
           <thead>
             <tr style={{ textAlign: 'left', color: 'var(--dim)' }}>
               <th>App</th><th>Without owner for</th><th>Why</th><th>Detected by</th><th>Nomination</th>
@@ -45,7 +46,7 @@ export function OrphanedAppsCard() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
     </div>
   )

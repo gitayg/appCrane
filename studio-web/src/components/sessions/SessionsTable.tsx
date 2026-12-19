@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
+import { TableScroll } from '../TableScroll'
 
 // Sign-in sessions from GET {base} (routes/userSessions.js): the caller's own
 // (/api/me/sessions) or, for a platform admin, someone else's
@@ -49,7 +50,7 @@ export function SessionsTable({ base, onSignedOut, reloadKey = 0 }: { base: stri
       {error && <div style={{ color: 'var(--red)', fontSize: '.82rem' }}>{error}</div>}
       {sessions.length === 0 && !error && <div style={{ color: 'var(--dim)' }}>No active sessions.</div>}
       {sessions.length > 0 && (
-        <table style={{ width: '100%', fontSize: '.84rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.84rem', borderCollapse: 'collapse' }}>
           <thead><tr><th style={th}>Where</th><th style={th}>Signed in</th><th style={th}>Last seen</th><th style={th}>Expires</th><th /></tr></thead>
           <tbody>
             {sessions.map(s => (
@@ -67,7 +68,7 @@ export function SessionsTable({ base, onSignedOut, reloadKey = 0 }: { base: stri
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
     </>
   )

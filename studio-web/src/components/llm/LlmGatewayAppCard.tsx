@@ -3,6 +3,7 @@ import { adminApi } from '../../adminApi'
 import { LlmUsageTable } from './LlmUsageTable'
 import { LIMIT_LABELS } from './llmTypes'
 import type { AppGatewayView, EnvName } from './llmTypes'
+import { TableScroll } from '../TableScroll'
 
 // Per-app LLM gateway: the opt-in (owners, admins, platform admins), the
 // limits that apply per environment with today's spend, the platform admin's
@@ -79,7 +80,7 @@ export function LlmGatewayAppCard({ slug, isPlatformAdmin = false, onMsg }: Prop
         {' '}Use AppCrane's LLM gateway
       </label>
 
-      <table style={{ marginTop: 10 }}>
+      <TableScroll><table style={{ marginTop: 10 }}>
         <thead><tr><th>Limit</th>{ENVS.map(e => <th key={e}>{e}</th>)}</tr></thead>
         <tbody>
           {LIMIT_LABELS.map(([k, label]) => (
@@ -89,7 +90,7 @@ export function LlmGatewayAppCard({ slug, isPlatformAdmin = false, onMsg }: Prop
           <tr><td>Tokens today</td>{ENVS.map(e => <td key={e}>{view.envs[e].spent.tokensToday}</td>)}</tr>
           <tr><td>Estimated $ this month</td>{ENVS.map(e => <td key={e}>${view.envs[e].spent.usdThisMonth.toFixed(4)}</td>)}</tr>
         </tbody>
-      </table>
+      </table></TableScroll>
 
       {isPlatformAdmin && (
         <details style={{ marginTop: 10 }}>

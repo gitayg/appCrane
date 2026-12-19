@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import type { UsageRow, UserUsageRow } from './llmTypes'
 import { LlmUserUsageTable } from './LlmUserUsageTable'
+import { TableScroll } from '../TableScroll'
 
 // LLM gateway usage per day, app, environment and model. Metadata only: the
 // gateway never stores prompts or responses.
@@ -52,7 +53,7 @@ export function LlmUsageTable({ url, showApp = false, reload = 0 }: Props) {
       {rows.length === 0 ? (
         <p style={{ color: 'var(--dim)', fontSize: '.82rem' }}>No LLM gateway requests in this period.</p>
       ) : (
-        <table>
+        <TableScroll><table>
           <thead>
             <tr>
               <th>Day</th>{showApp && <th>App</th>}<th>Env</th><th>Model</th>
@@ -75,7 +76,7 @@ export function LlmUsageTable({ url, showApp = false, reload = 0 }: Props) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
       {rows.length > 0 && <LlmUserUsageTable users={users} />}
     </div>

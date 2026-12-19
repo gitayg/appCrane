@@ -1,4 +1,7 @@
 {
+  "2.186.0": [
+    "The dashboard now works on phones and tablets. Below 900px wide the sidebar becomes a menu opened from the top bar, closes once you pick a page, and the content uses the full width. Wide tables (audit, users, jobs, roles, docs and the rest) scroll sideways inside their card instead of stretching the whole page, long URLs, hashes and code values wrap, and cards stack in one column. Fields are 16px on phones so iPhone and iPad no longer zoom in when you tap one, buttons and tabs are finger-sized, tab rows scroll, and dialogs fit the screen and scroll inside. An opened app's top bar no longer piles its buttons on top of each other on a phone; it scrolls sideways. The desktop layout is unchanged."
+  ],
   "2.185.1": [
     "Fix: Settings showed a red warning on every HSTS-preloaded domain (every .dev address, for example) saying Let's Encrypt could not work there and you should provide a certificate yourself. That was wrong: preloading only makes browsers refuse plain HTTP; Let's Encrypt still validates over port 80, so automatic certificates work. The warning now appears only when the domain's HTTPS check actually fails, and tells you to keep ports 80 and 443 open."
   ],

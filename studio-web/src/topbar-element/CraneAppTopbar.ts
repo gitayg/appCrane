@@ -110,6 +110,17 @@ button.fold:hover { color: var(--text, #e4e4e7); border-color: var(--accent, #3b
 :host([folded]) ::slotted([slot="actions"]),
 :host([folded]) .right > .btn { display: none; }
 :host([folded]) .bar { padding: 0 8px; }
+/* Phone width: the two halves overlapped each other inside the clipped bar.
+   The bar scrolls sideways instead, and the version pill (repeated in the env
+   switch) goes. */
+@media (max-width: 700px) {
+  .bar { overflow-x: auto; overflow-y: hidden; justify-content: flex-start; gap: 10px; padding: 0 10px; scrollbar-width: none; }
+  .bar::-webkit-scrollbar { display: none; }
+  .left, .right { flex: 0 0 auto; }
+  .name { max-width: 40vw; }
+  .left > .version { display: none; }
+  button.btn, a.btn, .env button { padding-top: 6px; padding-bottom: 6px; }
+}
 `
 
 // Visibility only, and the hint says so: an owner who hides Sandbox must not

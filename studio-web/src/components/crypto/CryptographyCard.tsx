@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { WebhookSecretRotate } from '../appManage/WebhookSecretRotate'
+import { TableScroll } from '../TableScroll'
 
 type Check = { name: string; ok: boolean; detail: string }
 type Legacy = { id: string; count: number; detail: string }
@@ -83,7 +84,7 @@ export function CryptographyCard() {
       <p style={{ ...dim, margin: '4px 0 10px' }}>
         FIPS 140-3 mode is set by APPCRANE_FIPS (off, prefer, require) and needs Node running a validated OpenSSL FIPS provider; sudo scripts/fips-enable.sh installs the one AppCrane ships. See docs/FIPS.md.
       </p>
-      <table style={{ borderCollapse: 'collapse', marginBottom: 10 }}>
+      <TableScroll><table style={{ borderCollapse: 'collapse', marginBottom: 10 }}>
         <tbody>
           {row('APPCRANE_FIPS', s.modeError ? `invalid: ${s.modeError}` : s.mode)}
           {row('FIPS provider active', s.fipsActive ? 'yes' : 'no', s.fipsActive)}
@@ -105,7 +106,7 @@ export function CryptographyCard() {
             : `server: ${s.mongo.server_edition === 'enterprise-fips' ? 'Enterprise, FIPS mode' : s.mongo.server_edition === 'community' ? 'Community (no FIPS mode)' : 'none yet'}; new databases: ${s.mongo.refused ? 'refused' : s.mongo.new_databases === 'enterprise-fips' ? 'Enterprise, FIPS mode' : 'Community'}`,
           s.mode === 'off' && !s.mongo.error ? undefined : s.mongo.ok)}
         </tbody>
-      </table>
+      </table></TableScroll>
       {s.mongo && s.mongo.apps_on_community.length > 0 && s.mode !== 'off' && (
         <p style={dim}>
           On the Community MongoDB server (outside FIPS mode; their data is untouched and they keep working): {s.mongo.apps_on_community.join(', ')}.

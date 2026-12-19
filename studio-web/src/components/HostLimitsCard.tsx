@@ -3,6 +3,7 @@ import { adminApi, ApiError } from '../adminApi'
 import { serverDate } from '../utils/serverDate'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { HostLimitsAutoLine } from './HostLimitsAutoLine'
+import { TableScroll } from './TableScroll'
 
 type ItemState = 'applied' | 'missing' | 'not-applicable' | 'unknown'
 
@@ -163,7 +164,7 @@ export function HostLimitsCard() {
           <p style={{ fontWeight: 600, color: anyMissing ? 'var(--orange)' : 'var(--green)', marginBottom: 6 }}>
             {applied} of {counted.length} applied
           </p>
-          <table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse', marginBottom: 12 }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.85rem', borderCollapse: 'collapse', marginBottom: 12 }}>
             <tbody>
               {items.map(i => (
                 <tr key={i.id} style={{ borderTop: '1px solid var(--border)' }}>
@@ -175,7 +176,7 @@ export function HostLimitsCard() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
 
           {status.last_run && (
             <p style={{ fontSize: '.8rem', marginBottom: 8 }}>

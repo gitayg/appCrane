@@ -2,6 +2,7 @@
 // docs/index.html reference into the modern dashboard app: overview, the full
 // MCP tool surface, the app email service, the REST API families, the
 // deployhub.json manifest, and the operator CLI — one place, in-app.
+import { TableScroll } from '../components/TableScroll'
 
 const TOOL_GROUPS: { cat: string; tools: [string, string][] }[] = [
   { cat: "Discovery & info", tools: [
@@ -256,11 +257,11 @@ export function Docs() {
           {REST_FAMILIES.map(f => (
             <div key={f.name}>
               <h3>{f.name}</h3>
-              <table className="docs-tbl"><tbody>
+              <TableScroll><table className="docs-tbl"><tbody>
                 {f.rows.map(([m, p, n]) => (
                   <tr key={m + p}><td className="m">{m}</td><td className="p">{p}</td><td className="n">{n}</td></tr>
                 ))}
-              </tbody></table>
+              </tbody></table></TableScroll>
             </div>
           ))}
 

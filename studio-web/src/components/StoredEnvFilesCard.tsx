@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { SecretValue } from './secret/SecretValue'
+import { TableScroll } from './TableScroll'
 
 // Stored .env files of a Crane-hosted app (/api/apps/:slug/env-files). Kept
 // outside the repository, encrypted, and written into each release at deploy.
@@ -139,7 +140,7 @@ export function StoredEnvFilesCard({ slug, env, reload, onMsg, onDeploy }: Props
         ) : files === null ? 'Loading...' : !rows.length ? (
           <span style={{ color: 'var(--dim)' }}>No stored .env files for {env}</span>
         ) : (
-          <table>
+          <TableScroll><table>
             <thead>
               <tr><th>Path</th><th>Content</th><th>Mode</th><th>Size</th><th>Updated</th><th></th></tr>
             </thead>
@@ -158,7 +159,7 @@ export function StoredEnvFilesCard({ slug, env, reload, onMsg, onDeploy }: Props
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         )}
 
         {editor ? (

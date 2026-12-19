@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { adminApi } from '../adminApi'
 import { serverDate } from '../utils/serverDate'
+import { TableScroll } from '../components/TableScroll'
 
 interface AuditEntry {
   created_at: string
@@ -105,7 +106,7 @@ export function AuditLog() {
         <div style={{ color: 'var(--dim)', padding: '20px 0' }}>No audit entries</div>
       ) : (
         <>
-          <table>
+          <TableScroll><table>
             <thead>
               <tr>
                 <th>Time</th>
@@ -143,7 +144,7 @@ export function AuditLog() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
           <div style={{ marginTop: 10, fontSize: '0.82rem', color: 'var(--dim)' }}>
             {entries.length} of {total} entries
           </div>
