@@ -208,7 +208,7 @@ export async function adoptAnalyzed(user, opts, deps = {}) {
   if (taken) throw new AdoptError('DUPLICATE', taken, 409);
   // Refused before the analysis is claimed, so it stays adoptable once a slot
   // frees; appcrane_create_managed_app checks again right before its insert.
-  assertMayCreateApp(db);
+  assertMayCreateApp(db, user);
 
   const supplied = opts.env_vars && typeof opts.env_vars === 'object' ? opts.env_vars : {};
   for (const [k, v] of Object.entries(supplied)) {

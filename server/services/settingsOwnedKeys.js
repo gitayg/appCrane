@@ -65,6 +65,7 @@ export const PROTECTED_ROUTE_KEYS = Object.freeze([
   'app_disk_auto_new',
   'db_allowlist_mode',
   'owner_dormant_after_days',
+  'apps_per_user_limit',
 ]);
 
 // Recorded by AppCrane only. Readable through GET /api/settings/protected/:key.

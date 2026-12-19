@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { userHasPlatformPermission } from '../services/permissions.js';
+import { userAppLimitStatus } from '../services/appLimit.js';
 
 const router = Router();
 
@@ -29,11 +30,14 @@ router.get('/me', requireAuth, (req, res) => {
   }
 
   const can_create_apps = userHasPlatformPermission(req.user, 'platform.create_app');
+  // v2.182.0: the per-person app quota (apps_per_user_limit); limit null is none.
+  const q = userAppLimitStatus(db, req.user);
+  const app_quota = { count: q.count, limit: q.exempt ? null : q.limit, at_limit: q.at_limit };
   // v2.18.0: surface the directory attributes inherited from the IdP (SCIM).
   const dir = db.prepare("SELECT department, region, location, (password_hash IS NOT NULL AND password_hash != '') AS has_password FROM users WHERE id = ?").get(id) || {};
   res.json({
     user: {
-      id, name, email, role, created_at, can_create_apps,
+      id, name, email, role, created_at, can_create_apps, app_quota,
       department: dir.department || null,
       region:     dir.region || null,
       location:   dir.location || null,
