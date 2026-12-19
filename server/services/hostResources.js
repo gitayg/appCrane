@@ -130,7 +130,7 @@ export function sampleCpuPriority(deps) {
   const problems = [];
   if (hostBad) problems.push(`host services have no CPUWeight drop-in (${host.reason})`);
   if (host?.status === 'unsupported') problems.push(`drop-in not applicable: ${host.reason}`);
-  if (unweighted?.length) problems.push(`${unweighted.length} AppCrane container(s) still run at Docker's default CPU weight until recreated: ${unweighted.slice(0, 5).join(', ')}`);
+  if (unweighted?.length) problems.push(`${unweighted.length} AppCrane container(s) still run at Docker's default CPU weight (Apply CPU weights in Job Health sets it without a restart): ${unweighted.slice(0, 5).join(', ')}`);
   return {
     id: 'cpu-priority', label, notify: false,
     level: hostBad || unweighted?.length ? 'warning' : (hostOk || host?.status === 'unsupported' ? 'ok' : 'unknown'),

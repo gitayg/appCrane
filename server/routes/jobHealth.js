@@ -132,4 +132,18 @@ router.put('/server-capacity', requireAuth, requirePlatformAdmin, (req, res, nex
   res.json({ settings: { ...getAdmissionSettings(db), cpu: getCpuAdmissionSettings(db), thresholds: getThresholds(db) } });
 });
 
+// Give running AppCrane containers created before the CPU weights their
+// weight now, in place (docker update --cpu-shares: nothing restarts).
+router.post('/server-capacity/apply-cpu-weights', requireAuth, requirePlatformAdmin, async (req, res, next) => {
+  try {
+    const { applyCpuWeights } = await import('../services/cpuWeightApply.js');
+    const out = await applyCpuWeights();
+    try { logAudit(req.user.id, null, 'settings.cpu-weights-applied', { applied: out.applied.map((a) => `${a.name}:${a.from}->${a.to}`), failed: out.failed.map((f) => f.name) }); } catch (_) {}
+    res.json(out);
+  } catch (e) {
+    if (e.code === 'DOCKER_UNAVAILABLE') return next(new AppError(`Could not read the running containers: ${e.message}`, 503, 'DOCKER_UNAVAILABLE'));
+    next(e);
+  }
+});
+
 export default router;

@@ -15,15 +15,22 @@ Newest first.
 
 **Status:** planned (owner decision 2026-12-19), not built. For cloud.appcrane.dev.
 
-**Plans.** Free: 3 apps per person, 256 MB and 1/4 CPU per app, 2 GB storage,
-production asleep after 15 minutes without visitors, coding agent with the
-person's own Claude licence, no backups. Pro: our hardware cost + 20% + $1 per app per
-month: CPU actually used (~$0.0082 per vCPU-hour), guaranteed memory per hour
-while awake (~$0.002 per GB-hour), storage used (minimum 2 GB per app, ~$0.048
-per GB-month), backup storage (~$0.018 per GB-month; backups on by default, the owner can turn
-them off per app); sleep time set by the owner
-(minimum 15 minutes, default 1 day).
-Prepaid credit top-ups keep card fees off small invoices.
+**Plans.** Free: 3 apps per person, capped at 256 MB and 1/4 CPU per app,
+2 GB storage, production asleep after 15 minutes without visitors, coding
+agent with the person's own Claude licence, no backups.
+Pro: our hardware cost + 20% + $1 per app per month, everything billed by use:
+- no per-app memory or CPU cap, only a platform ceiling (about half the
+  server's memory and CPU per app) so one runaway app cannot starve the others;
+  each app guaranteed at least 256 MB and 1/4 CPU;
+- CPU actually used (~$0.0082 per vCPU-hour);
+- memory per hour while awake: the guaranteed amount, plus any use above it
+  (~$0.002 per GB-hour);
+- storage used, minimum 2 GB per app (~$0.048 per GB-month);
+- backups on by default, the owner can turn them off per app; stored backup
+  space billed (~$0.018 per GB-month);
+- sleep time set by the owner (minimum 15 minutes, default 1 day);
+- a monthly spending limit per owner, so a leak is not a surprise bill;
+- prepaid credit top-ups keep card fees off small invoices.
 
 **What it needs.**
 1. Per-plan sleep timing: idle reclaim counts whole days (`inactive_days`,
@@ -31,11 +38,15 @@ Prepaid credit top-ups keep card fees off small invoices.
    plan is read once, and `visitClock()`, `inactivityForecast()` and
    memoryEviction.js must read the same number.
 2. A plan per person (free/pro) that sets the app count, per-app memory/CPU
-   caps, the sleep timing and whether backups run.
+   caps (Pro: the platform ceiling only; the memory guarantee floor at 256 MB,
+   memoryGuarantee.js clamps to 64 MB today), the sleep timing and whether
+   backups run.
 3. A monthly usage tally per person from what is already recorded:
    `metrics_history` (CPU, memory), the memory reservation
    (memoryGuarantee.js), disk peaks (`app_disk_peaks`), backup set sizes; and
-   time awake from `env_sleep`.
+   time awake from `env_sleep`; memory above the guarantee from the hourly
+   average in `metrics_history`. A spending limit that, once reached, warns
+   and then sleeps the owner's apps.
 4. A payment provider and invoices; nothing exists today.
 
 ---
