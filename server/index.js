@@ -1537,6 +1537,8 @@ app.get('/my-requests', (req, res) => sendHtml(res, adminSpa));
 app.get('/builders', (req, res) => sendHtml(res, adminSpa)); // legacy — SPA redirects to /requests
 app.get('/appstudio', (req, res) => sendHtml(res, adminSpa));
 app.get('/settings', (req, res) => sendHtml(res, adminSpa));
+// v2.188.0: Your account (the account menu's page; was Settings > Account).
+app.get('/account', (req, res) => sendHtml(res, adminSpa));
 // v2.62.1: the catalogue shipped in v2.61.0 with a nav entry but no server
 // route. Clicking the entry worked, because React Router handles that
 // client-side and never asks the server — but loading /catalog directly, or

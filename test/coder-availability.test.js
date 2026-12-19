@@ -130,7 +130,7 @@ test('with no credential anywhere, the credential gap is reported TOO, not inste
   const { body } = await get(KEY_USER, '/api/coder/plaingh/availability');
   assert.deepEqual(body.gaps.map((g) => g.code), ['NO_GITHUB_TOKEN', 'NO_CREDENTIAL']);
   const cred = body.gaps.find((g) => g.code === 'NO_CREDENTIAL');
-  assert.equal(cred.href, '/settings#account', 'the credential gap does not link to where it is fixed');
+  assert.equal(cred.href, '/account', 'the credential gap does not link to where it is fixed');
 });
 
 test('availability and the real session gate cannot disagree', async () => {

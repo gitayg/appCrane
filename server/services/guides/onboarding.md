@@ -60,7 +60,7 @@ a platform admin can fix it at Settings → Users → the app's Users modal by
 setting the human's per-app role to **Owner**.
 
 People no longer get a personal REST API key (`dhk_user_*`) when they sign in or are
-provisioned. A user creates one at **Settings → Account** only when they need it; an MCP
+provisioned. A user creates one at **Your account** (`/account`, the account menu at the top right) only when they need it; an MCP
 key or an OAuth sign-in covers agent work without one.
 
 ## Inputs to gather from the user (first turn, all at once)

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { TableScroll } from '../TableScroll'
 
-// Settings -> Account, under two-factor sign-in: the browsers this person
+// Your account (/account), under two-factor sign-in: the browsers this person
 // ticked "Remember this device" on. GET/DELETE /api/identity/mfa/trusted-devices
 // (own devices only; the server scopes every call to the caller).
 
