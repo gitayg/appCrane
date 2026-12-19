@@ -1267,6 +1267,7 @@ app.use('/api/apps', deployRoutes);     // /api/apps/:slug/deploy/:env
 app.use('/api/apps', (await import('./routes/productionApproval.js')).default); // /api/apps/:slug/production-approval, /promotion-requests/:id/*
 app.use('/api/apps', envVarsRoutes);     // /api/apps/:slug/env/:env
 app.use('/api/apps', (await import('./routes/appSecretConnections.js')).default); // /api/apps/:slug/secret-connections
+app.use('/api/apps', (await import('./routes/appChatDestinations.js')).default); // /api/apps/:slug/chat-destinations (Slack / Teams)
 app.use('/api/apps', envFilesRoutes);    // /api/apps/:slug/env-files — stored .env files of a Crane-hosted app
 app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env

@@ -30,6 +30,7 @@ export const COLUMNS = [
   ['app_egress_tokens', ['token_encrypted']],
   ['helper_egress_tokens', ['token_encrypted']],
   ['it_setup_changes', ['after_enc', 'before_enc']],
+  ['app_chat_destinations', ['url_enc']],
 ];
 
 // settings: every value shaped like a blob is one (the same structural rule

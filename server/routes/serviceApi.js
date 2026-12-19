@@ -20,6 +20,8 @@ import { enqueueEmail } from '../services/emailQueue.js';
 import log from '../utils/logger.js';
 import { getDb } from '../db.js';
 import { requireCapability, recipientDomain } from '../services/capabilities/enforce.js';
+import { sendChat, ChatError } from '../services/chatNotify.js';
+import { logAudit } from '../middleware/audit.js';
 
 const router = Router();
 
@@ -86,6 +88,30 @@ router.post('/email', (req, res) => {
     }
     // Validation failures (bad/disallowed recipient, missing fields) → 400.
     throw new AppError(e.message, 400, 'EMAIL_REJECTED');
+  }
+});
+
+/**
+ * POST /api/service/chat (v2.183.0)
+ * Body: { destination, text, title? }
+ *   destination: the name of a Slack or Teams destination the app's owner added
+ *   (app settings, /api/apps/:slug/chat-destinations). AppCrane posts the message
+ *   itself, so the app needs no internet access. 200 when the service accepted it.
+ */
+router.post('/chat', async (req, res) => {
+  assertInternal(req);
+  const app = authApp(req);
+  const { destination, text, title } = req.body || {};
+  try {
+    const r = await sendChat(app, { destination, text, title });
+    logAudit(null, app.id, 'chat-message-sent', { destination: r.destination, kind: r.kind, status: r.status }, 'app');
+    res.json({ sent: true, destination: r.destination, kind: r.kind });
+  } catch (e) {
+    if (e instanceof ChatError) {
+      if (e.code === 'CHAT_SEND_FAILED') logAudit(null, app.id, 'chat-message-failed', { destination: String(destination || '').slice(0, 40), reason: e.message }, 'app');
+      throw new AppError(e.message, e.status, e.code);
+    }
+    throw e;
   }
 });
 

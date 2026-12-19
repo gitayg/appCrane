@@ -11,6 +11,43 @@ Newest first.
 
 ---
 
+## A preview per pull request — deferred, 2026-12-19 (v2.183.0)
+
+**Status:** deferred. Each app has one sandbox and one production; coder PR
+branches preview into the sandbox (v2.150.0), one at a time.
+
+**Who has it.** Render (including stacked PRs), Dokploy, Northflank and Vercel
+start a throwaway environment for every open pull request and remove it on merge.
+
+**What it would cost.** An environment today is exactly `sandbox` or
+`production`: the `deployments.env` CHECK, container names
+`appcrane-<slug>-<env>`, `apps/<slug>/<env>/` directories, disk images, Caddy
+routes, managed-database scopes, idle reclaim, memory admission, approvals and
+the governance views all assume the two. Per-PR environments need a third,
+numbered kind of env everywhere, a database copy or empty seed per preview, a
+memory budget (a busy repo can open ten PRs at once on one host) and a cleanup
+job. Worth doing together with "More than one host", which brings a place to
+put them.
+
+---
+
+## Point-in-time recovery for managed Postgres — deferred, 2026-12-19 (v2.183.0)
+
+**Status:** deferred. Managed databases get nightly dumps and restore drills
+(`managedDbBackup.js` reports `point_in_time_recovery: false`), so the worst-case
+loss is up to a day of writes.
+
+**Who has it.** Railway (Postgres, MySQL) and Fly.
+
+**What it would cost.** WAL archiving per database server (`archive_command` to
+the off-site bucket, e.g. with WAL-G), a base backup schedule, retention, and a
+restore path that replays to a chosen time into a new database and then swaps
+it in under the restore lock. The managed Postgres servers are shared per engine,
+so recovery is per server, not per app database, unless each sensitive app gets
+its own server. Restore drills would need to cover it too.
+
+---
+
 ## More than one host — deferred, 2026-12-19 (v2.181.2)
 
 **Status:** deferred, top of the product backlog. AppCrane deploys to the box it
