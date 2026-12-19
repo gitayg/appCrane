@@ -1177,6 +1177,10 @@ SELECT appcrane_stats.app_stat_statements_reset();  -- owner login only
   demand only. Every night, if the platform's off-site upload is configured,
   every managed database is included in it; the local nightly archive does
   NOT include databases.
+- **Licence:** taking a backup needs an AppCrane Pro licence (a trial counts).
+  Without one, Back up now answers 402 `PRO_REQUIRED` and no nightly backup
+  runs; the Backups card says so. Restoring and listing the backups that exist
+  stay free.
 - **Retention:** per-app backups have no automatic expiry. Off-site copies are
   kept for as long as the bucket keeps them (AppCrane deletes none).
 - **No point-in-time recovery.** A restore returns the database to the moment

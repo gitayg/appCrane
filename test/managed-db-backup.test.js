@@ -67,6 +67,8 @@ const { SANDBOX_TENANT } = await import('../server/services/sandboxDb.js');
 const { errorHandler } = await import('../server/utils/errors.js');
 
 initDb(process.env.DATA_DIR);
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 
 const ADMIN_PW = 'AdminPw_' + 'x'.repeat(30);

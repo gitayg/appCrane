@@ -183,8 +183,8 @@ item id needs control references in `controlRefs.js` (identifiers only, never co
 gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
 merge changes that one file to `getSync('gvisor' | 'egress')`.
 
-## Licence: the 5-app limit (server/services/appLimit.js, server/pro/)
-Every feature is free; the only thing a licence changes is the app count. Without a valid
+## Licence: the 5-app limit and backups (server/services/appLimit.js, server/pro/, services/backupLicence.js)
+Every feature is free EXCEPT backups; a licence lifts the app count and turns backups on. Without a valid
 licence a server may hold `FREE_APP_LIMIT` (5) rows in `apps`; `assertMayCreateApp(db)` refuses
 the next with 402 `APP_LIMIT`. Call it right before every `INSERT INTO apps`, synchronously
 (no `await` between check and insert), and also early, before side effects such as repo
@@ -192,7 +192,17 @@ creation. `test/app-limit-gate.test.js` fails on an insert without it; `reconcil
 (it re-registers apps whose containers already run). Never gate deploys, updates or restarts:
 servers above the limit keep every existing app. Tests that create more than 5 apps call
 `_setAppLimitForTests({ source: 'licence', limit: null })`; never add an env-var bypass.
-`server/pro/index.js` keeps `has()` / `requirePro()` true for every feature.
+`server/pro/index.js` keeps `has()` / `requirePro()` true for every feature except the
+`LICENSED_FEATURES` (`'backups'`, v2.187.0): those need a valid licence, any valid one (trial and
+grace included; the licence's `features` list is not read), checked fresh by `licenceValidNow()`.
+Without one no backup is taken: the local and off-site schedulers skip and leave a
+`needs-licence` Job Health detail (rows read disabled, no failure mail, no `last_error`), and
+per-app/local/off-site/Job Health/MCP "back up now" answer 402 `PRO_REQUIRED` before anything is
+recorded. Every backup payload carries `backups_licence` and the SPA shows `BackupsLicenceNotice`.
+Restoring, listing and downloading existing backups stay free. Never gate internal safety copies
+(pre-update/pre-import snapshots, auto-patch dumps, key rotation, app rename, `runWithAppStopped`,
+deploy/rollback) or the manual data export; `test/backups-licence.test.js` lists the files allowed
+to call the gate. Tests that take backups call `_setLicensedForTests(true)`; never an env-var bypass.
 
 The licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
 `appcrane-pro-1.<base64url payload>.<base64url Ed25519 signature>`, payload

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { BackupsLicenceNotice, backupsBlocked, type BackupsLicence } from './pro/BackupsLicenceNotice'
 
 // Per-app backups for one environment (/api/apps/:slug/backups), with the
 // app's managed databases included since v2.102.0. Rendered inside
@@ -39,14 +40,15 @@ function fmtBytes(n: number) {
 
 export function BackupsCard({ slug, env, reload, onMsg }: Props) {
   const [backups, setBackups] = useState<Backup[] | null>(null)
+  const [licence, setLicence] = useState<BackupsLicence | null>(null)
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState<Backup | null>(null)
   const [includeDb, setIncludeDb] = useState(true)
   const [phase, setPhase] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    adminApi.get<{ backups: Backup[] }>(`/api/apps/${slug}/backups`)
-      .then(r => setBackups(r.backups))
+    adminApi.get<{ backups: Backup[]; backups_licence?: BackupsLicence }>(`/api/apps/${slug}/backups`)
+      .then(r => { setBackups(r.backups); setLicence(r.backups_licence ?? null) })
       .catch(() => setBackups(null))
   }, [slug])
 
@@ -96,8 +98,11 @@ export function BackupsCard({ slug, env, reload, onMsg }: Props) {
     <div className="am-card">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <h3>Backups ({env})</h3>
-        <button className="btn btn-sm" disabled={busy} onClick={backupNow}>Back up now</button>
+        <button className="btn btn-sm" disabled={busy || backupsBlocked(licence)} onClick={backupNow}
+          title={backupsBlocked(licence) ? 'Backups need an AppCrane Pro licence' : undefined}>Back up now</button>
       </div>
+      {/* No licence: no new backup can be taken; the ones below can still be restored. */}
+      <BackupsLicenceNotice licence={licence} />
       <div style={{ fontSize: '.75rem', color: 'var(--dim)', marginBottom: 8 }}>
         A backup holds this environment's /data and a dump of each managed database it uses. Taken on demand; there is no automatic expiry.
       </div>

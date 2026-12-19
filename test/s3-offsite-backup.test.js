@@ -31,6 +31,8 @@ process.env.PATH = `${SHIM_DIR}:${REAL_PATH}`;
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const s3 = await import('../server/services/s3.js');
 const sets = await import('../server/services/backupS3Sets.js');

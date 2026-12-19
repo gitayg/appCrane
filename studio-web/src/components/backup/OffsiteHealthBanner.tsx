@@ -6,7 +6,7 @@
 
 export type OffsiteHealth = {
   ok: boolean
-  severity?: 'ok' | 'warning' | 'failing'
+  severity?: 'ok' | 'warning' | 'failing' | 'needs_licence'
   reason: string
   message: string
   fix?: string | null
@@ -18,6 +18,9 @@ export type OffsiteHealth = {
 
 export function OffsiteHealthBanner({ health }: { health?: OffsiteHealth }) {
   if (!health) return null
+  // No licence: no upload runs; BackupsLicenceNotice above says so, and Job
+  // Health shows the row as disabled, with no e-mail.
+  if (health.reason === 'needs-licence' || health.severity === 'needs_licence') return null
   const warning = health.ok && (health.severity === 'warning' || (health.warnings || []).length > 0)
   const color = !health.ok ? 'var(--red)' : warning ? 'var(--orange)' : 'var(--green)'
   const title = !health.ok ? 'FAILING' : warning ? 'WARNING' : 'OK'

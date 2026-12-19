@@ -42,6 +42,8 @@ const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { errorHandler } = await import('../server/utils/errors.js');
 initDb(process.env.DATA_DIR);
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 
 const appId = db.prepare("INSERT INTO apps (name,slug,slot,source_type,branch) VALUES ('R','rp-app',1,'managed','main')").run().lastInsertRowid;

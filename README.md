@@ -1046,10 +1046,14 @@ path is the security boundary — the ingress isn't.
 
 Node.js 24, Express 5, SQLite, Docker, Caddy 2, SAML/OIDC/SCIM, AES-256-GCM, Commander.js, Ubuntu 22.04+
 
-## Licence: 5 apps free, more with a key
+## Licence: 5 apps free, more apps and backups with a key
 
-Every AppCrane feature is free on every install, including audit streams, gVisor sandboxed
-containers, egress control and the coder. Without a licence a server can have up to **5 apps**
+Every AppCrane feature is free on every install except backups, including audit streams, gVisor
+sandboxed containers, egress control and the coder. **Backups need a licence** (since v2.187.0;
+a trial counts): without one the server takes no scheduled or on-demand backups (nightly local
+archive, off-site S3 upload, per-app "Back up now"), and those requests answer HTTP 402
+`PRO_REQUIRED`; the dashboard and `appcrane_get_backup_status` say so. Restoring, listing and
+downloading existing backups always stay free. Without a licence a server can have up to **5 apps**
 (one app = its sandbox and production; deleted apps don't count). A licence key removes the
 limit. Apps above the limit keep running and deploying; only adding a new app is refused
 (HTTP 402 `APP_LIMIT`, on the dashboard, `POST /api/apps`, adopt and the MCP create tools).

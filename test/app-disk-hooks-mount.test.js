@@ -64,6 +64,8 @@ const dockerLog = () => (existsSync(DOCKER_LOG) ? readFileSync(DOCKER_LOG, 'utf8
 
 const { initDb, getDb } = await import('../server/db.js');
 initDb();
+// Backups need a licence (v2.187.0); these tests take backups, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 const { AppError, errorHandler } = await import('../server/utils/errors.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');

@@ -8,13 +8,20 @@ import log from '../utils/logger.js';
 import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence.js';
 
 // The AppCrane Pro registry. Every feature is free on every install, so has()
-// is true for all of them. The licence only lifts the app limit (at most
+// is true for all of them, except the LICENSED_FEATURES: those need a valid
+// licence (any valid licence, trial and the 14-day grace included; the
+// licence's own `features` list is not consulted). Since v2.187.0 that is
+// backups: scheduled and on-demand backups stop without a licence, while
+// restoring, downloading and listing existing backups stay free
+// (services/backupLicence.js). The licence also lifts the app limit (at most
 // FREE_APP_LIMIT apps without one, services/appLimit.js); this file verifies
 // and reports it.
 
-export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder']);
+export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups']);
+export const LICENSED_FEATURES = Object.freeze(['backups']);
 export const LICENCE_SETTING = 'pro_licence';
 export const CONTACT_URL = 'https://appcrane.dev/contact.html';
+export const LICENCE_REQUEST_URL = `${CONTACT_URL}#pro-licence`;
 const REFRESH_MS = 60 * 60 * 1000;
 
 const EMPTY_PACKAGE = { installed: false, version: null, error: null };
@@ -22,6 +29,7 @@ const EMPTY_LICENCE = { present: false, valid: false, reason: null, licensee: nu
 
 let state = { package: EMPTY_PACKAGE, licence: EMPTY_LICENCE };
 let testState = null;
+let licensedOverride = null;
 
 function assertKnown(feature) {
   if (!PRO_FEATURES.includes(feature)) throw new Error(`pro: unknown feature '${feature}'`);
@@ -96,21 +104,52 @@ export function startProChecks() {
 
 const licensed = (f) => state.licence.valid && state.licence.features.includes(f);
 
+/**
+ * Whether this server holds a valid licence right now, read from the settings
+ * row and verified on every call (as appLimit.js does), so a licence saved or
+ * removed a moment ago counts at once and a scheduler that ticks before
+ * loadPro() finished at boot is not told "no licence". Never throws.
+ */
+export function licenceValidNow(db) {
+  if (licensedOverride !== null) return licensedOverride;
+  let text = null;
+  try { text = (db || getDb()).prepare('SELECT value FROM settings WHERE key = ?').get(LICENCE_SETTING)?.value ?? null; } catch (_) { return false; }
+  if (!text) return false;
+  try { return checkLicence(text).valid === true; } catch (_) { return false; }
+}
+
 export function proStatus() {
   const features = {};
-  for (const f of PRO_FEATURES) features[f] = { licensed: licensed(f), source: 'builtin' };
+  for (const f of PRO_FEATURES) {
+    features[f] = LICENSED_FEATURES.includes(f)
+      ? { licensed: licenceValidNow(), source: 'licence', requires_licence: true }
+      : { licensed: licensed(f), source: 'builtin' };
+  }
   return { package: { ...state.package }, licence: { ...state.licence, features: [...state.licence.features] }, enforced: false, features };
 }
 
-/** Whether a Pro feature may run: always, every feature is free. */
+/** Whether a Pro feature may run: always, except a LICENSED_FEATURES entry without a valid licence. */
 export function has(feature) {
   assertKnown(feature);
+  if (LICENSED_FEATURES.includes(feature)) return licenceValidNow();
   return true;
 }
 
+export const REQUIRED_MESSAGES = Object.freeze({
+  backups: 'Backups need an AppCrane Pro licence. This server has no valid licence, so it takes no scheduled or on-demand backups. Restoring, downloading and listing existing backups stay free.',
+});
+
 export function requirePro(feature) {
   if (has(feature)) return;
-  throw new AppError(`${feature} needs an AppCrane Pro licence that includes it. To request a licence key: ${CONTACT_URL}`, 402, 'PRO_REQUIRED');
+  const msg = REQUIRED_MESSAGES[feature] || `${feature} needs an AppCrane Pro licence.`;
+  const err = new AppError(`${msg} Add a licence in Settings > Security, start a 30-day trial there, or request a licence key: ${LICENCE_REQUEST_URL}`, 402, 'PRO_REQUIRED');
+  err.publicDetails = { feature, contact_url: LICENCE_REQUEST_URL };
+  throw err;
+}
+
+/** Tests only: true or false replaces the licence check of LICENSED_FEATURES; null resets. */
+export function _setLicensedForTests(next) {
+  licensedOverride = next === true || next === false ? next : null;
 }
 
 /**

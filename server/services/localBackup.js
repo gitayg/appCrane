@@ -61,6 +61,7 @@ import { exportDataArchive } from './configBackup.js';
 import { dataDir } from './backupFiles.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
+import { backupsLicence, backupsLicensed, assertBackupsLicensed, noteLicence } from './backupLicence.js';
 
 const K = {
   enabled: 'backup_local_enabled',
@@ -117,6 +118,9 @@ export function getLocalBackupConfig() {
       note: 'The .env in these archives has no ENCRYPTION_KEY. Restoring needs this host\'s key or the recovery key (Settings > Backup).',
     },
     excludes: ['app icons', 'per-app /data', 'declared volumes', 'managed-app repositories', 'container images'],
+    // v2.187.0: no local archive is written without a valid licence; `enabled`
+    // stays the stored choice, so the schedule resumes once a licence exists.
+    backups_licence: backupsLicence(),
   };
 }
 
@@ -177,6 +181,9 @@ function localFileName(at) {
  * status surface rather than only in the log.
  */
 export async function runLocalBackup() {
+  // Before anything is written or recorded: a refusal for want of a licence
+  // is not a failed backup, so last_error stays as it was.
+  assertBackupsLicensed();
   const db = getDb();
   const cfg = getLocalBackupConfig();
   const at = new Date();
@@ -207,6 +214,7 @@ export function startLocalBackupScheduler() {
       const db = getDb();
       const cfg = getLocalBackupConfig();
       if (!cfg.enabled) return;
+      if (!noteLicence('local-backup')) return;
       const today = new Date().toISOString().slice(0, 10);
       if ((get(db, K.lastRun) || '').slice(0, 10) === today) return;
       if (new Date().getHours() < cfg.hour) return;
@@ -215,7 +223,9 @@ export function startLocalBackupScheduler() {
       log.warn(`[backup-local] scheduler tick failed: ${e.message}`);
     }
   };
-  jobStarted('local-backup', { enabled: () => getLocalBackupConfig().enabled });
+  // Without a licence Job Health shows the row as disabled (never late, no
+  // failing mail) with the licence notice as its detail.
+  jobStarted('local-backup', { enabled: () => getLocalBackupConfig().enabled && backupsLicensed() });
   tick();
   _timer = setInterval(() => { tick().catch(() => {}); }, 60 * 60 * 1000);
   log.info('[backup-local] scheduler started (hourly check)');

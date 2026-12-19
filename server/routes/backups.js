@@ -14,6 +14,7 @@ import { runWithAppStopped, envsForRestore, restoreStatus, describeSteps } from 
 import { logAudit } from '../middleware/audit.js';
 import { isPlatformAdmin } from '../utils/roles.js';
 import { isDiskFull, diskFullError, assertDataMounted } from '../services/appDataWrite.js';
+import { assertBackupsLicensed, backupsLicence } from '../services/backupLicence.js';
 
 const router = Router();
 const execFileAsync = promisify(execFile);
@@ -58,6 +59,9 @@ router.post('/:slug/backup/:env', requireAppUser, auditMiddleware('backup-create
   if (!['production', 'sandbox'].includes(env)) {
     throw new AppError('env must be production or sandbox', 400, 'INVALID_ENV');
   }
+  // v2.187.0: taking a backup needs a licence (402 PRO_REQUIRED); listing and
+  // restoring the backups that exist stay free (the routes below).
+  assertBackupsLicensed();
   const db = getDb();
   const app = req.appRow;
   const dataDir = process.env.DATA_DIR || './data';
@@ -157,6 +161,8 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
       const databases = databasesView(b.databases);
       return { ...b, databases, includes_database: databases.length > 0 };
     }),
+    // Whether "Back up now" can work on this server (v2.187.0).
+    backups_licence: backupsLicence(),
   });
 });
 

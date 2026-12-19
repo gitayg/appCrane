@@ -26,6 +26,7 @@ import { serverDate } from '../utils/serverDate'
 import { TwoFactorCard } from '../components/mfa/TwoFactorCard'
 import { RestoreDrillsCard } from '../components/backup/RestoreDrillsCard'
 import { OffsiteHealthBanner, type OffsiteHealth } from '../components/backup/OffsiteHealthBanner'
+import { BackupsLicenceNotice, backupsBlocked, type BackupsLicence } from '../components/pro/BackupsLicenceNotice'
 import { RecoveryKeyCard } from '../components/backup/RecoveryKeyCard'
 import { SettingsSnapshotCard } from '../components/backup/SettingsSnapshotCard'
 import { archiveFetch, confirmInstanceName } from '../components/backup/configArchiveFetch'
@@ -1244,7 +1245,7 @@ function BackupTab() {
   // words, so this tab and the MCP status tool cannot drift into saying two
   // different things about the same host.
   type OffSite = { configured?: boolean; has_off_site_copy?: boolean; notice?: string | null; missing?: string[]; health?: OffsiteHealth }
-  type S3Cfg = { enabled?: boolean; bucket?: string; region?: string; prefix?: string; endpoint?: string; access_key_id?: string; has_secret?: boolean; hour?: number; last_run?: string | null; last_error?: string | null; off_site?: OffSite }
+  type S3Cfg = { enabled?: boolean; bucket?: string; region?: string; prefix?: string; endpoint?: string; access_key_id?: string; has_secret?: boolean; hour?: number; last_run?: string | null; last_error?: string | null; off_site?: OffSite; backups_licence?: BackupsLicence }
   const [s3, setS3] = useState<S3Cfg>({})
   const loadS3 = () => adminApi.get<S3Cfg>('/api/settings/backup/s3').then(setS3).catch(() => {})
   useEffect(() => { loadS3() }, [])
@@ -1256,6 +1257,7 @@ function BackupTab() {
     last_file?: string | null; last_bytes?: number | null; directory?: string
     contents?: string[]; excludes?: string[]; archives?: LocalArchive[]
     managed_databases?: { count: number; included_in: string[]; excluded_from: string[]; point_in_time_recovery: boolean }
+    backups_licence?: BackupsLicence
   }
   const [local, setLocal] = useState<LocalCfg>({})
   const [localBusy, setLocalBusy] = useState(false)
@@ -1334,6 +1336,8 @@ function BackupTab() {
   return (
     <div className="settings-section">
       <h2>Backup &amp; Restore</h2>
+      {/* v2.187.0: no licence, no backups taken; restoring stays free. */}
+      <BackupsLicenceNotice licence={local.backups_licence ?? s3.backups_licence} />
       {/* The honest state, first thing on the tab and in the server's own
           words. It used to be derivable from an empty bucket field and a blank
           "Last off-site backup" line at the bottom of the page — which is to
@@ -1423,7 +1427,8 @@ function BackupTab() {
           onChange={e => setLocal(l => ({ ...l, hour: Number(e.target.value) }))}
           onBlur={e => saveLocal({ hour: Number(e.target.value) })} style={{ width: 90 }} />
       </div>
-      <button className="btn" onClick={runLocalNow} disabled={localBusy}>{localBusy ? '…' : 'Back up locally now'}</button>
+      <button className="btn" onClick={runLocalNow} disabled={localBusy || backupsBlocked(local.backups_licence)}
+        title={backupsBlocked(local.backups_licence) ? 'Backups need an AppCrane Pro licence' : undefined}>{localBusy ? '…' : 'Back up locally now'}</button>
       <p className="settings-hint" style={{ marginTop: 6 }}>
         {local.last_run
           ? `Last local backup: ${new Date(local.last_run).toLocaleString()}${local.last_file ? ` (${local.last_file})` : ''} — ${local.archives?.length ?? 0} archive(s) on disk.`
