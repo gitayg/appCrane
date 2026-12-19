@@ -472,15 +472,20 @@ fi
 
 # ---------- admin init ---------------------------------------------------
 
-CONFIG_FILE="$RUN_HOME/.appcrane/config.json"
-if [[ -f "$CONFIG_FILE" ]] && jq -e .key "$CONFIG_FILE" >/dev/null 2>&1; then
+# Where `crane init` saves the key: cli/config.js CONFIG_DIR (~/.cloudcrane), field
+# api_key. test/install-config-path.test.js keeps the two in step.
+CONFIG_FILE="$RUN_HOME/.cloudcrane/config.json"
+if [[ -f "$CONFIG_FILE" ]] && jq -e '.api_key | select(. != null and . != "")' "$CONFIG_FILE" >/dev/null 2>&1; then
   log "Admin already initialized — skipping crane init"
 else
   ask ADMIN_NAME  "Admin name" "admin"
   ask ADMIN_EMAIL "Admin email"
 
   log "Initializing admin user"
-  sudo -u "$RUN_USER" -H crane init --name "$ADMIN_NAME" --email "$ADMIN_EMAIL"
+  if ! sudo -u "$RUN_USER" -H crane init --name "$ADMIN_NAME" --email "$ADMIN_EMAIL"; then
+    # A re-run on a server whose admin exists but whose saved key is gone.
+    warn "crane init did not create an admin (one may already exist). To get a new key for it, run: sudo -u $RUN_USER -H crane regenerate-key"
+  fi
 fi
 
 # ---------- done ---------------------------------------------------------
