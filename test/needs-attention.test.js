@@ -117,6 +117,25 @@ test('the day is marked done only after a mail was queued', async () => {
   assert.deepEqual(retry.sent, []);
   assert.ok(retry.already.includes(PA.email));
   assert.equal(lastRun(), na.localDay(day));
+
+  // Partial fan-out: one admin queued earlier, another whose enqueue fails. The day stays open.
+  const other = mkUser({ name: 'Attn Admin 2', role: 'platform_admin' });
+  setSetting('attention_digest_last_run', '');
+  db.exec(`CREATE TEMP TRIGGER attn_fail BEFORE INSERT ON email_queue
+           WHEN NEW.source = 'needs-attention' AND NEW.to_email = '${other.email}'
+           BEGIN SELECT RAISE(ABORT, 'smtp policy refused'); END`);
+  try {
+    const partial = await na.attentionTick(db, new Date(2026, 11, 21, 9, 20));
+    assert.ok(partial.already.includes(PA.email));
+    assert.deepEqual(partial.failed, [other.email]);
+    assert.equal(lastRun(), '', 'a failed recipient keeps the day open');
+  } finally {
+    db.exec('DROP TRIGGER attn_fail');
+  }
+  const rest = await na.attentionTick(db, new Date(2026, 11, 21, 9, 30));
+  assert.deepEqual(rest.sent, [other.email]);
+  assert.equal(lastRun(), na.localDay(day));
+  db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(other.id);
 });
 
 test('digest mail: one per admin per day, branded, nothing when the list is empty', async () => {
