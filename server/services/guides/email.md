@@ -1,4 +1,4 @@
-# AppCrane email service — how an app sends email
+# AppCrane email service — how an app sends email (and Slack or Teams messages, at the end)
 
 AppCrane sends email on a hosted app's behalf. It is **server-side only**,
 **async**, and can only deliver to **registered platform users** — an app can
@@ -138,3 +138,56 @@ await notify(userEmail, "Your report is ready", "Open the app to download it.");
 | `400` | Recipient is not a platform user, or subject/body missing |
 | `401` | Missing or invalid `X-AppCrane-Service-Token` |
 | `403` | Request reached the endpoint via the public proxy (must be internal) |
+
+---
+
+# Slack and Teams messages — how an app posts to a channel
+
+Since AppCrane 2.183.0 an app can post to Slack or Microsoft Teams channels with
+the same service token it uses for e-mail. AppCrane makes the call, so the app
+needs no internet access and never holds the webhook URL.
+
+## Setup (once, by the app's owner)
+
+In the dashboard: the app → **Security** → **Slack and Teams** → add a
+destination with a **name** (for example `ops`), the service, and the webhook URL:
+
+- **Slack:** an incoming webhook, `https://hooks.slack.com/services/...`
+- **Teams:** a channel webhook from a Teams Workflow ("Post to a channel when a
+  webhook request is received"), on `*.logic.azure.com` or
+  `*.api.powerplatform.com`; older Office 365 connector URLs
+  (`*.webhook.office.com`) also work.
+
+Other URLs are refused. The URL is stored encrypted and never shown again.
+
+## The request
+
+`POST {CRANE_INTERNAL_URL}/api/service/chat`
+
+Headers: `Content-Type: application/json`, `X-AppCrane-Service-Token: {APPCRANE_SERVICE_TOKEN}`
+
+| Field | Required | Notes |
+|---|---|---|
+| `destination` | yes | The name the owner gave the destination |
+| `text` | yes | Up to 4,000 characters. Slack mrkdwn works in Slack |
+| `title` | no | A bold first line, up to 200 characters |
+
+Returns `200 { sent: true }` once Slack or Teams accepted it. Errors: `404
+NO_DESTINATION` (no destination by that name: ask the owner to add it), `429
+CHAT_RATE_LIMITED` (more than 30 messages a minute: back off), `502
+CHAT_SEND_FAILED` (the service refused or did not answer; the webhook may have
+been removed). Every message ends with a line naming the app.
+
+```js
+async function postToChannel(destination, text, title) {
+  const res = await fetch(`${process.env.CRANE_INTERNAL_URL}/api/service/chat`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-AppCrane-Service-Token": process.env.APPCRANE_SERVICE_TOKEN,
+    },
+    body: JSON.stringify({ destination, text, title }),
+  });
+  if (!res.ok) throw new Error(`chat failed (${res.status}): ${await res.text()}`);
+}
+```

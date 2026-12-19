@@ -5,6 +5,7 @@ import { IntakeCard } from '../intake/IntakeCard'
 import { AppSupplyChainCard } from '../imageTrust/AppSupplyChainCard'
 import { CapabilitiesCard } from '../capabilities/CapabilitiesCard'
 import { AppEgressCard } from '../egress/AppEgressCard'
+import { ChatDestinationsCard } from './ChatDestinationsCard'
 import { AutoPatchAppCard } from '../autoPatch/AutoPatchAppCard'
 import { AppAuditCard } from '../appAudit/AppAuditCard'
 import { ProductionApprovalSetting } from './productionApproval'
@@ -77,6 +78,7 @@ export function SecurityTab({ ctx }: { ctx: ManageCtx }) {
         <AppSupplyChainCard slug={slug} reload={ctx.reload} />
         <CapabilitiesCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         {(canAdmin || isPlatformAdmin) && <AppEgressCard slug={slug} isPlatformAdmin={isPlatformAdmin} reload={ctx.reload} onMsg={ctx.onMsg} />}
+        <ChatDestinationsCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AutoPatchAppCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AppAuditCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
       </div>

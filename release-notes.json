@@ -1,4 +1,7 @@
 {
+  "2.183.0": [
+    "Apps can post to Slack and Microsoft Teams channels. The app's owner adds a named destination (a Slack incoming webhook or a Teams channel webhook from a Teams Workflow) under the app's Security tab, and the app sends with POST /api/service/chat and that name, using the same service token as app e-mail. AppCrane makes the call, so the app needs no internet access. Only Slack's and Microsoft's webhook addresses are accepted, the URL is stored encrypted and never shown again, every message ends with a line naming the app, and an app may send 30 messages a minute. The agent guide (appcrane_get_guide topic email) shows how."
+  ],
   "2.182.0": [
     "A platform admin can cap how many apps one person may hold: Settings, Security, Apps per person. A person's apps are the ones they created or own; creating one more is refused with a clear message, in the dashboard, the API and the AppCrane MCP tools alike, until they delete one. Platform admins are not counted, and 0, the default, means no limit. It is a protected setting: raising it or setting 0 needs a recent sign-in, and every change is audited. Written for a server anyone can sign up to; GET /api/auth/me now shows each person's count and limit."
   ],

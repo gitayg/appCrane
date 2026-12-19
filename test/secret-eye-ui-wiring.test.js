@@ -93,7 +93,7 @@ test('every password field in the dashboard has the eye', () => {
   assert.deepEqual(users, [
     'components/ChangePasswordCard.tsx', 'components/ClaudeTokenCard.tsx', 'components/Login.tsx', 'components/PlatformAnthropicKeyCard.tsx', 'components/SetUserPasswordModal.tsx', 'components/StepUpModal.tsx',
     'components/adopt/AdoptForm.tsx', 'components/adopt/SourceStep.tsx', 'components/appAudit/OwnerStreamForm.tsx',
-    'components/appManage/GithubPullSettings.tsx',
+    'components/appManage/ChatDestinationsCard.tsx', 'components/appManage/GithubPullSettings.tsx',
     'components/backup/S3BackupCard.tsx',
     'components/backup/SettingsSnapshotCard.tsx',
     'components/env/EnvVarRow.tsx', 'components/env/EnvVarsPanel.tsx',
