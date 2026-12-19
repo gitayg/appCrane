@@ -1,0 +1,67 @@
+name: Publish release
+
+# Releases were published by hand and that stopped after v2.134.0: 47 versions
+# shipped to main with no GitHub release, so no SBOM, no signed source archive
+# and no provenance, which is what a customer's supplier review asks for.
+# Now every push to main whose package.json version has no tag yet gets one:
+# the tag at this commit, a release whose notes are that version's entry in
+# release-notes.json, then release-supply-chain.yml for its SBOM, archive and
+# attestations. A push that does not change the version does nothing.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # SECURITY: values reach the shell through env, never inlined as ${{ }}.
+      - name: Create the tag and release for a new version
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "unexpected version: $V" >&2; exit 1; }
+          TAG="v$V"
+          if gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "$TAG already tagged; nothing to publish"
+            exit 0
+          fi
+          node -e '
+            const notes = require("./release-notes.json")[process.argv[1]];
+            if (!Array.isArray(notes) || notes.length === 0) { console.error("no release notes for " + process.argv[1]); process.exit(1); }
+            process.stdout.write(notes.map((n) => "- " + n).join("\n") + "\n");
+          ' "$V" > notes.md
+          gh release create "$TAG" --repo "$REPO" --target "$SHA" --title "$TAG" --notes-file notes.md
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  supply-chain:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-supply-chain.yml
+    with:
+      ref: ${{ needs.release.outputs.tag }}
