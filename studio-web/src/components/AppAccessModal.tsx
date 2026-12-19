@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from './TableScroll'
 
 /**
  * Access — the two role systems for one app, side by side.
@@ -274,7 +275,7 @@ export function AppAccessModal({ slug, name, onClose }: AppAccessModalProps) {
                   like approver, auditor or reviewer.
                 </div>
               ) : (
-                <table className="aa-table">
+                <TableScroll><table className="aa-table">
                   <thead>
                     <tr>
                       <th>Key</th>
@@ -339,7 +340,7 @@ export function AppAccessModal({ slug, name, onClose }: AppAccessModalProps) {
                       )
                     })}
                   </tbody>
-                </table>
+                </table></TableScroll>
               )}
 
               <div className="aa-form">
@@ -387,7 +388,7 @@ export function AppAccessModal({ slug, name, onClose }: AppAccessModalProps) {
                   be granted to someone who is already a member.
                 </div>
               ) : (
-                <table className="aa-table">
+                <TableScroll><table className="aa-table">
                   <thead>
                     <tr>
                       <th>Member</th>
@@ -440,7 +441,7 @@ export function AppAccessModal({ slug, name, onClose }: AppAccessModalProps) {
                       )
                     })}
                   </tbody>
-                </table>
+                </table></TableScroll>
               )}
             </div>
           </div>

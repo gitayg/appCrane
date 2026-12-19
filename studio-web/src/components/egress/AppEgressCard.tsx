@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { errText } from '../appManage/format'
 import type { Msg } from '../appManage/types'
+import { TableScroll } from '../TableScroll'
 
 type Event = { ts: string; kind: 'egress.allowed' | 'egress.refused'; host?: string; port?: number; reason?: string }
 type View = {
@@ -73,7 +74,7 @@ export function AppEgressCard({ slug, isPlatformAdmin, reload, onMsg }: { slug: 
       {view.recent.length > 0 && (
         <details className="am2-small">
           <summary>Recent outbound connections ({view.recent.filter(e => e.kind === 'egress.refused').length} refused)</summary>
-          <table style={{ width: '100%', marginTop: 4 }}>
+          <TableScroll><table style={{ width: '100%', marginTop: 4 }}>
             <thead><tr><th align="left">When</th><th align="left">Destination</th><th align="left">Verdict</th></tr></thead>
             <tbody>
               {view.recent.map((e, i) => (
@@ -84,7 +85,7 @@ export function AppEgressCard({ slug, isPlatformAdmin, reload, onMsg }: { slug: 
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         </details>
       )}
     </div>

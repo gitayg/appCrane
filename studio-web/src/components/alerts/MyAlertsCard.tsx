@@ -3,6 +3,7 @@ import { loadAlertPrefs, saveAlertPref, applyChange, currentValue } from './aler
 import { PrefSelect } from './PrefSelect'
 import { ServerAlerts } from './ServerAlerts'
 import type { AlertPrefs, AppFamily, PrefChange, ServerFamily } from './types'
+import { TableScroll } from '../TableScroll'
 
 const FILTER_AT = 8
 const dim = { color: 'var(--dim)', fontSize: '.82rem' }
@@ -81,7 +82,7 @@ export function MyAlertsCard() {
               value={filter} onChange={e => setFilter(e.target.value)}
               style={{ maxWidth: 260, marginBottom: 8, padding: '4px 8px', fontSize: '.82rem' }} />
           )}
-          <table className="apps-table">
+          <TableScroll><table className="apps-table">
             <thead>
               <tr>
                 <th>App</th>
@@ -127,7 +128,7 @@ export function MyAlertsCard() {
                 <tr><td colSpan={appFamilies.length + 1} style={dim}>No app matches "{filter}".</td></tr>
               )}
             </tbody>
-          </table>
+          </table></TableScroll>
           <ul style={{ ...dim, margin: '8px 0 0', paddingLeft: 18 }}>
             {appFamilies.map(f => <li key={f.key}><b>{f.label}</b>: {f.description}</li>)}
           </ul>

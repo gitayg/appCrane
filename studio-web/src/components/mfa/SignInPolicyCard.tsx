@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { TableScroll } from '../TableScroll'
 
 // Settings -> Security (platform admin): who must use two-factor sign-in for
 // password logins, and how long sessions last. GET/PUT /api/identity/mfa/policy.
@@ -101,7 +102,7 @@ export function SignInPolicyCard() {
         Changing a password or resetting two-factor forgets that person's devices.
       </p>
 
-      <table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
+      <TableScroll><table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ color: 'var(--dim)', textAlign: 'left' }}>
             <th style={{ padding: '4px 12px 4px 0' }}></th>
@@ -113,7 +114,7 @@ export function SignInPolicyCard() {
           <tr><td style={{ padding: '4px 12px 4px 0' }}>Platform admins</td><td>{field('admin', 'absolute')}</td><td>{field('admin', 'idle')}</td></tr>
           <tr><td style={{ padding: '4px 12px 4px 0' }}>Everyone else</td><td>{field('user', 'absolute')}</td><td>{field('user', 'idle')}</td></tr>
         </tbody>
-      </table>
+      </table></TableScroll>
       <p style={{ color: 'var(--dim)', fontSize: '.78rem', margin: '6px 0 10px' }}>
         Defaults: admins {policy.defaults.admin.absolute / 60} h / {policy.defaults.admin.idle} min idle,
         everyone else {policy.defaults.user.absolute / 60} h / {policy.defaults.user.idle / 60} h idle.

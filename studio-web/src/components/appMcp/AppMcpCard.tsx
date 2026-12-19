@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { TableScroll } from '../TableScroll'
 
 // The app's own MCP server (GET /api/mcp/apps/:slug/tools): its URL, a
 // copyable `claude mcp add` line, and the tools deployhub.json `mcp` declares,
@@ -81,7 +82,7 @@ export function AppMcpCard({ slug, env, reload, onMsg }: Props) {
             The app serves its own MCP tools at <span className="am-mono">{info.mcp_path}</span>; AppCrane forwards to it.
           </span>
         ) : (
-          <table>
+          <TableScroll><table>
             <thead><tr><th>Tool</th><th>Request</th><th>Roles</th><th>You</th></tr></thead>
             <tbody>
               {info.tool_list.map(t => (
@@ -93,7 +94,7 @@ export function AppMcpCard({ slug, env, reload, onMsg }: Props) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         )}
       </div>
     </>

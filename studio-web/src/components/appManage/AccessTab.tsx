@@ -101,7 +101,7 @@ export function AccessTab({ ctx }: { ctx: ManageCtx }) {
                     <tr key={u.id}>
                       <td>
                         <div className="am2-row">{u.name}{u.role === 'platform_admin' && <span className="am2-pill warn">platform admin</span>}</div>
-                        {u.email && <div className="am2-small am2-dim">{u.email}</div>}
+                        {u.email && <div className="am2-small am2-dim" style={{ overflowWrap: 'anywhere' }}>{u.email}</div>}
                       </td>
                       <td>
                         <span className="am2-row">

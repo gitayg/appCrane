@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from './TableScroll'
 
 interface Connection {
   id: number
@@ -55,7 +56,7 @@ export function OAuthConnections({ endpoint }: { endpoint: string }) {
       {rows === null ? null : rows.length === 0 ? (
         <p style={{ color: 'var(--dim)', fontSize: '.82rem', margin: 0 }}>No connected apps.</p>
       ) : (
-        <table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ textAlign: 'left', color: 'var(--dim)' }}>
               <th style={{ padding: '4px 6px' }}>App</th>
@@ -80,7 +81,7 @@ export function OAuthConnections({ endpoint }: { endpoint: string }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
     </div>
   )

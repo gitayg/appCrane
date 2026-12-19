@@ -1,6 +1,7 @@
 // Small, dependency-free charts for the NPS page: a score distribution and an
 // NPS trend. Colours follow the NPS bands: detractors 0-6, passives 7-8,
 // promoters 9-10.
+import { TableScroll } from '../TableScroll'
 
 export interface NpsStats {
   total: number
@@ -57,7 +58,7 @@ export function Distribution({ rows }: { rows: { score: number; count: number }[
 export function Trend({ rows }: { rows: ({ period: string } & NpsStats)[] }) {
   if (!rows.length) return <p style={{ color: 'var(--dim)' }}>No answers in this range.</p>
   return (
-    <table>
+    <TableScroll><table>
       <thead><tr><th>Period</th><th>Answers</th><th>NPS</th><th style={{ width: '45%' }}></th></tr></thead>
       <tbody>
         {rows.map(r => (
@@ -80,6 +81,6 @@ export function Trend({ rows }: { rows: ({ period: string } & NpsStats)[] }) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableScroll>
   )
 }

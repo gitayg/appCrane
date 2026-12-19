@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-dev-runtime-BhAtUBA9.js";var t=e(),n=`/home/user/appCrane/.claude/worktrees/agent-a7f0b9a5f4d7c9504/studio-web/src/components/TableScroll.tsx`;function r({children:e,className:r,style:i}){return(0,t.jsxDEV)(`div`,{className:`table-scroll`+(r?` `+r:``),style:i,children:e},void 0,!1,{fileName:n,lineNumber:10,columnNumber:10},this)}export{r as t};

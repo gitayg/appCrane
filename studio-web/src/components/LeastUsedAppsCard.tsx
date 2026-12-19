@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from './TableScroll'
 
 // Platform admins: every app, least used first (/api/usage/apps), with its last
 // request, each live environment's last visit and visitor, 30-day active users,
@@ -91,7 +92,7 @@ export function LeastUsedAppsCard({ reload = 0, limit = 25 }: { reload?: number;
         </div>
         {error ? <span style={{ color: 'var(--red)' }}>{error}</span> : !data ? 'Loading...' : (
           <>
-            <table>
+            <TableScroll><table>
               <thead><tr><th>App</th><th>Last use</th><th>Last visit</th><th>Users (30d)</th><th>Requests (30d)</th><th>Visibility</th><th>Idle reclaim</th></tr></thead>
               <tbody>
                 {rows.map(a => {
@@ -119,7 +120,7 @@ export function LeastUsedAppsCard({ reload = 0, limit = 25 }: { reload?: number;
                   )
                 })}
               </tbody>
-            </table>
+            </table></TableScroll>
             {data.apps.length > limit && (
               <button className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setShowAll(s => !s)}>
                 {showAll ? 'Show fewer' : `Show all ${data.apps.length}`}

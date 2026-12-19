@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { errText } from './format'
 import type { Msg } from './types'
+import { TableScroll } from '../TableScroll'
 
 type Dest = { id: number; name: string; kind: 'slack' | 'teams'; host: string; created_at: string; last_sent_at: string | null; last_status: string | null; sent_count: number }
 
@@ -53,7 +54,7 @@ export function ChatDestinationsCard({ slug, reload, onMsg }: { slug: string; re
         makes the call, so the app needs no internet access. Each message ends with a line naming the app.
       </p>
       {list.length > 0 && (
-        <table style={{ marginBottom: 10 }}>
+        <TableScroll><table style={{ marginBottom: 10 }}>
           <thead><tr><th>Name</th><th>Service</th><th>Webhook host</th><th>Sent</th><th>Last result</th><th /></tr></thead>
           <tbody>
             {list.map(d => (
@@ -67,7 +68,7 @@ export function ChatDestinationsCard({ slug, reload, onMsg }: { slug: string; re
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: '.85rem' }}>
         <input className="am-input" style={{ width: 140 }} placeholder="name, e.g. ops" value={name} onChange={e => setName(e.target.value)} />

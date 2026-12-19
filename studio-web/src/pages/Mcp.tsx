@@ -6,6 +6,7 @@ import { AppKeysCard } from '../components/AppKeysCard'
 import { AdminMcpKeysCard } from '../components/AdminMcpKeysCard'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { KeyBlueprintSelect } from '../components/mcp/KeyBlueprintSelect'
+import { TableScroll } from '../components/TableScroll'
 
 type McpTool = {
   name: string
@@ -229,7 +230,7 @@ function PersonalKeyCard({ endpoint }: { endpoint: string }) {
       )}
 
       {keys && keys.length > 0 && (
-        <table style={{ width: '100%', fontSize: '.8rem', marginBottom: 12 }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.8rem', marginBottom: 12 }}>
           <thead>
             <tr>
               <th style={{ textAlign: 'left', color: 'var(--dim)', fontWeight: 500, padding: '4px 8px' }}>Label</th>
@@ -283,7 +284,7 @@ function PersonalKeyCard({ endpoint }: { endpoint: string }) {
               )
             })}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -527,6 +528,7 @@ export function Mcp() {
                               border: `1px solid ${required ? 'var(--accent)' : 'var(--border)'}`,
                               color: required ? 'var(--accent)' : 'var(--text)',
                               padding: '2px 8px', borderRadius: 3,
+                              maxWidth: '100%', overflowWrap: 'anywhere',
                             }}>{k}: {typeStr}{required ? '' : '?'}</span>
                           )
                         })}

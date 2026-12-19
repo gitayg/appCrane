@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from './TableScroll'
 
 // Path role rules for one environment (/api/apps/:slug/access-rules). The gate
 // refuses a request whose path matches a rule unless the person's role on the
@@ -72,7 +73,7 @@ export function AccessRulesCard({ slug, env, reload, onMsg }: Props) {
   }
 
   const table = (list: Rule[]) => (
-    <table>
+    <TableScroll><table>
       <thead><tr><th>Path</th><th>Methods</th><th>Roles</th></tr></thead>
       <tbody>
         {list.map((r, i) => (
@@ -83,7 +84,7 @@ export function AccessRulesCard({ slug, env, reload, onMsg }: Props) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableScroll>
   )
 
   return (

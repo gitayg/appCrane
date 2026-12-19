@@ -10,6 +10,7 @@ import { UserSessionsButton } from '../components/sessions/UserSessionsButton'
 import { OrphanedAppsCard } from '../components/ownership/OrphanedAppsCard'
 import { LeastUsedAppsCard } from '../components/LeastUsedAppsCard'
 import { IdleReclaimSettingsCard } from '../components/IdleReclaimSettingsCard'
+import { TableScroll } from '../components/TableScroll'
 
 interface User {
   id: number
@@ -660,7 +661,7 @@ export function Users() {
               {apps.length === 0 ? (
                 <div style={{ color: 'var(--dim)', padding: 16 }}>No apps registered.</div>
               ) : (
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <TableScroll><table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border, #333)' }}>
                       <th style={{ textAlign: 'left', padding: '8px 4px', fontSize: '.78rem', color: 'var(--dim)', fontWeight: 500 }}>App</th>
@@ -705,7 +706,7 @@ export function Users() {
                       )
                     })}
                   </tbody>
-                </table>
+                </table></TableScroll>
               )}
             </div>
 

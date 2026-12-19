@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from '../components/TableScroll'
 
 // Row shape of GET /api/audit — `al.*` from the audit_log table plus the
 // joined display columns. Mirrors server/routes/logs.js: the per-app variant
@@ -153,7 +154,7 @@ export function Audit() {
       )}
 
       {visible.length > 0 && (
-        <table>
+        <TableScroll><table>
           <thead>
             <tr>
               <th>Time</th>
@@ -195,7 +196,7 @@ export function Audit() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
     </div>
   )

@@ -1,4 +1,5 @@
 import type { UserUsageRow } from './llmTypes'
+import { TableScroll } from '../TableScroll'
 
 // LLM gateway usage per AppCrane user, over the same period as the table above.
 // A call is attributed when the app passed on the signed X-AppCrane-* identity
@@ -20,7 +21,7 @@ export function LlmUserUsageTable({ users }: { users: UserUsageRow[] }) {
   return (
     <div style={{ marginTop: 12 }}>
       <h5 style={{ margin: '6px 0' }}>By user</h5>
-      <table>
+      <TableScroll><table>
         <thead>
           <tr><th>User</th><th>Requests</th><th>Failed</th><th>Input tokens</th><th>Output tokens</th><th>Est. cost</th></tr>
         </thead>
@@ -36,7 +37,7 @@ export function LlmUserUsageTable({ users }: { users: UserUsageRow[] }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></TableScroll>
     </div>
   )
 }

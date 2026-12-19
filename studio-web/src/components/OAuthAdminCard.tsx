@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { ClientBlueprintSelect } from './oauth/ClientBlueprintSelect'
 import type { Blueprint } from './oauth/blueprintTypes'
+import { TableScroll } from './TableScroll'
 
 // Settings > Security (platform admin): every user's MCP OAuth connections with
 // Revoke, who may register an MCP client, and approval of registered clients.
@@ -94,7 +95,7 @@ export function OAuthAdminCard() {
       {grants === null ? null : grants.length === 0 ? (
         <p style={{ color: 'var(--dim)', fontSize: '.82rem' }}>No live connections.</p>
       ) : (
-        <table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse', marginBottom: 16 }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse', marginBottom: 16 }}>
           <thead>
             <tr style={{ textAlign: 'left', color: 'var(--dim)' }}>
               <th style={cell}>User</th><th style={cell}>App</th><th style={cell}>Returns to</th>
@@ -116,7 +117,7 @@ export function OAuthAdminCard() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       {policy && (
@@ -139,7 +140,7 @@ export function OAuthAdminCard() {
       {clients.length > 0 && (
         <>
           <h4 style={{ margin: '16px 0 4px' }}>Registered clients</h4>
-          <table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
+          <TableScroll><table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
             <tbody>
               {clients.map(c => (
                 <tr key={c.client_id} style={{ borderTop: '1px solid var(--border)' }}>
@@ -155,7 +156,7 @@ export function OAuthAdminCard() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         </>
       )}
     </div>

@@ -1,5 +1,6 @@
 import type { AppAuditEvent } from './types'
 import { serverDate } from '../../utils/serverDate'
+import { TableScroll } from '../TableScroll'
 
 // One page of app audit events. Each row is labelled "app" (written by the
 // app, not by AppCrane); an actor AppCrane could not vouch for is marked.
@@ -13,7 +14,7 @@ function actorLabel(e: AppAuditEvent) {
 export function AppAuditEventsTable({ events, showApp = false }: { events: AppAuditEvent[]; showApp?: boolean }) {
   if (!events.length) return <div style={{ fontSize: '.85rem', color: 'var(--text-dim)' }}>No events.</div>
   return (
-    <table style={{ width: '100%', fontSize: '.8rem', borderCollapse: 'collapse' }}>
+    <TableScroll><table style={{ width: '100%', fontSize: '.8rem', borderCollapse: 'collapse' }}>
       <thead><tr style={{ textAlign: 'left' }}><th>When</th>{showApp && <th>App</th>}<th>Action</th><th>Actor</th><th>Targets</th><th>From</th></tr></thead>
       <tbody>
         {events.map(e => (
@@ -27,6 +28,6 @@ export function AppAuditEventsTable({ events, showApp = false }: { events: AppAu
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableScroll>
   )
 }

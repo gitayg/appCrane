@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { BlueprintEditor } from './BlueprintEditor'
 import type { Blueprint, BlueprintAdminList, ScopeGroup } from './blueprintTypes'
+import { TableScroll } from '../TableScroll'
 
 // Settings > Security (platform admin): named scope sets for agent credentials.
 // Backed by /api/oauth/admin/blueprints (server/routes/oauthAdminBlueprints.js).
@@ -41,7 +42,7 @@ export function BlueprintsCard() {
       </p>
       {msg && <div role={msg.ok ? 'status' : 'alert'} style={{ color: msg.ok ? 'var(--green)' : 'var(--red)', fontSize: '.8rem', marginBottom: 8 }}>{msg.text}</div>}
       {list && (
-        <table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ width: '100%', fontSize: '.82rem', borderCollapse: 'collapse' }}>
           <tbody>
             {list.map(b => (
               <tr key={b.id} style={{ borderTop: '1px solid var(--border)' }}>
@@ -56,7 +57,7 @@ export function BlueprintsCard() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
       {editing ? (
         <BlueprintEditor

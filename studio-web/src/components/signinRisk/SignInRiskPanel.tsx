@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { POLICY_LABELS, type RiskOverview, type RiskPolicy } from './signinRiskTypes'
+import { TableScroll } from '../TableScroll'
 
 // Settings -> Security (platform admin): sign-in risk signals. Locked
 // accounts (with unlock), flagged networks, stale accounts, recent signals and
@@ -56,7 +57,7 @@ export function SignInRiskPanel() {
 
       <h4 style={{ margin: '12px 0 4px' }}>Locked accounts ({data.locked.length})</h4>
       {data.locked.length === 0 ? <p style={dim}>None.</p> : (
-        <table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
           <tbody>
             {data.locked.map((l) => (
               <tr key={`${l.user_id}-${l.scope}`}>
@@ -70,12 +71,12 @@ export function SignInRiskPanel() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       <h4 style={{ margin: '12px 0 4px' }}>Flagged networks ({data.flagged_networks.length})</h4>
       {data.flagged_networks.length === 0 ? <p style={dim}>None.</p> : (
-        <table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
           <tbody>
             {data.flagged_networks.map((n) => (
               <tr key={n.network}>
@@ -89,7 +90,7 @@ export function SignInRiskPanel() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       <h4 style={{ margin: '12px 0 4px' }}>Stale accounts ({data.stale.length})</h4>
@@ -99,7 +100,7 @@ export function SignInRiskPanel() {
           : 'Automatic deactivation is off.'}
       </p>
       {data.stale.length > 0 && (
-        <table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
+        <TableScroll><table style={{ fontSize: '.85rem', borderCollapse: 'collapse' }}>
           <tbody>
             {data.stale.slice(0, 50).map((s) => (
               <tr key={s.id}>
@@ -110,13 +111,13 @@ export function SignInRiskPanel() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></TableScroll>
       )}
 
       <h4 style={{ margin: '12px 0 4px' }}>Recent signals</h4>
       {data.signals.length === 0 ? <p style={dim}>None yet.</p> : (
         <div style={{ maxHeight: 240, overflowY: 'auto' }}>
-          <table style={{ fontSize: '.8rem', borderCollapse: 'collapse' }}>
+          <TableScroll><table style={{ fontSize: '.8rem', borderCollapse: 'collapse' }}>
             <tbody>
               {data.signals.slice(0, 50).map((s) => (
                 <tr key={s.id}>
@@ -126,7 +127,7 @@ export function SignInRiskPanel() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         </div>
       )}
 

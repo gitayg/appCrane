@@ -111,7 +111,7 @@ code, kbd, .mono, .job-tag, pre {
 .sidebar-resizer:hover, body.resizing-sidebar .sidebar-resizer { background: var(--accent, #f5a623); opacity: .5; }
 body.resizing-sidebar { cursor: col-resize; user-select: none; }
 body.resizing-sidebar .admin-sidebar, body.resizing-sidebar .admin-content { transition: none; }
-@media (max-width: 768px) { .sidebar-resizer { display: none; } }
+@media (max-width: 900px) { .sidebar-resizer { display: none; } }
 
 .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
 /* v2.65.2: 1200px is a READING width — right for prose and forms, wrong for a
@@ -375,7 +375,8 @@ body.resizing-sidebar .admin-sidebar, body.resizing-sidebar .admin-content { tra
   line-height: 1;
 }
 
-@media (max-width: 768px) {
+/* 900px: NARROW_QUERY in components/Layout.tsx and responsive.css use the same number. */
+@media (max-width: 900px) {
   .admin-layout { flex-direction: column; }
   .mobile-topbar { display: flex; }
   .admin-sidebar {

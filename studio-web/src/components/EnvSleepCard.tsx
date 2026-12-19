@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { TableScroll } from './TableScroll'
 
 // Environment sleep for one app (/api/apps/:slug/sleep): each environment's
 // state (awake, sleeping, waking) with a Wake button, its last visit (and, for
@@ -172,10 +173,10 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
           <span style={{ color: 'var(--red)' }}>{error}</span>
         ) : !data ? 'Loading...' : (
           <>
-            <table>
+            <TableScroll><table>
               <thead><tr><th>Environment</th><th>State</th><th>Last visit</th><th /></tr></thead>
               <tbody>{envRow('sandbox')}{envRow('production')}</tbody>
-            </table>
+            </table></TableScroll>
             <div style={{ fontSize: '.8rem', margin: '10px 0', color: 'var(--dim)' }}>
               In effect: sandbox idle {eff!.sandbox_idle_minutes ? `${eff!.sandbox_idle_minutes} min` : 'off'}
               {' · '}schedule {eff!.sandbox_schedule ? `${eff!.sandbox_schedule.days.map(d => DAYS[d]).join(' ')} ${eff!.sandbox_schedule.start}-${eff!.sandbox_schedule.end} ${eff!.sandbox_schedule.tz}` : 'off'}

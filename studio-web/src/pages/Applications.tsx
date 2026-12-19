@@ -31,6 +31,7 @@ import { guaranteedHint } from '../utils/guaranteedMemory'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { WebhookSecretRotate } from '../components/appManage/WebhookSecretRotate'
 import { ResourceChart, type Series } from '../components/appManage/MetricsChart'
+import { TableScroll } from '../components/TableScroll'
 
 defineCraneAppTopbar()
 
@@ -2485,7 +2486,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                   return <div style={{ color: 'var(--dim)', padding: 16 }}>No users match &quot;{usersModalFilter}&quot;.</div>
                 }
                 return (
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <TableScroll><table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border, #333)' }}>
                       <th style={{ textAlign: 'left',  padding: '8px 4px', fontSize: '.78rem', color: 'var(--dim)', fontWeight: 500 }}>User</th>
@@ -2540,7 +2541,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                       )
                     })}
                   </tbody>
-                </table>
+                </table></TableScroll>
                 )
               })()}
             </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { runStatusLabel } from './runStatus'
+import { TableScroll } from '../TableScroll'
 
 interface RuntimePolicy { auto_patch_enabled: boolean; policy: string; pull_app_dockerfiles: boolean }
 interface Exposure {
@@ -83,7 +84,7 @@ export function RuntimePatchCard() {
       {rows.length === 0
         ? <p style={dim}>{v.survey.at ? 'None.' : 'Not checked yet since AppCrane started.'}</p>
         : (
-          <table style={{ ...dim, width: '100%', borderCollapse: 'collapse' }}>
+          <TableScroll><table style={{ ...dim, width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th align="left">App</th><th align="left">Runtime</th><th align="left">Fixed in</th><th align="left">Why</th><th align="left">Who acts</th></tr></thead>
             <tbody>
               {rows.map(r => (
@@ -96,7 +97,7 @@ export function RuntimePatchCard() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></TableScroll>
         )}
       {v.recent.length > 0 && (
         <>

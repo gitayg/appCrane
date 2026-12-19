@@ -3,6 +3,7 @@ import { adminApi, authHeaders } from '../../adminApi'
 import { confirmInstanceName } from './configArchiveFetch'
 import { PasswordInput } from '../secret/PasswordInput'
 import { serverDate } from '../../utils/serverDate'
+import { TableScroll } from '../TableScroll'
 
 export type S3OffSite = { configured?: boolean; has_off_site_copy?: boolean; notice?: string | null; missing?: string[] }
 export type S3Config = {
@@ -246,7 +247,7 @@ export function S3BackupCard({ onConfig }: { onConfig?: (cfg: S3Config) => void 
           {listing.backups.length === 0
             ? <p className="settings-hint">No AppCrane backups under <code>{listing.prefix || '(bucket root)'}</code>.</p>
             : (
-              <table className="table" style={{ marginTop: 8, fontSize: '.85rem' }}>
+              <TableScroll><table className="table" style={{ marginTop: 8, fontSize: '.85rem' }}>
                 <thead><tr><th>Backup</th><th>Taken</th><th>Size</th><th>Status</th><th /></tr></thead>
                 <tbody>
                   {listing.backups.map(b => (
@@ -263,7 +264,7 @@ export function S3BackupCard({ onConfig }: { onConfig?: (cfg: S3Config) => void 
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </table></TableScroll>
             )}
         </>
       )}

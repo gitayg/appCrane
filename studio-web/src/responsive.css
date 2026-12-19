@@ -1,0 +1,114 @@
+/* Phones and tablets (v2.186.0).
+ *
+ * Imported last (main.tsx), after admin.css and styles.css, so these rules win
+ * over the desktop ones they adjust. Everything here is inside a max-width
+ * media query or only acts when content would overflow, so the desktop layout
+ * is unchanged. The narrow breakpoint is 900px, the same number as
+ * NARROW_QUERY in components/Layout.tsx: below it the sidebar is a drawer
+ * opened from the top bar, and the content takes the full width.
+ *
+ * test/spa-responsive.test.js pins the pieces other code relies on: the
+ * viewport meta, the table scroller and the 900px breakpoint. */
+
+/* Long words, URLs, hashes and slugs wrap instead of widening the page. Only
+   acts on a line that would overflow, so a desktop layout never changes. */
+.admin-content { overflow-wrap: break-word; }
+.admin-content pre { max-width: 100%; overflow-x: auto; }
+
+/* The shared table scroller. Every <table> in the SPA sits in one: TableScroll
+   (components/TableScroll.tsx) or a wrapper whose class is listed in the guard
+   test. On a wide screen it is a plain block; when a table is wider than its
+   card it scrolls sideways inside the card instead of widening the page. */
+.table-scroll { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* One card column that never grows past its container (the implicit auto
+   track grew to the widest card's longest line on a phone). */
+.am2 .am2-cards { grid-template-columns: minmax(0, 1fr); }
+
+@media (max-width: 900px) {
+  /* ── App shell ─────────────────────────────────────────────── */
+  .mobile-topbar {
+    min-height: 52px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  .hamburger { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .admin-sidebar { width: min(300px, 86vw) !important; padding-bottom: env(safe-area-inset-bottom); }
+  .admin-sidebar.open { box-shadow: 4px 0 24px rgba(0,0,0,.5); }
+  .admin-sidebar .sidebar-link,
+  .admin-sidebar .sidebar-sub-link,
+  .admin-sidebar .sidebar-app-link { min-height: 40px; }
+  .admin-sidebar .sidebar-footer :is(button, .theme-btn) { min-height: 40px; min-width: 40px; }
+  .admin-sidebar .sidebar-footer-row { flex-wrap: wrap; gap: 6px; }
+  /* "Keep expanded" pins the desktop rail open; the drawer has no rail. */
+  .admin-sidebar .sidebar-collapse-btn { display: none; }
+  .admin-content {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* The app-tab host overlays the content area; below the top bar, not under it. */
+  .persistent-app-tabs { top: calc(52px + env(safe-area-inset-top)); }
+
+  /* ── Tables ────────────────────────────────────────────────── */
+  /* Belt and braces for a table not yet in a scroller: its direct parent
+     scrolls sideways instead of the page. */
+  .admin-content :where(div, section, form, article, details, fieldset):has(> table) {
+    max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
+  }
+
+  /* ── Grids, cards, long values ─────────────────────────────── */
+  /* A grid or flex child sized by its widest line (min-width: auto) pushed
+     whole cards past the screen edge; fields shrink to their box. */
+  .admin-content :is(input, select, textarea) { min-width: 0; }
+  .admin-content :is(code, kbd, .mono, dd):not(td *, th *) { overflow-wrap: anywhere; }
+  .admin-content dd { min-width: 0; }
+  .admin-content img, .admin-content svg, .admin-content canvas, .admin-content video { max-width: 100%; }
+  .admin-content svg:not([width]) { height: auto; }
+
+  /* ── Forms ─────────────────────────────────────────────────── */
+  .admin-content :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea),
+  [role=dialog] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea) {
+    max-width: 100%;
+  }
+
+  /* ── Tabs: one scrollable row, never wrapped or clipped ────── */
+  .admin-content [role=tablist] {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .admin-content [role=tablist]::-webkit-scrollbar { display: none; }
+  .admin-content [role=tablist] > * { flex-shrink: 0; white-space: nowrap; }
+  .am2 .am2-tab { min-height: 40px; }
+
+  /* ── Modals and dialogs: fit the screen, scroll inside ─────── */
+  [role=dialog], .am2-modal, .whatsnew-modal {
+    max-width: calc(100vw - 20px) !important;
+    max-height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+  }
+  [role=dialog] { overflow-y: auto; }
+  .am2-modal { width: calc(100vw - 20px) !important; }
+}
+
+@media (max-width: 768px) {
+  /* iOS Safari zooms the page into any field under 16px when it gets focus. */
+  .admin-content :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea),
+  [role=dialog] :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), select, textarea),
+  .login-wrap :is(input, select, textarea),
+  .persistent-app-tabs :is(input:not([type=checkbox]):not([type=radio]), select, textarea) {
+    font-size: 16px !important;
+  }
+
+  /* Primary controls get a finger-sized target; the compact table buttons
+     (.btn-xs / .btn-sm) get at least 32px. */
+  .admin-content .btn:not(.btn-xs):not(.btn-sm),
+  [role=dialog] .btn:not(.btn-xs):not(.btn-sm) { min-height: 40px; }
+  .admin-content :is(.btn-xs, .btn-sm),
+  [role=dialog] :is(.btn-xs, .btn-sm) { min-height: 32px; }
+  .admin-content [role=tab] { min-height: 40px; }
+
+  /* Button rows wrap instead of running off the right edge. */
+  .admin-content .modal-actions,
+  .admin-content .am2-head-actions { flex-wrap: wrap; }
+}

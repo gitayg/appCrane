@@ -18,6 +18,10 @@ import { setClientErrorVersion } from '../lib/clientErrors'
 import { setVisibleInterval } from '../utils/visibleInterval'
 import { useAppsLimit } from './pro/appsLimit'
 
+// Below this width the sidebar is a drawer opened from the top bar (admin.css,
+// responsive.css use the same 900px).
+const NARROW_QUERY = '(max-width: 900px)'
+
 interface NavItem { id: string; label: string; href: string; icon: ReactElement; external?: boolean; platformAdminOnly?: boolean; adminOnly?: boolean; ownerOrAdmin?: boolean }
 interface NavApp {
   slug: string; name: string; category?: string; has_icon?: boolean
@@ -167,6 +171,15 @@ export function Layout({ children, subItems, activeSub }: Props) {
     return v >= 180 && v <= 460 ? v : 220
   })
   const [mobileOpen, setMobileOpen] = useState(false)
+  // The phone drawer closes once a link in it is followed (a new path or a
+  // settings #tab), and on Escape.
+  useEffect(() => { setMobileOpen(false) }, [location.pathname, location.search, location.hash])
+  useEffect(() => {
+    if (!mobileOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMobileOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [mobileOpen])
   const collapsed = !pinned && !peek && !mobileOpen
   const appsLimit = useAppsLimit()
   const licensed = appsLimit?.source === 'licence' || appsLimit?.source === 'trial'
@@ -430,7 +443,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
     openTimer.current = closeTimer.current = null
   }
   useEffect(() => clearPeekTimers, [])
-  const isNarrow = () => window.matchMedia('(max-width: 768px)').matches
+  const isNarrow = () => window.matchMedia(NARROW_QUERY).matches
   const onSidebarPointerEnter = (e: React.PointerEvent) => {
     lastPointer.current = e.pointerType
     if (e.pointerType === 'touch') return
@@ -721,7 +734,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
         <a href="/dashboard" style={{ fontWeight: 700, fontSize: '1.05rem', textDecoration: 'none', color: 'var(--text)' }}>
           App<span style={{ color: 'var(--accent)' }}>Crane</span>
         </a>
-        <button className="hamburger" onClick={() => setMobileOpen(o => !o)} aria-label="Menu">&#9776;</button>
+        <button className="hamburger" onClick={() => setMobileOpen(o => !o)} aria-label="Menu" aria-expanded={mobileOpen} aria-controls="mainSidebar">&#9776;</button>
       </div>
 
       {/* Overlay */}
