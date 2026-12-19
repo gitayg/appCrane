@@ -58,10 +58,31 @@ test('a rolled-back patch is listed until a later run for the app applies', () =
   const app = mkApp('attn-patch');
   const id = db.prepare(`INSERT INTO auto_patch_runs (app_id, advisory_id, package, ecosystem, from_version, to_version, status, reason, finished_at)
     VALUES (?, 'GHSA-x', 'vite', 'npm', '8.3.4', '8.3.7', 'rolled_back', 'health check failed', datetime('now'))`).run(app.id).lastInsertRowid;
-  assert.ok(keys().includes(`patch:dependency:${id}`));
+  assert.ok(id > 0);
+  assert.ok(keys().includes('patch:dependency:attn-patch:vite'));
   db.prepare(`INSERT INTO auto_patch_runs (app_id, advisory_id, package, ecosystem, from_version, to_version, status, finished_at)
     VALUES (?, 'GHSA-x', 'vite', 'npm', '8.3.4', '8.3.8', 'applied', datetime('now'))`).run(app.id);
-  assert.equal(keys().includes(`patch:dependency:${id}`), false);
+  assert.equal(keys().includes('patch:dependency:attn-patch:vite'), false);
+});
+
+test('repeated attempts at one patch are one line with the count; other packages stay separate', () => {
+  const app = mkApp('attn-group');
+  const run = (pkg, status, reason, ago) => db.prepare(`INSERT INTO auto_patch_runs (app_id, advisory_id, package, ecosystem, from_version, to_version, status, reason, finished_at)
+    VALUES (?, 'GHSA-g', ?, 'npm', '1.0.0', '1.0.1', ?, ?, datetime('now', ?))`).run(app.id, pkg, status, reason, `-${ago} hours`);
+  run('fast-uri', 'fallback', 'old reason', 30);
+  run('fast-uri', 'rolled_back', 'health check failed', 20);
+  run('fast-uri', 'fallback', 'lockfile changed more than fast-uri', 1);
+  run('ws', 'fallback', 'ws reason', 2);
+  const items = na.collectNeedsAttention(db).items.filter((i) => i.key.startsWith('patch:dependency:attn-group:'));
+  assert.deepEqual(items.map((i) => i.key).sort(), ['patch:dependency:attn-group:fast-uri', 'patch:dependency:attn-group:ws']);
+  const fu = items.find((i) => i.key.endsWith(':fast-uri'));
+  assert.equal(fu.count, 3);
+  assert.match(fu.title, /needs a person \(fast-uri\), 3 attempts since \d{4}-\d{2}-\d{2}$/);
+  assert.equal(fu.detail, 'lockfile changed more than fast-uri', 'the newest attempt\'s reason');
+  assert.equal(fu.severity, 'critical', 'one rolled-back attempt makes the line critical');
+  const ws = items.find((i) => i.key.endsWith(':ws'));
+  assert.equal(ws.count, undefined);
+  assert.doesNotMatch(ws.title, /attempts/);
 });
 
 test('a source that throws becomes an item instead of hiding the others', () => {

@@ -146,16 +146,32 @@ function patchRuns(db, now) {
       if (!/no such table/.test(e.message)) throw e;
     }
   }
-  return rows.sort((a, b) => String(b.at).localeCompare(String(a.at))).map((r) => ({
-    key: `patch:${r.kind.toLowerCase()}:${r.id}`,
-    area: 'Security patches',
-    severity: r.status === 'rolled_back' ? 'critical' : 'warning',
-    title: `${r.kind} patch for ${r.name || r.slug} ${r.status === 'rolled_back' ? 'was rolled back' : 'needs a person'}`
-      + (r.subject ? ` (${r.subject})` : ''),
-    detail: r.reason || (r.status === 'rolled_back' ? 'Production failed after the patch and was put back.' : 'AppCrane could not apply it on its own.'),
-    since: r.at ? `${String(r.at).replace(' ', 'T')}${/Z$/.test(r.at) ? '' : 'Z'}` : null,
-    link: appLink(r.slug, 'security'),
-  }));
+  // One line per patch (kind, app, package/runtime/image), not per attempt: the
+  // worker retries, and each failed attempt is a row. The line carries the newest
+  // attempt's reason and time, the attempt count and the first attempt's date.
+  const iso = (t) => (t ? `${String(t).replace(' ', 'T')}${/Z$/.test(t) ? '' : 'Z'}` : null);
+  const groups = new Map();
+  for (const r of rows.sort((a, b) => String(b.at).localeCompare(String(a.at)))) {
+    const k = `${r.kind}\u0000${r.slug}\u0000${r.subject ?? ''}`;
+    const g = groups.get(k);
+    if (!g) groups.set(k, { latest: r, first: r, count: 1, rolledBack: r.status === 'rolled_back' });
+    else { g.first = r; g.count++; g.rolledBack ||= r.status === 'rolled_back'; }
+  }
+  return [...groups.values()].map(({ latest: r, first, count, rolledBack }) => {
+    const firstDay = iso(first.at)?.slice(0, 10);
+    return {
+      key: `patch:${r.kind.toLowerCase()}:${r.slug}:${r.subject ?? ''}`,
+      area: 'Security patches',
+      severity: rolledBack ? 'critical' : 'warning',
+      title: `${r.kind} patch for ${r.name || r.slug} ${r.status === 'rolled_back' ? 'was rolled back' : 'needs a person'}`
+        + (r.subject ? ` (${r.subject})` : '')
+        + (count > 1 ? `, ${count} attempts${firstDay ? ` since ${firstDay}` : ''}` : ''),
+      detail: r.reason || (r.status === 'rolled_back' ? 'Production failed after the patch and was put back.' : 'AppCrane could not apply it on its own.'),
+      since: iso(r.at),
+      link: appLink(r.slug, 'security'),
+      ...(count > 1 ? { count } : {}),
+    };
+  });
 }
 
 // [id, area, read]: id is unique per source (two sources share the Server area).

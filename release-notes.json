@@ -1,4 +1,7 @@
 {
+  "2.181.1": [
+    "Needs attention shows one line per security patch instead of one per failed attempt: repeated attempts at the same patch for the same app are folded into a single line with the number of attempts, the date of the first one, and the newest attempt's reason. A patch with any rolled-back attempt stays critical."
+  ],
   "2.181.0": [
     "Needs attention: a new page for platform admins that lists, in one place, everything on the server waiting for a person: apps that are down, security patches that were rolled back or need a decision, server memory and disk warnings, failing or late background jobs, open approvals, overdue access reviews, apps without an active owner, and out-of-step deployment records. Each line opens the page where it is dealt with, and the menu shows how many critical and warning items there are.",
     "Platform admins get the same list by e-mail once a day at 08:00 server time, only when something is open. Turn it off for yourself under Settings > Alerts, Background jobs.",
