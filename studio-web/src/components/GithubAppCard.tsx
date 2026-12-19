@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi, authHeaders } from '../adminApi'
 import { FocusInput } from './formHelpers'
+import { sessionFetch } from '../sessionExpiry'
 
 // Settings → GitHub: this instance's own GitHub App (v2.75.0).
 //
@@ -110,12 +111,12 @@ export function GithubAppCard() {
     if (!confirm(`Forget the GitHub App "${status.slug}" on this AppCrane?\n\nGitHub has no API to delete an App — delete it on GitHub too.`)) return
     setBusy(true)
     try {
-      let r = await fetch('/api/github-app', { method: 'DELETE', headers: authHeaders() })
+      let r = await sessionFetch('/api/github-app', { method: 'DELETE', headers: authHeaders() })
       if (r.status === 409) {
         const body = await r.json().catch(() => ({}))
         const msg = (body as { error?: { message?: string } }).error?.message || 'Apps are still attached.'
         if (!confirm(`${msg}\n\nDetach them and delete anyway?`)) return
-        r = await fetch('/api/github-app?force=1', { method: 'DELETE', headers: authHeaders() })
+        r = await sessionFetch('/api/github-app?force=1', { method: 'DELETE', headers: authHeaders() })
       }
       if (!r.ok) throw new Error(`HTTP ${r.status}`)
       load()

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { adminApi, authTokenForSSE } from '../adminApi'
+import { sessionStillValid } from '../sessionExpiry'
 
 export interface AskMessage {
   role: 'user' | 'assistant'
@@ -134,7 +135,11 @@ export function useAskSession(slug: string | null | undefined): AskSession {
 
         es.onerror = () => {
           errCount++
-          if (errCount <= 5) {
+          // A refused stream (401 on an expired session) closes for good: the
+          // browser does not reconnect it. Ask over a channel that has a status
+          // code; a lapsed session goes to sign-in (sessionExpiry.ts).
+          if (es.readyState === EventSource.CLOSED) void sessionStillValid()
+          if (errCount <= 5 && es.readyState !== EventSource.CLOSED) {
             // Cold-start retry — EventSource auto-reconnects
             setWorking(w => w.active ? { ...w, text: 'Starting session…' } : w)
             return

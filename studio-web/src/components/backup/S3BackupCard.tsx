@@ -5,6 +5,7 @@ import { PasswordInput } from '../secret/PasswordInput'
 import { serverDate } from '../../utils/serverDate'
 import { TableScroll } from '../TableScroll'
 import { backupsBlocked, type BackupsLicence } from '../pro/BackupsLicenceNotice'
+import { sessionFetch } from '../../sessionExpiry'
 
 export type S3OffSite = { configured?: boolean; has_off_site_copy?: boolean; notice?: string | null; missing?: string[] }
 export type S3Config = {
@@ -100,7 +101,7 @@ export function S3BackupCard({ onConfig }: { onConfig?: (cfg: S3Config) => void 
   }
 
   const download = (b: BucketBackup) => run('Download', async () => {
-    const r = await fetch(`${BASE}/backups/${encodeURIComponent(b.id)}/download`, { headers: authHeaders() })
+    const r = await sessionFetch(`${BASE}/backups/${encodeURIComponent(b.id)}/download`, { headers: authHeaders() })
     if (!r.ok) {
       const body = await r.json().catch(() => ({}))
       throw new Error(body?.error?.message || `HTTP ${r.status}`)

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { adminApi, authHeaders } from '../../adminApi'
 import { serverDate } from '../../utils/serverDate'
 import { setVisibleInterval } from '../../utils/visibleInterval'
+import { sessionFetch } from '../../sessionExpiry'
 
 type Degraded = { file: string; source: string; reason: string }
 type Pack = {
@@ -57,7 +58,7 @@ export function EvidencePackPanel() {
   })
 
   const download = (p: Pack) => act('Download', async () => {
-    const r = await fetch(`${BASE}/${encodeURIComponent(p.id)}/download`, { headers: authHeaders() })
+    const r = await sessionFetch(`${BASE}/${encodeURIComponent(p.id)}/download`, { headers: authHeaders() })
     if (!r.ok) {
       const body = await r.json().catch(() => ({}))
       throw new Error(body?.error?.message || `HTTP ${r.status}`)
@@ -73,7 +74,7 @@ export function EvidencePackPanel() {
   })
 
   const verifyUpload = (f: File) => act('Verify', async () => {
-    const r = await fetch(`${BASE}/verify`, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/gzip' }, body: f })
+    const r = await sessionFetch(`${BASE}/verify`, { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/gzip' }, body: f })
     const body = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(body?.error?.message || `HTTP ${r.status}`)
     setVerify({ label: f.name, r: body as Verify })

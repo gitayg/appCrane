@@ -1,5 +1,6 @@
 import { adminApi, authHeaders } from '../../adminApi'
 import { requestStepUp, stepUpHintOf } from '../../stepUp'
+import { handleUnauthorized } from '../../sessionExpiry'
 
 // Platform backup export and import (server/services/configArchiveGuard.js):
 // a dashboard session with a recent step-up. These calls stream a file, so
@@ -14,6 +15,8 @@ export async function archiveFetch(path: string, init: RequestInit = {}, stepped
       return archiveFetch(path, init, true)
     }
   }
+  // Any other 401 is the session gone: the same rule as adminApi's req().
+  if (r.status === 401) await handleUnauthorized(r, path)
   return r
 }
 

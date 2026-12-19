@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { adminApi, authHeaders, ApiError } from '../adminApi'
+import { sessionFetch } from '../sessionExpiry'
 
 // Applications → gh app: attach one connected app to this instance's GitHub
 // App installation, or detach it (v2.75.0).
@@ -43,7 +44,7 @@ export function GithubAppModal({ slug, name, onClose }: { slug: string; name: st
     if (!confirm(`Stop using the GitHub App for "${name}"?${st?.has_github_token ? '\n\nThe app will authenticate with its stored personal access token again.' : ''}`)) return
     setBusy(true); setError(null)
     try {
-      const r = await fetch(`/api/apps/${slug}/github-app`, { method: 'DELETE', headers: authHeaders() })
+      const r = await sessionFetch(`/api/apps/${slug}/github-app`, { method: 'DELETE', headers: authHeaders() })
       if (!r.ok) {
         const body = await r.json().catch(() => ({}))
         throw new Error((body as { error?: { message?: string } }).error?.message || `HTTP ${r.status}`)

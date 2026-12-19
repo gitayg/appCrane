@@ -6,6 +6,7 @@ import { adminApi } from './adminApi'
 import { Layout } from './components/Layout'
 import { Login } from './components/Login'
 import { IdleSessionGuard } from './components/mfa/IdleSessionGuard'
+import { SessionWatch } from './components/SessionWatch'
 import { StepUpModal } from './components/StepUpModal'
 import { PlatformRequestBar } from './components/PlatformRequestBar'
 import { AppTabsProvider } from './components/AppTabsContext'
@@ -170,6 +171,10 @@ export function AdminApp() {
   // token to /api/identity/refresh-cookie, which validates it and sets the
   // cookie server-side. Covers pre-httpOnly sessions and any cookie loss.
   // Runs once per mount; harmless no-op (re-sets the same cookie) otherwise.
+  // Its 401 deliberately does not bounce: on the landing check (?redirect=) a
+  // refused token must leave the sign-in screen in place without navigating
+  // (checkSession below), and on the dashboard SessionWatch's probe of the same
+  // token bounces it.
   useEffect(() => {
     try {
       const lsToken = localStorage.getItem('cc_identity_token')
@@ -264,6 +269,10 @@ export function AdminApp() {
       <IdleSessionGuard />
       <StepUpModal />
       <BrowserRouter>
+        {/* v2.189.1: a token in localStorage is not a session. Ask the server on
+            load, on every page change and on tab focus; a refusal goes to sign
+            in instead of leaving the shell up with empty pages. */}
+        <SessionWatch>
         <Suspense fallback={null}>
         <Routes>
           {/* v2.21.16: land on the app picker (/launch shows "Select an app")
@@ -334,6 +343,7 @@ export function AdminApp() {
         </Routes>
         </Suspense>
         <PersistentAppTabs />
+        </SessionWatch>
       </BrowserRouter>
       </AppTabsProvider>
     </AuthContext.Provider>

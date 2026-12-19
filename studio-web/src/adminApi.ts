@@ -1,4 +1,4 @@
-import { handleUnauthorized } from './sessionExpiry'
+import { handleUnauthorized, sessionFetch } from './sessionExpiry'
 import { requestStepUp, stepUpHintOf } from './stepUp'
 
 // Admin API — all fetch helpers for the admin SPA AND for the shared
@@ -154,6 +154,6 @@ const patch = <T>(path: string, body: unknown) =>
   req<T>(path, { method: 'PATCH', body: JSON.stringify(body) })
 const del  = <T>(path: string) => req<T>(path, { method: 'DELETE' })
 const getText = (path: string) =>
-  fetch(path, { headers: authHeaders() }).then(r => r.text())
+  sessionFetch(path, { headers: authHeaders() }).then(r => r.text())
 
 export const adminApi = { get, post, put, patch, del, getText, authHeaders }

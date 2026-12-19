@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { sessionFetch } from '../sessionExpiry'
 
 // Platform admins: idle reclaim, the platform default of inactive_days
 // (/api/sleep/defaults). An environment with no visitors for this many days is
@@ -18,7 +19,7 @@ export function IdleReclaimSettingsCard() {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch('/api/sleep/defaults', { headers: adminApi.authHeaders() })
+      const r = await sessionFetch('/api/sleep/defaults', { headers: adminApi.authHeaders() })
       if (r.status === 401 || r.status === 403) { setHidden(true); return }
       const body = await r.json().catch(() => ({})) as Resp
       if (!r.ok) { setMsg({ text: `HTTP ${r.status}`, ok: false }); return }

@@ -1,5 +1,6 @@
 import { adminApi } from '../../adminApi'
 import type { EnvName } from './types'
+import { sessionFetch } from '../../sessionExpiry'
 
 export interface ReleaseMetrics {
   requests: number
@@ -61,7 +62,7 @@ export const setReleaseLabel = (slug: string, id: number, label: string | null) 
   adminApi.put<{ id: number; label: string | null }>(`/api/apps/${encodeURIComponent(slug)}/releases/${id}/label`, { label })
 
 export async function downloadReleasesCsv(slug: string, label?: string) {
-  const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/releases${query('', label, { format: 'csv' })}`, { headers: adminApi.authHeaders() })
+  const r = await sessionFetch(`/api/apps/${encodeURIComponent(slug)}/releases${query('', label, { format: 'csv' })}`, { headers: adminApi.authHeaders() })
   if (!r.ok) throw new Error(`CSV export failed (HTTP ${r.status})`)
   const url = URL.createObjectURL(await r.blob())
   const a = document.createElement('a')
