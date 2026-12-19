@@ -10,7 +10,7 @@ const dim = { color: 'var(--dim)', fontSize: '.82rem' }
 const ROLE_LABEL: Record<string, string> = { platform_admin: 'platform admin', owner: 'owner', admin: 'app admin' }
 const keyOf = (c: Pick<PrefChange, 'app_id' | 'family'>) => `${c.app_id ?? 'all'}:${c.family}`
 
-// Settings -> Account: which operational alert e-mails the signed-in person gets,
+// Your account (/account): which operational alert e-mails the signed-in person gets,
 // per app (GET/PUT /api/me/alert-prefs).
 export function MyAlertsCard() {
   const [prefs, setPrefs] = useState<AlertPrefs | null>(null)

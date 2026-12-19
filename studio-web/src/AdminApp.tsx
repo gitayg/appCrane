@@ -29,6 +29,7 @@ const Catalog = lazyPage(() => import('./pages/Catalog'), 'Catalog')
 const Audit = lazyPage(() => import('./pages/Audit'), 'Audit')
 const AppStudio = lazyPage(() => import('./pages/AppStudio'), 'AppStudio')
 const Settings = lazyPage(() => import('./pages/Settings'), 'Settings')
+const Account = lazyPage(() => import('./pages/Account'), 'Account')
 const Docs = lazyPage(() => import('./pages/Docs'), 'Docs')
 const AppManageRoute = lazyPage(() => import('./components/appManage/AppManageRoute'), 'AppManageRoute')
 const MyRequests = lazyPage(() => import('./pages/MyRequests'), 'MyRequests')
@@ -67,10 +68,8 @@ function storedCredential(name: string): string {
 // silently fell through to Security). Removed from the nav in v2.5.10
 // so users don't click a dead link. Old bookmarks still hit Security.
 const SETTINGS_SUB = [
-  // Deliberately ungated — the only tab here that configures the CALLER rather
-  // than the platform (their own Claude subscription token). A role flag would
-  // hide a personal credential page from the people whose credential it is.
-  { id: 'account',    label: 'Account',     href: '#account' },
+  // v2.188.0: the personal Account tab moved to its own page, /account (the
+  // account menu, top right, for every role); /settings#account redirects there.
   // v2.13.0: MCP moved under Settings; visible to app-owners + platform-admins.
   { id: 'mcp',        label: 'MCP',         href: '#mcp',      ownerOrAdmin: true },
   { id: 'skills',     label: 'Skills',      href: '#skills',   adminOnly: true },
@@ -111,7 +110,9 @@ function useHash() {
 
 function SettingsRoute() {
   const hash = useHash()
-  const valid = ['account', 'mcp', 'skills', 'security', 'users', 'roles', 'github', 'mail', 'backup', 'jobs', 'branding', 'audit', 'client-errors']
+  // Old /settings#account links and bookmarks: the tab is now /account.
+  if (hash === 'account') return <Navigate to="/account" replace />
+  const valid = ['mcp', 'skills', 'security', 'users', 'roles', 'github', 'mail', 'backup', 'jobs', 'branding', 'audit', 'client-errors']
   const activeSub = valid.includes(hash) ? hash : 'security'
   return (
     <Layout subItems={SETTINGS_SUB} activeSub={activeSub}>
@@ -325,6 +326,7 @@ export function AdminApp() {
           <Route path="/skills"      element={<Navigate to="/settings#skills" replace />} />
           {/* Legacy /settings#skills bookmark → top-level /skills */}
           <Route path="/settings"    element={<SettingsRoute />} />
+          <Route path="/account"     element={<Layout><Account /></Layout>} />
           <Route path="/docs"        element={<DocsRoute />} />
           <Route path="/app"         element={<Layout><AppManageRoute /></Layout>} />
           <Route path="/step-up"     element={<Layout><StepUp /></Layout>} />

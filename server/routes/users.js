@@ -84,7 +84,7 @@ router.post('/', requireAdmin, auditMiddleware('user-create'), (req, res) => {
   const userKind = kind === 'agent' ? 'agent' : 'human';
   // An agent authenticates only by key, and this response is where its creator
   // gets it, so an agent is issued one here. A person is not: they sign in by
-  // password or SSO and create a key themselves (Settings > Account) if they
+  // password or SSO and create a key themselves (Your account (/account)) if they
   // want one, or an admin issues one with regenerate-key.
   const prefix = (userRole === 'platform_admin') ? 'dhk_admin' : 'dhk_user';
   const apiKey = userKind === 'agent' ? generateApiKey(prefix) : null;

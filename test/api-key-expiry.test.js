@@ -107,7 +107,7 @@ test('a fresh key works; a key past its expiry gets 401 with the message and an 
   const r = await rest({ 'X-API-Key': u.key });
   assert.equal(r.status, 401);
   assert.equal(r.body.error.code, 'API_KEY_EXPIRED');
-  assert.equal(r.body.error.message, `This API key expired on ${today()}. Create a new one in Settings → Account.`);
+  assert.equal(r.body.error.message, `This API key expired on ${today()}. Create a new one in Your account (/account).`);
   const audit = db.prepare("SELECT * FROM audit_log WHERE action = 'api-key.expired-used' AND user_id = ?").all(u.id);
   assert.equal(audit.length, 1);
   assert.equal(JSON.parse(audit[0].detail).kind, 'user');

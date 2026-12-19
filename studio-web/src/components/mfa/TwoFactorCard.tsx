@@ -5,7 +5,7 @@ import { EnrollPanel, type EnrollmentStart } from './EnrollPanel'
 import { RecoveryCodes } from './RecoveryCodes'
 import { TrustedDevicesList } from './TrustedDevicesList'
 
-// Settings -> Account: the signed-in person's own two-factor sign-in for
+// Your account (/account): the signed-in person's own two-factor sign-in for
 // password logins. Backed by /api/identity/mfa/* (server/routes/mfa.js).
 // SSO accounts get their MFA from the identity provider, so there is nothing
 // to manage here for them.

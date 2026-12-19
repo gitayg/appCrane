@@ -1,7 +1,7 @@
 import { useAuth } from '../../hooks/useAuth'
 import { SessionsTable } from './SessionsTable'
 
-// Settings -> Account: the signed-in person's own sessions, on AppCrane and on
+// Your account (/account): the signed-in person's own sessions, on AppCrane and on
 // app hosts. Revoking an AppCrane session also ends the app sessions it signed in.
 export function MySessionsCard() {
   const { signOut } = useAuth()

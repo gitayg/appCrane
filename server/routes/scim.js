@@ -567,7 +567,7 @@ router.post('/Users', requireScimToken, (req, res) => {
     return res.status(409).json(scimError(409, 'User already exists'));
   }
 
-  // No API key: a person gets one only by asking (Settings > Account).
+  // No API key: a person gets one only by asking (Your account (/account)).
   const active  = body.active !== false ? 1 : 0;
   const dir     = directoryAttrs(body);
 

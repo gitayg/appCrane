@@ -143,7 +143,7 @@ widgetsRouter.get('/widgets/api/me', widgetAuth('me'), (req, res) => {
     platform_url: platform,
     links: {
       sign_out: '/__appcrane/logout',
-      account: platform ? `${platform}/settings#account` : null,
+      account: platform ? `${platform}/account` : null,
       request_access: platform ? `${platform}/launch` : null,
     },
   });

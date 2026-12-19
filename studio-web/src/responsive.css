@@ -34,6 +34,8 @@
     padding-right: max(10px, env(safe-area-inset-right));
   }
   .hamburger { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .account-menu button.account-btn { min-width: 44px; min-height: 44px; }
+  .account-dropdown button.account-dropdown-item { min-height: 44px; }
   .admin-sidebar { width: min(300px, 86vw) !important; padding-bottom: env(safe-area-inset-bottom); }
   .admin-sidebar.open { box-shadow: 4px 0 24px rgba(0,0,0,.5); }
   .admin-sidebar .sidebar-link,

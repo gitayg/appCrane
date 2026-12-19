@@ -6,7 +6,6 @@ import { Users } from './Users'
 import { AuditLog } from './AuditLog'
 import { JobHealth } from './JobHealth'
 import { S3BackupCard } from '../components/backup/S3BackupCard'
-import { ApiKeyCard } from '../components/ApiKeyCard'
 import { McpAuthPolicyCard } from '../components/McpAuthPolicyCard'
 import { EventRetentionCard } from '../components/events/EventRetentionCard'
 import { ServerCapacity } from './ServerCapacity'
@@ -18,12 +17,7 @@ import { ScimGroupMapping } from '../components/ScimGroupMapping'
 import { useMe, isAdmin } from '../hooks/useMe'
 import { GithubAppCard } from '../components/GithubAppCard'
 import { RepoMigrationCard } from '../components/RepoMigrationCard'
-import { ClaudeTokenCard } from '../components/ClaudeTokenCard'
-import { ChangePasswordCard } from '../components/ChangePasswordCard'
-import { MySessionsCard } from '../components/sessions/MySessionsCard'
-import { MyAlertsCard } from '../components/alerts/MyAlertsCard'
 import { serverDate } from '../utils/serverDate'
-import { TwoFactorCard } from '../components/mfa/TwoFactorCard'
 import { RestoreDrillsCard } from '../components/backup/RestoreDrillsCard'
 import { OffsiteHealthBanner, type OffsiteHealth } from '../components/backup/OffsiteHealthBanner'
 import { BackupsLicenceNotice, backupsBlocked, type BackupsLicence } from '../components/pro/BackupsLicenceNotice'
@@ -1444,28 +1438,14 @@ function BackupTab() {
   )
 }
 
-/**
- * The caller's OWN settings, as opposed to the platform's. Every other tab on
- * this page configures AppCrane for everyone; this one configures nothing but
- * the signed-in person's credentials, which is why it is the only tab with no
- * role gate — a plain user reaches it exactly as a platform admin does.
- */
-function AccountTab() {
-  return (
-    <>
-      <ChangePasswordCard />
-      <TwoFactorCard />
-      <MySessionsCard />
-      <MyAlertsCard />
-      <ClaudeTokenCard />
-      <ApiKeyCard />
-    </>
-  )
-}
+// The caller's OWN settings (password, two-factor, sessions, alert mail, API
+// key, Claude token) were the Account tab here until v2.188.0. They are the
+// Your account page now (pages/Account.tsx, /account); AdminApp redirects
+// /settings#account there. Every tab left on this page configures AppCrane.
 
-type Tab = 'account' | 'security' | 'users' | 'roles' | 'github' | 'mail' | 'backup' | 'jobs' | 'branding' | 'audit' | 'client-errors' | 'mcp' | 'skills' | 'compliance'
+type Tab = 'security' | 'users' | 'roles' | 'github' | 'mail' | 'backup' | 'jobs' | 'branding' | 'audit' | 'client-errors' | 'mcp' | 'skills' | 'compliance'
 
-const VALID_TABS: Tab[] = ['account', 'security', 'users', 'roles', 'github', 'mail', 'backup', 'jobs', 'branding', 'audit', 'client-errors', 'mcp', 'skills', 'compliance']
+const VALID_TABS: Tab[] = ['security', 'users', 'roles', 'github', 'mail', 'backup', 'jobs', 'branding', 'audit', 'client-errors', 'mcp', 'skills', 'compliance']
 
 function getTab(): Tab {
   // GitHub's App-manifest redirect lands on /settings?code=…&state=…, and its
@@ -1516,16 +1496,11 @@ export function Settings() {
   if (!isPlatformAdmin) {
     // Owners get MCP only; admins also get Skills — tab-switched. The other
     // platform-admin tabs are not mounted here (they'd fire admin-only fetches).
-    // Account is ungated, so it must render on this branch too — otherwise a
-    // non-platform-admin clicking the sub-nav entry lands on MCP and the token
-    // field simply is not there.
-    const showAccount = tab === 'account'
     const showSkills  = tab === 'skills' && adminLike
     return (
       <div className="container">
-        {showAccount && <AccountTab />}
-        {adminLike && <div style={{ display: !showAccount && showSkills ? 'block' : 'none' }}><SkillsTab /></div>}
-        <div style={{ display: !showAccount && !showSkills ? 'block' : 'none' }}><Mcp /></div>
+        {adminLike && <div style={{ display: showSkills ? 'block' : 'none' }}><SkillsTab /></div>}
+        <div style={{ display: !showSkills ? 'block' : 'none' }}><Mcp /></div>
       </div>
     )
   }
@@ -1539,7 +1514,6 @@ export function Settings() {
 
   return (
     <div className="container">
-      {panel('account', <AccountTab />)}
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
       {panel('security', <><ProCard /><UserAppQuotaCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}

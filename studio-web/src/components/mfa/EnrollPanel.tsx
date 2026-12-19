@@ -4,7 +4,7 @@ import { QrCode } from './QrCode'
 export interface EnrollmentStart { secret: string; algorithm: 'SHA1' | 'SHA256'; otpauth_uri: string }
 
 // Scan (or type) the secret, then prove it with one code. Used by the sign-in
-// screen's forced enrollment and by Settings -> Account.
+// screen's forced enrollment and by Your account (/account).
 export function EnrollPanel({ start, onConfirm, busy, error }: {
   start: EnrollmentStart
   onConfirm: (code: string) => void

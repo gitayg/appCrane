@@ -55,5 +55,7 @@ test('reduced motion: no width animation', () => {
 test('collapsed icons keep an accessible name', () => {
   assert.match(layout, /aria-label=\{collapsed \? p\.label : undefined\}/);
   assert.match(layout, /title=\{a\.name\}\s*aria-label=\{a\.name\}/);
-  assert.match(layout, /title="Sign out" aria-label="Sign out"/);
+  // Sign out moved from the rail's footer to the account menu (top right) in
+  // v2.188.0; test/account-menu.test.js covers it there.
+  assert.doesNotMatch(layout, /className="sidebar-signout"/);
 });

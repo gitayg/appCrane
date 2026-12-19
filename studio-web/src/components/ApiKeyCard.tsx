@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 
-// Settings > Account: when the signed-in person's own API key expires, and
+// Your account (/account): when the signed-in person's own API key expires, and
 // Rotate (POST /api/me/api-key/rotate), which shows the new key once and makes
 // the old one stop working immediately. Accounts start with no key; the same
 // endpoint creates the first one, so a keyless person sees "No API key" and a
