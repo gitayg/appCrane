@@ -31,7 +31,7 @@ Pro: our hardware cost + 20% + $1 per app per month, everything billed by use:
 - sleep time set by the owner (minimum 15 minutes, default 1 day);
 - a monthly spending limit per owner (default $25), so a leak is not a surprise bill;
 - prepaid credit top-ups keep card fees off small invoices.
-Enterprise: our hardware cost + 15% + $2 per app per month, billed by use like
+Unlimited: our hardware cost + 15% + $2 per app per month, billed by use like
 Pro, with a higher per-app ceiling (about the whole server minus the system
 reserve, so it needs a bigger or second host) and a spending limit default of
 $50.
