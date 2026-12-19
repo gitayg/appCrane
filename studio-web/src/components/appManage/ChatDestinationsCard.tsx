@@ -1,3 +1,4 @@
+import { serverDate } from '../../utils/serverDate'
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { errText } from './format'
@@ -60,7 +61,7 @@ export function ChatDestinationsCard({ slug, reload, onMsg }: { slug: string; re
                 <td>{d.kind === 'slack' ? 'Slack' : 'Teams'}</td>
                 <td style={dim}>{d.host}</td>
                 <td>{d.sent_count}</td>
-                <td style={dim}>{d.last_sent_at ? `${d.last_status === 'error' ? 'no answer' : `HTTP ${d.last_status}`}, ${new Date(d.last_sent_at + 'Z').toLocaleString()}` : 'not used yet'}</td>
+                <td style={dim}>{d.last_sent_at ? `${d.last_status === 'error' ? 'no answer' : `HTTP ${d.last_status}`}, ${serverDate(d.last_sent_at).toLocaleString()}` : 'not used yet'}</td>
                 <td><button className="btn btn-sm btn-dim" onClick={() => remove(d)}>Remove</button></td>
               </tr>
             ))}
