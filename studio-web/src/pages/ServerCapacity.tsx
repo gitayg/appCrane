@@ -69,6 +69,8 @@ export function ServerCapacity() {
   const [cpuOvercommit, setCpuOvercommit] = useState('')
   const [thresholds, setThresholds] = useState<Thresholds | null>(null)
   const [saved, flashSaved] = useFlash()
+  const [weightBusy, setWeightBusy] = useState(false)
+  const [weightMsg, setWeightMsg] = useState<string | null>(null)
 
   const load = useCallback((fresh = false) => {
     adminApi.get<Capacity>(`/api/settings/server-capacity${fresh ? '?fresh=1' : ''}`)
@@ -85,6 +87,17 @@ export function ServerCapacity() {
       .catch(e => setError(e instanceof Error ? e.message : String(e)))
   }, [])
   useEffect(() => { load() }, [load])
+
+  async function applyWeights() {
+    setWeightBusy(true); setWeightMsg(null)
+    try {
+      const r = await adminApi.post<{ applied: { label: string }[]; failed: { label: string; error: string }[] }>('/api/settings/server-capacity/apply-cpu-weights', {})
+      setWeightMsg(`Applied to ${r.applied.length} container(s)${r.failed.length ? `; failed on ${r.failed.map(f => `${f.label} (${f.error})`).join(', ')}` : ''}. Nothing was restarted.`)
+      load(true)
+    } catch (e) {
+      setWeightMsg(e instanceof Error ? e.message : String(e))
+    } finally { setWeightBusy(false) }
+  }
 
   async function save() {
     setError(null)
@@ -175,7 +188,14 @@ export function ServerCapacity() {
             <li>
               Container CPU weight:{' '}
               {c.unweighted.length === 0 ? 'every AppCrane container has it'
-                : <span style={{ color: 'var(--orange)' }}>missing until recreated on {c.unweighted.join(', ')}</span>}
+                : <>
+                    <span style={{ color: 'var(--orange)' }}>missing on {c.unweighted.join(', ')}</span>{' '}
+                    <button className="btn btn-sm" disabled={weightBusy} onClick={applyWeights}
+                      title="docker update --cpu-shares on each: nothing restarts">
+                      {weightBusy ? 'Applying…' : 'Apply CPU weights'}
+                    </button>
+                  </>}
+              {weightMsg && <div style={{ marginTop: 4 }}>{weightMsg}</div>}
             </li>
             <li>
               Builds: {c.builds.cpus} CPU, {c.builds.memory_mb} MB.{' '}
