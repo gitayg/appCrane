@@ -1,4 +1,7 @@
 {
+  "2.180.0": [
+    "Favorite apps: star an app on the Launch page and it moves to a Favorites section at the top. Favorites are saved to your account, so they follow you to any browser."
+  ],
   "2.179.3": [
     "The admin dashboard is built with Vite 8.2.6, which fixes a critical flaw in the Vite development server (versions 8.2.0 to 8.2.4). Production servers never run that development server; only machines building AppCrane from source did."
   ],

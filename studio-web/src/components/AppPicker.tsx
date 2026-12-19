@@ -30,6 +30,8 @@ interface PickerApp {
   owner?: { id?: number; name?: string; email?: string } | null
   owners?: { id?: number; name?: string }[]
   app_role?: 'owner' | 'admin' | 'user' | 'viewer' | 'none'
+  /** This user starred the app; favorites lead the page. */
+  favorite?: boolean
   /** Only on app_role 'none': this user already has a pending access request. */
   access_requested?: boolean
   production?: { deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
@@ -79,6 +81,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   const [levels, setLevels] = useState<Record<string, Level>>({})
   const [requested, setRequested] = useState<Record<string, 'sending' | 'sent' | 'failed'>>({})
   const [menuFor, setMenuFor] = useState<string | null>(null)
+  const [favError, setFavError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   // Persisted: sort order is a standing preference, not a per-visit decision,
   // and this screen is now the post-login landing page.
@@ -154,8 +157,9 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   }
 
   const visibleOpenable = openable.filter(a => matches(a, query))
-  const owned = visibleOpenable.filter(isOwned)
-  const others = visibleOpenable.filter(a => !isOwned(a))
+  const favorites = visibleOpenable.filter(a => a.favorite)
+  const owned = visibleOpenable.filter(a => !a.favorite && isOwned(a))
+  const others = visibleOpenable.filter(a => !a.favorite && !isOwned(a))
   const visibleRequestable = requestable.filter(a => matches(a, query))
   const anyVisible = visibleOpenable.length + visibleRequestable.length > 0
   const byName = (x: PickerApp, y: PickerApp) => x.name.localeCompare(y.name)
@@ -176,6 +180,19 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
             a === UNCATEGORIZED ? 1 : b === UNCATEGORIZED ? -1 : a.localeCompare(b))
           .map(([key, l]) => ({ key, apps: l.sort(byName) }))
       : [{ key: '', apps: [...list].sort(byName) }]
+
+  // Optimistic: the star moves at once and moves back if the server refuses.
+  const setFavorite = (a: PickerApp, on: boolean) => {
+    const flip = (v: boolean) =>
+      setApps(list => (list ?? []).map(x => (x.slug === a.slug ? { ...x, favorite: v } : x)))
+    flip(on)
+    setFavError(null)
+    const path = `/api/apps/${encodeURIComponent(a.slug)}/favorite`
+    ;(on ? adminApi.put(path, {}) : adminApi.del(path)).catch(() => {
+      flip(!on)
+      setFavError(`Could not ${on ? 'add' : 'remove'} ${a.name} ${on ? 'to' : 'from'} favorites. Try again.`)
+    })
+  }
 
   const requestAccess = async (a: PickerApp) => {
     setRequested(r => ({ ...r, [a.slug]: 'sending' }))
@@ -283,6 +300,17 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
 
                 <button
                   type="button"
+                  className={'picker-star' + (a.favorite ? ' on' : '')}
+                  aria-pressed={!!a.favorite}
+                  aria-label={a.favorite ? `Remove ${a.name} from favorites` : `Add ${a.name} to favorites`}
+                  title={a.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                  onClick={(e) => { e.stopPropagation(); setFavorite(a, !a.favorite) }}
+                >
+                  {a.favorite ? '\u2605' : '\u2606'}
+                </button>
+
+                <button
+                  type="button"
                   className="picker-dots"
                   aria-label={`Details for ${a.name}`}
                   aria-expanded={menuFor === a.slug}
@@ -378,6 +406,8 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
           </p>
         ) : (
           <>
+            {favError && <p className="picker-no-match" role="alert">{favError}</p>}
+            {renderSection('favorites', 'Favorites', favorites, renderTile)}
             {renderSection('owned', 'Apps you own', owned, renderTile)}
             {renderSection('yours', 'Your apps', others, renderTile)}
             {renderSection('request', 'Request access', visibleRequestable, renderRequestTile)}

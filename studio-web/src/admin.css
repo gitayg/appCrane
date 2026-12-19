@@ -1250,6 +1250,21 @@ textarea:focus { border-color: var(--accent); }
 .picker-dots:focus-visible,
 .picker-dots[aria-expanded='true'] { opacity: 1; }
 .picker-dots:hover { background: var(--surface2, #232323); color: var(--text); }
+/* Favorite star, top left; shown like the menu control, but a starred app's
+   star always shows, so favorites are recognisable at a glance. */
+.picker-star {
+  position: absolute; top: 6px; left: 6px;
+  width: 24px; height: 24px; line-height: 1; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
+  color: var(--dim); font-size: 1rem; cursor: pointer; font-family: inherit;
+  opacity: 0; transition: opacity .12s ease-out, background .12s ease-out;
+}
+.picker-cell:hover .picker-star,
+.picker-star:focus-visible,
+.picker-star.on { opacity: 1; }
+.picker-star.on { color: var(--yellow); }
+.picker-star:hover { background: var(--surface2, #232323); color: var(--yellow); }
 .picker-menu {
   position: absolute; top: 32px; right: 6px; z-index: 20;
   min-width: 190px; padding: 8px;

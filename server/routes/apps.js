@@ -481,6 +481,9 @@ router.get('/', async (req, res) => {
   const drainingMap = drainingByApp(db);
   const installedAppIds = attachedInstallationIds(apps.map(a => a.id));
   const showSandboxMap = showSandboxByAppId(db);
+  const favoriteIds = new Set(
+    db.prepare('SELECT app_id FROM user_app_favorites WHERE user_id = ?').all(req.user.id).map(r => r.app_id)
+  );
 
   const userRolesBySlug = new Map();
   if (!isAdmin(req.user)) {
@@ -584,6 +587,7 @@ router.get('/', async (req, res) => {
       // v2.6.7: per-user role on this app from the caller's perspective.
       // 'admin' / 'owner' / 'user' / 'viewer' / 'none'.
       app_role: userAppRole(app),
+      favorite: favoriteIds.has(app.id),
       // The setting, and whether THIS caller is offered Sandbox on the launch
       // surfaces. Computed here so a member's SPA is told "no" rather than
       // trusted to work it out from app_role.
@@ -1803,6 +1807,20 @@ async function requireDomainAdmin(req) {
   }
   return app;
 }
+
+// Favorites: a per-user star on the Launch page, for an app the caller is
+// assigned to (or, as a platform admin, can see). A star on an app whose
+// access is later removed stays in the table but is never shown: the Launch
+// page lists favorites only among the apps the caller can open.
+router.put('/:slug/favorite', requireAppAccess, (req, res) => {
+  getDb().prepare('INSERT OR IGNORE INTO user_app_favorites (user_id, app_id) VALUES (?, ?)').run(req.user.id, req.appRow.id);
+  res.json({ slug: req.appRow.slug, favorite: true });
+});
+
+router.delete('/:slug/favorite', requireAppAccess, (req, res) => {
+  getDb().prepare('DELETE FROM user_app_favorites WHERE user_id = ? AND app_id = ?').run(req.user.id, req.appRow.id);
+  res.json({ slug: req.appRow.slug, favorite: false });
+});
 
 router.post('/:slug/domain-aliases', requireAppAccess, auditMiddleware('app-domain-alias-add'), async (req, res) => {
   const app = await requireDomainAdmin(req);
