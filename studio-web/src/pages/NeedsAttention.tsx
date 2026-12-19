@@ -42,8 +42,8 @@ export function NeedsAttention() {
 
   const hour = state ? `${String(state.digest.hour).padStart(2, '0')}:00` : '08:00'
   return (
-    <div>
-      <h3>Needs attention</h3>
+    <div className="container">
+      <h2 style={{ margin: '0 0 6px' }}>Needs attention</h2>
       <p className="settings-hint">
         Everything on this server that waits for a person: apps that are down, security patches that need a decision,
         server memory and disk, failing background jobs, approvals and apps without an owner. Each line opens the page where it is dealt with.

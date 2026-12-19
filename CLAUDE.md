@@ -69,12 +69,25 @@ so nothing failed when it silently fell 22 tools behind the platform (35 adverti
 against 57 real). `test/mcp-catalog-sync.test.js` now fails the moment step 1 is missed,
 but only the discipline written here catches step 2.
 
-## Releasing: update the website changelog
-Every minor or major release (vX.Y.0) also updates the appcrane.dev changelog page
-(`/changelog.html` in the separate `appcrane-website` repo) from `release-notes.json`:
-run `npm run sync:changelog` there, build with `npm test`, and publish the site with
-the release. Patch releases fold into their minor's entry. The page fell 95 minor
-releases behind (v2.21 shown at v2.116) before this step was written down.
+## Releasing: update the website (appcrane.dev) with every release
+Every release, patch releases included, updates the separate `appcrane-website` repo
+(Eleventy; a push to its `main` publishes through its deploy.yml), after the release is merged:
+1. Changelog: `npm run sync:changelog -- <this repo>/release-notes.json` there. It reads release
+   months from this repo's git history, so run it against a full (not shallow) clone of main, or
+   older releases get the wrong month. Patch releases fold into their minor's entry.
+2. Features: a user-visible feature goes onto the pages that describe that area (home
+   `src/appcrane.njk`, the `appcrane-for-*` audience pages, `tech-specs.njk`), each claim
+   checked against the code, not the release note alone.
+3. Pictures: a new screen gets a real screenshot, taken from a throwaway local instance with
+   fictional demo data in the formats the code actually writes, at 2x, saved under
+   `static/screenshots/` as `<name>.webp` plus `-1280`/`-640` (or half-width) copies, with alt
+   text and a "with demo data" caption. A new e-mail can be shown by rendering its real template.
+4. SEO and AI search: update the touched pages' title, meta description and og/twitter text
+   (`src/_includes/heads/`), add a FAQ entry in `src/_data/faq.js` (it feeds the FAQPage
+   JSON-LD) and the facts in `scripts/llms-facts.mjs` (llms.txt; llms-full.txt is generated).
+5. `npm test` there must pass (JSON-LD, meta length, assets, theme, links) before pushing.
+The changelog page once fell 95 minor releases behind (v2.21 shown at v2.116) before this
+step was written down.
 
 ## Releasing: bump a plugin's version when its files change
 The `plugins/` marketplace sets an explicit `version` in each `plugin.json`, and Claude
