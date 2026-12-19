@@ -32,6 +32,7 @@ import { setVisibleInterval } from '../utils/visibleInterval'
 import { WebhookSecretRotate } from '../components/appManage/WebhookSecretRotate'
 import { ResourceChart, type Series } from '../components/appManage/MetricsChart'
 import { TableScroll } from '../components/TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 defineCraneAppTopbar()
 
@@ -1108,7 +1109,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
   async function uploadIcon(slug: string, file: File) {
     const fd = new FormData()
     fd.append('icon', file)
-    await fetch(`/api/apps/${slug}/icon`, {
+    await sessionFetch(`/api/apps/${slug}/icon`, {
       method: 'POST',
       headers: adminApi.authHeaders(),
       body: fd,

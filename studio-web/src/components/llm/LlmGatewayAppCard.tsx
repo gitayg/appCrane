@@ -4,6 +4,7 @@ import { LlmUsageTable } from './LlmUsageTable'
 import { LIMIT_LABELS } from './llmTypes'
 import type { AppGatewayView, EnvName } from './llmTypes'
 import { TableScroll } from '../TableScroll'
+import { sessionFetch } from '../../sessionExpiry'
 
 // Per-app LLM gateway: the opt-in (owners, admins, platform admins), the
 // limits that apply per environment with today's spend, the platform admin's
@@ -27,7 +28,7 @@ export function LlmGatewayAppCard({ slug, isPlatformAdmin = false, onMsg }: Prop
   const say = (text: string, ok: boolean) => onMsg?.({ text, ok })
 
   const load = useCallback(async () => {
-    const r = await fetch(base, { headers: adminApi.authHeaders() })
+    const r = await sessionFetch(base, { headers: adminApi.authHeaders() })
     if (r.status === 403 || r.status === 404) { setHidden(true); return }
     if (r.ok) { setHidden(false); setView(await r.json() as AppGatewayView) }
   }, [base])

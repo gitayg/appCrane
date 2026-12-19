@@ -1,4 +1,5 @@
 import { authHeaders } from '../../adminApi'
+import { sessionFetch } from '../../sessionExpiry'
 
 export type Decision = 'keep' | 'remove' | 'change'
 
@@ -68,7 +69,7 @@ export interface Policy {
 
 /** Download an authenticated export as a file. */
 export async function downloadExport(path: string, fallbackName: string) {
-  const r = await fetch(path, { headers: authHeaders() })
+  const r = await sessionFetch(path, { headers: authHeaders() })
   if (!r.ok) {
     const body = await r.json().catch(() => ({}))
     throw new Error(body?.error?.message || `HTTP ${r.status}`)

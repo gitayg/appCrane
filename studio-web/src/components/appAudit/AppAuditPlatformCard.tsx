@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { AppAuditEventsTable } from './AppAuditEventsTable'
 import type { AppAuditPage } from './types'
+import { sessionFetch } from '../../sessionExpiry'
 
 // Settings > Security, platform admins: the app audit event policy
 // (/api/app-audit/settings) and every app's events (/api/app-audit-events).
@@ -42,7 +43,7 @@ export function AppAuditPlatformCard() {
   async function exportAs(format: 'csv' | 'json') {
     const q = query()
     q.set('format', format)
-    const r = await fetch(`/api/app-audit-events/export?${q}`, { headers: adminApi.authHeaders() })
+    const r = await sessionFetch(`/api/app-audit-events/export?${q}`, { headers: adminApi.authHeaders() })
     if (!r.ok) { setMsg({ text: `Export failed: HTTP ${r.status}`, ok: false }); return }
     const url = URL.createObjectURL(await r.blob())
     const a = document.createElement('a')

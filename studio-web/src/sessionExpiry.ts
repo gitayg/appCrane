@@ -126,11 +126,83 @@ export async function sessionStillValid(probePath = '/api/me'): Promise<boolean>
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
     else if (apiKey) headers['X-API-Key'] = apiKey
-    r = await fetch(probePath, { headers })
+    r = await fetch(probePath, { headers, cache: 'no-store' })
   } catch (_) {
     return true // offline or unreachable — not proof the session died
   }
   if (r.status !== 401) return true
   await handleUnauthorized(r, probePath)
   return false
+}
+
+/**
+ * fetch() for a session-gated /api route, with the same 401 rule as adminApi's
+ * req(): a refusal from a session-gated route sends the browser to sign in
+ * (STEP_UP_REQUIRED and NON_SESSION_401_PATHS excepted, see handleUnauthorized).
+ *
+ * For the callers that need the raw Response (file downloads, uploads, a status
+ * they branch on). The Response comes back unchanged, body unread, so the
+ * caller's own !r.ok handling still runs. A page that called fetch() directly
+ * and swallowed its 401 was how an expired session left the dashboard showing
+ * empty pages instead of the sign-in screen. test/spa-direct-fetch.test.js
+ * fails on a direct fetch() outside its allowlist.
+ */
+export async function sessionFetch(url: string, init?: RequestInit): Promise<Response> {
+  const r = await fetch(url, init)
+  if (r.status === 401) await handleUnauthorized(r, url)
+  return r
+}
+
+/**
+ * The route the dashboard asks "is my session still good?". GET /api/auth/me
+ * runs requireAuth, the same check every dashboard request passes, with the
+ * same headers (identity token first, then API key). /api/me would also read the
+ * cc_token cookie and skip the API-key expiry, so it can answer yes for a
+ * credential the rest of the API refuses.
+ */
+export const SESSION_PROBE_PATH = '/api/auth/me'
+
+/** At most one probe per this many ms from navigation and focus. */
+export const SESSION_RECHECK_MS = 15_000
+
+export interface SessionChecker {
+  /** Probe the server unless one ran less than the interval ago. Resolves false
+   *  only when the session is gone (a bounce is under way). */
+  check(force?: boolean): Promise<boolean>
+}
+
+/**
+ * The dashboard's own session check: on load, on every page change and when
+ * the tab comes back into view (AdminApp.tsx, components/SessionWatch.tsx).
+ *
+ * Before it, the dashboard's "signed in" was only "a token is in
+ * localStorage": with the session expired the shell kept rendering and each
+ * page showed nothing, because the pages that swallow their errors never got
+ * to the 401 handler. The first call always probes; later ones at most once
+ * per `minIntervalMs`, and calls while a probe is in flight share it, so
+ * clicking quickly through pages sends one request, not one per click. A
+ * network failure answers true (sessionStillValid): offline is not signed out.
+ */
+export function createSessionChecker(opts: {
+  probe?: () => Promise<boolean>
+  now?: () => number
+  minIntervalMs?: number
+} = {}): SessionChecker {
+  const probe = opts.probe ?? (() => sessionStillValid(SESSION_PROBE_PATH))
+  const now = opts.now ?? (() => Date.now())
+  const minIntervalMs = opts.minIntervalMs ?? SESSION_RECHECK_MS
+  let last: number | null = null
+  let inflight: Promise<boolean> | null = null
+  return {
+    check(force = false) {
+      if (bounced) return Promise.resolve(false)
+      if (inflight) return inflight
+      const t = now()
+      if (!force && last !== null && t - last < minIntervalMs) return Promise.resolve(true)
+      last = t
+      const p = probe().catch(() => true).finally(() => { if (inflight === p) inflight = null })
+      inflight = p
+      return p
+    },
+  }
 }

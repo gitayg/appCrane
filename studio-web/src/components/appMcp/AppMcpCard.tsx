@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { TableScroll } from '../TableScroll'
+import { sessionFetch } from '../../sessionExpiry'
 
 // The app's own MCP server (GET /api/mcp/apps/:slug/tools): its URL, a
 // copyable `claude mcp add` line, and the tools deployhub.json `mcp` declares,
@@ -29,7 +30,7 @@ export function AppMcpCard({ slug, env, reload, onMsg }: Props) {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const r = await fetch(`/api/mcp/apps/${encodeURIComponent(slug)}/tools`, { headers: adminApi.authHeaders() })
+      const r = await sessionFetch(`/api/mcp/apps/${encodeURIComponent(slug)}/tools`, { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 404) { setInfo(null); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }

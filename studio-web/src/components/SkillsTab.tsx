@@ -3,6 +3,7 @@ import { adminApi } from '../adminApi'
 import { parseFrontmatter } from '../lib/parseFrontmatter'
 import { useMe } from '../hooks/useMe'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 interface Skill {
   id: number
@@ -124,7 +125,7 @@ export function SkillsTab() {
         fd.append('name', name.trim())
         if (slug.trim())        fd.append('slug', slug.trim())
         if (description.trim()) fd.append('description', description.trim())
-        const r = await fetch('/api/skills', { method: 'POST', headers: adminApi.authHeaders(), body: fd })
+        const r = await sessionFetch('/api/skills', { method: 'POST', headers: adminApi.authHeaders(), body: fd })
         if (!r.ok) {
           const body = await r.json().catch(() => ({}))
           throw new Error(body?.error?.message || `HTTP ${r.status}`)
@@ -166,7 +167,7 @@ export function SkillsTab() {
       if (body.bundle) {
         const fd = new FormData()
         fd.append('bundle', body.bundle)
-        const r = await fetch(`/api/skills/${skillSlug}/content`, {
+        const r = await sessionFetch(`/api/skills/${skillSlug}/content`, {
           method: 'PUT', headers: adminApi.authHeaders(), body: fd,
         })
         if (!r.ok) {

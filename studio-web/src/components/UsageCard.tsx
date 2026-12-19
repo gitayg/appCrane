@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { BarChart, Funnel, LineChart } from './UsageCharts'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 // Usage of one app over time (/api/apps/:slug/usage): DAU, WAU and MAU, daily
 // requests, new vs returning users per week, the adoption funnel and the top
@@ -61,7 +62,7 @@ export function UsageCard({ slug, reload = 0, onMsg }: Props) {
     const now = Date.now()
     const qs = new URLSearchParams({ env, from: isoDay(now - (days - 1) * 86_400_000), to: isoDay(now) })
     try {
-      const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/usage?${qs}`, { headers: adminApi.authHeaders() })
+      const r = await sessionFetch(`/api/apps/${encodeURIComponent(slug)}/usage?${qs}`, { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 404) { setHidden(true); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 // Path role rules for one environment (/api/apps/:slug/access-rules). The gate
 // refuses a request whose path matches a rule unless the person's role on the
@@ -35,7 +36,7 @@ export function AccessRulesCard({ slug, env, reload, onMsg }: Props) {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/access-rules`, { headers: adminApi.authHeaders() })
+      const r = await sessionFetch(`/api/apps/${encodeURIComponent(slug)}/access-rules`, { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 404) { setHidden(true); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { adminApi, authHeaders } from '../../adminApi'
 import { Marker, Section, tableWrap, when, type Level } from './parts'
 import type { AttestationItem, AttestationReport, AttestationStatus } from './attestationTypes'
+import { sessionFetch } from '../../sessionExpiry'
 
 const LEVEL: Record<AttestationStatus, Level> = { ok: 'ok', attention: 'warn', info: 'none', not_measured: 'unmeasured' }
 const LABEL: Record<AttestationStatus, string> = { ok: 'OK', attention: 'Needs attention', info: 'For information', not_measured: 'Not measured' }
@@ -19,7 +20,7 @@ async function openPrintable() {
   // Opened before the request so the browser does not treat it as an unrequested pop-up.
   const w = window.open('', '_blank')
   try {
-    const r = await fetch('/api/attestation/report.html', { headers: authHeaders() })
+    const r = await sessionFetch('/api/attestation/report.html', { headers: authHeaders() })
     if (!r.ok) {
       const body = await r.json().catch(() => ({}))
       throw new Error(body?.error?.message || `HTTP ${r.status}`)

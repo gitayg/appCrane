@@ -3,6 +3,7 @@ import { adminApi } from '../../adminApi'
 import { AppAuditStreams } from './AppAuditStreams'
 import { AppAuditEventsTable } from './AppAuditEventsTable'
 import type { AppAuditConfig, AppAuditPage } from './types'
+import { sessionFetch } from '../../sessionExpiry'
 
 // Audit events the app itself wrote (/api/apps/:slug/audit-events). Shown to
 // whoever may see the app's audit trail; hidden for everyone else (the config
@@ -41,7 +42,7 @@ export function AppAuditCard({ slug, reload = 0, onMsg }: Props) {
   async function exportAs(format: 'csv' | 'json') {
     const q = query()
     q.set('format', format)
-    const r = await fetch(`${base}/export?${q}`, { headers: adminApi.authHeaders() })
+    const r = await sessionFetch(`${base}/export?${q}`, { headers: adminApi.authHeaders() })
     if (!r.ok) { onMsg({ text: `Export failed: HTTP ${r.status}`, ok: false }); return }
     const url = URL.createObjectURL(await r.blob())
     const a = document.createElement('a')

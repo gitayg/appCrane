@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 // Environment sleep for one app (/api/apps/:slug/sleep): each environment's
 // state (awake, sleeping, waking) with a Wake button, its last visit (and, for
@@ -81,7 +82,7 @@ export function EnvSleepCard({ slug, reload = 0, onMsg }: Props) {
   const load = useCallback(async () => {
     setError(null)
     try {
-      const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/sleep`, { headers: adminApi.authHeaders() })
+      const r = await sessionFetch(`/api/apps/${encodeURIComponent(slug)}/sleep`, { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 404) { setHidden(true); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }

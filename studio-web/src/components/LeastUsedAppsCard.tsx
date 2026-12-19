@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 // Platform admins: every app, least used first (/api/usage/apps), with its last
 // request, each live environment's last visit and visitor, 30-day active users,
@@ -66,7 +67,7 @@ export function LeastUsedAppsCard({ reload = 0, limit = 25 }: { reload?: number;
   const load = useCallback(async () => {
     setError(null)
     try {
-      const r = await fetch('/api/usage/apps', { headers: adminApi.authHeaders() })
+      const r = await sessionFetch('/api/usage/apps', { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 401) { setHidden(true); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }

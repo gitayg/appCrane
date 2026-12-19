@@ -4,6 +4,7 @@ import { appOpenUrl } from '../../lib/appLinks'
 import { GithubSettingsModal } from './GithubSettingsModal'
 import { errText } from './format'
 import type { ManageCtx } from './types'
+import { sessionFetch } from '../../sessionExpiry'
 
 const CODE_SOURCE: Record<string, string> = {
   crane_hosted: 'Crane-hosted repo',
@@ -39,7 +40,7 @@ export function ManageHeader({ ctx }: { ctx: ManageCtx }) {
     const fd = new FormData()
     fd.append('icon', file)
     try {
-      const r = await fetch(`/api/apps/${slug}/icon`, { method: 'POST', headers: adminApi.authHeaders(), body: fd })
+      const r = await sessionFetch(`/api/apps/${slug}/icon`, { method: 'POST', headers: adminApi.authHeaders(), body: fd })
       if (!r.ok) throw new Error(`Icon upload failed (HTTP ${r.status})`)
       setIconUrl(URL.createObjectURL(file))
       ctx.onMsg({ text: 'Icon updated', ok: true })

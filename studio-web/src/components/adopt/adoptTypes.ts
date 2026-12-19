@@ -1,4 +1,5 @@
 import { ApiError, authHeaders } from '../../adminApi'
+import { sessionFetch } from '../../sessionExpiry'
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 
@@ -99,7 +100,7 @@ export const VERDICT_TEXT: Record<AdoptReport['verdict'], string> = {
 export async function uploadZip(file: File): Promise<Analysis> {
   const form = new FormData()
   form.append('file', file, file.name)
-  const r = await fetch('/api/adopt/analyze', { method: 'POST', headers: authHeaders(), body: form })
+  const r = await sessionFetch('/api/adopt/analyze', { method: 'POST', headers: authHeaders(), body: form })
   const body = await r.json().catch(() => ({}))
   if (!r.ok) {
     const err = (body as { error?: { message?: string; code?: string } }).error

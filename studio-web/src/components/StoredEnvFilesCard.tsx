@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { SecretValue } from './secret/SecretValue'
 import { TableScroll } from './TableScroll'
+import { sessionFetch } from '../sessionExpiry'
 
 // Stored .env files of a Crane-hosted app (/api/apps/:slug/env-files). Kept
 // outside the repository, encrypted, and written into each release at deploy.
@@ -48,7 +49,7 @@ export function StoredEnvFilesCard({ slug, env, reload, onMsg, onDeploy }: Props
   const load = useCallback(async () => {
     setError(null)
     try {
-      const r = await fetch(`/api/apps/${encodeURIComponent(slug)}/env-files`, { headers: adminApi.authHeaders() })
+      const r = await sessionFetch(`/api/apps/${encodeURIComponent(slug)}/env-files`, { headers: adminApi.authHeaders() })
       if (r.status === 403 || r.status === 409 || r.status === 404) { setHidden(true); return }
       const body = await r.json().catch(() => ({}))
       if (!r.ok) { setError((body as { error?: { message?: string } })?.error?.message || `HTTP ${r.status}`); return }
