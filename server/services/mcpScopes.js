@@ -26,6 +26,10 @@ export const SCOPE = Object.freeze({
   PLATFORM: 'mcp:platform',
   CREW: 'mcp:crew',
   GITHUB: 'mcp:github',
+  // Not an MCP tool scope: it opens GET /api/launcher only (routes/launcher.js,
+  // middleware/auth.js oauthAccessToken). No tool is given it, so a credential
+  // holding only this scope can call no tool (and is refused on POST /api/mcp).
+  LAUNCHER: 'mcp:launcher',
 });
 
 // Plain-language names for the admin screens (served by the API, so the UI
@@ -44,6 +48,7 @@ export const SCOPE_INFO = Object.freeze({
   [SCOPE.PLATFORM]: { label: 'Platform settings', description: 'Ingress, backups, scans, platform policy and app updates reserved for platform admins.' },
   [SCOPE.CREW]: { label: 'Crew messages', description: 'Register agents and send or answer Crew messages.' },
   [SCOPE.GITHUB]: { label: 'GitHub passthrough', description: 'Call GitHub tools through AppCrane with the person\'s GitHub token.' },
+  [SCOPE.LAUNCHER]: { label: 'App launcher', description: 'List the apps you can open, with names, icons and links. Nothing else.' },
 });
 
 export const FINE_SCOPES = Object.freeze(Object.values(SCOPE).filter((s) => s !== SCOPE.FULL));
@@ -155,6 +160,16 @@ export function assertToolScope(scopes, toolName, args) {
 export function scopesOf(user, userMcpKey) {
   const list = userMcpKey?.scopes ?? user?.mcp_scopes ?? null;
   return Array.isArray(list) ? new Set(list) : null;
+}
+
+/** Does this scope set open GET /api/launcher? Only an explicit or implied mcp:launcher does. */
+export function launcherAllowed(scopes) {
+  return !!scopes && scopes.has(SCOPE.LAUNCHER);
+}
+
+/** A non-empty scope set whose every scope is mcp:launcher: useless on POST /api/mcp, so refused there. */
+export function launcherOnly(scopes) {
+  return !!scopes && scopes.size > 0 && [...scopes].every((s) => s === SCOPE.LAUNCHER);
 }
 
 /** Each fine-grained scope with its name, description and the tools it opens, for the admin UI. */

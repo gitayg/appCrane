@@ -486,7 +486,7 @@ app.use(RESERVED_APP_PATH, appHostRouter);
 app.use(RESERVED_APP_PATH, appPickerRouter);
 app.use(RESERVED_APP_PATH, widgetsRouter); // drop-in widgets on an app host: /__appcrane/widgets.js, /widgets/token, /widgets/api/*
 
-const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
+const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
 const APPCRANE_PAGE_SLUGS = new Set(['login', 'portal', 'dashboard', 'applications', 'users-page', 'audit-page', 'settings', 'docs', 'app', 'studio', 'appstudio']);
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
@@ -1161,6 +1161,7 @@ app.use('/.well-known', oauthWellKnownRoutes); // MCP OAuth: RFC 9728 + RFC 8414
 app.use('/.well-known', appMcpWellKnownRouter); // MCP front door: per-app RFC 9728 metadata
 app.use('/oauth', oauthRoutes);          // MCP OAuth: register / authorize / token / revoke
 app.use('/api/oauth', oauthConsentRoutes); // MCP OAuth consent data + connected clients (signed-in)
+app.use('/api/launcher', (await import('./routes/launcher.js')).default); // GET /api/launcher: apps the caller may open (OAuth scope mcp:launcher, session or user key); before any pathless /api requireAuth
 app.use('/api/auth', authRoutes);
 app.use('/api/auth', viewAsRoutes);      // /api/auth/view-as, /view-as-options, /stop-viewing-as
 app.use('/api/auth/oidc', oidcRoutes);
