@@ -760,7 +760,12 @@ off-site copy check as disabled with the notice "Backups need an AppCrane Pro
 licence", not failing, and no failure mail is sent. Restoring, listing and
 downloading existing backups stay free, so a server whose licence lapses keeps
 its data. The saved configuration is kept and resumes once a licence is added
-in Settings → Security. Internal safety copies (pre-update snapshots,
+in Settings → Security. Per app, "Include in backups" (on by default, owner or
+platform admin, `PUT /api/apps/<slug>/backup-settings`) leaves an app's /data,
+volumes, database dumps and repository out of both schedules and refuses its
+Back up now (409 `APP_EXCLUDED_FROM_BACKUPS`); deployhub.db and .env are always
+backed up, and the archives' manifests list the app in `excluded_apps`.
+Internal safety copies (pre-update snapshots,
 auto-patch database dumps, key-rotation and import backups) and the manual
 full-data export are not backups in this sense and never need a licence.
 

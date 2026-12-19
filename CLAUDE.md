@@ -203,6 +203,10 @@ Restoring, listing and downloading existing backups stay free. Never gate intern
 (pre-update/pre-import snapshots, auto-patch dumps, key rotation, app rename, `runWithAppStopped`,
 deploy/rollback) or the manual data export; `test/backups-licence.test.js` lists the files allowed
 to call the gate. Tests that take backups call `_setLicensedForTests(true)`; never an env-var bypass.
+Per app, "Include in backups" (`app_backup_prefs`, migration 350, no row = on; `appBackupPrefs.js`)
+leaves an app out of the local and off-site backups (`exportDataArchive({ excludeApps })`,
+`dumpAll({ excludeAppIds })`, `exportRepoArchives({ exclude })`) and refuses its Back up now with 409
+`APP_EXCLUDED_FROM_BACKUPS`. A new backup path must pass the exclusions; safety copies ignore them.
 
 The licence (settings key `pro_licence`, written only by `PUT /api/pro/licence`) is
 `appcrane-pro-1.<base64url payload>.<base64url Ed25519 signature>`, payload

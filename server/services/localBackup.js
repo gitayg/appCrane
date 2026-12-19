@@ -191,7 +191,8 @@ export async function runLocalBackup() {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const file = localFileName(at);
   try {
-    const out = await exportDataArchive({ dest: join(dir, file), at, contents: 'platform', managedDb: true, separateKey: true });
+    const { excludedApps } = await import('./appBackupPrefs.js');
+    const out = await exportDataArchive({ dest: join(dir, file), at, contents: 'platform', managedDb: true, separateKey: true, excludeApps: excludedApps() });
     const removed = await pruneLocalBackups(cfg.keep);
     set(db, K.lastRun, at.toISOString());
     set(db, K.lastError, '');

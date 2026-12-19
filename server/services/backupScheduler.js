@@ -334,14 +334,16 @@ async function doS3Backup(opts) {
       await rm(path, { force: true });
     };
 
-    const data = await exportDataArchive({ dest: join(work, 'data.tar.gz'), at, managedDbOps: opts.managedDbOps, separateKey: true });
+    const { excludedApps } = await import('./appBackupPrefs.js');
+    const excluded = excludedApps();
+    const data = await exportDataArchive({ dest: join(work, 'data.tar.gz'), at, managedDbOps: opts.managedDbOps, separateKey: true, excludeApps: excluded });
     warnings.push(...(data.warnings || []));
     await put('data', 'data.tar.gz', data.path);
 
     let repos = { included: false, exported: 0, failed: [] };
     if (cfg.include_repos) {
       const { exportRepoArchives } = await import('./repoArchive.js');
-      const r = await exportRepoArchives({ at, dir: join(work, 'repos') });
+      const r = await exportRepoArchives({ at, dir: join(work, 'repos'), exclude: new Set(excluded.map((a) => a.slug)) });
       for (const f of r.failed) warnings.push(`repository ${f.slug} was not archived: ${f.error}`);
       for (const ex of r.exported) {
         await put('repo', `repos/${basename(ex.path)}`, ex.path, { slug: ex.slug, fingerprint: ex.fingerprint, head_sha: ex.head_sha });
@@ -365,6 +367,7 @@ async function doS3Backup(opts) {
         repo_set: dm.repo_set ? { count: dm.repo_set.count, fingerprint: dm.repo_set.fingerprint } : null,
       },
       repos,
+      excluded_apps: excluded.map((a) => a.slug),
       warnings,
     };
     const manifestKey = base + MANIFEST_NAME;

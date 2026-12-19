@@ -1181,6 +1181,12 @@ SELECT appcrane_stats.app_stat_statements_reset();  -- owner login only
   Without one, Back up now answers 402 `PRO_REQUIRED` and no nightly backup
   runs; the Backups card says so. Restoring and listing the backups that exist
   stay free.
+- **Include in backups:** on by default. An app owner or a platform admin can
+  switch it off on the Backups card (`PUT /api/apps/<slug>/backup-settings`
+  `{ include_in_backups: false }`): the app's /data, volumes, databases and
+  repository are then left out of the nightly local and off-site backups and
+  Back up now answers 409 `APP_EXCLUDED_FROM_BACKUPS`. Existing backups still
+  restore.
 - **Retention:** per-app backups have no automatic expiry. Off-site copies are
   kept for as long as the bucket keeps them (AppCrane deletes none).
 - **No point-in-time recovery.** A restore returns the database to the moment
