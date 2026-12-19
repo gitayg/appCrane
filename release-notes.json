@@ -1,4 +1,7 @@
 {
+  "2.181.3": [
+    "Every AppCrane version is published as a GitHub release again, with its SBOM (CycloneDX and SPDX), a source archive and signed build provenance attached, so a supplier review can verify exactly what a server runs. Publishing had been a manual step and stopped after v2.134.0; a version bump on main now publishes the release by itself."
+  ],
   "2.181.2": [
     "The Needs attention page now has the same margins as the other admin pages: its heading and list sat flush against the menu and the top of the window."
   ],

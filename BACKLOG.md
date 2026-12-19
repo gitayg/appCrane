@@ -11,6 +11,48 @@ Newest first.
 
 ---
 
+## More than one host — deferred, 2026-12-19 (v2.181.2)
+
+**Status:** deferred, top of the product backlog. AppCrane deploys to the box it
+runs on and nowhere else (README: "Multi-host / fleet deploys: no, single host").
+
+**Why it came up.** The December 2026 competitive review: Coolify, Dokploy,
+Komodo and Portainer place apps on several servers, and every hosted platform
+scales out behind one dashboard. The site now sells AppCrane to IT for "the apps
+people build with AI"; at that scale "only one server" is the first objection a
+buyer raises, before governance or price.
+
+**What it would buy.** One control plane (users, SSO, audit, approvals,
+governance, evidence) over several Docker hosts: more apps than one machine holds,
+a failed host that does not take every app down, and placement by data class
+(restricted apps on their own host). It also answers the hosted-trial question:
+a cloud.appcrane.dev pool could grow by adding workers instead of a bigger box.
+
+**What it would cost.** Nearly everything assumes one host today: deploys run
+`docker` locally, Caddy routes to loopback ports, managed databases share one
+server per engine, disk images live under `/var/lib/appcrane/disks`, idle reclaim
+and memory admission count one machine's RAM, backups copy one `DATA_DIR`, and
+the attestation report measures one install. A worker agent needs its own
+authentication, its own audit trail into the control plane's hash chain, image
+distribution (a registry or `docker save` push), cross-host routing (Caddy on the
+control plane reverse-proxying to workers over a private network or WireGuard) and
+placement and failover rules. Each of the services above needs a per-host form.
+
+**Options weighed, none chosen yet.**
+- *Worker agent per host* (Komodo/Portainer pattern): smallest change to the
+  model; the control plane keeps the database and the audit chain.
+- *Docker Swarm*: free scheduling and overlay networking, but gVisor, egress
+  confinement and per-container disk images do not carry over cleanly.
+- *Kubernetes*: rejected for now; "no Kubernetes to run" is part of the pitch.
+- *Several independent installs with a fleet view* (read-only overview across
+  installs, the "fleet overview" idea from the same review): cheapest, answers
+  "many servers, one view" but not placement or failover.
+
+**Until then.** Say it plainly on the site ("Where the others win") and point a
+buyer with more than one machine's worth of apps at several installs.
+
+---
+
 ## Caddy `layer4` — reconsidered for dual-plane apps, rejected again, v2.45.0
 
 **Status:** rejected for this case. v2.45.0 shipped `ingress_type: 'dual'` — a
