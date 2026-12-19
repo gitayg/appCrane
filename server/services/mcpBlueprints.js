@@ -103,6 +103,19 @@ export function effectiveScopes({ scope = null, blueprintId = null } = {}, db = 
   return { scopes: new Set([...asked].filter((s) => allowed.has(s))), apps: bp.apps, blueprint: bp.name };
 }
 
+/**
+ * Whether a credential names `wanted` itself, in its own scope string or in its
+ * pinned blueprint's list, and not only through `mcp` (which implies every fine
+ * scope). Used for mcp:launcher: a connector token issued for full MCP access
+ * before the launcher existed must not open it without anyone deciding so.
+ */
+export function namesScope({ scope = null, blueprintId = null } = {}, wanted, db = getDb()) {
+  const own = scope == null ? [] : parseScopeString(scope);
+  if (blueprintId == null) return own.includes(wanted);
+  const bp = getBlueprint(blueprintId, db);
+  return !!bp && (bp.scopes || []).includes(wanted);
+}
+
 /** Narrow a users.mcp_app_scope value (JSON slug list, or null = no limit) to a blueprint's apps. */
 export function narrowAppScope(raw, apps) {
   if (apps == null) return raw;

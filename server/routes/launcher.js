@@ -84,6 +84,8 @@ export function launcherApps(db, user, { craneBase, onlySlugs = null } = {}) {
   const out = [];
   for (const app of rows) {
     if (onlySlugs && !onlySlugs.has(app.slug)) continue;
+    // Hidden apps stay off the launcher, as on /portal: a hidden app is opened by link only.
+    if (app.visibility === 'hidden') continue;
     const role = resolveAppRole(db, session, app);
     if (role === 'none') continue;
     // A platform admin's reach that comes only from being admin is left out.

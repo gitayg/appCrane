@@ -498,7 +498,8 @@ admin sees their own and public apps, not every app.
 The person is whoever the token was issued to. Never send a username or email
 to pick the person: there is no such parameter. A token with only
 `mcp:launcher` is refused on `/api/mcp` and on every other API path, and a
-token without it is refused here. Keep the client secret and tokens on the
+token that does not name it is refused here: full `mcp` access alone does not
+open the launcher. Hidden apps are not listed, as on the portal. Keep the client secret and tokens on the
 backend; never hand them to the browser.
 
 ## Per-app access management

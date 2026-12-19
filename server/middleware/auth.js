@@ -6,7 +6,7 @@ import { isAdmin } from '../utils/roles.js';
 import { activeViewAs, effectiveUser } from '../services/viewAs.js';
 import { lookupAccessToken } from '../services/oauthStore.js';
 import { ACCESS_PREFIX, canonicalResource, mcpResourceOf } from '../services/oauthPolicy.js';
-import { effectiveScopes, applyCredentialScopes } from '../services/mcpBlueprints.js';
+import { effectiveScopes, applyCredentialScopes, namesScope } from '../services/mcpBlueprints.js';
 import { SCOPE, expandScopes, parseScopeString, launcherAllowed, launcherOnly } from '../services/mcpScopes.js';
 import { auditExpiredUse, expiredMessage, expireUserKey, isPast } from '../services/apiKeyExpiry.js';
 import { touchSession } from '../services/sessionPolicy.js';
@@ -220,7 +220,8 @@ function oauthAccessToken(req, token, next) {
   const path = req.baseUrl + (req.path || '') || req.originalUrl || '';
   // Two doors, nothing else: POST /api/mcp, and GET /api/launcher (the list of
   // apps this person may open, routes/launcher.js) for a token whose scopes hold
-  // mcp:launcher (explicitly, or through mcp, which implies every fine scope).
+  // mcp:launcher named explicitly (in the grant or its pinned blueprint; plain mcp
+  // does not open it, so an existing connector token gains nothing).
   const isMcp = req.method === 'POST' && /^\/api\/mcp\/?$/.test(path);
   const isLauncher = req.method === 'GET' && /^\/api\/launcher\/?$/.test(path);
   if (!isMcp && !isLauncher) {
@@ -231,10 +232,9 @@ function oauthAccessToken(req, token, next) {
   }
   const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id });
   // A legacy grant (no blueprint, scope exactly mcp or mcp:read) has no
-  // effective scope set; read what it was issued for: mcp implies mcp:launcher,
-  // mcp:read does not.
+  // effective scope set; read what it was issued for.
   const held = eff ? eff.scopes : expandScopes(row.scope == null ? [SCOPE.FULL] : parseScopeString(row.scope));
-  if (isLauncher && !launcherAllowed(held)) {
+  if (isLauncher && !(launcherAllowed(held) && namesScope({ scope: row.scope, blueprintId: row.blueprint_id }, SCOPE.LAUNCHER))) {
     return refuse(req, next, new AppError(`This access token was not granted scope ${SCOPE.LAUNCHER}`, 403, 'INSUFFICIENT_SCOPE'), { ...who, reason: 'wrong_scope' });
   }
   if (isMcp && launcherOnly(held)) {

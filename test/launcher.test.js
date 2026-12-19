@@ -171,9 +171,10 @@ test('a launcher-only token from the ID-JAG grant lists the apps the person may 
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.headers.get('cache-control'), 'no-store');
   assert.deepEqual(r.body.user, { name: 'alice', email: 'alice@t.test' });
-  // alpha (member), gamma (public), hush (hidden, but a member: forward_auth lets her in).
-  // Not beta (not a member), not draft (no live production), not gated (/ needs admin).
-  assert.deepEqual(r.body.apps.map((a) => a.slug), ['alpha', 'gamma', 'hush']);
+  // alpha (member), gamma (public). Not hush (hidden: opened by link only, as on /portal,
+  // although she is a member), not beta (not a member), not draft (no live production),
+  // not gated (/ needs admin).
+  assert.deepEqual(r.body.apps.map((a) => a.slug), ['alpha', 'gamma']);
   const a = r.body.apps[0];
   assert.deepEqual(Object.keys(a).sort(), ['description', 'icon', 'name', 'slug', 'url']);
   assert.equal(a.name, 'Alpha Books');
@@ -210,10 +211,12 @@ test('mcp:launcher opens no MCP tool: no tool is given the scope, and a token wi
   assert.equal((await get('/api/launcher', bearer(token))).status, 200);
 });
 
-test('a token without mcp:launcher is refused on the launcher; full mcp counts', async () => {
+test('a token without mcp:launcher named explicitly is refused on the launcher; full mcp does not count', async () => {
   assert.equal((await get('/api/launcher', bearer(mint(alice, 'mcp:read')))).status, 403);
   assert.equal((await get('/api/launcher', bearer(mint(alice, `${SCOPE.READ} ${SCOPE.FEEDBACK}`)))).status, 403);
-  assert.equal((await get('/api/launcher', bearer(mint(alice, 'mcp')))).status, 200);
+  // A connector token issued for full MCP access gains nothing: the launcher scope must be named.
+  assert.equal((await get('/api/launcher', bearer(mint(alice, 'mcp')))).status, 403);
+  assert.equal((await get('/api/launcher', bearer(mint(alice, `mcp ${SCOPE.LAUNCHER}`)))).status, 200);
   // A blueprint without the scope takes it away from a full-mcp request.
   const readOnly = db.prepare("SELECT id FROM mcp_scope_blueprints WHERE name = 'read-only'").get().id;
   assert.equal((await get('/api/launcher', bearer(mint(alice, 'mcp', { blueprintId: readOnly })))).status, 403);
