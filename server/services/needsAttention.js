@@ -294,11 +294,12 @@ function adminEmails(db) {
  */
 export async function sendAttentionDigest(db = getDb(), { now = new Date() } = {}) {
   const result = collectNeedsAttention(db, { now: now.getTime() });
-  if (!result.items.length) return { items: 0, sent: [] };
+  if (!result.items.length) return { items: 0, sent: [], already: [] };
   const [{ enqueueEmail }, { dashboardBaseUrl }] = await Promise.all([import('./emailQueue.js'), import('./vulnRequests.js')]);
   const mail = buildDigestMail(result, dashboardBaseUrl());
   const day = localDay(now);
   const sent = [];
+  const already = []; // queued earlier today (the idempotency key refused a second copy)
   const seen = new Set();
   for (const to of filterRecipients(db, adminEmails(db), null, 'jobs')) {
     const addr = to.trim().toLowerCase();
@@ -309,24 +310,27 @@ export async function sendAttentionDigest(db = getDb(), { now = new Date() } = {
         idempotencyKey: `needs-attention:${day}:${addr}` });
       sent.push(to);
     } catch (e) {
-      if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[needs-attention] mail to ${to} skipped: ${e.message}`);
+      if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') already.push(to);
+      else log.warn(`[needs-attention] mail to ${to} skipped: ${e.message}`);
     }
   }
-  return { items: result.items.length, sent };
+  return { items: result.items.length, sent, already };
 }
 
 let _timer = null;
 export const TICK_MS = 10 * 60 * 1000;
 
 /**
- * The day is marked done only once a mail was queued. A send that throws, or a
+ * The day is marked done once a mail is queued, now or earlier today (a retry
+ * after a crash between queueing and marking finds its own copy refused by the
+ * idempotency key, and that closes the day too). A send that throws, or a
  * list that is empty at the first check, is tried again on the next tick that
  * day; the per-day, per-address idempotency key keeps that from mailing twice.
  */
 export async function attentionTick(db = getDb(), now = new Date()) {
   if (!digestDue(db, now)) return null;
   const result = await sendAttentionDigest(db, { now });
-  if (result.sent.length) setSetting(db, K.lastRun, localDay(now));
+  if (result.sent.length || result.already.length) setSetting(db, K.lastRun, localDay(now));
   return result;
 }
 

@@ -110,6 +110,13 @@ test('the day is marked done only after a mail was queued', async () => {
   assert.ok(r.sent.includes(PA.email));
   assert.equal(lastRun(), na.localDay(day));
   assert.equal(await na.attentionTick(db, new Date(2026, 11, 21, 9, 0)), null, 'done for the day');
+
+  // Crash between queueing and marking: the retry's copies are refused, and that closes the day.
+  setSetting('attention_digest_last_run', '');
+  const retry = await na.attentionTick(db, new Date(2026, 11, 21, 9, 10));
+  assert.deepEqual(retry.sent, []);
+  assert.ok(retry.already.includes(PA.email));
+  assert.equal(lastRun(), na.localDay(day));
 });
 
 test('digest mail: one per admin per day, branded, nothing when the list is empty', async () => {
