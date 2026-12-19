@@ -16,6 +16,7 @@ import { resourceMetadataUrlOf, SCOPE_FULL } from '../services/oauthPolicy.js';
 import { viewAsRefusalMessage } from '../services/viewAs.js';
 import { isMcpOauthOnly, oauthOnlyExemptIds } from '../services/apiKeyExpiry.js';
 import { SCOPE, scopesOf } from '../services/mcpScopes.js';
+import { maybeAutoRegister } from '../services/crewAutoRegister.js';
 
 const router = Router();
 
@@ -210,6 +211,9 @@ router.post('/', requireMcpAuth, async (req, res) => {
         // Retained for pre-2026-07-28 clients. The handshake is gone in the
         // current revision, but answering it costs nothing and is the only
         // thing keeping existing agents connected.
+        // v2.185.0: put the person's agent on the Crew roster (or refresh it).
+        // Never throws and never changes the answer (services/crewAutoRegister.js).
+        maybeAutoRegister(req, params);
         result = {
           protocolVersion,
           capabilities: SERVER_CAPABILITIES,

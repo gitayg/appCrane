@@ -471,6 +471,37 @@ Break-glass (IdP down): on the AppCrane host, from the install directory, run `c
   of `mcp:*` scopes and, optionally, apps). A tool outside it is refused and
   is not listed; ask the user to widen the blueprint rather than switching keys.
 
+## Launcher for another app
+
+A company web app where people already sign in through the company IdP (the
+"hosting app") can show a launcher of the AppCrane apps each person may open:
+`GET /api/launcher` answers `{ user: {name, email}, apps: [{slug, name,
+description, url, icon}] }`, sorted by name. `url` is the production address the
+dashboard opens; `icon` is a `data:` URI (null when none or over 64 KB; show it
+with `<img>`). The list is the apps sign-in would let the person into in
+production (member, or public app), with a live production release; a platform
+admin sees their own and public apps, not every app.
+
+1. Register the hosting app as a **confidential** OAuth client
+   (`/oauth/register`, `client_secret_basic` or `client_secret_post`). A platform
+   admin approves it under MCP OAuth settings.
+2. Create a blueprint holding **only** `mcp:launcher` ("App launcher") and pin it
+   to the client. Every token the client gets is then limited to it.
+3. Per request, the hosting app's backend exchanges the person's IdP token for an
+   ID-JAG at the IdP (token exchange, audience = this AppCrane, resource =
+   `https://<crane>/api/mcp`), then redeems it at `/oauth/token` with
+   `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`. ID-JAG needs
+   `CRANE_DOMAIN`, an OIDC IdP and "ID-JAG" turned on. The authorization-code
+   flow works too, with the person approving once.
+4. Call `GET /api/launcher` with `Authorization: Bearer <access token>`.
+
+The person is whoever the token was issued to. Never send a username or email
+to pick the person: there is no such parameter. A token with only
+`mcp:launcher` is refused on `/api/mcp` and on every other API path, and a
+token that does not name it is refused here: full `mcp` access alone does not
+open the launcher. Hidden apps are not listed, as on the portal. Keep the client secret and tokens on the
+backend; never hand them to the browser.
+
 ## Per-app access management
 
 The five tools that replace the old `/users` dashboard for an agent doing

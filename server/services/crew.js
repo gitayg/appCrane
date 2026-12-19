@@ -386,7 +386,9 @@ export function registerAgent(user, input, { kind, actorKind }) {
       fail(409, 'NAME_TAKEN', `The agent name "${name}" is already registered by another person. Names are unique across the platform; pick another.`);
     }
     if (existing) {
-      db.prepare(`UPDATE crew_agents SET card_json = ?, knows_about = ?, kind = ?, last_seen_at = datetime('now') WHERE id = ?`)
+      // auto_card = 0: the person set this card by hand, so automatic
+      // registration (services/crewAutoRegister.js) never overwrites it.
+      db.prepare(`UPDATE crew_agents SET card_json = ?, knows_about = ?, kind = ?, auto_card = 0, last_seen_at = datetime('now') WHERE id = ?`)
         .run(card, knowsAbout, kind, existing.id);
       return { id: existing.id, created: false };
     }
@@ -432,7 +434,7 @@ function tombstoneDecisions(db, agent) {
  * DIFFERENT owner who later takes the freed name inherits nothing — the
  * decision was about that person's agent.
  */
-function restoreDecisions(db, ownerId, name, agentId) {
+export function restoreDecisions(db, ownerId, name, agentId) {
   const rows = db.prepare('SELECT * FROM crew_decision_tombstones WHERE agent_owner_id = ? AND agent_name = ?').all(ownerId, name);
   for (const t of rows) {
     if (t.kind === 'block') {
@@ -452,9 +454,15 @@ export function removeAgent(user, rawName, { actorKind }) {
   const taskIds = db.prepare('SELECT id FROM crew_tasks WHERE from_agent_id = ? OR to_agent_id = ?').all(agent.id, agent.id).map((r) => r.id);
   db.transaction(() => {
     tombstoneDecisions(db, agent);
+    // Removing an agent AppCrane registered automatically for one of your MCP
+    // clients is an opt-out: the next connect from that client registers
+    // nothing (services/crewAutoRegister.js).
+    if (agent.auto_client) {
+      db.prepare('INSERT OR IGNORE INTO crew_auto_register_optouts (user_id, client) VALUES (?, ?)').run(user.id, agent.auto_client);
+    }
     db.prepare('DELETE FROM crew_agents WHERE id = ?').run(agent.id);
   })();
-  audit(user, 'crew.agent.remove', { agent_id: agent.id, agent: agent.name }, actorKind);
+  audit(user, 'crew.agent.remove', { agent_id: agent.id, agent: agent.name, ...(agent.auto_client ? { auto_register_opt_out: agent.auto_client } : {}) }, actorKind);
   // Open SSE streams on those tasks close on 'deleted' instead of idling.
   announce(taskIds, 'deleted');
   return { removed: agent.name };
@@ -525,6 +533,9 @@ export function roster(user, { skill } = {}) {
       last_task: prev ? { title: prev.title, state: prev.state, at: prev.updated_at } : null,
       last_seen_at: a.last_seen_at,
     };
+    // Your own agents say whether AppCrane registered them on connect
+    // (services/crewAutoRegister.js): removing one is an opt-out.
+    if (a.owner_user_id === user.id && a.auto_client) row.auto_registered = a.auto_client;
     if (blockCounts) row.blocked_by_count = blockCounts.get(a.id) || 0;
     rows.push(row);
   }

@@ -1,0 +1,1 @@
+import{t as e}from"./jsx-runtime-BIUEfZIL.js";var t=e();function n({children:e,className:n,style:r}){return(0,t.jsx)(`div`,{className:`table-scroll`+(n?` `+n:``),style:r,children:e})}export{n as t};

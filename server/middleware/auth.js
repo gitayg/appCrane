@@ -6,7 +6,8 @@ import { isAdmin } from '../utils/roles.js';
 import { activeViewAs, effectiveUser } from '../services/viewAs.js';
 import { lookupAccessToken } from '../services/oauthStore.js';
 import { ACCESS_PREFIX, canonicalResource, mcpResourceOf } from '../services/oauthPolicy.js';
-import { effectiveScopes, applyCredentialScopes } from '../services/mcpBlueprints.js';
+import { effectiveScopes, applyCredentialScopes, namesScope } from '../services/mcpBlueprints.js';
+import { SCOPE, expandScopes, parseScopeString, launcherAllowed, launcherOnly } from '../services/mcpScopes.js';
 import { auditExpiredUse, expiredMessage, expireUserKey, isPast } from '../services/apiKeyExpiry.js';
 import { touchSession } from '../services/sessionPolicy.js';
 import { userKeyIngressError } from '../utils/ingress.js';
@@ -209,7 +210,7 @@ function applyViewAs(req, credential) {
 }
 
 // MCP OAuth access token (routes/oauth.js issues them). Usable on POST /api/mcp
-// only, for the resource it was issued for, with the approving user's MCP app
+// (and GET /api/launcher with scope mcp:launcher) only, for the resource it was issued for, with the approving user's MCP app
 // scope and the grant's read-only flag, the same carriage as a dhk_mcp_* key.
 function oauthAccessToken(req, token, next) {
   const row = lookupAccessToken(token);
@@ -217,11 +218,27 @@ function oauthAccessToken(req, token, next) {
   const who = { userId: row.uid, method: 'oauth_token', keyId: `oauth-${row.grant_id}` };
   if (!row.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { ...who, reason: 'deactivated' });
   const path = req.baseUrl + (req.path || '') || req.originalUrl || '';
-  if (req.method !== 'POST' || !/^\/api\/mcp\/?$/.test(path)) {
-    return refuse(req, next, new AppError('OAuth access tokens are restricted to POST /api/mcp', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
+  // Two doors, nothing else: POST /api/mcp, and GET /api/launcher (the list of
+  // apps this person may open, routes/launcher.js) for a token whose scopes hold
+  // mcp:launcher named explicitly (in the grant or its pinned blueprint; plain mcp
+  // does not open it, so an existing connector token gains nothing).
+  const isMcp = req.method === 'POST' && /^\/api\/mcp\/?$/.test(path);
+  const isLauncher = req.method === 'GET' && /^\/api\/launcher\/?$/.test(path);
+  if (!isMcp && !isLauncher) {
+    return refuse(req, next, new AppError('OAuth access tokens are restricted to POST /api/mcp (and GET /api/launcher with scope mcp:launcher)', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
   }
   if (canonicalResource(row.resource) !== canonicalResource(mcpResourceOf(req))) {
     return refuse(req, next, new AppError('This access token was issued for a different resource', 401, 'UNAUTHORIZED'), { ...who, reason: 'wrong_resource' });
+  }
+  const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id });
+  // A legacy grant (no blueprint, scope exactly mcp or mcp:read) has no
+  // effective scope set; read what it was issued for.
+  const held = eff ? eff.scopes : expandScopes(row.scope == null ? [SCOPE.FULL] : parseScopeString(row.scope));
+  if (isLauncher && !(launcherAllowed(held) && namesScope({ scope: row.scope, blueprintId: row.blueprint_id }, SCOPE.LAUNCHER))) {
+    return refuse(req, next, new AppError(`This access token was not granted scope ${SCOPE.LAUNCHER}`, 403, 'INSUFFICIENT_SCOPE'), { ...who, reason: 'wrong_scope' });
+  }
+  if (isMcp && launcherOnly(held)) {
+    return refuse(req, next, new AppError(`This access token holds only scope ${SCOPE.LAUNCHER}, which opens GET /api/launcher and no MCP tool`, 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
   }
   req.user = {
     id: row.uid, name: row.name, email: row.email,
@@ -234,7 +251,7 @@ function oauthAccessToken(req, token, next) {
     oauth: { grant_id: row.grant_id, client_id: row.client_id },
   };
   req.auth_kind = 'oauth';
-  applyCredentialScopes(req.user, req.user_mcp_key, effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id }));
+  applyCredentialScopes(req.user, req.user_mcp_key, eff);
   return next();
 }
 

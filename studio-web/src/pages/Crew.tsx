@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { adminApi } from '../adminApi'
+import { useMe } from '../hooks/useMe'
 import { serverDate } from '../utils/serverDate'
 import { CrewMap, type CrewMapData } from './CrewMap'
 
@@ -28,6 +29,8 @@ interface RosterRow {
   last_task: { title: string; state: string; at: string } | null
   last_seen_at: string | null
   blocked_by_count?: number
+  /** v2.185.0: the MCP client AppCrane registered this agent of yours for on connect. */
+  auto_registered?: string
 }
 
 interface LogEntry {
@@ -371,7 +374,9 @@ function AgentsTab({ mine, tokens, onChanged, setError }: { mine: RosterRow[]; t
   }
   const tokenOf = (n: string) => tokens.find(t => t.agent === n)
   const remove = async (n: string) => {
-    if (!window.confirm(`Remove ${n}? Its tasks are deleted with it.`)) return
+    const auto = mine.find(m => m.name === n)?.auto_registered
+    const note = auto ? ` AppCrane registered it when your ${auto} connected; it will not register it again.` : ''
+    if (!window.confirm(`Remove ${n}? Its tasks are deleted with it.${note}`)) return
     try { await adminApi.del(`/api/crew/agents/${encodeURIComponent(n)}`); setError(null); onChanged() } catch (e) { setError(errText(e)) }
   }
 
@@ -579,9 +584,52 @@ function RulesTab({ rules, agents, blocks, refused, onUnblock, onAllow, onRevoke
   )
 }
 
+// ── Automatic registration (v2.185.0, server/services/crewAutoRegister.js) ───
+
+type AutoMode = 'off' | 'name' | 'name_and_apps'
+const AUTO_LABEL: Record<AutoMode, string> = {
+  off: 'Off: agents appear only when they register themselves',
+  name: 'Name only: "<person>-<client>", no apps listed',
+  name_and_apps: 'Name and apps: also lists the apps the person is a member of',
+}
+
+function AutoRegisterCard({ isPlatformAdmin, setError }: { isPlatformAdmin: boolean; setError: (s: string | null) => void }) {
+  const [mode, setMode] = useState<AutoMode | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    adminApi.get<{ auto_register: AutoMode }>('/api/crew/settings').then(r => setMode(r.auto_register)).catch(() => setMode(null))
+  }, [])
+  if (!mode) return null
+  const save = async (next: AutoMode) => {
+    setBusy(true)
+    try {
+      const r = await adminApi.put<{ auto_register: AutoMode }>('/api/crew/settings', { auto_register: next })
+      setMode(r.auto_register); setError(null)
+    } catch (e) { setError(errText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px', marginBottom: 14, background: 'var(--surface)' }}>
+      <b>Automatic registration</b>
+      <p style={{ ...dim, margin: '4px 0 8px', fontSize: '.85rem' }}>
+        When someone's agent connects over MCP, AppCrane puts it on the roster as &quot;&lt;person&gt;-&lt;client&gt;&quot;.
+        It allows nothing: first contact, rules and blocks work as before. Removing such an agent stops it being registered again.
+        The roster is visible to everyone on this server, so turn this off on a server shared by unrelated people.
+      </p>
+      {isPlatformAdmin ? (
+        <select aria-label="Automatic registration" value={mode} disabled={busy} onChange={e => save(e.target.value as AutoMode)}>
+          {(Object.keys(AUTO_LABEL) as AutoMode[]).map(m => <option key={m} value={m}>{AUTO_LABEL[m]}</option>)}
+        </select>
+      ) : (
+        <div style={{ fontSize: '.85rem' }}>{AUTO_LABEL[mode]} <span style={dim}>(set by a platform admin)</span></div>
+      )}
+    </div>
+  )
+}
+
 // ── Page ────────────────────────────────────────────────────────────────────
 
 export function Crew() {
+  const me = useMe()
   const [tab, setTab] = useState<Tab>(readTab)
   const [rosterRows, setRosterRows] = useState<RosterRow[]>([])
   const [entries, setEntries] = useState<LogEntry[]>([])
@@ -702,6 +750,7 @@ export function Crew() {
       {tab === 'roster' && <RosterTab rows={rosterRows} onBlock={block} />}
       {tab === 'log' && <LogTab entries={entries} onDecide={decide} onDecideTask={decideTask} />}
       {tab === 'map' && <CrewMap data={mapData} />}
+      {tab === 'agents' && <AutoRegisterCard isPlatformAdmin={me?.user?.role === 'platform_admin'} setError={setError} />}
       {tab === 'agents' && <AgentsTab mine={mine} tokens={tokens} onChanged={load} setError={setError} />}
       {tab === 'rules' && (
         <RulesTab
