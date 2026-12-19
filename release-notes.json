@@ -1,4 +1,7 @@
 {
+  "2.181.2": [
+    "The Needs attention page now has the same margins as the other admin pages: its heading and list sat flush against the menu and the top of the window."
+  ],
   "2.181.1": [
     "Needs attention shows one line per security patch instead of one per failed attempt: repeated attempts at the same patch for the same app are folded into a single line with the number of attempts, the date of the first one, and the newest attempt's reason. A patch with any rolled-back attempt stays critical."
   ],
