@@ -3,6 +3,7 @@ import { onSignInSuccess } from '../services/signinRisk/index.js';
 import { auditLogin, logAudit } from '../middleware/audit.js';
 import { findOrLinkSsoUser } from '../services/ssoLink.js';
 import { ssoProviderConfigured, SSO_SETTING_KEY } from '../services/authPolicy.js';
+import { ssoLicensed, ssoLicence, assertSsoLicensed, SSO_SIGNIN_HELP } from '../services/ssoLicence.js';
 import { isPublicProvider, parseAllowedDomains, signupRefusal, publicProviderVouches } from '../services/ssoSignupDomains.js';
 import { recordSignupRequest, listSignupRequests, approveSignupRequest, denySignupRequest } from '../services/ssoSignupRequests.js';
 import { idpDidMfa, ssoLoginMfaStep } from '../services/ssoMfa.js';
@@ -290,8 +291,26 @@ function upsertSetting(db, key, value, adminId) {
  */
 router.get('/config', (req, res) => {
   const cfg = getOidcConfig();
-  res.json({ enabled: cfg.enabled && !!cfg.discovery_url && !!cfg.client_id, provider_name: cfg.provider_name, google: isPublicProvider(cfg.discovery_url) });
+  const on = cfg.enabled && !!cfg.discovery_url && !!cfg.client_id;
+  // Without a licence the button is hidden (services/ssoLicence.js); a saved
+  // provider adds the reason and what to do, for people who used it.
+  if (!ssoLicensed()) {
+    return res.json({ enabled: false, provider_name: cfg.provider_name, google: false, ...(on && { reason: 'unlicensed', help: SSO_SIGNIN_HELP }) });
+  }
+  res.json({ enabled: on, provider_name: cfg.provider_name, google: isPublicProvider(cfg.discovery_url) });
 });
+
+/** Without a licence: 402 PRO_REQUIRED before anything else (step-up included). */
+export function requireSsoLicence(_req, _res, next) {
+  assertSsoLicensed();
+  next();
+}
+
+/** /start and /callback without a licence: the sign-in page or the popup says why. */
+export function refuseUnlicensedSignIn(res, { popup, base, param = 'sso_error' }) {
+  if (popup) return sendPopupFailed(res, 'unlicensed');
+  res.redirect(302, `${base}/login?${param}=unlicensed`);
+}
 
 /**
  * GET /api/auth/oidc/admin-config — admin: full config for settings page
@@ -308,13 +327,14 @@ router.get('/admin-config', requireAuth, requirePlatformAdmin, (req, res) => {
     allowed_domains:   cfg.allowed_domains.join(', '),
     domain_warnings:   domainWarnings(cfg.allowed_domains),
     redirect_uri:      craneBaseUrl() + '/api/auth/oidc/callback',
+    sso_licence:       ssoLicence(),
   });
 });
 
 /**
  * PUT /api/auth/oidc/config — admin: save OIDC settings
  */
-router.put('/config', requireAuth, requirePlatformAdmin, requireStepUp('security_settings'), (req, res) => {
+router.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requireStepUp('security_settings'), (req, res) => {
   const { enabled, discovery_url, client_id, client_secret, provider_name, auto_provision, allowed_domains } = req.body || {};
   const domains = parseAllowedDomains(allowed_domains);
   // A provider turned on with no client ID cannot sign anyone in, yet it still
@@ -377,7 +397,7 @@ for (const [action, fn] of [['approve', approveSignupRequest], ['deny', denySign
 /**
  * POST /api/auth/oidc/test — admin: verify discovery URL is reachable
  */
-router.post('/test', requireAuth, requirePlatformAdmin, async (req, res) => {
+router.post('/test', requireAuth, requirePlatformAdmin, requireSsoLicence, async (req, res) => {
   const { discovery_url } = req.body || {};
   if (!discovery_url) return res.status(400).json({ error: { code: 'VALIDATION', message: 'discovery_url required' } });
   try {
@@ -392,6 +412,10 @@ router.post('/test', requireAuth, requirePlatformAdmin, async (req, res) => {
  * GET /api/auth/oidc/start — redirect user to IdP
  */
 router.get('/start', async (req, res) => {
+  if (!ssoLicensed()) {
+    auditLogin(null, 'failed', { method: 'oidc', reason: 'unlicensed', ip: req.ip }, { dedupeKey: `sso-unlicensed:oidc:${req.ip}` });
+    return refuseUnlicensedSignIn(res, { popup: requestedMode(req.query) === POPUP_MODE, base: craneBaseUrl() });
+  }
   const cfg = getOidcConfig();
   if (!cfg.enabled || !cfg.discovery_url || !cfg.client_id) {
     return res.status(400).send('OIDC not configured');
@@ -430,6 +454,7 @@ router.get('/start', async (req, res) => {
  * step-up handle; the callback finishes the step-up instead of signing in.
  */
 export async function startOidcStepUp(req, res, handle) {
+  assertSsoLicensed();
   const cfg = getOidcConfig();
   if (!cfg.enabled || !cfg.discovery_url || !cfg.client_id) throw new Error('OIDC not configured');
   const discovery = await getDiscovery(cfg.discovery_url);
@@ -455,6 +480,11 @@ router.get('/callback', async (req, res) => {
   const base = craneBaseUrl();
   // Decided before anything can fail, from the signed state only; see ssoPopup.js.
   const popup = signedStateMode(req.query.state) === POPUP_MODE;
+  // No code is exchanged and no account is looked up without a licence.
+  if (!ssoLicensed()) {
+    auditLogin(null, 'failed', { method: 'oidc', reason: 'unlicensed', ip: req.ip }, { dedupeKey: `sso-unlicensed:oidc:${req.ip}` });
+    return refuseUnlicensedSignIn(res, { popup, base });
+  }
   try {
     const { code, state, error, error_description } = req.query;
     if (error) throw popupFailure(idpErrorCode(error), error_description || error);

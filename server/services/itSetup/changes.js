@@ -5,6 +5,7 @@ import { SSO_SETTING_KEY, ssoRequired } from '../authPolicy.js';
 import { validateSink, insertSink, deleteSink, getSinkRow, maskSink } from '../siem/store.js';
 import { unregisterJob } from '../siem/delivery.js';
 import { testOidc, testSaml } from './connectionTest.js';
+import { assertSsoLicensed } from '../ssoLicence.js';
 
 // Changes made from an IT setup link. A section edit is staged; it takes effect
 // only when the IT contact confirms it, and an SSO change only after its
@@ -134,6 +135,8 @@ function settingsFor(scope, after, db) {
  */
 export function applyChange(change, db = getDb()) {
   if (change.status !== 'staged') throw bad('This change is not waiting for confirmation.', 409, 'NOT_STAGED');
+  // OIDC, SAML and SCIM need a licence (services/ssoLicence.js); SIEM does not.
+  if (KEYS[change.scope]) assertSsoLicensed();
   if (NEEDS_TEST.has(change.scope) && !change.test_ok) throw bad('Run the connection test and get a pass before confirming.', 409, 'TEST_REQUIRED');
   const after = afterOf(change);
   return db.transaction(() => {

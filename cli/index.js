@@ -258,7 +258,7 @@ sso
       const { fileURLToPath } = await import('url');
       const __dirname = dirname(fileURLToPath(import.meta.url));
       const { openDb, getDb, pendingMigrationNames } = await import(join(__dirname, '..', 'server', 'db.js'));
-      const { isSsoOnly, ssoProviderConfigured, SSO_SETTING_KEY } = await import(join(__dirname, '..', 'server', 'services', 'authPolicy.js'));
+      const { isSsoOnly, ssoProviderConfigured, ssoProviderSaved, SSO_SETTING_KEY } = await import(join(__dirname, '..', 'server', 'services', 'authPolicy.js'));
       openDb();
       refuseIfBehind(pendingMigrationNames());
       const db = getDb();
@@ -275,6 +275,7 @@ sso
       const provider = ssoProviderConfigured(db);
       out.ok(`Require SSO sign-in: ${on ? 'on' : 'off'}`);
       if (on && provider) out.dim('In force: password and API-key sign-in are refused; sign in through the SSO provider.');
+      else if (on && ssoProviderSaved(db)) out.dim('An SSO provider is saved, but this server has no valid AppCrane Pro licence, so single sign-on is off and password sign-in works.');
       else if (on) out.dim('No SSO provider is enabled, so it has no effect: password sign-in works.');
       else out.dim('Password sign-in and the API-key sign-in on the login page are allowed.');
       if (state === 'off' && provider) out.dim('Turn it back on once the IdP works: crane sso enforce on (or Settings).');

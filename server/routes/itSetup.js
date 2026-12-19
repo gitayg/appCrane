@@ -21,6 +21,7 @@ import {
 } from '../services/itSetup/changes.js';
 import { addDomain, getDomain, listDomains, checkDomain, domainView } from '../services/domainVerification.js';
 import { recentScimRequests } from '../services/scimRequestLog.js';
+import { ssoLicence, assertSsoLicensed } from '../services/ssoLicence.js';
 import { brandedFromText } from '../services/mail/brandedLayout.js';
 import { dashboardBaseUrl } from '../services/vulnRequests.js';
 
@@ -191,11 +192,15 @@ itRouter.get('/state', requireItSession, (req, res) => {
     sections,
     domains: scopes.includes('domains') ? listDomains().map(domainView) : undefined,
     changes: listChanges(link.id),
+    sso_licence: ssoLicence(),
   });
 });
 
+const SSO_SCOPES = new Set(['oidc', 'saml', 'scim']);
 for (const scope of ['oidc', 'saml', 'scim', 'siem']) {
   itRouter.post(`/${scope}`, requireItSession, requireScope(scope), wrap((req, res) => {
+    // Outside sign-in and SCIM need a licence (services/ssoLicence.js); SIEM does not.
+    if (SSO_SCOPES.has(scope)) assertSsoLicensed();
     const id = stageChange(req.itSetup.link.id, scope, req.body || {});
     const change = getChange(req.itSetup.link.id, id);
     itAudit(req.itSetup.link.id, 'stage', { scope, change_id: id });

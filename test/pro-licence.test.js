@@ -360,31 +360,34 @@ const db = getDb();
 const setLicence = (t) => db.prepare("INSERT INTO settings (key, value) VALUES ('pro_licence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(t);
 beforeEach(() => { pro._setProForTests(null); db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run(); });
 
-test('PRO_FEATURES and has(): every feature but backups is free, unknown names throw', async () => {
-  assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder', 'backups']);
-  assert.deepEqual([...pro.LICENSED_FEATURES], ['backups']);
+test('PRO_FEATURES and has(): every feature but backups and sso is free, unknown names throw', async () => {
+  assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso']);
+  assert.deepEqual([...pro.LICENSED_FEATURES], ['backups', 'sso']);
   await pro.loadPro();
-  for (const f of pro.PRO_FEATURES.filter((x) => x !== 'backups')) {
+  for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) {
     assert.equal(pro.has(f), true, f);
     assert.doesNotThrow(() => pro.requirePro(f));
   }
   assert.equal(pro.has('backups'), false, 'no licence: no backups');
+  assert.equal(pro.has('sso'), false, 'no licence: no outside sign-in');
   assert.throws(() => pro.has('nope'), /unknown feature/);
   const s = pro.proStatus();
   assert.equal(s.enforced, false);
-  for (const f of pro.PRO_FEATURES.filter((x) => x !== 'backups')) assert.deepEqual(s.features[f], { licensed: false, source: 'builtin' });
+  for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) assert.deepEqual(s.features[f], { licensed: false, source: 'builtin' });
   assert.deepEqual(s.features.backups, { licensed: false, source: 'licence', requires_licence: true });
+  assert.deepEqual(s.features.sso, { licensed: false, source: 'licence', requires_licence: true });
 });
 
 test('has() and requirePro() pass for every free feature with no licence, an invalid one, or a test state', async () => {
   setLicence('appcrane-pro-1.garbage.x');
   await pro.loadPro();
   pro._setProForTests({ enforced: true, has: { egress: false } });
-  for (const f of pro.PRO_FEATURES.filter((x) => x !== 'backups')) {
+  for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) {
     assert.equal(pro.has(f), true, f);
     assert.doesNotThrow(() => pro.requirePro(f));
   }
   assert.equal(pro.has('backups'), false, 'an invalid licence does not unlock backups');
+  assert.equal(pro.has('sso'), false, 'an invalid licence does not unlock outside sign-in');
   assert.equal(pro.proStatus().enforced, false);
 });
 

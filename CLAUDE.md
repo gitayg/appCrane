@@ -183,8 +183,9 @@ item id needs control references in `controlRefs.js` (identifiers only, never co
 gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
 merge changes that one file to `getSync('gvisor' | 'egress')`.
 
-## Licence: the 5-app limit and backups (server/services/appLimit.js, server/pro/, services/backupLicence.js)
-Every feature is free EXCEPT backups; a licence lifts the app count and turns backups on. Without a valid
+## Licence: the 5-app limit, backups and outside sign-in (server/services/appLimit.js, server/pro/, services/backupLicence.js, services/ssoLicence.js)
+Every feature is free EXCEPT backups and sign-in through an outside identity provider; a licence lifts
+the app count and turns both on. Without a valid
 licence a server may hold `FREE_APP_LIMIT` (5) rows in `apps`; `assertMayCreateApp(db)` refuses
 the next with 402 `APP_LIMIT`. Call it right before every `INSERT INTO apps`, synchronously
 (no `await` between check and insert), and also early, before side effects such as repo
@@ -193,7 +194,7 @@ creation. `test/app-limit-gate.test.js` fails on an insert without it; `reconcil
 servers above the limit keep every existing app. Tests that create more than 5 apps call
 `_setAppLimitForTests({ source: 'licence', limit: null })`; never add an env-var bypass.
 `server/pro/index.js` keeps `has()` / `requirePro()` true for every feature except the
-`LICENSED_FEATURES` (`'backups'`, v2.187.0): those need a valid licence, any valid one (trial and
+`LICENSED_FEATURES` (`'backups'`, v2.187.0; `'sso'`, v2.189.0): those need a valid licence, any valid one (trial and
 grace included; the licence's `features` list is not read), checked fresh by `licenceValidNow()`.
 Without one no backup is taken: the local and off-site schedulers skip and leave a
 `needs-licence` Job Health detail (rows read disabled, no failure mail, no `last_error`), and
@@ -203,6 +204,21 @@ Restoring, listing and downloading existing backups stay free. Never gate intern
 (pre-update/pre-import snapshots, auto-patch dumps, key rotation, app rename, `runWithAppStopped`,
 deploy/rollback) or the manual data export; `test/backups-licence.test.js` lists the files allowed
 to call the gate. Tests that take backups call `_setLicensedForTests(true)`; never an env-var bypass.
+`'sso'` is OIDC (Google/Microsoft/Okta presets), SAML and SCIM; `services/ssoLicence.js` explains it.
+Without a licence: OIDC/SAML `/start` and `/callback` redirect to `/login?sso_error|saml_error=unlicensed`
+(popup: the failure page) before any IdP call; the public `/config` routes answer `enabled:false,
+reason:'unlicensed'`; saving OIDC/SAML/SCIM config, the OIDC test, a SCIM token and an IT setup link's
+OIDC/SAML/SCIM stage or confirm answer 402 `PRO_REQUIRED` (checked before step-up); the SCIM API
+answers 402 to a valid token; `authPolicy.ssoProviderConfigured` counts no provider (raw:
+`ssoProviderSaved`), so "Require SSO sign-in" is not in force and nobody is locked out; step-up
+offers no IdP re-login. Saved settings are kept. Never gate AppCrane's own sign-in (password + two-factor,
+API keys, forward_auth / identity headers, custom-domain auth), the SCIM group-to-app mapping (an
+admin must always be able to remove access), MCP OAuth (oauth.js) or ID-JAG (it reads the saved OIDC
+settings directly; a judgement call, left free). An SSO-only person gets in through paths that
+already exist: an admin sets a password (`PUT /api/users/:id/password`), or an API key (for an admin
+with no other admin: `crane regenerate-key --email` on the host) signs in once with "Have an API
+key?" and sets one. Spawned-server tests preload `test/fixtures/licensed.mjs` (`--import`), in-process
+ones call `_setLicensedForTests(true)`; `test/sso-licence.test.js` covers both sides.
 Per app, "Include in backups" (`app_backup_prefs`, migration 350, no row = on; `appBackupPrefs.js`)
 leaves an app out of the local and off-site backups (`exportDataArchive({ excludeApps })`,
 `dumpAll({ excludeAppIds })`, `exportRepoArchives({ exclude })`) and refuses its Back up now with 409

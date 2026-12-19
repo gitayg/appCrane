@@ -120,7 +120,7 @@ before(async () => {
   idp = await startIdp();
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server/index.js'], {
+  child = spawn(process.execPath, ['--import', './test/fixtures/licensed.mjs', 'server/index.js'], {
     cwd: REPO,
     env: {
       ...process.env,

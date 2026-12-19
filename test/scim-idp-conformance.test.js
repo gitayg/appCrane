@@ -43,6 +43,8 @@ process.env.ENCRYPTION_KEY = 'c'.repeat(64);
 const { initDb, getDb } = await import('../server/db.js');
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 initDb();
+// Outside sign-in and SCIM need a licence (v2.189.0); these tests use them, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 
 const mkUser = (name) => {

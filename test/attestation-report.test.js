@@ -34,6 +34,8 @@ const { REFS, SOC2_IDS } = await import('../server/services/attestation/controlR
 const { probeTlsGroup, publicEndpoint, GROUP } = await import('../server/services/attestation/tlsProbe.js');
 const { ownershipSummary } = await import('../server/services/ownership/report.js');
 initDb();
+// Outside sign-in and SCIM need a licence (v2.189.0); these tests use them, so the server is licensed.
+(await import('../server/pro/index.js'))._setLicensedForTests(true);
 const db = getDb();
 
 const NOW = new Date('2026-11-30T12:00:00Z');

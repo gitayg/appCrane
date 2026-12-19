@@ -448,7 +448,27 @@ Rollback: stop the unit, `sudo install` the .env backup back with its old mode a
 
 `auth_sso_only` is on unless a platform admin turns it off, and it takes effect only while an SSO provider (OIDC or SAML) is enabled. In force, the IdP is the only way to a dashboard session: password login, the MFA second step, setting or changing a password (by session or by personal API key), and admin password resets answer `403 SSO_REQUIRED`, each audited as `sso-required-refused`. API keys, MCP keys, OAuth access tokens and app sign-in keys are API credentials and keep working; none of them creates a session. Migration 170 sets the switch on wherever a provider is enabled. Sessions already issued stay valid until they expire.
 
+Without an AppCrane Pro licence no provider counts, so it is never in force (see the next section).
+
 Break-glass (IdP down): on the AppCrane host, from the install directory, run `crane sso enforce off`. It writes the setting straight into the database (no network request, so it needs host access) and audits `sso-enforce-cli`. Run `crane sso enforce on` once the IdP is back; `crane sso enforce status` shows the stored switch and whether it is in force.
+
+## Single sign-on needs an AppCrane Pro licence
+
+Since v2.189.0, sign-in through an outside identity provider is licensed: OIDC (Google, Microsoft, Okta or any discovery URL), SAML and SCIM provisioning. A trial and the 14-day grace after expiry count as a licence. Without one:
+
+- the sign-in page shows no SSO button (`GET /api/auth/oidc/config` and `/api/auth/saml/config` answer `enabled: false, reason: "unlicensed"`), and `/api/auth/{oidc,saml}/start` and `/callback` send the browser back to `/login?sso_error=unlicensed` (or `saml_error`) with "Single sign-on needs an AppCrane Pro licence"; the IdP is never contacted;
+- saving OIDC, SAML or SCIM settings, the OIDC connection test, a new SCIM token, and an IT setup link's OIDC/SAML/SCIM change answer `402 PRO_REQUIRED`; the SCIM API answers 402 to its token, so the IdP can neither create nor deactivate people here: deactivate leavers under Users;
+- "Require SSO sign-in" is not in force, whatever its switch says, so password sign-in with two-factor works for everyone; step-up asks for the TOTP code or the password, never an IdP re-login.
+
+Free, always: AppCrane's own sign-in (password and two-factor, API keys, MCP keys and OAuth tokens), the sign-in in front of every app with its `X-AppCrane-*` identity headers, custom-domain sign-in, the SCIM group-to-app mapping (so access can always be taken away), MCP OAuth and ID-JAG. Saved SSO settings are kept and work again as soon as a licence is added (Settings → Security → AppCrane licence).
+
+Getting in without SSO. Accounts SSO created have no AppCrane password. Each of these paths already exists; none bypasses sign-in:
+
+1. **A platform admin sets one**: Users → the person → Set password (`PUT /api/users/:id/password`). Their sessions end; they sign in with the new password (and set up two-factor if the policy asks).
+2. **The person has an API key** (Settings → Account, or issued by an admin): on the sign-in page, "Have an API key? Sign in with it once and set a password". With `APPCRANE_PRIVATE_API_PORT` set, a personal key works only on the private port, so open the sign-in page there.
+3. **A platform admin with no password and no other admin to ask**: on the AppCrane host, from the install directory, `crane regenerate-key --email <their e-mail>` prints a new API key (it replaces their old one), then path 2. Run it as the checkout's owner, never under sudo.
+
+There is no password reset by e-mail. `crane sso enforce status` says when a provider is saved but off for want of a licence.
 
 ## Capability approvals, step-up and scoped credentials
 

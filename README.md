@@ -17,7 +17,7 @@ It is for teams that have to self-host — data residency, a customer contract, 
 
 Self-hosted PaaS caught up on governance during 2026. Coolify shipped structured audit logging and first-class OIDC; Dokploy shipped SSO, SCIM, custom roles and audit logs. Komodo has had [granular per-resource permissions](https://komo.do/docs/configuration/permissioning) and a full audit trail for longer than either. Most of what used to be a differentiator here no longer is, and the claims below are the ones that survived checking their docs. Four things still stand out:
 
-**1. Governance is in the free build, not behind a license key.** SAML 2.0, OIDC, SCIM provisioning, per-app roles and the audit log are all in the source-available build (Elastic License 2.0) with nothing to activate. Dokploy ships the same category of capability as [Enterprise](https://docs.dokploy.com/docs/core/enterprise), gated on a license key. Coolify's are free, but its changelog lists OIDC and audit logging without SAML or SCIM. Komodo's are free too — GPL-3.0, with per-resource permissions and an audit trail in the box — but its [documented sign-on](https://komo.do/docs/intro) is username/password and OAuth (GitHub, Google, generic OIDC), with no SAML or SCIM in the docs. So the free-versus-paid line is really only Dokploy's; against Coolify and Komodo the difference is which enterprise-directory protocols are covered, not what you have to pay to turn them on.
+**1. Most governance is in the free build.** Per-app roles, the audit log, two-factor sign-in and AppCrane's sign-in in front of every app are all in the source-available build (Elastic License 2.0) with nothing to activate. Sign-in through an outside identity provider (SAML 2.0, OIDC, SCIM provisioning) needs an AppCrane Pro licence since v2.189.0, as it does in Dokploy, which ships it as [Enterprise](https://docs.dokploy.com/docs/core/enterprise) gated on a license key. Coolify's is free, but its changelog lists OIDC and audit logging without SAML or SCIM. Komodo's is free too — GPL-3.0, with per-resource permissions and an audit trail in the box — but its [documented sign-on](https://komo.do/docs/intro) is username/password and OAuth (GitHub, Google, generic OIDC), with no SAML or SCIM in the docs.
 
 **2. The built-in agent interface can change things.** Coolify's instance-level MCP server is deliberately **read-only** — ten list/get tools. AppCrane's 78 include `appcrane_deploy`, `appcrane_rollback`, `appcrane_promote`, `appcrane_set_secret` and `appcrane_grant_app_access`. Dokploy's official MCP package is write-capable too, and far larger (508 tools across 49 categories) — AppCrane's surface is smaller by choice, not by capability, and is paired with `appcrane_get_guide(topic="onboarding"|"operations")`, which serves the current playbook from the server so the agent reads the procedure instead of inferring it from a tool list. Komodo ships no MCP server of its own; neither its [repo](https://github.com/moghtech/komodo) nor its docs contain one, and the several that exist are third-party wrappers over its REST API.
 
@@ -366,7 +366,7 @@ CapRover and Dokku are in one column because their access model is the same shap
 - **The coder actually has a shell** — the agent image is Alpine-based, which ships busybox `sh` and no bash, and Claude Code's Bash tool spawns bash specifically. Every shell call the agent made failed at spawn, so it could read and edit files but reported having "no shell" and handed the user commands to run by hand — a session that looked healthy while builds, tests and git were quietly unavailable. The image installs bash, and its version is bumped so existing hosts rebuild
 - **Builds survive a Docker install without buildx** — BuildKit needs the `docker buildx` plugin, and Ubuntu's `docker.io` package ships the daemon without it, so forcing BuildKit on made every deploy fail at the build step with a message that pointed at Docker's docs rather than the fix. AppCrane now probes once, uses BuildKit when it is there and the classic builder when it is not, saying so in the log. `APPCRANE_DOCKER_BUILDKIT` pins the choice in either direction
 - **Auto-generated Dockerfiles for Node and PHP** — an app with no Dockerfile is built from `node:<major>-alpine` (Node 22 unless `deployhub.json` or `package.json` engines asks for another line), or from `php:<version>-apache` when it ships a `composer.json`. The PHP version is the newest of 8.5, 8.4 and 8.3 that satisfies `require.php` in `composer.json` (`config.platform.php` wins when set); a constraint none of them satisfies fails the build and names it. With no constraint, a new app gets 8.5 and an app already deployed keeps the version its last live deploy used (every generated PHP app deployed before this change stays on 8.3). To move an app to a newer PHP, set `require.php` (for example `"^8.4"`). The deploy log says which image was chosen and why. Both run non-root and honour the port AppCrane assigns. A PHP build is health-checked at its front controller and held to "answers 200" rather than to AppCrane's `{status, version}` body — AppCrane generates the Dockerfile, not the application, and Laravel and Symfony serve no `/api/health`. Nixpacks still covers everything else
-- **Enterprise SSO** — SAML 2.0, OIDC, and SCIM provisioning; connect to Okta, Azure AD, Google Workspace
+- **Enterprise SSO** — SAML 2.0, OIDC, and SCIM provisioning; connect to Okta, Azure AD, Google Workspace (needs an AppCrane Pro licence since v2.189.0; see Licence below)
 - **Identity forwarded to apps as headers** — `X-AppCrane-User-Role`, `X-AppCrane-App-Role`, etc. are injected by the proxy after `forward_auth` verifies the user; deployed apps read identity directly off the request without a callback (oauth2-proxy / IAP pattern)
 - **`/api/me` endpoint** — canonical "who is the caller" for proxied apps; accepts the `cc_token` cookie, Bearer, or `X-API-Key`; returns global role + per-app role (`?app=<slug>` or `Referer`-inferred)
 - **Headless app type** — set `auth_mode: 'headless'` to bypass `forward_auth` entirely on an app; right tool for telemetry ingest, public webhooks, status pages, and single-purpose unauthenticated services
@@ -1046,10 +1046,22 @@ path is the security boundary — the ingress isn't.
 
 Node.js 24, Express 5, SQLite, Docker, Caddy 2, SAML/OIDC/SCIM, AES-256-GCM, Commander.js, Ubuntu 22.04+
 
-## Licence: 5 apps free, more apps and backups with a key
+## Licence: 5 apps free, more apps, backups and single sign-on with a key
 
-Every AppCrane feature is free on every install except backups, including audit streams, gVisor
-sandboxed containers, egress control and the coder. **Backups need a licence** (since v2.187.0;
+Every AppCrane feature is free on every install except backups and single sign-on through an
+outside identity provider, including audit streams, gVisor sandboxed containers, egress control,
+two-factor sign-in and the coder. **Single sign-on needs a licence** (since v2.189.0; a trial
+counts): OIDC (the Google, Microsoft and Okta setups included), SAML and SCIM provisioning.
+Without one the sign-in page shows no SSO button, the SSO start and callback routes send the
+browser back to the sign-in page with "Single sign-on needs an AppCrane Pro licence", saving
+OIDC/SAML/SCIM settings and the SCIM API answer HTTP 402 `PRO_REQUIRED`, and "Require SSO
+sign-in" is not in force, so everyone signs in with an AppCrane password and two-factor. Saved
+settings are kept and work again once a licence is added. AppCrane's own sign-in (password and
+two-factor, API keys, and the sign-in in front of every app with its identity headers) is always
+free. Someone who only ever signed in through SSO has no AppCrane password: a platform admin sets
+one (Users > Set password), or they use "Have an API key?" on the sign-in page with an API key to
+set one; a platform admin with no other way in gets a key on the server with
+`crane regenerate-key --email <their e-mail>`. **Backups need a licence** (since v2.187.0;
 a trial counts): without one the server takes no scheduled or on-demand backups (nightly local
 archive, off-site S3 upload, per-app "Back up now"), and those requests answer HTTP 402
 `PRO_REQUIRED`; the dashboard and `appcrane_get_backup_status` say so. Restoring, listing and

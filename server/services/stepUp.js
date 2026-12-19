@@ -5,6 +5,7 @@ import { hashApiKey } from './encryption.js';
 import { isEnrolled } from './mfa.js';
 import { parseUtc, sqlUtc } from './sessionPolicy.js';
 import { ssoRequired } from './authPolicy.js';
+import { ssoLicensed } from './ssoLicence.js';
 import { appOrigin, isolationEnabled, normalizeDomain } from './appOrigin.js';
 import { isSafeRedirect } from '../utils/safeRedirect.js';
 
@@ -112,11 +113,13 @@ export function isFresh(db, tokenHash, nowMs = Date.now()) {
   return !!a && Number.isFinite(a.authTimeMs) && nowMs - a.authTimeMs <= windowMinutes(db) * 60_000;
 }
 
+// Without a licence no IdP re-login is offered (v2.189.0): its callback refuses.
 function oidcOn(db) {
+  if (!ssoLicensed()) return false;
   const v = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key IN ('oidc_enabled','oidc_discovery_url','oidc_client_id')").all().map((r) => [r.key, r.value]));
   return v.oidc_enabled === '1' && !!v.oidc_discovery_url && !!v.oidc_client_id;
 }
-const samlOn = (db) => db.prepare("SELECT value FROM settings WHERE key = 'saml_enabled'").get()?.value === '1';
+const samlOn = (db) => ssoLicensed() && db.prepare("SELECT value FROM settings WHERE key = 'saml_enabled'").get()?.value === '1';
 
 /**
  * The one way this person steps up, strongest first. A person with TOTP is
