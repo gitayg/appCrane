@@ -1,4 +1,7 @@
 {
+  "2.180.2": [
+    "The favorite star and the details button (three dots) on a Launch tile stay visible and clickable while the pointer is on the tile; the highlighted tile used to cover them."
+  ],
   "2.180.1": [
     "Tests updated for favorite apps: the app-list snapshot now includes the favorite field, and the Launch page check expects the Favorites section."
   ],

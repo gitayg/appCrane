@@ -1236,8 +1236,10 @@ textarea:focus { border-color: var(--accent); }
 .picker-cell { position: relative; }
 /* Names wrap to two lines, so tiles in one row keep one height. */
 .picker-cell > .launcher-tile { height: 100%; }
+/* .launcher-tile:hover is z-index 30: the controls and the menu must sit above
+   it, or the hovered tile covers them and takes their clicks. */
 .picker-dots {
-  position: absolute; top: 6px; right: 6px;
+  position: absolute; top: 6px; right: 6px; z-index: 31;
   width: 24px; height: 24px; line-height: 1;
   display: flex; align-items: center; justify-content: center;
   background: transparent; border: 1px solid transparent; border-radius: 6px;
@@ -1253,7 +1255,7 @@ textarea:focus { border-color: var(--accent); }
 /* Favorite star, top left; shown like the menu control, but a starred app's
    star always shows, so favorites are recognisable at a glance. */
 .picker-star {
-  position: absolute; top: 6px; left: 6px;
+  position: absolute; top: 6px; left: 6px; z-index: 31;
   width: 24px; height: 24px; line-height: 1; padding: 0;
   display: flex; align-items: center; justify-content: center;
   background: transparent; border: 1px solid transparent; border-radius: 6px;
@@ -1266,7 +1268,7 @@ textarea:focus { border-color: var(--accent); }
 .picker-star.on { color: var(--yellow); }
 .picker-star:hover { background: var(--surface2, #232323); color: var(--yellow); }
 .picker-menu {
-  position: absolute; top: 32px; right: 6px; z-index: 20;
+  position: absolute; top: 32px; right: 6px; z-index: 32;
   min-width: 190px; padding: 8px;
   background: var(--surface2, #232323);
   border: 1px solid var(--border, #333);

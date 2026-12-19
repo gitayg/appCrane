@@ -188,3 +188,16 @@ test('no-access apps are never openable and the count covers only openable apps'
   assert.match(pickerSrc, /adminApi\.post\('\/api\/enhancements'/);
   assert.match(pickerSrc, /Access request for app/);
 });
+
+test('the star, the details button and its menu sit above the hovered tile', () => {
+  const css = readFileSync(new URL('../studio-web/src/admin.css', import.meta.url), 'utf8');
+  const z = (selector) => {
+    const at = css.indexOf(`\n${selector} {`);
+    assert.notEqual(at, -1, `${selector} not found`);
+    return Number(css.slice(at, css.indexOf('}', at)).match(/z-index:\s*(\d+)/)?.[1] ?? 0);
+  };
+  const tile = Number(css.match(/\.launcher-tile:hover,[^{]*\{\s*z-index:\s*(\d+)/)[1]);
+  for (const s of ['.picker-star', '.picker-dots', '.picker-menu']) {
+    assert.ok(z(s) > tile, `${s} z-index ${z(s)} must be above the hovered tile's ${tile}`);
+  }
+});
