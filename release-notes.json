@@ -1,4 +1,7 @@
 {
+  "2.186.1": [
+    "Managed databases and app containers created before AppCrane gave them a CPU priority can now get it without a restart. Settings > Job Health shows an Apply CPU weights button next to the containers that are missing it (POST /api/settings/server-capacity/apply-cpu-weights, platform admins): it runs docker update --cpu-shares on each, so Postgres, MariaDB and the apps keep running with no outage, and the warning clears. Before, the only way was to recreate each database."
+  ],
   "2.186.0": [
     "The dashboard now works on phones and tablets. Below 900px wide the sidebar becomes a menu opened from the top bar, closes once you pick a page, and the content uses the full width. Wide tables (audit, users, jobs, roles, docs and the rest) scroll sideways inside their card instead of stretching the whole page, long URLs, hashes and code values wrap, and cards stack in one column. Fields are 16px on phones so iPhone and iPad no longer zoom in when you tap one, buttons and tabs are finger-sized, tab rows scroll, and dialogs fit the screen and scroll inside. An opened app's top bar no longer piles its buttons on top of each other on a phone; it scrolls sideways. The desktop layout is unchanged."
   ],
