@@ -1,4 +1,7 @@
 {
+  "2.183.1": [
+    "Fix: the installer looked for the admin key in ~/.appcrane/config.json under a field named key, but crane init saves it to ~/.cloudcrane/config.json as api_key. A fresh install told you to open a file that did not exist, and a second run of the installer tried to create the admin again. It now reads and names the right file, and if the admin already exists it tells you to run crane regenerate-key instead of stopping. Your key on an existing server is in ~/.cloudcrane/config.json."
+  ],
   "2.183.0": [
     "Apps can post to Slack and Microsoft Teams channels. The app's owner adds a named destination (a Slack incoming webhook or a Teams channel webhook from a Teams Workflow) under the app's Security tab, and the app sends with POST /api/service/chat and that name, using the same service token as app e-mail. AppCrane makes the call, so the app needs no internet access. Only Slack's and Microsoft's webhook addresses are accepted, the URL is stored encrypted and never shown again, every message ends with a line naming the app, and an app may send 30 messages a minute. The agent guide (appcrane_get_guide topic email) shows how."
   ],
