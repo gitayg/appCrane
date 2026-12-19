@@ -9,4 +9,5 @@ export const SECRET_COLUMNS = [
   ['managed_databases', ['password_enc', 'app_password_enc']],
   ['siem_sinks', ['secrets_enc']],
   ['user_mfa', ['totp_secret_enc', 'pending_secret_enc']],
+  ['app_chat_destinations', ['url_enc']],
 ];
