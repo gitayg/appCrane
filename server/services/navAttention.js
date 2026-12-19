@@ -10,11 +10,13 @@ import { pendingIntakeCount } from './appIntake.js';
 import { openApprovalsCount } from './governance/approvals.js';
 import { ownershipSummary } from './ownership/report.js';
 import { openFindingsCount } from './reconcileState.js';
+import { collectNeedsAttention } from './needsAttention.js';
 
 export function navAttentionCounts(db, user) {
   const counts = { 'access-reviews': pendingReviewCountForUser(db, user) };
   if (!isPlatformAdmin(user)) return counts;
   const own = ownershipSummary(db);
+  const attention = collectNeedsAttention(db).counts;
   return {
     ...counts,
     governance: openApprovalsCount(db),
@@ -23,5 +25,6 @@ export function navAttentionCounts(db, user) {
     'capability-approvals': countRequests(db, { status: 'pending' }) + countRequests(db, { status: 'unreviewed' }),
     'access-review-campaigns': overdueCampaignCount(db),
     reconcile: openFindingsCount(db),
+    'needs-attention': attention.critical + attention.warning,
   };
 }

@@ -11,17 +11,17 @@ permissions:
 jobs:
   role-and-shadow-check:
     runs-on: ubuntu-latest
-    # A hung test otherwise sits until GitHub's 6-hour ceiling — which is how a
-    # leaked keep-alive socket in the MCP test quietly burned two full runs
-    # before anyone noticed the workflow was never finishing rather than never
-    # starting. The suite has grown to ~10 minutes (npm test 8:44-9:41 plus
-    # test:serial; whole job 9:46-9:53 in Nov 2026), so 10 cancelled healthy
-    # runs; 20 leaves headroom and still stops a hang.
+    # The four watchdogs and the serial timing tests. The full suite is the
+    # Tests workflow's (test.yml, 8 shards); running it here too took the job
+    # to its limit, and from 29 Nov 2026 one test left the coder egress proxy
+    # listening, so `npm test` never exited and every run was cancelled at 20
+    # minutes with test:serial never reached. The serial tests take about 9
+    # minutes; 20 leaves headroom and still stops a hang.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # node + deps are needed by the authz watchdog and the test suite
+      # node + deps are needed by the authz watchdog and the serial tests
       # (better-sqlite3 is a native module the tests open a real DB with).
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -50,10 +50,8 @@ jobs:
       - name: Per-app authorization watchdog (IDOR)
         run: node scripts/check-route-authz.mjs --strict
 
-      - name: Unit tests
-        run: npm test
-
       # Timing tests that must not share the runner's disk with the parallel
-      # suite (test/serial/backup-event-loop-strict.test.js explains why).
+      # suite (test/serial/backup-event-loop-strict.test.js explains why); the
+      # Tests workflow does not run them.
       - name: Serial timing tests (alone on the runner)
         run: npm run test:serial

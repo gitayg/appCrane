@@ -1,4 +1,9 @@
 {
+  "2.181.0": [
+    "Needs attention: a new page for platform admins that lists, in one place, everything on the server waiting for a person: apps that are down, security patches that were rolled back or need a decision, server memory and disk warnings, failing or late background jobs, open approvals, overdue access reviews, apps without an active owner, and out-of-step deployment records. Each line opens the page where it is dealt with, and the menu shows how many critical and warning items there are.",
+    "Platform admins get the same list by e-mail once a day at 08:00 server time, only when something is open. Turn it off for yourself under Settings > Alerts, Background jobs.",
+    "The Watchdog checks on GitHub finish again: one test left a network proxy running, so the job never ended and was cancelled after 20 minutes on every push since 29 November. The test now shuts it down, and the job no longer repeats the full test suite (the Tests workflow runs it), so its serial timing tests run again."
+  ],
   "2.180.2": [
     "The favorite star and the details button (three dots) on a Launch tile stay visible and clickable while the pointer is on the tile; the highlighted tile used to cover them."
   ],

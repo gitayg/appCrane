@@ -1290,6 +1290,7 @@ app.use('/api', (await import('./routes/appOwnership.js')).default); // /api/app
 app.use('/api', (await import('./routes/ownershipReport.js')).default); // /api/admin/ownership-report[.csv]: owners, dormant owners, orphans
 app.use('/api', (await import('./routes/governance.js')).default); // /api/governance/overview: CISO overview
 app.use('/api', (await import('./routes/navAttention.js')).default); // GET /api/nav/attention: sidebar badge counts for the caller
+app.use('/api', (await import('./routes/needsAttention.js')).default); // GET /api/needs-attention: everything waiting for a platform admin (platform admin)
 app.use('/api', (await import('./routes/attestation.js')).default); // /api/attestation/report[.html], /verify: signed configuration report
 app.use('/api', (await import('./routes/auditChain.js')).default); // /api/audit-chain/*: tamper-evident audit
 app.use('/api/state-reconcile', (await import('./routes/stateReconcile.js')).default); // deployment records vs Docker and disk: findings, one-click fixes, trash (platform admin)
@@ -1544,6 +1545,7 @@ app.get('/settings', (req, res) => sendHtml(res, adminSpa));
 // and not to this list.
 app.get('/catalog', (req, res) => sendHtml(res, adminSpa));
 app.get('/reconcile', (req, res) => sendHtml(res, adminSpa));
+app.get('/needs-attention', (req, res) => sendHtml(res, adminSpa));
 // v2.66.0: /audit is the permission-scoped audit view — no longer admin-only,
 // so it is reachable (and shareable as a link) by anyone holding
 // app.audit.view on at least one app. Same rule as every entry in this block.
@@ -1990,6 +1992,14 @@ app.listen(PORT, HOST, async () => {
     startRequestDigestScheduler();
   } catch (e) {
     log.error('Request-digest scheduler failed to start: ' + e.message);
+  }
+
+  // v2.181.0: daily Needs attention mail to platform admins (08:00 server-local by default).
+  try {
+    const { startAttentionDigestScheduler } = await import('./services/needsAttention.js');
+    startAttentionDigestScheduler();
+  } catch (e) {
+    log.error('Needs-attention digest scheduler failed to start: ' + e.message);
   }
 
   // v2.21.8: sample per-app CPU/memory into metrics_history for Manage charts.

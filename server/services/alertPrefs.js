@@ -9,7 +9,7 @@ const FAMILY_INFO = {
   disk: { label: 'Disk', description: 'Disk and container-layer limits.' },
   capacity: { label: 'Capacity', description: 'Memory and CPU admission refused or warning.' },
   server: { label: 'Server resources', description: 'Server CPU, memory and disk warnings.' },
-  jobs: { label: 'Background jobs', description: 'Failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures.' },
+  jobs: { label: 'Background jobs', description: 'Failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures, and the daily Needs attention summary.' },
 };
 
 function fail(status, message) {
