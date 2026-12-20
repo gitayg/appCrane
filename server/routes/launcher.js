@@ -7,6 +7,7 @@ import { resolveAppRole } from './identity.js';
 import { decideAccess, effectiveRules } from '../services/accessRules.js';
 import { appUrl } from '../services/appOrigin.js';
 import { issuerOf } from '../services/oauthPolicy.js';
+import { assertEmbeddingLicensed } from '../services/embeddingLicence.js';
 
 // GET /api/launcher: the apps the signed-in person may open, for a launcher
 // inside another web app (the "hosting app"). The hosting app's backend gets an
@@ -31,6 +32,11 @@ import { issuerOf } from '../services/oauthPolicy.js';
 // Each entry: slug, name, description, the production URL the dashboard links
 // to, and the icon as a data: URI (null when there is none or it is over
 // ICON_MAX_BYTES). Nothing about sandbox, members, settings or secrets.
+//
+// v2.190.0: the Launcher API is part of embedding, a licensed feature
+// (services/embeddingLicence.js). Without a valid licence it answers 402
+// PRO_REQUIRED, after requireAuth (a missing or bad credential is still 401)
+// and before any app is read. AppCrane's own /launch page does not call it.
 
 const router = Router();
 
@@ -106,6 +112,7 @@ export function launcherApps(db, user, { craneBase, onlySlugs = null } = {}) {
 }
 
 router.get('/', requireAuth, (req, res) => {
+  assertEmbeddingLicensed();
   const db = getDb();
   res.set('Cache-Control', 'no-store');
   res.set('Pragma', 'no-cache');

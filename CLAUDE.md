@@ -183,9 +183,9 @@ item id needs control references in `controlRefs.js` (identifiers only, never co
 gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
 merge changes that one file to `getSync('gvisor' | 'egress')`.
 
-## Licence: the 5-app limit, backups and outside sign-in (server/services/appLimit.js, server/pro/, services/backupLicence.js, services/ssoLicence.js)
-Every feature is free EXCEPT backups and sign-in through an outside identity provider; a licence lifts
-the app count and turns both on. Without a valid
+## Licence: the 5-app limit, backups, outside sign-in and embedding (server/services/appLimit.js, server/pro/, services/backupLicence.js, services/ssoLicence.js, services/embeddingLicence.js)
+Every feature is free EXCEPT backups, sign-in through an outside identity provider and embedding; a
+licence lifts the app count and turns all three on. Without a valid
 licence a server may hold `FREE_APP_LIMIT` (5) rows in `apps`; `assertMayCreateApp(db)` refuses
 the next with 402 `APP_LIMIT`. Call it right before every `INSERT INTO apps`, synchronously
 (no `await` between check and insert), and also early, before side effects such as repo
@@ -194,7 +194,7 @@ creation. `test/app-limit-gate.test.js` fails on an insert without it; `reconcil
 servers above the limit keep every existing app. Tests that create more than 5 apps call
 `_setAppLimitForTests({ source: 'licence', limit: null })`; never add an env-var bypass.
 `server/pro/index.js` keeps `has()` / `requirePro()` true for every feature except the
-`LICENSED_FEATURES` (`'backups'`, v2.187.0; `'sso'`, v2.189.0): those need a valid licence, any valid one (trial and
+`LICENSED_FEATURES` (`'backups'`, v2.187.0; `'sso'`, v2.189.0; `'embedding'`, v2.190.0): those need a valid licence, any valid one (trial and
 grace included; the licence's `features` list is not read), checked fresh by `licenceValidNow()`.
 Without one no backup is taken: the local and off-site schedulers skip and leave a
 `needs-licence` Job Health detail (rows read disabled, no failure mail, no `last_error`), and
@@ -219,6 +219,18 @@ already exist: an admin sets a password (`PUT /api/users/:id/password`), or an A
 with no other admin: `crane regenerate-key --email` on the host) signs in once with "Have an API
 key?" and sets one. Spawned-server tests preload `test/fixtures/licensed.mjs` (`--import`), in-process
 ones call `_setLicensedForTests(true)`; `test/sso-licence.test.js` covers both sides.
+`'embedding'` is three things (`services/embeddingLicence.js`): an app's own `frame_ancestors`, the
+Launcher API and sign-in inside a frame. Without a licence every reader of `apps.frame_ancestors`
+(caddy.js both app routes, `sleepWakeHandler.frameLikeApp`, `utils/embed.js`) goes through
+`effectiveFrameAncestors`: null (the platform's same-site default applies), or `'none'` when the value
+holds the opt-out, never a widening; a new reader must too. `frameAncestorsForRedirect` returns null, so
+the sign-in hops keep `X-Frame-Options: SAMEORIGIN`. `GET /api/launcher` answers 402 after
+`requireAuth`. A new non-empty list (`PUT /api/apps/:slug`, `appcrane_update_app`) answers 402 before
+any other work; clearing, a bare `'none'` and re-sending the stored value are allowed. Free: the
+platform same-site default, the dashboard's own frames, `/launch`. The Caddyfile depends on the
+licence, so `PUT`/`DELETE /api/pro/licence` reload Caddy after the response and
+`startEmbeddingLicenceWatch` reloads within 5 min of a lapse by time alone; a new licensed feature that
+changes generated config must do the same. `test/embedding-licence.test.js` covers both sides.
 Per app, "Include in backups" (`app_backup_prefs`, migration 350, no row = on; `appBackupPrefs.js`)
 leaves an app out of the local and off-site backups (`exportDataArchive({ excludeApps })`,
 `dumpAll({ excludeAppIds })`, `exportRepoArchives({ exclude })`) and refuses its Back up now with 409

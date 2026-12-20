@@ -157,6 +157,7 @@ import { getSeparateSandboxDb, setSeparateSandboxDb, parseSeparateSandboxDb, SEP
 import { getAppWhatsNewEmail, setAppWhatsNewEmail, parseAppWhatsNewEmail } from '../services/appWhatsNewMail.js';
 import { getShowSandbox, showSandboxByAppId, setShowSandbox, sandboxVisibleFor, parseShowSandbox } from '../services/sandboxVisibility.js';
 import { isAdmin } from '../utils/roles.js';
+import { assertEmbeddingLicensed, embeddingLicence, frameAncestorsWriteNeedsLicence } from '../services/embeddingLicence.js';
 import { usesLocalRepo } from '../services/managedRepo.js';
 import log from '../utils/logger.js';
 import { existsSync, mkdirSync, renameSync, unlinkSync } from 'fs';
@@ -612,7 +613,8 @@ router.get('/', async (req, res) => {
     };
   });
 
-  res.json({ apps: enriched });
+  // v2.190.0: whether each app's "Allowed embedders" is in force (a licence).
+  res.json({ apps: enriched, embedding_licence: embeddingLicence() });
 });
 
 /**
@@ -926,6 +928,8 @@ router.get('/:slug', requireAppAccess, async (req, res) => {
       sandbox: { config: healthConfigSand, state: healthSand },
     },
     webhook: webhook ? { ...webhook, url: `/api/webhooks/${webhook.token}` } : null,
+    // v2.190.0: "Allowed embedders" applies only with a licence (services/embeddingLicence.js).
+    embedding_licence: embeddingLicence(),
   });
 });
 
@@ -986,6 +990,16 @@ router.put('/:slug', requireAppAccess, auditMiddleware('app-update'), async (req
     if (req.body.max_cpu_percent === undefined && rl.max_cpu_percent !== undefined) req.body.max_cpu_percent = rl.max_cpu_percent;
   }
   const { name, domain, description, category, source_type, github_url, branch, github_token, max_ram_mb, max_cpu_percent, public_access, visibility, image_retention, frame_ancestors, auth_mode, auth_bypass_paths, email_from_name, ingress_type, public_port, sandbox_public_port, data_plane_port, data_plane_protocol, image_ref, container_port, health_path, container_command, volume_paths } = req.body;
+
+  // v2.190.0: a new "Allowed embedders" list needs a licence
+  // (services/embeddingLicence.js). Checked first, before anything else this
+  // update does; clearing it or re-sending the stored value is always allowed,
+  // and a non-admin still gets the 403 below.
+  if (frame_ancestors !== undefined && isAdmin(req.user)) {
+    let next = null;
+    try { next = normalizeFrameAncestors(frame_ancestors); } catch (_) { next = String(frame_ancestors); }
+    if (frameAncestorsWriteNeedsLicence(next, app.frame_ancestors)) assertEmbeddingLicensed();
+  }
 
   // Adopt an app into the catalogue: allowed ONLY while catalog_slug is NULL.
   // An app created before 086 has no link, so the deployer cannot resolve which

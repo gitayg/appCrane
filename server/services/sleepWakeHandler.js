@@ -7,6 +7,7 @@ import { appHost, isolationEnabled } from './appOrigin.js';
 import { unavailablePage } from './caddyErrorPage.js';
 import { platformEmbedAncestors, mergeAncestors } from '../utils/embed.js';
 import { safeFrameAncestors } from '../utils/frameAncestors.js';
+import { effectiveFrameAncestors } from './embeddingLicence.js';
 
 // A request for a sleeping environment. Caddy cannot reach the stopped
 // container, so its handle_errors rewrites the request to /api/_crashed<uri>
@@ -74,9 +75,11 @@ export function originalTarget(db, req, slug, env, firstSeg) {
 // The wake answer stands in for the app, so it may be framed wherever the app
 // may (caddy.js gives an app host the same list). Without this AppCrane's
 // global X-Frame-Options: SAMEORIGIN made the dashboard's app frame show
-// "refused to connect" instead of the waking page.
+// "refused to connect" instead of the waking page. v2.190.0: the app's own
+// list counts only with a licence, as in caddy.js (services/embeddingLicence.js).
 export function frameLikeApp(db, app, res) {
-  const appFa = mergeAncestors(platformEmbedAncestors(db), safeFrameAncestors(app.frame_ancestors));
+  const platformFa = platformEmbedAncestors(db);
+  const appFa = mergeAncestors(platformFa, effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors), undefined, platformFa));
   if (!appFa) return;
   const crane = process.env.CRANE_DOMAIN;
   const fa = appFa === "'none'" || !crane ? appFa : mergeAncestors(appFa, `https://${crane}`);

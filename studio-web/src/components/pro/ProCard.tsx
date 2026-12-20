@@ -82,12 +82,13 @@ export function ProCard() {
     <div className="setting-card">
       <h3>AppCrane licence</h3>
       <p>
-        Every AppCrane feature is free except backups and single sign-on through an outside identity provider
-        (OIDC, Google, Microsoft, Okta, SAML, SCIM). Without a licence this server can have up to {freeLimit} apps,
-        takes no backups (scheduled or on demand) and offers no single sign-on; a licence removes the app limit and
-        turns both on. Apps above the limit keep running and deploying; only adding a new app is refused. Restoring,
-        downloading and listing existing backups always stay free, and so does AppCrane's own sign-in (password and
-        two-factor, API keys, the sign-in in front of apps).
+        Every AppCrane feature is free except backups, single sign-on through an outside identity provider
+        (OIDC, Google, Microsoft, Okta, SAML, SCIM) and embedding (other websites showing apps in a frame, the
+        Launcher API, sign-in inside another site's frame). Without a licence this server can have up to {freeLimit} apps,
+        takes no backups (scheduled or on demand), offers no single sign-on and lets no other website frame its apps;
+        a licence removes the app limit and turns all three on. Apps above the limit keep running and deploying; only
+        adding a new app is refused. Restoring, downloading and listing existing backups always stay free, and so do
+        AppCrane's own sign-in (password and two-factor, API keys, the sign-in in front of apps) and its own app launcher.
       </p>
       {status && (
         <div style={{ fontSize: '.85rem', marginBottom: 8 }}>

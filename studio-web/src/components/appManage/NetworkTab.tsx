@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { appOpenUrl } from '../../lib/appLinks'
 import { AppMcpCard } from '../appMcp/AppMcpCard'
+import { EmbeddingLicenceNotice, embeddingBlocked, EMBEDDING_BLOCKED_TITLE } from '../pro/EmbeddingLicenceNotice'
 import { EnvTable, type EnvRow } from './EnvTable'
 import { IngressModal, publishesPort } from './IngressModal'
 import { healthOf } from './OverviewTab'
@@ -14,6 +15,9 @@ type PutRes = { app?: ManagedApp; error?: { message?: string } }
 export function NetworkTab({ ctx }: { ctx: ManageCtx }) {
   const { slug, app, isPlatformAdmin } = ctx
   const [ingress, setIngress] = useState(false)
+  // v2.190.0: "Allowed embedders" applies only with a licence (embedding_licence on GET /api/apps/:slug).
+  const embedLicence = ctx.detail?.embedding_licence ?? null
+  const embedOff = embeddingBlocked(embedLicence)
 
   async function put(body: Record<string, unknown>): Promise<PutRes | null> {
     try {
@@ -119,7 +123,16 @@ export function NetworkTab({ ctx }: { ctx: ManageCtx }) {
     }] : []),
     {
       key: 'embed', label: 'Allowed embedders',
-      both: <span className="am2-row"><span className="am2-mono">{app.frame_ancestors || "'self' (default)"}</span><button className="btn btn-xs" onClick={setFrameAncestors}>Change…</button></span>,
+      both: (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <EmbeddingLicenceNotice licence={embedLicence} />
+          <span className="am2-row">
+            <span className="am2-mono">{app.frame_ancestors || "'self' (default)"}</span>
+            {embedOff && !!app.frame_ancestors && <span className="am2-pill warn" title={EMBEDDING_BLOCKED_TITLE}>Saved, not applied</span>}
+            <button className="btn btn-xs" disabled={embedOff} title={embedOff ? EMBEDDING_BLOCKED_TITLE : undefined} onClick={setFrameAncestors}>Change…</button>
+          </span>
+        </div>
+      ),
     },
     {
       key: 'bypass', label: 'SSO bypass paths',
