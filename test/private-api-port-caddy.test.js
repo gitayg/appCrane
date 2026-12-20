@@ -19,6 +19,10 @@ import { setupFixture, setSetting } from './caddy-app-isolation-fixtures.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { db, ids } = await setupFixture();
 const { generateCaddyfile, setAccessLogDirCheck } = await import('../server/services/caddy.js');
+// The golden file holds an app's own frame_ancestors, which needs a licence
+// since v2.190.0 (services/embeddingLicence.js): generate as a licensed server.
+const { _setLicensedForTests } = await import('../server/pro/index.js');
+_setLicensedForTests(true);
 const { assertPublicPortAssignable } = await import('../server/services/tcpIngress.js');
 setAccessLogDirCheck(() => true);
 const GOLDEN = readFileSync(join(HERE, 'caddy-app-isolation-off.golden'), 'utf8');

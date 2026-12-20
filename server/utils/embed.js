@@ -13,6 +13,7 @@
 // value psl can't resolve to an eTLD+1 disables the default rather than
 // emitting an over-broad allowlist.
 import psl from 'psl';
+import { embeddingLicensed } from '../services/embeddingLicence.js';
 
 /** Registrable domain (eTLD+1) of CRANE_DOMAIN, or null if it can't be derived. */
 export function platformRegistrableDomain() {
@@ -95,8 +96,13 @@ export function mergeAncestors(platformDefault, appPolicy) {
  * of the sign-in chain: /api/identity/verify's 302, /login's 302, and the
  * /launch page. A hop that keeps X-Frame-Options blanks an embedded frame
  * whether or not the others were relaxed.
+ *
+ * v2.190.0: sign-in inside another site's frame needs a licence
+ * (services/embeddingLicence.js). Without one this is always null, so every
+ * hop keeps X-Frame-Options: SAMEORIGIN; full-page sign-in is unchanged.
  */
 export function frameAncestorsForRedirect(db, redirectRaw) {
+  if (!embeddingLicensed()) return null;
   const m = String(redirectRaw || '').match(/^\/([a-z][a-z0-9-]*)/);
   if (!m) return null;
   const slug = m[1].replace(/-sandbox$/, '');

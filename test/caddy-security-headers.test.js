@@ -26,6 +26,11 @@ const appId = db.prepare(
 db.prepare("INSERT INTO deployments (app_id, env, status) VALUES (?, 'production', 'live')").run(appId);
 
 const { generateCaddyfile } = await import('../server/services/caddy.js');
+// An app's own frame_ancestors and the Launcher API need a licence since
+// v2.190.0 (services/embeddingLicence.js): run this file as a licensed server.
+// test/embedding-licence.test.js covers the unlicensed side.
+const { _setLicensedForTests } = await import('../server/pro/index.js');
+_setLicensedForTests(true);
 const cf = generateCaddyfile();
 
 test('proxied apps inherit the baseline security headers', () => {

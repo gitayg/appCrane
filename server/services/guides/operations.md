@@ -470,6 +470,17 @@ Getting in without SSO. Accounts SSO created have no AppCrane password. Each of 
 
 There is no password reset by e-mail. `crane sso enforce status` says when a provider is saved but off for want of a licence.
 
+## Embedding needs an AppCrane Pro licence
+
+Since v2.190.0, embedding is licensed. It means three things: other websites showing an app in a frame through the app's own "Allowed embedders" (`frame_ancestors`), the Launcher API (`GET /api/launcher`), and AppCrane's sign-in page opening inside another site's frame. A trial and the 14-day grace after expiry count as a licence. Without one:
+
+- an app's `frame_ancestors` is not applied: the app is served with AppCrane's default framing policy (the platform's same-site default from Settings → Security → "App embedding", or the app's own headers), so an outside site's frame of it comes up blank. A value that holds the `'none'` opt-out still applies as `'none'`, so an app you locked down is never opened up. Apps still open directly;
+- `GET /api/launcher` answers `402 PRO_REQUIRED` (after the token check: a missing or bad token is still 401);
+- `/login`, `/launch`, `/applications` and the sign-in redirect in front of apps keep `X-Frame-Options: SAMEORIGIN`, so sign-in does not open inside another site's frame. Full-page sign-in works, and a person already signed in still sees a same-site embedded app;
+- setting a new "Allowed embedders" list (`PUT /api/apps/:slug`, `appcrane_update_app`) answers `402 PRO_REQUIRED`. Clearing it, setting a bare `'none'`, or sending the value already saved is allowed. The app page and the Manage table say the list is saved but not applied, and `appcrane_get_app` reports `frame_ancestors_in_force: false`.
+
+Free, always: the platform's same-site embedding default, the dashboard's own app frames and app tabs, AppCrane's own app launcher (`/launch`), and opening any app directly. Saved lists are kept. When a licence is saved or removed, AppCrane re-applies Caddy at once; when it lapses or returns by time alone (expiry, end of grace) a check every 5 minutes re-applies it, so framing headers follow the licence within minutes.
+
 ## Capability approvals, step-up and scoped credentials
 
 - **Capabilities.** Some settings need a platform admin's approval first:
@@ -492,6 +503,9 @@ There is no password reset by e-mail. `crane sso enforce status` says when a pro
   is not listed; ask the user to widen the blueprint rather than switching keys.
 
 ## Launcher for another app
+
+Needs an AppCrane Pro licence since v2.190.0 (without one `GET /api/launcher`
+answers `402 PRO_REQUIRED`; see "Embedding needs an AppCrane Pro licence").
 
 A company web app where people already sign in through the company IdP (the
 "hosting app") can show a launcher of the AppCrane apps each person may open:

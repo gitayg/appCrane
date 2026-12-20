@@ -2132,7 +2132,13 @@ from another host on the same domain, you usually need to do nothing.
 
 To let a host on a **different** domain iframe an app that stays behind AppCrane
 SSO, set the app's `frame_ancestors` (admin only) to the CSP source list of
-allowed embedders — this is added on top of the same-org default:
+allowed embedders — this is added on top of the same-org default. Since
+v2.190.0 this, and sign-in inside a frame, need an AppCrane Pro licence (a trial
+counts): without one a new list is refused with `402 PRO_REQUIRED`, a saved list
+is kept but not applied, and the sign-in pages are not frameable (the same-org
+default for the app's own pages stays free). See the operations guide,
+"Embedding needs an AppCrane Pro licence".
+
 
 ```
 appcrane_set_app_meta(slug="my-app",

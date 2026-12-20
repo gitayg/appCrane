@@ -466,6 +466,11 @@ function SecurityTab() {
           embedders on top.
         </p>
         <p style={{ fontSize: '.8rem', color: 'var(--dim)' }}>
+          This same-site default is free. Each app's own embedders list, the Launcher API and the sign-in
+          page inside a frame need an AppCrane Pro licence (since v2.190.0); without one a saved list is kept
+          but not applied, and sign-in opens full page only.
+        </p>
+        <p style={{ fontSize: '.8rem', color: 'var(--dim)' }}>
           Security: this lets any host under your domain frame an app <em>with the user's live session</em>
           {' '}(clickjacking surface = your own subdomains, incl. any vulnerable to subdomain takeover). Turn
           it off to keep apps same-origin-only unless an app opts in explicitly.

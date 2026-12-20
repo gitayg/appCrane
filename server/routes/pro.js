@@ -8,6 +8,7 @@ import { AppError } from '../utils/errors.js';
 import { getDb } from '../db.js';
 import { checkLicence, loadPro, proStatus, LICENCE_SETTING } from '../pro/index.js';
 import { appLimitStatus, LICENCE_CONTACT_URL } from '../services/appLimit.js';
+import { reloadCaddyForLicenceChange } from '../services/embeddingLicence.js';
 
 // AppCrane licence and status (server/pro/). Platform admin only, except
 // apps-limit.
@@ -19,6 +20,9 @@ import { appLimitStatus, LICENCE_CONTACT_URL } from '../services/appLimit.js';
 //   DELETE /api/pro/licence    removes it (step-up)
 //   POST   /api/pro/trial      { email }: asks the trial issuer to mail a
 //                              30-day trial licence for this install (step-up)
+// Saving or removing the licence re-applies Caddy once the answer is sent:
+// an app's "Allowed embedders" is in the Caddyfile only while licensed
+// (services/embeddingLicence.js, v2.190.0).
 
 const router = Router();
 const guard = [requireAuth, requirePlatformAdmin];
@@ -45,6 +49,7 @@ router.put('/licence', ...guard, requireStepUp('security_settings'), async (req,
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`).run(LICENCE_SETTING, text.trim());
   logAudit(req.user.id, null, 'pro-licence-set', { licensee: v.licensee, features: v.features, expires_at: v.expires_at });
   await loadPro();
+  reloadCaddyForLicenceChange(res, 'licence saved');
   res.json(view());
 });
 
@@ -52,6 +57,7 @@ router.delete('/licence', ...guard, requireStepUp('security_settings'), async (r
   const had = getDb().prepare('DELETE FROM settings WHERE key = ?').run(LICENCE_SETTING).changes > 0;
   logAudit(req.user.id, null, 'pro-licence-removed', { had_licence: had });
   await loadPro();
+  reloadCaddyForLicenceChange(res, 'licence removed');
   res.json(view());
 });
 

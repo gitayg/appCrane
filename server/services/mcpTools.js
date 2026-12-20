@@ -41,6 +41,7 @@ import { myRules } from './crewDecisions.js';
 import { fetchAppProbe } from './appProbeFetch.js';
 import { envIsSleepingById } from './envSleepState.js';
 import { normalizeFrameAncestors } from '../utils/frameAncestors.js';
+import { assertEmbeddingLicensed, embeddingLicensed, frameAncestorsWriteNeedsLicence } from './embeddingLicence.js';
 import { secretPreview, opaquePreview, secretFingerprint } from './secretMask.js';
 import { REF_SOURCE, assertStorableValue, assertStoreRequest, isSecretRef, refSource, storeAppSecrets } from './secretRefs.js';
 import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpKey.js';
@@ -992,6 +993,8 @@ const TOOLS = [
           pending_port_release: pendingPortRelease(app),
           image_retention: app.image_retention,
           frame_ancestors: app.frame_ancestors,
+          // v2.190.0: false while frame_ancestors is saved but not applied (no licence).
+          frame_ancestors_in_force: !!app.frame_ancestors && embeddingLicensed(),
           max_ram_mb:      resourceLimits?.max_ram_mb      ?? null,
           max_cpu_percent: resourceLimits?.max_cpu_percent ?? null,
           show_sandbox:    getShowSandbox(db, app.id),
@@ -2697,7 +2700,11 @@ const TOOLS = [
         if (!Number.isFinite(n) || n < 0 || n > 50) throw new Error('image_retention must be 0-50');
         updates.image_retention = n;
       }
-      if (args.frame_ancestors !== undefined) updates.frame_ancestors = normalizeFrameAncestors(args.frame_ancestors);
+      if (args.frame_ancestors !== undefined) {
+        updates.frame_ancestors = normalizeFrameAncestors(args.frame_ancestors);
+        // v2.190.0: a new embedders list needs a licence (services/embeddingLicence.js).
+        if (frameAncestorsWriteNeedsLicence(updates.frame_ancestors, app.frame_ancestors)) assertEmbeddingLicensed();
+      }
       if (args.auth_bypass_paths !== undefined) {
         const parsed = validateBypassPaths(args.auth_bypass_paths);
         capChecks.push(checkCapability(db, { app, user, capability: 'auth_bypass_paths', needed: neededBypassPaths(app, parsed) }));
@@ -2807,6 +2814,7 @@ const TOOLS = [
           pending_port_release: pendingPortRelease(fresh),
           image_retention: fresh.image_retention,
           frame_ancestors: fresh.frame_ancestors,
+          frame_ancestors_in_force: !!fresh.frame_ancestors && embeddingLicensed(),
           auth_bypass_paths: (() => { try { return fresh.auth_bypass_paths ? JSON.parse(fresh.auth_bypass_paths) : []; } catch (_) { return []; } })(),
           max_ram_mb:      resourceLimits?.max_ram_mb      ?? null,
           max_cpu_percent: resourceLimits?.max_cpu_percent ?? null,

@@ -59,6 +59,8 @@ export interface AppDetail {
   app: { can_change_show_sandbox?: boolean; can_rename?: boolean }
   health?: Record<EnvName, { config?: { endpoint?: string } | null; state?: { is_down?: number | boolean; last_status?: number; last_response_ms?: number; last_check_at?: string } | null }>
   webhook?: { auto_deploy_sandbox?: number; auto_deploy_prod?: number; branch_filter?: string } | null
+  /** v2.190.0: whether "Allowed embedders" is applied (server/services/embeddingLicence.js). */
+  embedding_licence?: import('../pro/EmbeddingLicenceNotice').EmbeddingLicence
 }
 
 export interface Msg { text: string; ok: boolean }

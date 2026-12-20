@@ -142,11 +142,15 @@ sweepLegacyAskSessions();
   const { startInstallCheckin } = await import('./services/installCheckin.js');
   startInstallCheckin({ version: VERSION });
 }
-// AppCrane Pro: licence and package status, re-checked hourly. Reports only;
-// nothing is gated yet (server/pro/index.js).
+// AppCrane Pro: licence and package status, re-checked hourly
+// (server/pro/index.js). The embedding watcher re-applies Caddy within 5
+// minutes when the licence lapses or returns by time alone, so an app's
+// "Allowed embedders" follows it (services/embeddingLicence.js, v2.190.0).
 {
   const { startProChecks } = await import('./pro/index.js');
   startProChecks();
+  const { startEmbeddingLicenceWatch } = await import('./services/embeddingLicence.js');
+  startEmbeddingLicenceWatch();
 }
 
 const app = express();

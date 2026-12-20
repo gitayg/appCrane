@@ -36,6 +36,11 @@ const { createBlueprint } = await import('../server/services/mcpBlueprints.js');
 const { SCOPE, TOOL_SCOPES, scopeGroups } = await import('../server/services/mcpScopes.js');
 const { parseAccessRules, setRules } = await import('../server/services/accessRules.js');
 const { ICON_MAX_BYTES } = await import('../server/routes/launcher.js');
+// An app's own frame_ancestors and the Launcher API need a licence since
+// v2.190.0 (services/embeddingLicence.js): run this file as a licensed server.
+// test/embedding-licence.test.js covers the unlicensed side.
+const { _setLicensedForTests } = await import('../server/pro/index.js');
+_setLicensedForTests(true);
 
 initDb();
 const db = getDb();

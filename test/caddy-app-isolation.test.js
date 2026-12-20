@@ -17,6 +17,11 @@ import { setupFixture, setSetting } from './caddy-app-isolation-fixtures.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { db, ids } = await setupFixture();
 const { generateCaddyfile, setAccessLogDirCheck } = await import('../server/services/caddy.js');
+// An app's own frame_ancestors and the Launcher API need a licence since
+// v2.190.0 (services/embeddingLicence.js): run this file as a licensed server.
+// test/embedding-licence.test.js covers the unlicensed side.
+const { _setLicensedForTests } = await import('../server/pro/index.js');
+_setLicensedForTests(true);
 // The golden carries the rotated-file output; pin the directory check so the
 // result does not depend on whether this machine has /var/log/caddy.
 setAccessLogDirCheck(() => true);

@@ -1046,10 +1046,10 @@ path is the security boundary — the ingress isn't.
 
 Node.js 24, Express 5, SQLite, Docker, Caddy 2, SAML/OIDC/SCIM, AES-256-GCM, Commander.js, Ubuntu 22.04+
 
-## Licence: 5 apps free, more apps, backups and single sign-on with a key
+## Licence: 5 apps free, more apps, backups, single sign-on and embedding with a key
 
-Every AppCrane feature is free on every install except backups and single sign-on through an
-outside identity provider, including audit streams, gVisor sandboxed containers, egress control,
+Every AppCrane feature is free on every install except backups, single sign-on through an
+outside identity provider and embedding, including audit streams, gVisor sandboxed containers, egress control,
 two-factor sign-in and the coder. **Single sign-on needs a licence** (since v2.189.0; a trial
 counts): OIDC (the Google, Microsoft and Okta setups included), SAML and SCIM provisioning.
 Without one the sign-in page shows no SSO button, the SSO start and callback routes send the
@@ -1065,7 +1065,15 @@ set one; a platform admin with no other way in gets a key on the server with
 a trial counts): without one the server takes no scheduled or on-demand backups (nightly local
 archive, off-site S3 upload, per-app "Back up now"), and those requests answer HTTP 402
 `PRO_REQUIRED`; the dashboard and `appcrane_get_backup_status` say so. Restoring, listing and
-downloading existing backups always stay free. Without a licence a server can have up to **5 apps**
+downloading existing backups always stay free. **Embedding needs a licence** (since v2.190.0; a
+trial counts): an app's "Allowed embedders" (`frame_ancestors`) that lets another website show it in
+a frame, the Launcher API (`GET /api/launcher`) and the sign-in page working inside another site's
+frame. Without one a saved embedders list is kept but not applied (the app gets the default framing
+policy; a `'none'` opt-out still applies), a new list and the Launcher API answer HTTP 402
+`PRO_REQUIRED`, and the sign-in pages keep `X-Frame-Options: SAMEORIGIN`. Apps still open directly,
+and the platform's same-site embedding default, the dashboard's own app frames and AppCrane's own
+`/launch` page stay free. Caddy is re-applied when the licence is saved or removed, and within 5
+minutes when it lapses or returns by time alone. Without a licence a server can have up to **5 apps**
 (one app = its sandbox and production; deleted apps don't count). A licence key removes the
 limit. Apps above the limit keep running and deploying; only adding a new app is refused
 (HTTP 402 `APP_LIMIT`, on the dashboard, `POST /api/apps`, adopt and the MCP create tools).

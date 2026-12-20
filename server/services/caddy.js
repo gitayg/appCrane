@@ -8,6 +8,7 @@ import { parseBypassPaths } from '../utils/authBypassPaths.js';
 import { isValidDomainFormat } from '../utils/customDomain.js';
 import { platformEmbedAncestors, mergeAncestors } from '../utils/embed.js';
 import { safeFrameAncestors } from '../utils/frameAncestors.js';
+import { embeddingLicensed, effectiveFrameAncestors } from './embeddingLicence.js';
 import { INGRESS_HEADER, privateApiPort } from '../utils/ingress.js';
 import { sleepEnabledAnywhere, wakeToken } from './sleepPolicy.js';
 import { unavailablePage, unavailableErrors } from './caddyErrorPage.js';
@@ -715,6 +716,12 @@ export function generateCaddyfile() {
   // Platform-default embedding allowlist (same registrable domain), merged into
   // every app's frame-ancestors unless an admin disabled it. v2.25.0.
   const platformFa = platformEmbedAncestors(db);
+  // v2.190.0: an app's own frame_ancestors applies only with a valid licence
+  // (services/embeddingLicence.js); without one it reads as empty (or 'none'
+  // when the app opted out), so the app gets the default above. Read once per
+  // generation; the licence watcher re-applies Caddy when this changes.
+  const embedLicensed = embeddingLicensed();
+  const appFrameAncestors = (app) => effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors), embedLicensed);
 
   // TLS mode: manual cert (DB settings or env vars) or ACME (Caddy default)
   const tlsRows = db.prepare("SELECT key, value FROM settings WHERE key IN ('tls_cert_file','tls_key_file')").all();
@@ -851,7 +858,7 @@ export function generateCaddyfile() {
     // utils/embed.js.
     // The column is re-checked here, not trusted: it is written by more than one
     // path, and it lands inside a quoted directive (utils/frameAncestors.js).
-    const fa = mergeAncestors(platformFa, safeFrameAncestors(app.frame_ancestors));
+    const fa = mergeAncestors(platformFa, appFrameAncestors(app));
 
     // Emitted identically on the sandbox and production routes below. The ops
     // and the reason each one is there: see embedHeaderBlock.
@@ -1145,7 +1152,7 @@ export function generateCaddyfile() {
       : `    tls {\n        on_demand\n    }\n\n`;
     for (const app of apps) {
       const ports = getPortsForSlot(app.slot);
-      const appFa = mergeAncestors(platformFa, safeFrameAncestors(app.frame_ancestors));
+      const appFa = mergeAncestors(platformFa, appFrameAncestors(app));
       const fa = !appFa || appFa === "'none'" ? appFa : mergeAncestors(appFa, `https://${craneDomain}`);
       for (const [env, prefix, port] of [
         ['sandbox', `/${app.slug}-sandbox`, ports.sand_be],

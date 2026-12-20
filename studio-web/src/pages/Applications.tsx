@@ -33,6 +33,7 @@ import { WebhookSecretRotate } from '../components/appManage/WebhookSecretRotate
 import { ResourceChart, type Series } from '../components/appManage/MetricsChart'
 import { TableScroll } from '../components/TableScroll'
 import { sessionFetch } from '../sessionExpiry'
+import { EmbeddingLicenceNotice, embeddingBlocked, EMBEDDING_BLOCKED_TITLE, type EmbeddingLicence } from '../components/pro/EmbeddingLicenceNotice'
 
 defineCraneAppTopbar()
 
@@ -440,9 +441,13 @@ export function Applications() {
   }, [])
 
   const iconInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
+  // v2.190.0: "Allowed embedders" applies only with a licence (embedding_licence on GET /api/apps).
+  const [embedLicence, setEmbedLicence] = useState<EmbeddingLicence | null>(null)
+  const embedOff = embeddingBlocked(embedLicence)
 
   async function loadAll() {
-    const ar = await adminApi.get<{ apps: App[] }>('/api/apps').catch(() => ({ apps: [] as App[] }))
+    const ar = await adminApi.get<{ apps: App[]; embedding_licence?: EmbeddingLicence }>('/api/apps').catch(() => ({ apps: [] as App[], embedding_licence: undefined }))
+    setEmbedLicence(ar.embedding_licence ?? null)
     // Sort apps alphabetically by name (case-insensitive). The /api/apps
     // endpoint returns insertion order which makes the list hard to scan
     // once you have more than a handful.
@@ -1396,6 +1401,8 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
         </div>
       )}
 
+      {embedOff && apps.some(a => !!a.frame_ancestors) && <EmbeddingLicenceNotice licence={embedLicence} />}
+
       <div className="apps-table-wrap">
         <table className="apps-table">
           <thead>
@@ -1785,9 +1792,10 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                         <button
                           className="btn btn-xs btn-icon"
                           onClick={() => setFrameAncestors(app)}
+                          disabled={embedOff}
                           aria-label={`Allowed embedders for ${app.name}`}
-                          style={app.frame_ancestors ? { color: 'var(--accent)' } : undefined}
-                          title={app.frame_ancestors ? `Embedders: ${app.frame_ancestors}` : 'Allowed embedders (default: same origin only)'}
+                          style={app.frame_ancestors && !embedOff ? { color: 'var(--accent)' } : undefined}
+                          title={embedOff ? (app.frame_ancestors ? `Embedders (saved, not applied): ${app.frame_ancestors}. ` : '') + EMBEDDING_BLOCKED_TITLE : app.frame_ancestors ? `Embedders: ${app.frame_ancestors}` : 'Allowed embedders (default: same origin only)'}
                         ><IconImage /></button>
                         {(() => {
                           const abp = Array.isArray(app.auth_bypass_paths) ? app.auth_bypass_paths : []

@@ -43,7 +43,10 @@ before(async () => {
   dataDir = mkdtempSync(join(tmpdir(), 'crane-embed-chain-'));
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['server/index.js'], {
+  // Sign-in inside a frame needs a licence since v2.190.0: a licensed server,
+  // through the test hook (never an env var). test/embedding-licence.test.js
+  // covers the unlicensed side.
+  child = spawn(process.execPath, ['--import', './test/fixtures/licensed.mjs', 'server/index.js'], {
     env: {
       ...process.env,
       DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1',
