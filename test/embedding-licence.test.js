@@ -104,8 +104,14 @@ test('embedding is a licensed feature with its own 402 message; the block says w
 
 test('effectiveFrameAncestors: unlicensed reads as empty, never wider than the saved value', () => {
   assert.equal(E.effectiveFrameAncestors(`'self' ${PORTAL}`, true), `'self' ${PORTAL}`);
-  assert.equal(E.effectiveFrameAncestors(`'self' ${PORTAL}`, false), null);
+  // With the platform's same-site default in force the app gets that default.
+  assert.equal(E.effectiveFrameAncestors(`'self' ${PORTAL}`, false, SAME_SITE), null);
+  // With no platform default the app's list was its only framing limit: a lapse
+  // keeps it to itself instead of emitting no policy at all (PR #48 review).
+  assert.equal(E.effectiveFrameAncestors(`'self' ${PORTAL}`, false, null), "'self'");
+  assert.equal(E.effectiveFrameAncestors("'self'", false, null), "'self'");
   assert.equal(E.effectiveFrameAncestors(null, false), null);
+  assert.equal(E.effectiveFrameAncestors(null, false, null), null);
   // The opt-out only narrows: a lapsed licence must not open a locked app to the same-site default.
   assert.equal(E.effectiveFrameAncestors(`'none' ${PORTAL}`, false), "'none'");
   assert.equal(E.effectiveFrameAncestors("'none'", false), "'none'");
@@ -118,6 +124,8 @@ test('frameAncestorsWriteNeedsLicence: only a new list that opens something', ()
   assert.equal(E.frameAncestorsWriteNeedsLicence('', PORTAL), false);
   assert.equal(E.frameAncestorsWriteNeedsLicence("'none'", null), false, 'a bare none only narrows');
   assert.equal(E.frameAncestorsWriteNeedsLicence(PORTAL, PORTAL), false, 're-sending the stored value');
+  // The stored value may predate normalisation: an echo of it is still an echo.
+  assert.equal(E.frameAncestorsWriteNeedsLicence(`'self' ${PORTAL}`, `  'self'   ${PORTAL} `), false, 'echo of an unnormalised stored value');
 });
 
 test('Caddyfile: the app\'s own embedders only with a licence; the same-site default and the opt-out either way; settings kept', () => {
@@ -190,6 +198,7 @@ test('Caddy follows the licence: a save/remove reloads after the answer, and the
   E.reloadCaddyForLicenceChange(res, 'licence saved', async (label) => { calls.push(label); });
   assert.deepEqual(calls, [], 'reloaded before the response went out');
   res.emit('finish');
+  await new Promise((r) => setImmediate(r)); // let the after-response handler record its state
   assert.deepEqual(calls, ['licence saved']);
   const src = readFileSync(join(REPO, 'server/routes/pro.js'), 'utf8');
   assert.equal((src.match(/reloadCaddyForLicenceChange\(res,/g) || []).length, 2, 'both licence routes reload Caddy');
@@ -210,6 +219,16 @@ test('Caddy follows the licence: a save/remove reloads after the answer, and the
     pro._setLicensedForTests(true);
     assert.equal(await E.checkEmbeddingLicence({ reload }), true);
     assert.equal(reloads.length, 2);
+    // A failed reload is not remembered: the next tick tries again (PR #48 review).
+    const failing = []; let ok = false;
+    const flaky = async (l) => { failing.push(l); return ok; };
+    pro._setLicensedForTests(false);
+    assert.equal(await E.checkEmbeddingLicence({ reload: flaky }), false, 'failed reload reports no change applied');
+    assert.equal(await E.checkEmbeddingLicence({ reload: flaky }), false);
+    ok = true;
+    assert.equal(await E.checkEmbeddingLicence({ reload: flaky }), true, 'retried and applied');
+    assert.equal(await E.checkEmbeddingLicence({ reload: flaky }), false);
+    assert.equal(failing.length, 3);
     assert.ok(E.WATCH_INTERVAL_MS <= 10 * 60 * 1000);
   } finally { pro._setLicensedForTests(null); E._resetEmbeddingWatchForTests(); }
 });

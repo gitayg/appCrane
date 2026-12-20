@@ -721,7 +721,7 @@ export function generateCaddyfile() {
   // when the app opted out), so the app gets the default above. Read once per
   // generation; the licence watcher re-applies Caddy when this changes.
   const embedLicensed = embeddingLicensed();
-  const appFrameAncestors = (app) => effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors), embedLicensed);
+  const appFrameAncestors = (app) => effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors), embedLicensed, platformFa);
 
   // TLS mode: manual cert (DB settings or env vars) or ACME (Caddy default)
   const tlsRows = db.prepare("SELECT key, value FROM settings WHERE key IN ('tls_cert_file','tls_key_file')").all();

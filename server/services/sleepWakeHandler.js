@@ -78,7 +78,8 @@ export function originalTarget(db, req, slug, env, firstSeg) {
 // "refused to connect" instead of the waking page. v2.190.0: the app's own
 // list counts only with a licence, as in caddy.js (services/embeddingLicence.js).
 export function frameLikeApp(db, app, res) {
-  const appFa = mergeAncestors(platformEmbedAncestors(db), effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors)));
+  const platformFa = platformEmbedAncestors(db);
+  const appFa = mergeAncestors(platformFa, effectiveFrameAncestors(safeFrameAncestors(app.frame_ancestors), undefined, platformFa));
   if (!appFa) return;
   const crane = process.env.CRANE_DOMAIN;
   const fa = appFa === "'none'" || !crane ? appFa : mergeAncestors(appFa, `https://${crane}`);

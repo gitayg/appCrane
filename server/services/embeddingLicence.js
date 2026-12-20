@@ -1,5 +1,6 @@
 import { has, requirePro, LICENCE_REQUEST_URL, REQUIRED_MESSAGES } from '../pro/index.js';
 import log from '../utils/logger.js';
+import { normalizeFrameAncestors } from '../utils/frameAncestors.js';
 
 // Embedding is the third feature a licence unlocks (v2.190.0, the owner's
 // decision of 2026-12-20), after backups and outside sign-in. It covers three
@@ -60,13 +61,22 @@ const hasNone = (v) => String(v || '').trim().split(/\s+/).some((t) => t.toLower
 
 /**
  * The app's frame_ancestors as the framing policy should read it now: the
- * stored value while licensed; without a licence null (the default policy),
- * except that a value with the 'none' opt-out reads as "'none'".
+ * stored value while licensed. Without a licence a lapse must never make the
+ * app MORE frameable than it was:
+ * - no stored value: null (the default policy, unchanged);
+ * - a value with the 'none' opt-out: "'none'";
+ * - any other value with a platform default in force: null, so the app gets
+ *   that default (mergeAncestors unions a list with the default, so the
+ *   default alone is never wider than what applied while licensed);
+ * - any other value with NO platform default: "'self'". Here the app's list
+ *   was the only framing limit, and null would emit no override at all,
+ *   leaving the app frameable by any site that its own headers allow.
  */
-export function effectiveFrameAncestors(value, licensed = embeddingLicensed()) {
+export function effectiveFrameAncestors(value, licensed = embeddingLicensed(), platformDefault = null) {
   if (licensed) return value ?? null;
-  if (value && hasNone(value)) return "'none'";
-  return null;
+  if (!value) return null;
+  if (hasNone(value)) return "'none'";
+  return platformDefault ? null : "'self'";
 }
 
 /**
@@ -78,16 +88,22 @@ export function effectiveFrameAncestors(value, licensed = embeddingLicensed()) {
 export function frameAncestorsWriteNeedsLicence(next, current) {
   if (next === null || next === undefined || next === '') return false;
   if (String(next).trim().toLowerCase() === "'none'") return false;
-  return String(next) !== String(current ?? '');
+  // Compare like with like: `next` is normalised, the stored value may predate
+  // normalisation (extra spaces, a different writer), so normalise it too.
+  let stored = current ?? '';
+  try { stored = normalizeFrameAncestors(current) ?? ''; } catch (_) { /* keep raw */ }
+  return String(next) !== String(stored);
 }
 
 async function reloadNow(label) {
   try {
     const { reloadCaddy } = await import('./caddy.js');
     const r = await reloadCaddy();
-    if (r && r.success === false) log.warn(`[embedding] Caddy reload after ${label} failed: ${r.error}`);
+    if (r && r.success === false) { log.warn(`[embedding] Caddy reload after ${label} failed: ${r.error}`); return false; }
+    return true;
   } catch (e) {
     log.warn(`[embedding] Caddy reload after ${label}: ${e.message}`);
+    return false;
   }
 }
 
@@ -98,8 +114,10 @@ async function reloadNow(label) {
  * unchanged Caddyfile is a no-op in caddyApply.
  */
 export function reloadCaddyForLicenceChange(res, label, reload = reloadNow) {
-  lastLicensed = embeddingLicensed();
-  res.once('finish', () => { reload(label); });
+  const state = embeddingLicensed();
+  // As in the watcher: the state counts as applied only once Caddy took it, so
+  // a failed reload here is retried by the next watcher tick.
+  res.once('finish', async () => { if ((await reload(label)) !== false) lastLicensed = state; });
 }
 
 let lastLicensed = null;
@@ -114,9 +132,11 @@ export async function checkEmbeddingLicence({ reload = reloadNow } = {}) {
   const now = embeddingLicensed();
   if (lastLicensed === null) { lastLicensed = now; return false; }
   if (now === lastLicensed) return false;
-  lastLicensed = now;
   log.info(`[embedding] licence ${now ? 'now valid' : 'no longer valid'}: re-applying Caddy so framing headers follow it`);
-  await reload('licence change');
+  // Remember the new state only once Caddy took it: a failed reload is tried
+  // again on the next tick instead of leaving the old framing headers in place.
+  if ((await reload('licence change')) === false) return false;
+  lastLicensed = now;
   return true;
 }
 
