@@ -195,7 +195,9 @@ test('the campaign report exports as CSV and JSON, and getAccessReviewEvidence r
   assert.equal(csv.status, 200);
   const lines = csv.text.trim().split('\n');
   assert.match(lines[0], /^campaign_id,campaign_name/);
-  assert.equal(lines.length, 1 + 4 + 2 + 2);
+  const agentRows = db.prepare('SELECT COUNT(*) AS n FROM access_review_agent_items a JOIN access_reviews r ON r.id = a.review_id WHERE r.campaign_id = ?').get(campaign.id).n;
+  assert.equal(agentRows, 9, "every test user's API key is an agent credential in the platform review");
+  assert.equal(lines.length, 1 + 4 + 2 + 2 + agentRows);
   assert.ok(lines.some(l => l.includes('membera@t.test') && l.includes(',remove,')));
   assert.ok(lines.some(l => l.includes('memberb@t.test') && l.includes(',unreviewed,')));
   const json = await call('GET', `/api/access-reviews/campaigns/${campaign.id}/report`, admin1);

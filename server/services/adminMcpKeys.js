@@ -44,13 +44,13 @@ function parseScope(v) {
 }
 
 /** Revoke one key of any user. Idempotent: an already revoked key reports so. */
-export function adminRevokeMcpKey(db, keyId, adminId) {
+export function adminRevokeMcpKey(db, keyId, adminId, extra = {}) {
   const key = db.prepare('SELECT id, user_id, revoked_at FROM user_mcp_keys WHERE id = ?').get(keyId);
   if (!key) return null;
   if (key.revoked_at) return { id: key.id, already: true };
   db.transaction(() => {
     db.prepare("UPDATE user_mcp_keys SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL").run(key.id);
-    logAudit(adminId, null, 'user-mcp-key-revoke-admin', { key_id: key.id, owner_user_id: key.user_id, target_user_id: key.user_id });
+    logAudit(adminId, null, 'user-mcp-key-revoke-admin', { key_id: key.id, owner_user_id: key.user_id, target_user_id: key.user_id, ...extra });
   })();
   return { id: key.id, already: false };
 }

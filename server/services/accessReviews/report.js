@@ -1,6 +1,7 @@
 import { getDb } from '../../db.js';
 import { getCampaign } from './campaigns.js';
 import { getPolicy } from './policy.js';
+import { agentItemsOf, KIND_LABELS } from './agentItems.js';
 
 // The campaign report: what was reviewed, by whom, what was decided. JSON for
 // machines, CSV for auditors.
@@ -9,6 +10,10 @@ export const CSV_COLUMNS = Object.freeze([
   'campaign_id', 'campaign_name', 'campaign_status', 'started_at', 'due_at', 'review_id', 'review_kind',
   'app_slug', 'app_name', 'data_classification', 'reviewers', 'user_id', 'user_name', 'user_email', 'role',
   'granted_via', 'last_access_at', 'decision', 'new_role', 'decided_by', 'decided_by_name', 'decided_at', 'note',
+  // Agent credentials (agentItems.js) share the rows above: user_* is the
+  // credential's owner, last_access_at its last use, decision keep / revoke.
+  'item_type', 'credential_kind', 'credential_id', 'credential_label', 'scopes', 'blueprint', 'apps_limited_to',
+  'credential_created_at', 'expires_at', 'unused', 'recommendation', 'revoke_result',
 ]);
 
 export function campaignReport(db, id) {
@@ -20,6 +25,7 @@ export function campaignReport(db, id) {
                             WHERE rv.review_id = ? ORDER BY rv.user_id`).all(r.id),
     items: db.prepare(`SELECT i.*, d.name AS decided_by_name FROM access_review_items i LEFT JOIN users d ON d.id = i.decided_by
                         WHERE i.review_id = ? ORDER BY i.id`).all(r.id),
+    agent_items: agentItemsOf(db, r.id),
   }));
   return { campaign, reviews };
 }
@@ -42,7 +48,20 @@ export function reportRows(report) {
         review_id: r.id, review_kind: r.kind, app_slug: r.app_slug, app_name: r.app_name, data_classification: r.data_classification,
         reviewers, user_id: i.user_id, user_name: i.user_name, user_email: i.user_email, role: i.role, granted_via: i.granted_via,
         last_access_at: i.last_access_at, decision: i.decision || 'unreviewed', new_role: i.new_role, decided_by: i.decided_by,
-        decided_by_name: i.decided_by_name, decided_at: i.decided_at, note: i.note,
+        decided_by_name: i.decided_by_name, decided_at: i.decided_at, note: i.note, item_type: 'person',
+      });
+    }
+    for (const a of r.agent_items || []) {
+      rows.push({
+        campaign_id: c.id, campaign_name: c.name, campaign_status: c.status, started_at: c.started_at, due_at: c.due_at,
+        review_id: r.id, review_kind: r.kind, app_slug: r.app_slug, app_name: r.app_name, data_classification: r.data_classification,
+        reviewers, user_id: a.owner_user_id, user_name: a.owner_name, user_email: a.owner_email, role: KIND_LABELS[a.kind] || a.kind,
+        last_access_at: a.last_used_at, decision: a.decision || 'unreviewed', decided_by: a.decided_by,
+        decided_by_name: a.decided_by_name, decided_at: a.decided_at, note: a.note,
+        item_type: 'agent_credential', credential_kind: a.kind, credential_id: a.credential_id, credential_label: a.label,
+        scopes: a.scopes, blueprint: a.blueprint, apps_limited_to: a.apps ? (a.apps.length ? a.apps.join(' ') : 'no apps') : 'not limited',
+        credential_created_at: a.credential_created_at, expires_at: a.expires_at, unused: a.unused ? 'yes' : 'no',
+        recommendation: a.recommendation, revoke_result: a.revoke_result,
       });
     }
   }

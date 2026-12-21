@@ -84,6 +84,23 @@ export function revokeAgentToken(user, rawName) {
   return { agent: agent.name, revoked: n > 0 };
 }
 
+/**
+ * Revoke one token by id on someone else's behalf (an access-review decision):
+ * the same revoke + push-config drop as revokeAgentToken, in one transaction,
+ * audited as crew.token.revoke by the person who decided. false when the token
+ * was not live (already revoked or expired), and nothing changes then.
+ */
+export function revokeTokenById(db, tokenId, actorId, extra = {}) {
+  const tok = db.prepare("SELECT id, agent_id FROM crew_agent_tokens WHERE id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > datetime('now'))").get(tokenId);
+  if (!tok) return false;
+  db.transaction(() => {
+    db.prepare("UPDATE crew_agent_tokens SET revoked_at = datetime('now') WHERE id = ? AND revoked_at IS NULL").run(tok.id);
+    dropPushConfigs(db, tok.agent_id);
+  })();
+  try { logAudit(actorId, null, 'crew.token.revoke', { agent_id: tok.agent_id, token_id: tok.id, revoked: 1, ...extra }, 'human'); } catch (e) { log.warn(`[crew] audit write failed for crew.token.revoke: ${e.message}`); }
+  return true;
+}
+
 /** Token status for the caller's agents (My agents): never the token, only its hint and dates. */
 export function tokenStatusFor(user) {
   return getDb().prepare(`

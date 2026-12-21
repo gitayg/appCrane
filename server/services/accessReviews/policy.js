@@ -16,6 +16,9 @@ export const DEFAULT_POLICY = Object.freeze({
   reminder_days: 3,
   grace_days: 7,
   overdue_action: 'none',
+  // An agent credential with no use in this many days (a never-used one counts
+  // from its creation) is pre-flagged "recommended: revoke" in a campaign.
+  agent_unused_days: 30,
   by_classification: {},
 });
 
@@ -24,6 +27,7 @@ const LIMITS = {
   due_days: [1, 90],
   reminder_days: [0, 30],
   grace_days: [0, 90],
+  agent_unused_days: [1, 365],
 };
 
 function intIn(v, [lo, hi]) {
