@@ -17,6 +17,7 @@ import { viewAsRefusalMessage } from '../services/viewAs.js';
 import { isMcpOauthOnly, oauthOnlyExemptIds } from '../services/apiKeyExpiry.js';
 import { SCOPE, scopesOf } from '../services/mcpScopes.js';
 import { maybeAutoRegister } from '../services/crewAutoRegister.js';
+import { observeMcpRequest } from '../services/mcpBehaviour/index.js';
 
 const router = Router();
 
@@ -189,6 +190,15 @@ registration.
  */
 router.post('/', requireMcpAuth, async (req, res) => {
   const { jsonrpc, id, method, params } = req.body || {};
+  // v2.193.0: MCP behaviour alerts (services/mcpBehaviour/) watch every answer
+  // this handler writes. Alerting only: the observation runs after the answer
+  // is sent and cannot change it.
+  const sendJson = res.json.bind(res);
+  res.json = (answer) => {
+    const out = sendJson(answer);
+    observeMcpRequest(req, { method, params, status: res.statusCode, body: answer, readOnlyTools: READ_ONLY_TOOLS });
+    return out;
+  };
   if (jsonrpc !== '2.0') {
     return res.json({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request — expected jsonrpc 2.0' } });
   }

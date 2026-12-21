@@ -6,6 +6,7 @@ import { AppError } from '../utils/errors.js';
 import { stepUpRefusal, ctxFromReq, windowMinutes } from '../services/stepUp.js';
 import { PROTECTED_ROUTE_KEYS, READ_ONLY_KEYS } from '../services/settingsOwnedKeys.js';
 import { platformDefaults, storedDefault } from '../services/appDisk/store.js';
+import { SETTINGS as MCP_ALERT_SETTINGS, resetConfigCache as resetMcpAlertConfig } from '../services/mcpBehaviour/config.js';
 import { DB_ALLOWLIST_MODES, DEFAULT_DB_ALLOWLIST_MODE, parseDbAllowlistMode, dbModeWeakens } from '../services/hostFirewall/dbMode.js';
 
 // /api/settings/protected/:key (v2.147.0): settings whose value is a
@@ -98,6 +99,12 @@ export const SPEC = Object.freeze({
       if (chain.dbChainEnabled()) chain.requestDbChainSync();
     },
   },
+  // MCP behaviour alerts (services/mcpBehaviour/config.js holds the defaults).
+  // Turning detection off, raising a count or shortening a window weakens it.
+  ...Object.fromEntries(Object.entries(MCP_ALERT_SETTINGS).map(([k, d]) => [k, {
+    ...(d.kind === 'switch' ? onOff('1', '0', (r) => r != null && ['0', 'false', 'off'].includes(lower(r))) : int(d.min, d.max, d.default, d.weaker)),
+    applied: () => resetMcpAlertConfig(),
+  }])),
 });
 
 const ipOf = (req) => req.ip || req.socket?.remoteAddress || 'unknown';

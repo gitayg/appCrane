@@ -14,6 +14,7 @@ import { userKeyIngressError } from '../utils/ingress.js';
 import { recordUserKeyUse } from '../services/userKeyUse.js';
 import { auditLogin } from './audit.js';
 import { networkOf } from '../services/signinRisk/stuffing.js';
+import { observeAuthRefusal } from '../services/mcpBehaviour/index.js';
 
 /**
  * Authentication middleware. Accepts either:
@@ -266,6 +267,9 @@ function oauthAccessToken(req, token, next) {
 function refuse(req, next, err, { userId = null, method, reason, keyId = null }) {
   auditLogin(userId, 'failed', { method, reason, ...(keyId != null && { key_id: keyId }), ip: req.ip || null },
     { dedupeKey: `credential:${method}:${networkOf(req.ip)}:${keyId ?? '-'}` });
+  // v2.193.0: a known credential refused on an MCP path counts toward the
+  // MCP behaviour detector's refusal storm (alerting only).
+  observeAuthRefusal(req, { method, reason, keyId, userId });
   return next(err);
 }
 
