@@ -1,6 +1,6 @@
 {
   "name": "appcrane",
-  "version": "2.190.1",
+  "version": "2.190.2",
   "engines": {
     "node": ">=24 <25"
   },
@@ -40,6 +40,7 @@
   "dependencies": {
     "@aws-sdk/client-secrets-manager": "^3.1189.0",
     "@node-saml/node-saml": "^5.2.0",
+    "@xmldom/xmldom": "^0.8.15",
     "adm-zip": "^0.6.1",
     "better-sqlite3": "^12.11.1",
     "chalk": "^6.0.1",

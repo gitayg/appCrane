@@ -1,4 +1,7 @@
 {
+  "2.190.2": [
+    "SAML sign-in now refuses responses that the SAML library only warned about and still accepted: a Response whose Destination is not this server's sign-in address (the ACS URL) or has none, a subject confirmation whose Recipient is not that address or is missing, and a signature or digest made with SHA-1 (only SHA-256, SHA-384 and SHA-512 are accepted). It also refuses any DOCTYPE in the XML, an encrypted assertion (AppCrane never had a decryption key configured, so these could not sign anyone in before either) and a Response holding more than one assertion. These checks run before the library sees the response; a refusal sends the person to the sign-in page with the usual \"Sign-in could not be completed\" message and writes a login-failed audit row with reason response_refused that names the check. Identity providers that sign with SHA-256 and send the standard Destination and Recipient (Okta, Microsoft Entra ID, Google and other common ones by default) need no change; one still set to SHA-1 must be switched to SHA-256."
+  ],
   "2.190.1": [
     "The LICENSE file now carries the Elastic License 2.0 in its standard plain-text form, word for word the same terms, so GitHub and other tools recognise it as Elastic-2.0 instead of an unknown licence. The README's licence section now names the published prices (Pro 25 apps, Unlimited) and says that a Pro key raises the 5-app limit rather than removing it. Nothing in AppCrane itself changes."
   ],

@@ -11,6 +11,7 @@ import { setSessionCookie, readCookie } from '../utils/sessionCookie.js';
 import { readBrowserBinding, ensureBrowserBinding, browserMismatch, issueSsoHandoff, requireSsoLicence, refuseUnlicensedSignIn } from './oidc.js';
 import { ssoLicensed, ssoLicence, assertSsoLicensed, SSO_SIGNIN_HELP } from '../services/ssoLicence.js';
 import { safeRedirectTarget } from '../utils/safeRedirect.js';
+import { precheckSamlResponse } from '../services/samlPrecheck.js';
 import { POPUP_MODE, requestedMode, makePopupRelayState, isPopupRelayState, sendPopupComplete, sendPopupFailed, loginErrorCode } from '../utils/ssoPopup.js';
 import { ssoLoginMfaStep } from '../services/ssoMfa.js';
 import { finishIdpStepUp, liveRequestByHash, requireStepUp } from '../services/stepUp.js';
@@ -78,11 +79,13 @@ function requestIdIsThisBrowsers(req, id) {
   return crypto.timingSafeEqual(Buffer.from(m[2]), Buffer.from(requestIdSignature(m[1], binding)));
 }
 
+const acsUrl = () => craneBaseUrl() + '/api/auth/saml/callback';
+
 function buildSaml(cfg, extra = {}) {
   const base = craneBaseUrl();
   return new SAML({
     ...extra,
-    callbackUrl:            base + '/api/auth/saml/callback',
+    callbackUrl:            acsUrl(),
     entryPoint:             cfg.idp_sso_url,
     issuer:                 base + '/api/auth/saml/metadata',
     idpCert:                cfg.idp_cert,
@@ -251,6 +254,9 @@ router.post('/callback', async (req, res) => {
     const cfg = getSamlConfig();
     if (!cfg.enabled) throw new Error('SAML not enabled');
 
+    // The library only warns about a wrong Destination or Recipient and SHA-1;
+    // services/samlPrecheck.js refuses those (and more) before it runs.
+    precheckSamlResponse(req.body?.SAMLResponse, acsUrl());
     const saml = buildSaml(cfg);
     const { profile } = await saml.validatePostResponseAsync(req.body);
 
@@ -378,7 +384,7 @@ router.post('/callback', async (req, res) => {
     res.redirect(302, `${base}/login?${p.toString()}`);
   } catch (e) {
     log.error('SAML callback error: ' + e.message);
-    auditLogin(null, 'failed', { method: 'saml', reason: e.popupCode || 'error', message: String(e.message).slice(0, 200), ip: req.ip });
+    auditLogin(null, 'failed', { method: 'saml', reason: e.auditReason || e.popupCode || 'error', message: String(e.message).slice(0, 200), ip: req.ip });
     if (popupFailing) return sendPopupFailed(res, loginErrorCode(e));
     res.redirect(302, base + '/login?saml_error=' + loginErrorCode(e));
   }
