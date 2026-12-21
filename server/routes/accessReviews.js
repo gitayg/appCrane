@@ -5,7 +5,7 @@ import { logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import {
   getPolicy, setPolicy, createCampaign, getCampaign, listCampaigns, closeCampaign,
-  decide, campaignReport, campaignCsv, reviewsForUser, reviewDetail, LEVELS, OVERDUE_ACTIONS,
+  decide, decideAgent, campaignReport, campaignCsv, reviewsForUser, reviewDetail, LEVELS, OVERDUE_ACTIONS,
 } from '../services/accessReviews/index.js';
 import { campaignReviews } from '../services/accessReviews/queries.js';
 
@@ -33,6 +33,15 @@ router.get('/access-reviews/reviews/:id', requireAuth, (req, res) => {
 router.post('/access-reviews/items/:id/decision', requireAuth, async (req, res) => {
   const { decision, new_role = null, note = null } = req.body || {};
   const item = await decide(getDb(), { itemId: idOf(req.params.id), user: req.user, decision, newRole: new_role, note });
+  res.json({ item });
+});
+
+// Agent credentials: Keep or Revoke. Only a dashboard session of a person
+// (decideAgent refuses API keys and agent identities; MCP keys and OAuth
+// tokens never reach this route).
+router.post('/access-reviews/agent-items/:id/decision', requireAuth, (req, res) => {
+  const { decision, note = null } = req.body || {};
+  const item = decideAgent(getDb(), { itemId: idOf(req.params.id), user: req.user, authKind: req.auth_kind || null, decision, note });
   res.json({ item });
 });
 

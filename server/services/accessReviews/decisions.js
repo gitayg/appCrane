@@ -4,6 +4,7 @@ import { logAudit } from '../../middleware/audit.js';
 import { recordEvent } from '../eventStore.js';
 import { closeCampaign } from './campaigns.js';
 import { applyAppRole } from '../appRoleChange.js';
+import { AGENT_DECISIONS, revokeCredential, recordAgentDecision, agentItemView } from './agentItems.js';
 
 export const DECISIONS = Object.freeze(['keep', 'remove', 'change']);
 export const APP_ROLES = Object.freeze(['owner', 'admin', 'user']);
@@ -103,11 +104,53 @@ export async function decide(db, { itemId, user, decision, newRole = null, note 
     userId: user.id, subjectUserId: item.user_id, summary: `Access review: ${item.role} access ${what}${review.kind === 'platform' ? ' (platform admin)' : ''}`,
     refTable: 'access_review_items', refId: item.id, data: detail });
 
-  const left = db.prepare('SELECT COUNT(*) AS n FROM access_review_items WHERE review_id = ? AND decision IS NULL').get(review.id).n;
-  if (!left) {
-    db.prepare("UPDATE access_reviews SET status = 'completed', completed_at = datetime('now') WHERE id = ?").run(review.id);
-    const open = db.prepare("SELECT COUNT(*) AS n FROM access_reviews WHERE campaign_id = ? AND status = 'pending'").get(campaign.id).n;
-    if (!open) closeCampaign(db, campaign.id, { userId: user.id, reason: 'complete' });
-  }
+  completeIfDone(db, review, campaign, user.id);
   return db.prepare('SELECT * FROM access_review_items WHERE id = ?').get(item.id);
+}
+
+/** Items of a review still waiting for a decision: people's access and agent credentials. */
+export function undecidedCount(db, reviewId) {
+  return db.prepare('SELECT COUNT(*) AS n FROM access_review_items WHERE review_id = ? AND decision IS NULL').get(reviewId).n
+    + db.prepare('SELECT COUNT(*) AS n FROM access_review_agent_items WHERE review_id = ? AND decision IS NULL').get(reviewId).n;
+}
+
+/** Mark a review completed once nothing in it is left, and close the campaign once no review is pending. */
+function completeIfDone(db, review, campaign, userId) {
+  if (undecidedCount(db, review.id)) return;
+  db.prepare("UPDATE access_reviews SET status = 'completed', completed_at = datetime('now') WHERE id = ?").run(review.id);
+  const open = db.prepare("SELECT COUNT(*) AS n FROM access_reviews WHERE campaign_id = ? AND status = 'pending'").get(campaign.id).n;
+  if (!open) closeCampaign(db, campaign.id, { userId, reason: 'complete' });
+}
+
+export const HUMAN_SESSION_MESSAGE = 'Agent credentials are reviewed by a person signed in to the dashboard, not with an API key, MCP key, OAuth token or agent.';
+
+/**
+ * Keep or Revoke one agent credential. The reviewer rules are the people
+ * review's (canDecide), plus: only a dashboard session of a human account may
+ * decide, so no agent ever reviews an agent credential. Your own credential
+ * you may revoke, and keep only when no other reviewer can decide on it.
+ * Revoke goes through the credential's own revoke path (agentItems.js) and is
+ * applied at once; nothing is deleted.
+ */
+export function decideAgent(db, { itemId, user, authKind, decision, note = null }) {
+  const row = db.prepare('SELECT * FROM access_review_agent_items WHERE id = ?').get(itemId);
+  const review = row && db.prepare('SELECT * FROM access_reviews WHERE id = ?').get(row.review_id);
+  if (!row || !review || !canView(db, user, review)) throw new AppError('Review item not found', 404, 'NOT_FOUND');
+  if (authKind !== 'session' || user.kind === 'agent') throw new AppError(HUMAN_SESSION_MESSAGE, 403, 'SESSION_REQUIRED');
+  if (!canDecide(db, user, review)) throw new AppError('Only the reviewers of this review can decide on it', 403, 'FORBIDDEN');
+  const campaign = db.prepare('SELECT * FROM access_review_campaigns WHERE id = ?').get(review.campaign_id);
+  if (campaign.status !== 'open') throw new AppError('This campaign is closed', 409, 'CAMPAIGN_CLOSED');
+  if (row.decision) throw new AppError('This credential was already reviewed', 409, 'ALREADY_DECIDED');
+  if (!AGENT_DECISIONS.includes(decision)) throw new AppError('decision must be keep or revoke', 400, 'VALIDATION');
+  if (row.owner_user_id === user.id && decision === 'keep' && otherDeciders(db, review, user.id)) {
+    throw new AppError('Another reviewer must decide on keeping your own credential', 403, 'SELF_REVIEW');
+  }
+  const cleanNote = note == null ? null : String(note).slice(0, 500);
+  const ctx = { campaign_id: campaign.id, review_id: review.id, agent_item_id: row.id };
+  const result = decision === 'revoke' ? revokeCredential(db, row, user.id, ctx) : null;
+  db.prepare(`UPDATE access_review_agent_items SET decision = ?, revoke_result = ?, note = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?`)
+    .run(decision, result, cleanNote, user.id, row.id);
+  recordAgentDecision({ user, review, campaign, item: row, decision, result });
+  completeIfDone(db, review, campaign, user.id);
+  return agentItemView(db.prepare('SELECT * FROM access_review_agent_items WHERE id = ?').get(row.id));
 }

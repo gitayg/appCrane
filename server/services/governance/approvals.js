@@ -66,7 +66,7 @@ function accessReviews(db, nowMs) {
   const overdue = campaigns.filter((c) => fromSql(c.due_at) < nowMs).length;
   const items = campaigns.slice(0, ITEMS).map((c) => ({
     id: c.id, app: null, title: `Access review: ${c.name}`,
-    detail: `${c.reviews_completed} of ${c.reviews} reviews done, ${c.decided} of ${c.items} people decided`,
+    detail: `${c.reviews_completed} of ${c.reviews} reviews done, ${c.decided} of ${c.items} people decided${c.agent_items ? `, ${c.agent_decided} of ${c.agent_items} agent credentials` : ''}`,
     requested_by: null, created_at: isoOf(c.started_at), age_days: ageDays(c.started_at, nowMs),
     due_at: isoOf(c.due_at), overdue: fromSql(c.due_at) < nowMs,
     link: campaignPath(c.id),

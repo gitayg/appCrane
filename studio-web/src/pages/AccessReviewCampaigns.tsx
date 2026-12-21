@@ -46,6 +46,7 @@ function CampaignDetail({ id }: { id: number }) {
       <p className="settings-hint">
         {c.status === 'open' ? 'Open' : `Closed ${day(c.closed_at)}`} | started {day(c.started_at)} | due {day(c.due_at)} | grace until {day(c.grace_until)}
         {' | '}{c.decided} of {c.items} reviewed, {c.removed} removed, {c.changed} changed
+        {c.agent_items > 0 && <>{' | '}agent credentials: {c.agent_decided} of {c.agent_items} reviewed, {c.agent_revoked} revoked</>}
       </p>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
         <Exports id={c.id} />
@@ -103,7 +104,7 @@ export function AccessReviewCampaigns() {
                   <td style={{ padding: 6 }}><Link to={`/access-reviews/campaigns/${c.id}`}>{c.name}</Link></td>
                   <td style={{ padding: 6 }}>{c.status}{c.escalated_at && c.status === 'open' ? ' (overdue)' : ''}</td>
                   <td style={{ padding: 6 }}>{day(c.due_at)}</td>
-                  <td style={{ padding: 6 }}>{c.decided} / {c.items}</td>
+                  <td style={{ padding: 6 }}>{c.decided} / {c.items}{c.agent_items > 0 && <span style={{ color: 'var(--dim)' }}> + agents {c.agent_decided} / {c.agent_items}</span>}</td>
                   <td style={{ padding: 6 }}><Exports id={c.id} /></td>
                 </tr>
               ))}
