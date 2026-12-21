@@ -9,10 +9,11 @@
 // container, never held by a person), coder per-turn keys (one turn, at most
 // 3 hours) and OAuth tokens (1 hour access, 30 day refresh, already expiring).
 //
-// The sweep moves an expired user key's hash out of api_key_hash, so every
-// route that looks a user up by api_key_hash directly (not only requireAuth)
-// stops accepting it. requireAuth checks expiry inline, so through it an
-// expired key is refused the moment it expires; elsewhere within one sweep.
+// The sweep moves an expired user key's hash out of api_key_hash, so no
+// lookup by api_key_hash matches it any more. Until then the date is checked
+// inline: requireAuth and every route with its own api_key_hash lookup (through
+// assertUserKeyIngress) call userKeyUse.expiredUserKeyError, so an expired key
+// is refused the moment it expires (test/api-key-expiry-direct-lookups.test.js).
 
 import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';

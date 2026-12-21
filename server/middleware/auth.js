@@ -8,10 +8,10 @@ import { lookupAccessToken } from '../services/oauthStore.js';
 import { ACCESS_PREFIX, canonicalResource, mcpResourceOf } from '../services/oauthPolicy.js';
 import { effectiveScopes, applyCredentialScopes, namesScope } from '../services/mcpBlueprints.js';
 import { SCOPE, expandScopes, parseScopeString, launcherAllowed, launcherOnly } from '../services/mcpScopes.js';
-import { auditExpiredUse, expiredMessage, expireUserKey, isPast } from '../services/apiKeyExpiry.js';
+import { auditExpiredUse, expiredMessage, isPast } from '../services/apiKeyExpiry.js';
 import { touchSession } from '../services/sessionPolicy.js';
 import { userKeyIngressError } from '../utils/ingress.js';
-import { recordUserKeyUse } from '../services/userKeyUse.js';
+import { expiredUserKeyError, recordUserKeyUse } from '../services/userKeyUse.js';
 import { auditLogin } from './audit.js';
 import { networkOf } from '../services/signinRisk/stuffing.js';
 import { observeAuthRefusal } from '../services/mcpBehaviour/index.js';
@@ -158,12 +158,8 @@ export function requireAuth(req, res, next) {
       return refuse(req, next, new AppError('Invalid API key', 401, 'UNAUTHORIZED'), unknownKeyAudit(db, apiKey, userKeyHash, mcpRow));
     }
     if (!user.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { userId: user.id, method: 'api_key', reason: 'deactivated' });
-    if (user.api_key_expires_at && isPast(user.api_key_expires_at)) {
-      try { expireUserKey(db, user.id); } catch (_) {}
-      auditExpiredUse(user.id, 'user', user.id, user.api_key_expires_at, req.ip);
-      return refuse(req, next, new AppError(expiredMessage(user.api_key_expires_at), 401, 'API_KEY_EXPIRED'),
-        { userId: user.id, method: 'api_key', reason: 'expired' });
-    }
+    const expired = expiredUserKeyError(db, user.id, user.api_key_expires_at, req.ip);
+    if (expired) return refuse(req, next, expired, { userId: user.id, method: 'api_key', reason: 'expired' });
     // APPCRANE_PRIVATE_API_PORT: a personal key is refused on the public port
     // (utils/ingress.js). Ahead of the last-used stamp: a refusal is not a use.
     const ingressErr = userKeyIngressError(req, user.id, req.baseUrl === '/git' ? 'git' : 'rest');

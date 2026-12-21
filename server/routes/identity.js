@@ -486,7 +486,8 @@ router.get('/verify', (req, res) => {
   // Resolve to a session-like row { user_id, name, email, username,
   // avatar_url, phone, year_of_birth, crane_role, user_active,
   // app_id, expires_at }. Two paths:
-  //   (1) X-API-Key  → users.api_key_hash (no expiry, no app_id)
+  //   (1) X-API-Key  → users.api_key_hash (no app_id; the key's own expiry
+  //       is checked by assertUserKeyIngress)
   //   (2) Bearer / cc_token → identity_sessions
   let session = null;
   if (apiKey && apiKey.startsWith('dhk_uak_')) {

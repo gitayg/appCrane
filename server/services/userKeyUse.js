@@ -14,17 +14,27 @@ export function recordUserKeyUse(userId, db = getDb()) {
 }
 
 /**
+ * The expiry check on a matched personal key, shared by requireAuth and
+ * assertUserKeyUsable: null while the key is in date; once past
+ * api_key_expires_at it moves the key aside now (not at the next sweep,
+ * SWEEP_MS), writes the throttled audit row and returns the 401 to refuse with.
+ */
+export function expiredUserKeyError(db, userId, expiresAt, ip) {
+  if (!expiresAt || !isPast(expiresAt)) return null;
+  try { expireUserKey(db, userId); } catch (_) {}
+  auditExpiredUse(userId, 'user', userId, expiresAt, ip);
+  return new AppError(expiredMessage(expiresAt), 401, 'API_KEY_EXPIRED');
+}
+
+/**
  * The checks requireAuth makes on a matched personal key, for the routes that
- * match one with their own lookup: a deactivated account is refused, and an
- * expired key is refused and moved aside then, not at the next expiry sweep.
+ * match one with their own lookup (through assertUserKeyIngress): a
+ * deactivated account is refused, and so is an expired key.
  */
 export function assertUserKeyUsable(req, userId, db = getDb()) {
   const u = db.prepare('SELECT active, api_key_expires_at FROM users WHERE id = ?').get(userId);
   if (!u) throw new AppError('Invalid API key', 401, 'UNAUTHORIZED');
   if (!u.active) throw new AppError('Account is deactivated', 403, 'DEACTIVATED');
-  if (u.api_key_expires_at && isPast(u.api_key_expires_at)) {
-    try { expireUserKey(db, userId); } catch (_) {}
-    auditExpiredUse(userId, 'user', userId, u.api_key_expires_at, req.ip);
-    throw new AppError(expiredMessage(u.api_key_expires_at), 401, 'API_KEY_EXPIRED');
-  }
+  const expired = expiredUserKeyError(db, userId, u.api_key_expires_at, req.ip);
+  if (expired) throw expired;
 }
