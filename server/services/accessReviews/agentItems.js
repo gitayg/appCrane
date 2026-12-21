@@ -236,8 +236,11 @@ export function revokeCredential(db, item, actorId, ctx) {
       return adminRevokeMcpKey(db, k.id, actorId, extra)?.already === false ? 'revoked' : 'already_gone';
     }
     case 'oauth_grant': {
-      const g = db.prepare('SELECT id, user_id, revoked_at FROM oauth_grants WHERE id = ?').get(item.credential_id);
-      if (!g || g.revoked_at) return 'already_gone';
+      const days = grantLifetimeDays(db);
+      const g = db.prepare(`SELECT id, user_id, revoked_at,
+          datetime(created_at, '+' || ? || ' days') > datetime('now') AS live
+          FROM oauth_grants WHERE id = ?`).get(days, item.credential_id);
+      if (!g || g.revoked_at || !g.live) return 'already_gone';
       revokeGrantAsAdmin(g.id);
       logAudit(actorId, null, 'oauth-grant-revoked-by-admin', { grant_id: g.id, user_id: g.user_id, ...extra });
       return 'revoked';
@@ -251,8 +254,10 @@ export function revokeCredential(db, item, actorId, ctx) {
       return 'revoked';
     }
     case 'api_key': {
-      const u = db.prepare('SELECT id, api_key_hash, api_key_issued_at FROM users WHERE id = ?').get(item.credential_id);
-      if (!u || !u.api_key_hash || isExpiredHash(u.api_key_hash) || fingerprint(u.api_key_hash) !== item.key_fingerprint) return 'already_gone';
+      const u = db.prepare(`SELECT id, api_key_hash, api_key_issued_at,
+          (api_key_expires_at IS NOT NULL AND datetime(api_key_expires_at) <= datetime('now')) AS expired
+          FROM users WHERE id = ?`).get(item.credential_id);
+      if (!u || !u.api_key_hash || u.expired || isExpiredHash(u.api_key_hash) || fingerprint(u.api_key_hash) !== item.key_fingerprint) return 'already_gone';
       db.transaction(() => {
         expireUserKey(db, u.id);
         db.prepare("UPDATE users SET api_key_expires_at = datetime('now') WHERE id = ?").run(u.id);

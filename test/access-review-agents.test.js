@@ -269,3 +269,19 @@ test("a deactivated owner's credential is recommended for revoke whatever its la
   assert.match(it.recommendation_reason, /deactivated/);
   db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(memberX.id);
 });
+
+test('a credential that expired by date after the campaign started is already_gone, not revoked', async () => {
+  const { revokeCredential } = await import('../server/services/accessReviews/agentItems.js');
+  // API key whose api_key_expires_at has passed but whose hash was not yet swept.
+  const carol = mkUser('carol', { apiKey: true });
+  db.prepare("UPDATE users SET api_key_expires_at = datetime('now', '-1 hour') WHERE id = ?").run(carol.id);
+  const hash = db.prepare('SELECT api_key_hash FROM users WHERE id = ?').get(carol.id).api_key_hash;
+  const fp = (await import('crypto')).createHash('sha256').update(`access-review:${hash}`).digest('hex').slice(0, 32);
+  assert.equal(revokeCredential(db, { kind: 'api_key', credential_id: carol.id, key_fingerprint: fp }, admin1.id, {}), 'already_gone');
+  assert.equal(db.prepare('SELECT api_key_hash FROM users WHERE id = ?').get(carol.id).api_key_hash, hash, 'the key is not touched');
+  // OAuth connection past its lifetime but never revoked.
+  const old = grant(carol.id);
+  db.prepare("UPDATE oauth_grants SET created_at = datetime('now', '-400 days') WHERE id = ?").run(old);
+  assert.equal(revokeCredential(db, { kind: 'oauth_grant', credential_id: old }, admin1.id, {}), 'already_gone');
+  assert.equal(db.prepare('SELECT revoked_at FROM oauth_grants WHERE id = ?').get(old).revoked_at, null);
+});
