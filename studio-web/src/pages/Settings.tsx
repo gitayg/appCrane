@@ -27,6 +27,7 @@ import { archiveFetch, confirmInstanceName } from '../components/backup/configAr
 import { EvidencePackPanel } from '../components/compliance/EvidencePackPanel'
 import { SignInPolicyCard } from '../components/mfa/SignInPolicyCard'
 import { SignInRiskPanel } from '../components/signinRisk/SignInRiskPanel'
+import { McpBehaviourAlertsPanel } from '../components/McpBehaviourAlertsPanel'
 import { OAuthAdminCard } from '../components/OAuthAdminCard'
 import { BlueprintsCard } from '../components/oauth/BlueprintsCard'
 import { ClientSourcesCard } from '../components/oauth/ClientSourcesCard'
@@ -1532,7 +1533,7 @@ export function Settings() {
     <div className="container">
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
-      {panel('security', <><ProCard /><UserAppQuotaCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
+      {panel('security', <><ProCard /><UserAppQuotaCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><McpBehaviourAlertsPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}
