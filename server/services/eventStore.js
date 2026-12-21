@@ -72,6 +72,7 @@ const WARNING_ACTIONS = new Set([
   'user-set-role', 'app-set-role', 'platform-policy-change', 'disk-quota-exceeded', 'server-restart',
   'disk-soft-limit', 'disk-hard-limit-near', 'disk-not-mounted', 'disk-layer-soft-limit', 'disk-layer-hard-limit', 'disk-layer-hard-limit-stop', 'disk-image-lost',
   'self-update-triggered', 'user-regen-key', 'user-set-password', 'view-as-start', 'oauth-client-authorized',
+  'mcp.tool_withheld',
 ]);
 const WARNING_RE = /delete|deprovision|restore|revoke|evict/;
 
@@ -81,6 +82,7 @@ export function auditKind(action) {
   if (REVEAL_ACTIONS.has(action)) return 'secret.reveal';
   if (action === 'coder.release') return 'coder.release';
   if (action.startsWith('change.')) return action;
+  if (action.startsWith('mcp.tool_')) return 'mcp.tool_review';
   if (action.startsWith('survey.')) return 'survey';
   if (action.startsWith('task-')) return 'task';
   if (action.startsWith('appstudio.')) return 'request';
@@ -108,6 +110,13 @@ function auditSummary(action, d) {
   }
   if (action === 'change.auto_approved') return `Change approved by ${d?.policy || 'policy'}: ${d?.package} ${d?.from_version} → ${d?.to_version} (${d?.advisory}), ${d?.outcome}`;
   if (action === 'change.auto_patch_sandbox_only') return `Auto-patch fixed ${d?.package || d?.runtime} ${d?.from_version} → ${d?.to_version} (${d?.advisory}) in sandbox; no live production release`;
+  if (action === 'mcp.tool_withheld') {
+    const tools = Array.isArray(d?.tools) ? d.tools : [];
+    return `MCP tool${tools.length === 1 ? '' : 's'} withheld for review${d?.env ? ` (${d.env})` : ''}: ${tools.map((t) => `${t.tool_name}${t.rules ? ` [${t.rules}]` : ` [${t.reason}]`}`).join(', ')}`;
+  }
+  if (action === 'mcp.tool_review_approved' || action === 'mcp.tool_review_rejected') {
+    return `MCP tool ${d?.tool_name} ${action.endsWith('approved') ? 'approved' : 'rejected'} after review${d?.env ? ` (${d.env})` : ''}`;
+  }
   if (action === 'change.auto_patch_fallback') return `Auto-patch handed back to a person: ${d?.package} (${d?.advisory})`;
   return `Audit: ${action.replace(/[-_.]+/g, ' ')}`;
 }

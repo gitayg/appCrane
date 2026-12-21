@@ -1270,6 +1270,7 @@ app.use('/api', noticesRoutes);          // /api/notices, /api/apps/:slug/notice
 app.use('/api/apps', appsRoutes);
 app.use('/api/apps', deployRoutes);     // /api/apps/:slug/deploy/:env
 app.use('/api/apps', (await import('./routes/productionApproval.js')).default); // /api/apps/:slug/production-approval, /promotion-requests/:id/*
+app.use('/api/apps', (await import('./routes/appMcpToolReviews.js')).default); // /api/apps/:slug/mcp-tool-reviews, /:id/approve|reject
 app.use('/api/apps', envVarsRoutes);     // /api/apps/:slug/env/:env
 app.use('/api/apps', (await import('./routes/appSecretConnections.js')).default); // /api/apps/:slug/secret-connections
 app.use('/api/apps', (await import('./routes/appChatDestinations.js')).default); // /api/apps/:slug/chat-destinations (Slack / Teams)
