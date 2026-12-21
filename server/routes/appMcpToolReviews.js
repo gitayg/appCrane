@@ -9,7 +9,8 @@ import { reviewsForApp, approveReview, rejectReview } from '../services/appMcp/t
 // Withheld MCP tools of a hosted app (services/appMcp/toolPins.js).
 //
 //   GET  /api/apps/:slug/mcp-tool-reviews              open reviews and the last decided ones (any app member)
-//   POST /api/apps/:slug/mcp-tool-reviews/:id/approve  { note? } pins the definition; the tool is served again
+//   POST /api/apps/:slug/mcp-tool-reviews/:id/approve  { note?, def_hash? } pins the definition; the tool is served again
+//        (def_hash: the definition the owner read; refused with 409 if the review shows another one now)
 //   POST /api/apps/:slug/mcp-tool-reviews/:id/reject   { note? } the tool stays withheld
 //
 // A decision is made by a person: the app's owner or a platform admin, from a
@@ -44,7 +45,8 @@ router.get('/:slug/mcp-tool-reviews', requireAppAccess, (req, res) => {
 
 router.post('/:slug/mcp-tool-reviews/:id/approve', requireAppAccess, requireOwnerSession, requireStepUp('approve_mcp_tool'), (req, res) => {
   const db = getDb();
-  const r = approveReview(db, { app: req.appRow, user: req.user, id: req.params.id, note: req.body?.note });
+  const defHash = typeof req.body?.def_hash === 'string' ? req.body.def_hash : null;
+  const r = approveReview(db, { app: req.appRow, user: req.user, id: req.params.id, note: req.body?.note, defHash });
   res.json({ message: `Approved: agents can use ${r.tool_name} on ${r.env} again.`, ...view(db, req) });
 });
 

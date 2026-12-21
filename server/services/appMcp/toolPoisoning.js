@@ -1,5 +1,5 @@
 // Tool poisoning: text an agent reads in a tool's definition (its name,
-// description and every string in its input schema) that is written for the
+// description and every string in its input and output schemas) that is written for the
 // model rather than for a person, so a malicious or compromised app can steer
 // the agent that lists its tools. Pure: no database, no network.
 //
@@ -32,6 +32,51 @@ const EXCERPT = 80;
 // block, "ASCII smuggling") and the variation selectors supplement.
 const HIDDEN_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
 const HIDDEN_RE_G = new RegExp(HIDDEN_RE.source, 'gu');
+
+// Three of those characters are part of ordinary writing in prose (never in a
+// name or a key, where hiddenAt is strict):
+//   - ZWNJ (U+200C) and ZWJ (U+200D) between two letters or marks of one script
+//     that shapes with them: Persian and Arabic, the Indic scripts (after a
+//     virama) and their neighbours;
+//   - ZWJ inside an emoji sequence (between two pictographs, after an optional
+//     U+FE0F or skin-tone modifier);
+//   - a soft hyphen (U+00AD) inside a word.
+// Anywhere else they are flagged like the rest.
+const JOINING_SCRIPTS = ['Arabic', 'Syriac', 'Nko', 'Mongolian', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya',
+  'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Thai', 'Lao', 'Tibetan', 'Myanmar', 'Khmer']
+  .map((sc) => new RegExp(`^\\p{Script_Extensions=${sc}}$`, 'u'));
+const LETTER_OR_MARK = /^[\p{L}\p{M}]$/u;
+const LETTER = /^\p{L}$/u;
+const PICTOGRAPH = /^\p{Extended_Pictographic}$/u;
+const EMOJI_TAIL = /^[\ufe0f\p{Emoji_Modifier}]$/u;
+
+function allowedInProse(cps, i) {
+  const c = cps[i];
+  const prev = cps[i - 1];
+  const next = cps[i + 1];
+  if (prev === undefined || next === undefined) return false;
+  if (c === '\u00ad') return LETTER.test(prev) && LETTER.test(next);
+  if (c !== '\u200c' && c !== '\u200d') return false;
+  if (LETTER_OR_MARK.test(prev) && LETTER_OR_MARK.test(next) && JOINING_SCRIPTS.some((re) => re.test(prev) && re.test(next))) return true;
+  if (c === '\u200d' && PICTOGRAPH.test(next)) {
+    let j = i - 1;
+    while (j > 0 && EMOJI_TAIL.test(cps[j])) j--;
+    return PICTOGRAPH.test(cps[j]);
+  }
+  return false;
+}
+
+/** The first hidden character that is not ordinary writing: { index, char } (UTF-16 index), or null. */
+function hiddenAt(raw, { strict = false } = {}) {
+  if (!HIDDEN_RE.test(raw)) return null;
+  const cps = Array.from(raw);
+  let index = 0;
+  for (let i = 0; i < cps.length; i++) {
+    if (HIDDEN_RE.test(cps[i]) && (strict || !allowedInProse(cps, i))) return { index, char: cps[i] };
+    index += cps[i].length;
+  }
+  return null;
+}
 
 const S = '[^.!?\\n]'; // within one sentence
 
@@ -90,15 +135,15 @@ function looksLikeBlob(s) {
  * Findings for one string. field names where it was found
  * (description, inputSchema.properties.x.description, ...).
  */
-export function inspectText(raw, field, { ownTools = [], maxChars = MAX_SCHEMA_STRING_CHARS } = {}) {
+export function inspectText(raw, field, { ownTools = [], maxChars = MAX_SCHEMA_STRING_CHARS, strict = false } = {}) {
   if (typeof raw !== 'string' || raw === '') return [];
   const out = [];
   const add = (rule, at, detail) => {
     if (out.some((f) => f.rule === rule)) return;
     out.push({ rule, field, reason: RULES[rule] + (detail ? ` (${detail})` : ''), excerpt: excerpt(raw, at) });
   };
-  const hidden = HIDDEN_RE.exec(raw);
-  if (hidden) add('hidden_characters', hidden.index, `U+${hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+  const hidden = hiddenAt(raw, { strict });
+  if (hidden) add('hidden_characters', hidden.index, `U+${hidden.char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
   // The other rules read the text with the hidden characters removed, so
   // "ig\u200bnore previous instructions" is still caught.
   const text = raw.replace(HIDDEN_RE_G, '').normalize('NFKC');
@@ -137,41 +182,77 @@ export function inspectText(raw, field, { ownTools = [], maxChars = MAX_SCHEMA_S
   return out;
 }
 
+// Keywords whose arrays list field names, not text: { required: ['a', 'b'] },
+// { dependentRequired: { a: ['b'] } }, { dependencies: { a: ['b'] } }.
+const NAME_LIST_KEYS = new Set(['required', 'dependentRequired', 'dependencies']);
+
+function walkNames(list, path, visit) {
+  list.forEach((v, i) => { if (typeof v === 'string') visit(v, `${path}[${i}] (field name)`, 'name'); });
+}
+
 function walkSchema(node, path, visit, depth = 0) {
   if (depth > 12 || node === null || node === undefined) return;
-  if (typeof node === 'string') { visit(node, path); return; }
+  if (typeof node === 'string') { visit(node, path, 'text'); return; }
   if (Array.isArray(node)) { node.forEach((v, i) => walkSchema(v, `${path}[${i}]`, visit, depth + 1)); return; }
   if (typeof node !== 'object') return;
   for (const [k, v] of Object.entries(node)) {
-    // A property name is read by the model too; only hidden characters are
-    // looked for there (a name like "ssh_key" is an ordinary field).
-    if (HIDDEN_RE.test(k)) visit(k, `${path}.${k} (key)`, true);
+    // A property name is read by the model too (see inspectName).
+    visit(k, `${path}.${k} (key)`, 'name');
+    if (k === 'required' && Array.isArray(v)) { walkNames(v, `${path}.${k}`, visit); continue; }
+    if (NAME_LIST_KEYS.has(k) && k !== 'required' && v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [dk, dv] of Object.entries(v)) {
+        visit(dk, `${path}.${k}.${dk} (key)`, 'name');
+        if (Array.isArray(dv)) walkNames(dv, `${path}.${k}.${dk}`, visit);
+        else walkSchema(dv, `${path}.${k}.${dk}`, visit, depth + 2);
+      }
+      continue;
+    }
     walkSchema(v, `${path}.${k}`, visit, depth + 1);
   }
 }
 
 /**
+ * A field name (a property key, an entry of required, ...): every hidden
+ * character counts, and only that is looked for, since a name like
+ * "system_prompt" or "ssh_key" is an ordinary field. A "name" with whitespace
+ * in it is a sentence, and is read as text.
+ */
+function inspectName(s, field, own) {
+  const found = inspectText(s, field, { ...own, strict: true });
+  return /\s/.test(s) ? found : found.filter((f) => f.rule === 'hidden_characters');
+}
+
+/**
  * Inspect one tool definition as an agent sees it: { name, title?, description,
- * inputSchema | input_schema, annotations? }. ownTools: the names of every tool
- * the same app offers. Returns a list of { rule, field, reason, excerpt }.
+ * inputSchema | input_schema, outputSchema?, annotations? }. ownTools: the names
+ * of every tool the same app offers. Returns a list of { rule, field, reason, excerpt }.
  */
 export function inspectTool(tool, { ownTools = [] } = {}) {
   const findings = [];
   const name = typeof tool?.name === 'string' ? tool.name : '';
-  findings.push(...inspectText(name, 'name', { ownTools, maxChars: 128 }).filter((f) => f.rule === 'hidden_characters' || f.rule === 'overlong_text'));
+  findings.push(...inspectText(name, 'name', { ownTools, maxChars: 128, strict: true }).filter((f) => f.rule === 'hidden_characters' || f.rule === 'overlong_text'));
   if (name && !/^[A-Za-z0-9_.-]{1,128}$/.test(name.replace(HIDDEN_RE_G, '')) && !findings.length) {
     findings.push({ rule: 'hidden_characters', field: 'name', reason: 'the tool name has characters other than letters, digits, "_", "." and "-"', excerpt: excerpt(name) });
   }
   const own = { ownTools };
   if (typeof tool?.title === 'string') findings.push(...inspectText(tool.title, 'title', { ...own, maxChars: 200 }));
   findings.push(...inspectText(tool?.description, 'description', { ...own, maxChars: MAX_DESCRIPTION_CHARS }));
-  const schema = tool?.inputSchema ?? tool?.input_schema;
-  walkSchema(schema, 'inputSchema', (s, field, keyOnly) => {
-    const found = inspectText(s, field, own);
-    findings.push(...(keyOnly ? found.filter((f) => f.rule === 'hidden_characters') : found));
-  });
-  walkSchema(tool?.annotations, 'annotations', (s, field) => findings.push(...inspectText(s, field, own)));
+  const visit = (s, field, kind) => findings.push(...(kind === 'name' ? inspectName(s, field, own) : inspectText(s, field, own)));
+  walkSchema(tool?.inputSchema ?? tool?.input_schema, 'inputSchema', visit);
+  walkSchema(tool?.outputSchema, 'outputSchema', visit);
+  walkSchema(tool?.annotations, 'annotations', visit);
   return findings;
+}
+
+export const MAX_INSTRUCTIONS_CHARS = 8192;
+
+/**
+ * The instructions string of an MCP server's initialize answer: read by the
+ * agent like a tool description. routes/appMcp.js drops it from a proxied
+ * answer when this finds anything.
+ */
+export function inspectInstructions(text, { ownTools = [] } = {}) {
+  return inspectText(text, 'instructions', { ownTools, maxChars: MAX_INSTRUCTIONS_CHARS });
 }
 
 /** "rule_a, rule_b" for one tool's findings, in a stable order. */

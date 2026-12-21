@@ -14,7 +14,7 @@ type EnvName = 'production' | 'sandbox'
 interface Tool { name: string; description: string; method: string; path: string; roles: string[]; readOnly: boolean; allowed: boolean; withheld?: { reason: string; review_id: number } | null }
 interface Finding { rule: string; field: string; reason: string; excerpt: string }
 interface Review {
-  id: number; env: EnvName; tool: string; mode: 'tools' | 'proxy'; reason: 'findings' | 'changed' | 'changed_findings'
+  id: number; env: EnvName; tool: string; mode: 'tools' | 'proxy'; reason: 'findings' | 'changed' | 'changed_findings'; def_hash: string
   status: 'pending' | 'approved' | 'rejected' | 'superseded'; findings: Finding[]
   definition: unknown; previous: unknown | null; created_at: string; decided_at: string | null; decided_by: string | null; note: string | null
 }
@@ -130,7 +130,7 @@ export function AppMcpCard({ slug, env, reload, onMsg }: Props) {
     if (d === 'approve' && !window.confirm(`Serve ${r.tool} to agents with this definition? Read the findings and the definition first.`)) return
     setBusy(true)
     try {
-      const out = await adminApi.post<ReviewResp & { message: string }>(`/api/apps/${encodeURIComponent(slug)}/mcp-tool-reviews/${r.id}/${d}`, {})
+      const out = await adminApi.post<ReviewResp & { message: string }>(`/api/apps/${encodeURIComponent(slug)}/mcp-tool-reviews/${r.id}/${d}`, d === 'approve' ? { def_hash: r.def_hash } : {})
       setReviews(out)
       onMsg({ text: out.message, ok: true })
       void load()

@@ -17,7 +17,9 @@ import { translate, placeholderPath, ToolArgsError } from '../services/appMcp/tr
 import { identityHeadersFor } from '../services/appMcp/identityHeaders.js';
 import { callApp, takeCall, LIMITS, UpstreamError } from '../services/appMcp/upstream.js';
 import { recordToolCall } from '../services/appMcp/record.js';
-import { evaluateTools, proxiedToolRefusal, withheldMessage } from '../services/appMcp/toolPins.js';
+import { evaluateTools, proxiedToolRefusal, withheldMessage, knownToolNames } from '../services/appMcp/toolPins.js';
+import { inspectInstructions, ruleList } from '../services/appMcp/toolPoisoning.js';
+import { logAudit } from '../middleware/audit.js';
 import { effectiveScopes, applyCredentialScopes } from '../services/mcpBlueprints.js';
 import { SCOPE } from '../services/mcpScopes.js';
 
@@ -330,15 +332,18 @@ async function proxyToApp(req, res, ctx) {
   const { app, env, user, decl } = ctx;
   const body = req.body;
   const isCall = body.method === 'tools/call';
-  const toolName = isCall && typeof body.params?.name === 'string' ? body.params.name.slice(0, 64) : null;
+  // The refusal check reads the exact name that is forwarded; only the
+  // recorded copy is shortened.
+  const toolName = isCall ? body.params?.name : null;
+  const logName = typeof toolName === 'string' ? toolName.slice(0, 64) : null;
   const rec = (outcome, extra = {}) => isCall && recordToolCall({
-    user, app, env, tool: toolName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
+    user, app, env, tool: logName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
     via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
   });
   const held = isCall ? proxiedToolRefusal(ctx.db, app.id, env, toolName) : null;
   if (held) {
     rec('withheld');
-    return res.json(rpcError(body.id, -32000, withheldMessage(toolName, held)));
+    return res.json(rpcError(body.id, -32000, withheldMessage(logName ?? '(none)', held)));
   }
   if (isCall && ctx.readOnly) {
     rec('refused_read_only');
@@ -388,6 +393,21 @@ async function proxyToApp(req, res, ctx) {
     // with no name is dropped (an agent could not call it anyway).
     const { withheld } = evaluateTools(ctx.db, app, env, msg.result.tools, 'proxy');
     msg.result.tools = msg.result.tools.filter((tl) => tl && typeof tl.name === 'string' && !withheld.has(tl.name));
+  }
+  if (body.method === 'initialize' && msg.result && typeof msg.result.instructions === 'string') {
+    // The server instructions are read by the agent like a tool description;
+    // with a finding they are dropped (initialize itself still succeeds).
+    const findings = inspectInstructions(msg.result.instructions, { ownTools: knownToolNames(ctx.db, app.id, env) });
+    if (findings.length) {
+      msg.result.instructions = '';
+      try {
+        logAudit(null, app.id, 'mcp.tool_instructions_stripped', {
+          env, rules: ruleList(findings), findings: findings.slice(0, 5).map((f) => ({ rule: f.rule, excerpt: f.excerpt })),
+        }, 'system');
+      } catch (e) {
+        log.warn(`[app-mcp] instructions audit failed: ${e.message}`);
+      }
+    }
   }
   return res.json(msg);
 }

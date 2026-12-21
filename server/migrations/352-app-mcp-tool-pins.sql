@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS app_mcp_tool_pins (
 
 -- One review per definition that was withheld: it has findings, or it changed
 -- since the last accepted definition (production). A newer definition of the
--- same tool supersedes a pending one.
+-- same tool supersedes a pending one, and so does accepting the tool's current
+-- definition; a clean changed definition may update the tool's open clean
+-- review in place (def_hash and definition_json then name the latest one).
 CREATE TABLE IF NOT EXISTS app_mcp_tool_reviews (
   id                  INTEGER PRIMARY KEY AUTOINCREMENT,
   app_id              INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
@@ -54,6 +56,17 @@ CREATE TABLE IF NOT EXISTS app_mcp_tool_state (
   withheld   INTEGER NOT NULL DEFAULT 0,
   review_id  INTEGER REFERENCES app_mcp_tool_reviews(id) ON DELETE SET NULL,
   seen_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%SZ', 'now')),
+  PRIMARY KEY (app_id, env, tool_name)
+);
+
+-- When the owners were last mailed about a tool: at most one review mail per
+-- app, environment and tool a day, however often an app that serves its own
+-- tools changes a definition.
+CREATE TABLE IF NOT EXISTS app_mcp_tool_mail (
+  app_id     INTEGER NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+  env        TEXT NOT NULL CHECK (env IN ('production', 'sandbox')),
+  tool_name  TEXT NOT NULL,
+  mailed_at  TEXT NOT NULL,
   PRIMARY KEY (app_id, env, tool_name)
 );
 

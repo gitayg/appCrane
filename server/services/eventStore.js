@@ -72,7 +72,7 @@ const WARNING_ACTIONS = new Set([
   'user-set-role', 'app-set-role', 'platform-policy-change', 'disk-quota-exceeded', 'server-restart',
   'disk-soft-limit', 'disk-hard-limit-near', 'disk-not-mounted', 'disk-layer-soft-limit', 'disk-layer-hard-limit', 'disk-layer-hard-limit-stop', 'disk-image-lost',
   'self-update-triggered', 'user-regen-key', 'user-set-password', 'view-as-start', 'oauth-client-authorized',
-  'mcp.tool_withheld',
+  'mcp.tool_withheld', 'mcp.tool_instructions_stripped',
 ]);
 const WARNING_RE = /delete|deprovision|restore|revoke|evict/;
 
@@ -113,6 +113,9 @@ function auditSummary(action, d) {
   if (action === 'mcp.tool_withheld') {
     const tools = Array.isArray(d?.tools) ? d.tools : [];
     return `MCP tool${tools.length === 1 ? '' : 's'} withheld for review${d?.env ? ` (${d.env})` : ''}: ${tools.map((t) => `${t.tool_name}${t.rules ? ` [${t.rules}]` : ` [${t.reason}]`}`).join(', ')}`;
+  }
+  if (action === 'mcp.tool_instructions_stripped') {
+    return `MCP server instructions dropped from an initialize answer${d?.env ? ` (${d.env})` : ''}: flagged [${d?.rules || ''}]`;
   }
   if (action === 'mcp.tool_review_approved' || action === 'mcp.tool_review_rejected') {
     return `MCP tool ${d?.tool_name} ${action.endsWith('approved') ? 'approved' : 'rejected'} after review${d?.env ? ` (${d.env})` : ''}`;

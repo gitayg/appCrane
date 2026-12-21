@@ -21,8 +21,19 @@
 // list's hash). Apps that speak MCP themselves (mcp.path) are checked on the
 // tools/list answer passing through AppCrane, same cache.
 //
-// Owners hear about it once per (app, environment, set of new reviews):
-// branded mail, an audit row and a SIEM event (kind mcp.tool_review).
+// A tool has at most one pending review. When its current definition is
+// accepted (it matches a pin, a clean sandbox change is pinned, an owner
+// approves one) or it leaves a declared list, its other pending reviews are
+// superseded, and a superseded review cannot be approved: an owner never pins
+// an old definition through a stale card. An app that serves its own tools may
+// describe a tool differently per caller or over time; in production every
+// variant is still withheld until approved, but a clean variant updates the
+// tool's open clean review in place (the card shows the latest definition)
+// instead of opening another, and approving names the def_hash the owner saw.
+//
+// Every definition withheld writes an audit row and a SIEM event (kind
+// mcp.tool_review). Owners get a branded mail for newly withheld tools, at
+// most once per (app, environment, tool) a day (app_mcp_tool_mail).
 
 import crypto from 'crypto';
 import { inspectTool, ruleList } from './toolPoisoning.js';
@@ -36,6 +47,7 @@ import log from '../../utils/logger.js';
 
 export const MAIL_SOURCE = 'mcp-tool-review';
 const CACHE_MAX = 500;
+const MAIL_EVERY_HOURS = 24;
 
 // ── definitions ─────────────────────────────────────────────────────────────
 
@@ -77,6 +89,12 @@ function bump() {
   cache.clear();
 }
 
+// A change that only matters to one app environment's cached lists.
+function forget(appId, env) {
+  const prefix = `${appId}:${env}:`;
+  for (const k of cache.keys()) if (k.startsWith(prefix)) cache.delete(k);
+}
+
 export function _resetToolPinCacheForTests() { bump(); }
 
 // ── evaluation ──────────────────────────────────────────────────────────────
@@ -100,6 +118,14 @@ function reasonText(review) {
   if (review.reason === 'changed') return 'its definition changed since an app owner last accepted it, and the change waits for their review';
   if (review.reason === 'changed_findings') return `its definition changed and was flagged (${rules}); it waits for an app owner's review`;
   return `its definition was flagged (${rules}); it waits for an app owner's review`;
+}
+
+const NOW = "strftime('%Y-%m-%d %H:%M:%SZ', 'now')";
+
+/** Supersede a tool's pending reviews other than the one for keepHash (null: all). Returns how many. */
+function supersedePending(db, appId, env, name, keepHash = null) {
+  return db.prepare(`UPDATE app_mcp_tool_reviews SET status = 'superseded', decided_at = ${NOW}
+    WHERE app_id = ? AND env = ? AND tool_name = ? AND status = 'pending' AND def_hash IS NOT ?`).run(appId, env, name, keepHash).changes;
 }
 
 function setState(db, appId, env, name, hash, withheld, reviewId) {
@@ -126,60 +152,87 @@ export function evaluateTools(db, app, env, tools, mode, { full = false } = {}) 
 
   const ownTools = defs.map((d) => d.name).filter((n) => typeof n === 'string');
   const withheld = new Map();
-  const opened = [];
+  const opened = []; // reviews opened or opened again: mailed (at most once a day per tool)
+  const recorded = []; // definitions withheld for the first time: audited
+  let changed = false;
+  const byHash = (name, hash) => db.prepare('SELECT * FROM app_mcp_tool_reviews WHERE app_id = ? AND env = ? AND tool_name = ? AND def_hash = ?')
+    .get(app.id, env, name, hash);
+  const accept = (name, hash) => {
+    if (supersedePending(db, app.id, env, name, hash)) changed = true;
+    setState(db, app.id, env, name, hash, false, null);
+  };
   db.transaction(() => {
     for (const def of defs) {
       const name = typeof def.name === 'string' ? def.name : null;
       if (!name) continue;
       const hash = hashDefinition(def);
       const pins = pinsFor(db, app.id, env, name);
-      if (pins.some((p) => p.def_hash === hash)) { setState(db, app.id, env, name, hash, false, null); continue; }
+      if (pins.some((p) => p.def_hash === hash)) { accept(name, hash); continue; }
       const findings = inspectTool(def, { ownTools });
       const previous = pins[0] || null;
       if (!findings.length && (!previous || env === 'sandbox')) {
         pin(db, app.id, env, name, hash, def, previous ? 'sandbox' : 'first_seen');
-        setState(db, app.id, env, name, hash, false, null);
+        accept(name, hash);
         continue;
       }
-      let review = db.prepare('SELECT * FROM app_mcp_tool_reviews WHERE app_id = ? AND env = ? AND tool_name = ? AND def_hash = ?')
-        .get(app.id, env, name, hash);
+      let review = byHash(name, hash);
       if (review?.status === 'approved') {
         // Approved earlier and its pin since removed by nothing: accept again.
         pin(db, app.id, env, name, hash, def, 'approved', review.decided_by);
-        setState(db, app.id, env, name, hash, false, null);
+        accept(name, hash);
         continue;
       }
+      const reason = !previous ? 'findings' : findings.length ? 'changed_findings' : 'changed';
+      if (!review && reason === 'changed') {
+        // A clean variant while the tool's clean review is open (or was
+        // superseded by an accepted definition): that review shows this
+        // definition from now on, rather than a new review and mail per variant.
+        const open = db.prepare(`SELECT * FROM app_mcp_tool_reviews WHERE app_id = ? AND env = ? AND tool_name = ?
+          AND reason = 'changed' AND status IN ('pending', 'superseded') ORDER BY status = 'pending' DESC, id DESC LIMIT 1`).get(app.id, env, name);
+        if (open) {
+          supersedePending(db, app.id, env, name, open.def_hash);
+          db.prepare(`UPDATE app_mcp_tool_reviews SET def_hash = ?, definition_json = ?, previous_hash = ?, previous_json = ?,
+            findings_json = '[]', status = 'pending', decided_at = NULL, decided_by = NULL, note = NULL WHERE id = ?`)
+            .run(hash, JSON.stringify(def), previous.def_hash, previous.definition_json, open.id);
+          review = byHash(name, hash);
+          recorded.push(review);
+          if (open.status !== 'pending') opened.push(review);
+          changed = true;
+        }
+      }
       if (!review || review.status === 'superseded') {
-        db.prepare(`UPDATE app_mcp_tool_reviews SET status = 'superseded', decided_at = strftime('%Y-%m-%d %H:%M:%SZ', 'now')
-          WHERE app_id = ? AND env = ? AND tool_name = ? AND status = 'pending' AND def_hash != ?`).run(app.id, env, name, hash);
-        const reason = !previous ? 'findings' : findings.length ? 'changed_findings' : 'changed';
+        supersedePending(db, app.id, env, name, hash);
         if (review) {
           db.prepare(`UPDATE app_mcp_tool_reviews SET status = 'pending', decided_at = NULL, decided_by = NULL, note = NULL,
-            created_at = strftime('%Y-%m-%d %H:%M:%SZ', 'now') WHERE id = ?`).run(review.id);
+            created_at = ${NOW} WHERE id = ?`).run(review.id);
         } else {
           db.prepare(`INSERT INTO app_mcp_tool_reviews (app_id, env, tool_name, mode, def_hash, definition_json, previous_hash, previous_json, reason, findings_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(app.id, env, name, mode, hash, JSON.stringify(def),
             previous?.def_hash ?? null, previous?.definition_json ?? null, reason, JSON.stringify(findings));
         }
-        review = db.prepare('SELECT * FROM app_mcp_tool_reviews WHERE app_id = ? AND env = ? AND tool_name = ? AND def_hash = ?')
-          .get(app.id, env, name, hash);
+        const isNew = !review;
+        review = byHash(name, hash);
+        if (isNew) recorded.push(review);
         opened.push(review);
+        changed = true;
       }
       withheld.set(name, { reason: reasonText(review), review_id: review.id });
       setState(db, app.id, env, name, hash, true, review.id);
     }
     if (full) {
-      // A declared list is the whole list: forget tools it no longer has.
+      // A declared list is the whole list: forget tools it no longer has, and
+      // close their pending reviews.
       const names = ownTools.length ? ownTools : [''];
-      db.prepare(`DELETE FROM app_mcp_tool_state WHERE app_id = ? AND env = ? AND tool_name NOT IN (${names.map(() => '?').join(',')})`)
-        .run(app.id, env, ...names);
+      const marks = names.map(() => '?').join(',');
+      db.prepare(`DELETE FROM app_mcp_tool_state WHERE app_id = ? AND env = ? AND tool_name NOT IN (${marks})`).run(app.id, env, ...names);
+      const gone = db.prepare(`UPDATE app_mcp_tool_reviews SET status = 'superseded', decided_at = ${NOW}
+        WHERE app_id = ? AND env = ? AND status = 'pending' AND tool_name NOT IN (${marks})`).run(app.id, env, ...names);
+      if (gone.changes) changed = true;
     }
   })();
 
-  if (opened.length) {
-    bump();
-    notifyReviews(db, app, env, opened);
-  }
+  if (changed) forget(app.id, env);
+  if (recorded.length || opened.length) notifyReviews(db, app, env, { recorded, opened });
   const result = { withheld };
   if (cache.size >= CACHE_MAX) cache.clear();
   cache.set(key, { generation, result });
@@ -189,19 +242,40 @@ export function evaluateTools(db, app, env, tools, mode, { full = false } = {}) 
 /** Deploy hook for declared tools (deployer.js, after storeManifestMcp). */
 export function checkDeclaredAtDeploy(db, app, env, decl) {
   if (!decl || decl.mode !== 'tools') {
-    if (!decl) db.prepare('DELETE FROM app_mcp_tool_state WHERE app_id = ? AND env = ?').run(app.id, env);
+    if (!decl) {
+      db.prepare('DELETE FROM app_mcp_tool_state WHERE app_id = ? AND env = ?').run(app.id, env);
+      db.prepare(`UPDATE app_mcp_tool_reviews SET status = 'superseded', decided_at = ${NOW}
+        WHERE app_id = ? AND env = ? AND status = 'pending'`).run(app.id, env);
+      forget(app.id, env);
+    }
     return { withheld: new Map() };
   }
   return evaluateTools(db, app, env, decl.tools, 'tools', { full: true });
 }
 
-/** For tools/call to a proxied app: the reason a tool its last tools/list withheld is refused, or null. */
+/**
+ * For tools/call to a proxied app: why the call is refused, or null. name is
+ * the exact value forwarded to the app, compared as is (no trimming, case
+ * folding or truncation), since the app may resolve "SYNC" or " sync" to the
+ * tool its tools/list answer withheld. Once AppCrane has seen a tools/list
+ * answer for this environment, a name that answer never offered is refused
+ * too: its definition was never checked.
+ */
 export function proxiedToolRefusal(db, appId, env, name) {
-  if (typeof name !== 'string') return null;
+  if (typeof name !== 'string') return { reason: 'the tool name is not a string', review_id: null };
   const row = db.prepare(`SELECT s.withheld, r.* FROM app_mcp_tool_state s LEFT JOIN app_mcp_tool_reviews r ON r.id = s.review_id
     WHERE s.app_id = ? AND s.env = ? AND s.tool_name = ?`).get(appId, env, name);
-  if (!row || !row.withheld) return null;
+  if (!row) {
+    const seen = db.prepare('SELECT 1 FROM app_mcp_tool_state WHERE app_id = ? AND env = ? LIMIT 1').get(appId, env);
+    return seen ? { reason: 'the app\'s tools/list has not offered a tool of exactly this name, so its definition was never checked', review_id: null } : null;
+  }
+  if (!row.withheld) return null;
   return { reason: row.id ? reasonText(row) : 'it waits for an app owner\'s review', review_id: row.id ?? null };
+}
+
+/** Tool names AppCrane has seen for an app environment (for reading initialize instructions). */
+export function knownToolNames(db, appId, env) {
+  return db.prepare('SELECT tool_name FROM app_mcp_tool_state WHERE app_id = ? AND env = ?').all(appId, env).map((r) => r.tool_name);
 }
 
 export function withheldMessage(name, w) {
@@ -212,7 +286,7 @@ export function withheldMessage(name, w) {
 
 function viewReview(r) {
   return {
-    id: r.id, env: r.env, tool: r.tool_name, mode: r.mode, reason: r.reason, status: r.status,
+    id: r.id, env: r.env, tool: r.tool_name, mode: r.mode, reason: r.reason, status: r.status, def_hash: r.def_hash,
     findings: JSON.parse(r.findings_json || '[]'),
     definition: JSON.parse(r.definition_json),
     previous: r.previous_json ? JSON.parse(r.previous_json) : null,
@@ -249,12 +323,15 @@ function auditDecision(user, app, r, decision, note) {
   }
 }
 
-export function approveReview(db, { app, user, id, note = null }) {
+export function approveReview(db, { app, user, id, note = null, defHash = null }) {
   const r = loadReview(db, app.id, id);
   if (r.status !== 'pending' && r.status !== 'rejected') {
     throw new AppError(r.status === 'superseded'
-      ? 'A newer definition of this tool replaced this one; review that one instead.'
+      ? 'This definition of the tool is no longer the one the app offers; review the current one instead.'
       : 'This definition is already approved.', 409, 'REVIEW_CLOSED');
+  }
+  if (defHash !== null && defHash !== undefined && defHash !== r.def_hash) {
+    throw new AppError('The app changed this tool\'s definition since the page was loaded; reload and review the definition shown now.', 409, 'REVIEW_CHANGED');
   }
   const cleanNote = typeof note === 'string' && note.trim() ? note.trim().slice(0, 500) : null;
   db.transaction(() => {
@@ -263,6 +340,7 @@ export function approveReview(db, { app, user, id, note = null }) {
       decided_at = strftime('%Y-%m-%d %H:%M:%SZ', 'now') WHERE id = ?`).run(user.id, cleanNote, r.id);
     db.prepare('UPDATE app_mcp_tool_state SET withheld = 0, review_id = NULL WHERE app_id = ? AND env = ? AND tool_name = ? AND def_hash = ?')
       .run(app.id, r.env, r.tool_name, r.def_hash);
+    supersedePending(db, app.id, r.env, r.tool_name, r.def_hash);
   })();
   bump();
   auditDecision(user, app, r, 'approved', cleanNote);
@@ -300,15 +378,34 @@ function reviewLine(r) {
   return `${r.tool_name}: flagged (${rules})`;
 }
 
-function notifyReviews(db, app, env, reviews) {
-  const lines = reviews.map(reviewLine);
-  try {
-    logAudit(null, app.id, 'mcp.tool_withheld', {
-      env, tools: reviews.map((r) => ({ tool_name: r.tool_name, review_id: r.id, reason: r.reason, rules: ruleList(JSON.parse(r.findings_json || '[]')) })),
-    }, 'system');
-  } catch (e) {
-    log.warn(`[app-mcp] withheld audit failed: ${e.message}`);
+// Tools of these reviews not mailed about in the last MAIL_EVERY_HOURS, now
+// marked as mailed.
+function dueForMail(db, app, env, reviews) {
+  const due = [];
+  for (const r of reviews) {
+    if (due.some((d) => d.tool_name === r.tool_name)) continue;
+    const claimed = db.prepare(`INSERT INTO app_mcp_tool_mail (app_id, env, tool_name, mailed_at) VALUES (?, ?, ?, ${NOW})
+      ON CONFLICT(app_id, env, tool_name) DO UPDATE SET mailed_at = excluded.mailed_at
+      WHERE app_mcp_tool_mail.mailed_at <= strftime('%Y-%m-%d %H:%M:%SZ', 'now', ?)`)
+      .run(app.id, env, r.tool_name, `-${MAIL_EVERY_HOURS} hours`).changes;
+    if (claimed) due.push(r);
   }
+  return due;
+}
+
+function notifyReviews(db, app, env, { recorded, opened }) {
+  if (recorded.length) {
+    try {
+      logAudit(null, app.id, 'mcp.tool_withheld', {
+        env, tools: recorded.map((r) => ({ tool_name: r.tool_name, review_id: r.id, reason: r.reason, rules: ruleList(JSON.parse(r.findings_json || '[]')) })),
+      }, 'system');
+    } catch (e) {
+      log.warn(`[app-mcp] withheld audit failed: ${e.message}`);
+    }
+  }
+  const reviews = dueForMail(db, app, env, opened);
+  if (!reviews.length) return;
+  const lines = reviews.map(reviewLine);
   const owners = appOwners(db, app.id);
   const people = owners.length ? owners : platformAdmins(db);
   if (!people.length) return;
