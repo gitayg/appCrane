@@ -67,10 +67,17 @@ export const PROTECTED_ROUTE_KEYS = Object.freeze([
   'db_allowlist_mode',
   'owner_dormant_after_days',
   'apps_per_user_limit',
+  'mcp_alerts_enabled',
+  'mcp_alert_burst_floor',
+  'mcp_alert_burst_multiplier',
+  'mcp_alert_exfil_minutes',
+  'mcp_alert_denials_count',
+  'mcp_alert_denials_minutes',
 ]);
 
 // Recorded by AppCrane only. Readable through GET /api/settings/protected/:key.
 export const READ_ONLY_KEYS = Object.freeze([
+  'mcp_alerts_since',
   'host_gateway_repairs',
   'host_hardening_last_run',
   'host_hardening_auto_last',

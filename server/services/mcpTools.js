@@ -1,4 +1,5 @@
 import { getDb } from '../db.js';
+import { canonicalToolName } from './mcpToolAliases.js';
 import { assertVisibilityAllowed } from './platformPolicy.js';
 import { assertToolStepUp } from './stepUp.js';
 import { appUrl, isolationEnabled } from './appOrigin.js';
@@ -5698,14 +5699,7 @@ function stageifySchema(schema) {
   return { ...schema, properties, required };
 }
 
-// Old tool names kept working after the v2.11.0 rename so existing agents and
-// saved scripts don't break — accepted on call, no longer advertised.
-const TOOL_NAME_ALIASES = {
-  appcrane_set_env:       'appcrane_set_secret',
-  appcrane_get_env:       'appcrane_get_secret',
-  appcrane_set_data_blob: 'appcrane_cp',
-  appcrane_upload:        'appcrane_cp',
-};
+// Old tool names (v2.11.0 rename) resolve through services/mcpToolAliases.js.
 
 // The catalogue mirrors the callTool Crew gate, as it mirrors the read-only one.
 function crewAllowedFor(user) {
@@ -5736,7 +5730,7 @@ export function listTools(user, userMcpKey = null) {
 }
 
 export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = null) {
-  const canonicalName = TOOL_NAME_ALIASES[name] || name;
+  const canonicalName = canonicalToolName(name);
   const tool = TOOLS.find((t) => t.name === canonicalName);
   if (!tool) {
     auditMcpCall(user, name, args, new Error('unknown tool'));

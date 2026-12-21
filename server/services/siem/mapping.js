@@ -18,6 +18,7 @@ export const SYSLOG_PEN = 32473;
 function category(kind) {
   if (kind.startsWith('login')) return ['authentication'];
   if (kind === 'secret.reveal') return ['iam'];
+  if (kind === 'mcp.alert') return ['intrusion_detection'];
   if (kind.startsWith('deploy')) return ['package'];
   if (kind.startsWith('scan')) return ['vulnerability'];
   if (kind.startsWith('host') || kind.startsWith('memory')) return ['host'];

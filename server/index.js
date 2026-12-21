@@ -1328,6 +1328,7 @@ app.use('/api/crew', crewRoutes);        // Crew: platform-wide agent hub (requi
 app.use('/api/identity/step-up', (await import('./routes/stepUp.js')).default); // recent-authentication step-up (services/stepUp.js)
 app.use('/api/identity/mfa', (await import('./routes/mfa.js')).default); // local MFA second step + self-service + sign-in policy
 app.use('/api/signin-security', (await import('./routes/signinSecurity.js')).default); // sign-in risk signals (platform admin) + public "not you?" link
+app.use('/api/behaviour-alerts', (await import('./routes/behaviourAlerts.js')).default); // MCP behaviour alerts (platform admin): list, acknowledge
 app.use('/api/identity', appHandoffRoutes); // GET /handoff (sign-in into an app host), GET /tls-ask (Caddy on-demand TLS)
 app.use('/api/identity', identityRoutes);
 app.use('/api/enhancements', enhancementsRoutes); // Enhancement requests (Bearer auth, must be before logsRoutes)

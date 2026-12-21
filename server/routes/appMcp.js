@@ -17,6 +17,7 @@ import { translate, placeholderPath, ToolArgsError } from '../services/appMcp/tr
 import { identityHeadersFor } from '../services/appMcp/identityHeaders.js';
 import { callApp, takeCall, LIMITS, UpstreamError } from '../services/appMcp/upstream.js';
 import { recordToolCall } from '../services/appMcp/record.js';
+import { observeAppToolCall, observeAppRefusal } from '../services/mcpBehaviour/index.js';
 import { evaluateTools, proxiedToolRefusal, withheldMessage, knownToolNames } from '../services/appMcp/toolPins.js';
 import { inspectInstructions, ruleList } from '../services/appMcp/toolPoisoning.js';
 import { logAudit } from '../middleware/audit.js';
@@ -143,6 +144,7 @@ function requireAppMcpAuth(req, res, next) {
     req.user = found.owner;
     req.app_mcp_via = 'crew';
     req.app_mcp_agent = found.agent.name;
+    req.app_mcp_crew_token = found.token_id;
     return next();
   }
   requireAuth(req, res, (err) => {
@@ -207,7 +209,10 @@ router.post('/:slug', requireAppMcpAuth, async (req, res) => {
   if (!app) return res.status(404).json(rpcError(id, -32001, `App '${t.slug}' not found`));
   const appRole = callerAppRole(db, app, req.user);
   const refusal = appRefusal(app, req.user, appRole);
-  if (refusal) return res.status(403).json(rpcError(id, -32000, `Forbidden: ${refusal}`));
+  if (refusal) {
+    observeAppRefusal(req, 'no_app_access');
+    return res.status(403).json(rpcError(id, -32000, `Forbidden: ${refusal}`));
+  }
   const decl = getAppMcp(db, app.id, t.env);
   if (!decl) {
     return res.status(404).json(rpcError(id, -32001, `'${app.slug}' offers no MCP tools on ${t.env}. The app declares them in deployhub.json "mcp" and they take effect on its next deploy.`));
@@ -218,6 +223,7 @@ router.post('/:slug', requireAppMcpAuth, async (req, res) => {
     readOnly: isReadOnlyCaller(req),
     rules: effectiveRules(db, app.id, t.env),
     via: req.app_mcp_via, client: req.app_mcp_client || null, agent: req.app_mcp_agent || null,
+    req,
   };
   if (decl.mode === 'proxy') return proxyToApp(req, res, ctx);
 
@@ -258,10 +264,13 @@ async function callTool(id, params, ctx) {
   const name = params?.name;
   const tool = typeof name === 'string' ? ctx.decl.tools.find((tl) => tl.name === name) : null;
   if (!tool) return rpcError(id, -32602, `Unknown tool: ${typeof name === 'string' ? name.slice(0, 64) : '(none)'}`);
-  const rec = (outcome, extra = {}) => recordToolCall({
-    user, app, env, tool: tool.name, method: tool.method, pathTemplate: tool.path, outcome,
-    via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
-  });
+  const rec = (outcome, extra = {}) => {
+    recordToolCall({
+      user, app, env, tool: tool.name, method: tool.method, pathTemplate: tool.path, outcome,
+      via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
+    });
+    observeAppToolCall({ req: ctx.req, app, env, tool: tool.name, outcome, readOnly: tool.readOnly });
+  };
   const held = withheldOf(ctx.db, app, env, ctx.decl).get(tool.name);
   if (held) {
     rec('withheld');
@@ -333,13 +342,19 @@ async function proxyToApp(req, res, ctx) {
   const body = req.body;
   const isCall = body.method === 'tools/call';
   // The refusal check reads the exact name that is forwarded; only the
-  // recorded copy is shortened.
+  // recorded copy is shortened. The app serves its own tools, so AppCrane
+  // cannot tell a read from a write: the behaviour detector counts every
+  // proxied call as a write.
   const toolName = isCall ? body.params?.name : null;
   const logName = typeof toolName === 'string' ? toolName.slice(0, 64) : null;
-  const rec = (outcome, extra = {}) => isCall && recordToolCall({
-    user, app, env, tool: logName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
-    via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
-  });
+  const rec = (outcome, extra = {}) => {
+    if (!isCall) return;
+    recordToolCall({
+      user, app, env, tool: logName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
+      via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
+    });
+    observeAppToolCall({ req: ctx.req, app, env, tool: logName || '(none)', outcome, readOnly: false });
+  };
   const held = isCall ? proxiedToolRefusal(ctx.db, app.id, env, toolName) : null;
   if (held) {
     rec('withheld');
