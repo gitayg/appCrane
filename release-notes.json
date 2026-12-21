@@ -1,6 +1,6 @@
 {
   "2.190.1": [
-    "The LICENSE file now carries the Elastic License 2.0 in its standard plain-text form, word for word the same terms, so GitHub and other tools recognise it as Elastic-2.0 instead of an unknown licence. Nothing in AppCrane itself changes."
+    "The LICENSE file now carries the Elastic License 2.0 in its standard plain-text form, word for word the same terms, so GitHub and other tools recognise it as Elastic-2.0 instead of an unknown licence. The README's licence section now names the published prices (Pro 25 apps, Unlimited) and says that a Pro key raises the 5-app limit rather than removing it. Nothing in AppCrane itself changes."
   ],
   "2.190.0": [
     "Embedding now needs an AppCrane Pro licence (a 30-day trial counts, and so does the 14-day grace after a licence expires). It is the third feature a licence unlocks, after backups and single sign-on, and covers three things: another website showing one of your apps in a frame through the app's \"Allowed embedders\" setting, the Launcher API (GET /api/launcher) that lists a person's apps inside another web app, and AppCrane's sign-in page working inside another site's frame.",
