@@ -281,6 +281,54 @@ test('observeMcpRequest reads the outcome from the answer: Forbidden and 403 are
   assert.equal(rows({ key: 'mcp_key:4242' }, 'denial_storm').length, 1);
 });
 
+const { getToolCatalog } = await import('../server/services/mcpTools.js');
+const READ_ONLY = new Set(getToolCatalog().filter((t) => t.readOnly).map((t) => t.name));
+const rpc = (req, method, params, over = {}) => observeMcpRequest(req, { method, params, status: 200, body: { result: {} }, readOnlyTools: READ_ONLY, ...over });
+const reqFrom = (base, ip, ua = 'claude-code/1') => ({ ...base, ip, get: () => ua });
+
+test('dashboard sessions: no new_client and no first_high_risk_scope (Settings > MCP pings from anywhere); exfil still alerts', () => {
+  const base = { user: { id: PLAIN.id, username: 'plain' }, auth_kind: 'session', headers: {} };
+  const key = `session:${PLAIN.id}`;
+  assert.equal(credentialOf(reqFrom(base, '203.0.113.1')).key, key);
+  rpc(reqFrom(base, '203.0.113.1', 'mozilla/5.0'), 'ping', {});
+  rpc(reqFrom(base, '198.51.100.4', 'mozilla/5.0'), 'ping', {});
+  rpc(reqFrom(base, '192.0.2.4', 'curl/8'), 'tools/call', { name: 'appcrane_list_apps', arguments: {} });
+  rpc(reqFrom(base, '100.64.0.9', 'python-httpx/0.27'), 'tools/call', { name: 'appcrane_list_apps', arguments: {} });
+  assert.equal(rows({ key }, 'new_client').length, 0, 'a session moving networks or browsers is not a new client');
+  rpc(reqFrom(base, '100.64.0.9'), 'tools/call', { name: 'appcrane_reveal_secret', arguments: { slug: 'billing', key: 'K' } });
+  assert.equal(rows({ key }, 'first_high_risk_scope').length, 0, 'the signed-in person, not a new credential');
+  rpc(reqFrom(base, '100.64.0.9'), 'tools/call', { name: 'appcrane_set_secret', arguments: { slug: 'scratch', key: 'K', value: 'v' } });
+  assert.equal(rows({ key }, 'read_then_exfil').length, 1, 'a stolen session reading then sending out still alerts');
+});
+
+test('protocol-only methods (ping, initialize, tools/list, notifications/*) count toward neither new_client nor burst', () => {
+  setSetting('mcp_alert_burst_floor', '10');
+  const base = { user: { id: OWNER.id, username: 'owner' }, user_mcp_key: { id: 5151, label: 'proto' }, auth_kind: 'mcp_key', headers: {} };
+  const key = 'mcp_key:5151';
+  rpc(reqFrom(base, '203.0.113.1'), 'tools/call', { name: 'appcrane_list_apps', arguments: {} });
+  for (const m of ['ping', 'initialize', 'tools/list', 'notifications/initialized']) rpc(reqFrom(base, '198.51.100.9', 'other-client/1'), m, {});
+  assert.equal(rows({ key }, 'new_client').length, 0, 'a ping from a new network is not a call');
+  for (let i = 0; i < 50; i++) rpc(reqFrom(base, '203.0.113.1'), 'ping', {});
+  assert.equal(rows({ key }, 'burst').length, 0, 'keep-alive pings are not a burst');
+  rpc(reqFrom(base, '198.51.100.9'), 'tools/call', { name: 'appcrane_list_apps', arguments: {} });
+  assert.equal(rows({ key }, 'new_client').length, 1, 'a real call from the new network still alerts');
+});
+
+test('old tool names are judged as the tool callTool runs (TOOL_NAME_ALIASES)', () => {
+  const base = { user: { id: OWNER.id, username: 'owner' }, user_mcp_key: { id: 5252, label: 'alias' }, auth_kind: 'mcp_key', headers: {} };
+  const key = 'mcp_key:5252';
+  const r0 = reqFrom(base, '203.0.113.1');
+  rpc(r0, 'tools/call', { name: 'appcrane_reveal_secret', arguments: { slug: 'billing', key: 'K' } });
+  rpc(r0, 'tools/call', { name: 'appcrane_get_env', arguments: { slug: 'other' } });
+  assert.equal(rows({ key }, 'read_then_exfil').length, 0, 'appcrane_get_env is appcrane_get_secret: read-only, not a write elsewhere');
+  rpc(r0, 'tools/call', { name: 'mcp__appcrane__appcrane_set_env', arguments: { slug: 'scratch', key: 'K', value: 'v' } });
+  const r = rows({ key }, 'read_then_exfil');
+  assert.equal(r.length, 1);
+  const ev = JSON.parse(r[0].evidence);
+  assert.equal(ev.pattern, 'set_secret_elsewhere');
+  assert.equal(ev.then.tool, 'appcrane_set_secret');
+});
+
 // ── settings and API ──────────────────────────────────────────────────────
 
 const session = (userId) => {
@@ -356,9 +404,9 @@ test('POST /api/mcp: a burst is alerted and every call is still answered (alerti
   const keyId = Number(db.prepare('INSERT INTO user_mcp_keys (user_id, key_hash, label) VALUES (?, ?, ?)').run(OWNER.id, hashApiKey(mcpKey), 'busy').lastInsertRowid);
   // 30 calls: even split across a minute boundary, one side has 15 (> 10).
   for (let i = 0; i < 30; i++) {
-    const r = await req('POST', '/api/mcp', { 'X-API-Key': mcpKey }, { jsonrpc: '2.0', id: i, method: 'ping' });
+    const r = await req('POST', '/api/mcp', { 'X-API-Key': mcpKey }, { jsonrpc: '2.0', id: i, method: 'tools/call', params: { name: 'appcrane_list_apps', arguments: {} } });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.result, {});
+    assert.ok(r.body.result, JSON.stringify(r.body));
   }
   const r = rows({ key: `mcp_key:${keyId}` }, 'burst');
   assert.equal(r.length, 1);

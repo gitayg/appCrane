@@ -18,6 +18,21 @@
 //   denial_storm           N refusals (401/403, scope, role, rule) inside the
 //                          window from one credential
 //
+// Protocol-only requests (ping, initialize, tools/list, notifications/*) are
+// not calls: they count toward neither burst nor new_client (a client sends
+// them on every connect and keep-alive). A refused one still counts toward
+// denial_storm.
+//
+// Dashboard sessions (kind 'session', one credential per user) are watched for
+// burst, read_then_exfil and denial_storm only. new_client and
+// first_high_risk_scope do not apply: a session is the person signed in to the
+// dashboard (sign-in risk and MFA already judge where they sign in from), it
+// travels with them across networks and browsers, and Settings > MCP pings
+// /api/mcp with it on every visit, so new_client would mail every admin each
+// time someone opened that page from a new network. A stolen session cookie
+// used to read secrets and send them out is still the exfil pattern, and a run
+// of refusals is still a storm, so those two stay.
+//
 // Cheap by construction: per call, in-memory counters only. SQLite is written
 // once per credential per active minute (the baseline), when a credential
 // meets a new network, client family or high-risk scope, and when an alert
@@ -272,6 +287,13 @@ function checkDenials(db, st, cfg, nowMs, ev) {
 
 // ── entry points ──────────────────────────────────────────────────────────
 
+const PROTOCOL_METHODS = new Set(['ping', 'initialize', 'tools/list', 'server/discover']);
+
+/** A JSON-RPC method that is protocol housekeeping, not a call. */
+export function isProtocolOnly(method) {
+  return typeof method === 'string' && (PROTOCOL_METHODS.has(method) || method.startsWith('notifications/'));
+}
+
 /**
  * One MCP request by a watched credential.
  * ev: { cred, surface: 'appcrane'|'github'|'app', method, tool, args, slug, env,
@@ -284,6 +306,9 @@ export function observe(ev, nowMs = Date.now()) {
     const db = getDb();
     const cfg = readConfig(db, nowMs);
     if (!cfg.enabled) return;
+    if (ev.surface === 'protocol' && isProtocolOnly(ev.method) && ev.outcome !== 'denied') return;
+    const protocolOnly = ev.surface === 'protocol' && isProtocolOnly(ev.method);
+    const session = ev.cred.kind === 'session';
     const st = stateFor(db, ev.cred, nowMs);
     const e = {
       ...ev,
@@ -292,11 +317,11 @@ export function observe(ev, nowMs = Date.now()) {
       clientId: ev.cred.clientId || null,
       scope: ev.scope !== undefined ? ev.scope : (ev.surface === 'appcrane' && ev.tool ? highRiskScopeOf(ev.tool, ev.args) : null),
     };
-    checkBurst(db, st, cfg, nowMs, e);
-    checkClient(db, st, nowMs, e);
+    if (!protocolOnly) checkBurst(db, st, cfg, nowMs, e);
+    if (!protocolOnly && !session) checkClient(db, st, nowMs, e);
     if (e.outcome === 'denied') { checkDenials(db, st, cfg, nowMs, e); return; }
     if (e.outcome !== 'ok') return;
-    checkScope(db, st, nowMs, e);
+    if (!session) checkScope(db, st, nowMs, e);
     checkExfil(st, cfg, nowMs, e);
   } catch (err) {
     log.debug?.(`[mcp-behaviour] not observed: ${err.message}`);

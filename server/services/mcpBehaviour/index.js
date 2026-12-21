@@ -5,6 +5,7 @@
 
 import { observe, observeDenial } from './detector.js';
 import { credentialOf, credentialOfRefusal } from './credential.js';
+import { canonicalToolName } from '../mcpToolAliases.js';
 
 const clampSlug = (v) => (typeof v === 'string' && v ? v.slice(0, 64) : null);
 
@@ -20,7 +21,10 @@ export function observeMcpRequest(req, { method, params, status, body, readOnlyT
     if (method === 'tools/call' && typeof params?.name === 'string') {
       const raw = params.name.slice(0, 120);
       const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
-      const name = raw.startsWith('mcp__appcrane__') ? raw.slice(15) : raw;
+      // callTool runs an old alias as its canonical tool (appcrane_get_env is
+      // appcrane_get_secret): judge it as that tool, or a secret read under an
+      // old name would escape the scope and exfil checks.
+      const name = canonicalToolName(raw.startsWith('mcp__appcrane__') ? raw.slice(15) : raw);
       const appcrane = name.startsWith('appcrane_');
       ev.surface = appcrane ? 'appcrane' : 'github';
       ev.tool = appcrane ? name : `github:${raw.replace(/^mcp__github__/, '').slice(0, 80)}`;
