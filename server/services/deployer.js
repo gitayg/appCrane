@@ -28,6 +28,7 @@ import { recordCertProblem } from './managedDbPasswordOnly.js';
 import { parseManifestDatabase, ensureManifestDatabase } from './manifestDatabase.js';
 import { parseAccessRules, storeManifestRules, stageManifestRules, revertStagedManifestRules } from './accessRules.js';
 import { parseAppMcp, storeManifestMcp } from './appMcp/manifest.js';
+import { checkDeclaredAtDeploy } from './appMcp/toolPins.js';
 import { managedDbScopeFor, SANDBOX_TENANT } from './sandboxDb.js';
 import { parseContainerCommand, parseVolumePaths, resolveVolumeMounts, declaredVolumePathsFor } from './containerRuntimeSpec.js';
 import { resolveHealthProbe } from './healthProbeTarget.js';
@@ -2726,7 +2727,17 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     }
 
     if (!isImageDeploy) storeManifestRules(app.id, env, manifestAccessRules);
-    if (!isImageDeploy) storeManifestMcp(app.id, env, manifestMcp);
+    if (!isImageDeploy) {
+      storeManifestMcp(app.id, env, manifestMcp);
+      // Tool poisoning (appMcp/toolPins.js): a flagged or, in production, changed
+      // tool definition is withheld from agents until an owner approves it.
+      try {
+        const { withheld } = checkDeclaredAtDeploy(getDb(), app, env, manifestMcp);
+        for (const [name, w] of withheld) appendLog(`WARNING: MCP tool '${name}' is withheld from agents: ${w.reason}. An app owner approves it on the app's page.`);
+      } catch (e) {
+        appendLog(`WARNING: MCP tool check failed: ${e.message}`);
+      }
+    }
     // 8. Update deployment record
     deployLogWriter.finish();
     appendLog(`Deploy complete! Version: ${manifest.version || 'unknown'}`);
