@@ -4,11 +4,12 @@ import type { Policy } from './types'
 
 const LEVELS = ['public', 'internal', 'confidential', 'restricted']
 
-const NUMBERS: { key: 'cadence_days' | 'due_days' | 'reminder_days' | 'grace_days'; label: string }[] = [
+const NUMBERS: { key: 'cadence_days' | 'due_days' | 'reminder_days' | 'grace_days' | 'agent_unused_days'; label: string }[] = [
   { key: 'cadence_days', label: 'Review every (days)' },
   { key: 'due_days', label: 'Due after (days)' },
   { key: 'reminder_days', label: 'Remind before due (days)' },
   { key: 'grace_days', label: 'Grace after due (days)' },
+  { key: 'agent_unused_days', label: 'Agent credential unused after (days)' },
 ]
 
 /** The access-review policy: cadence, due date, reminders, grace and per-classification cadence. */

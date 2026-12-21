@@ -25,6 +25,8 @@ export function AccessReviews() {
       <p className="settings-hint">
         Confirm who should keep access to your apps. Keep leaves a role as it is; Remove and Change role take effect at once
         and are recorded in the audit log. Access that comes from an identity provider group is changed in the identity provider.
+        Agent credentials (MCP keys, OAuth connections, Crew tokens, app sign-in and API keys) are kept or revoked in their own section;
+        ones unused for a while are marked "Recommended: revoke".
       </p>
       {error && <p style={{ color: 'var(--red)' }}>{error}</p>}
       {reviews === null && !error && <p style={{ color: 'var(--dim)' }}>Loading...</p>}
