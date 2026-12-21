@@ -47,6 +47,8 @@ export const ACTIONS = Object.freeze({
   promote_production: Object.freeze({ label: 'promote to production', keys: 'allow', perApp: true }),
   delete_app: Object.freeze({ label: 'delete an app', keys: 'grant', apiKey: 'allow', perApp: true }),
   rotate_webhook_secret: Object.freeze({ label: "rotate an app's webhook secret", keys: 'grant', apiKey: 'grant', perApp: true }),
+  // routes/appMcpToolReviews.js: also refused to every credential but a dashboard session.
+  approve_mcp_tool: Object.freeze({ label: "approve or reject an app's withheld MCP tool", keys: 'grant', apiKey: 'grant', perApp: true }),
   move_repo_from_release: Object.freeze({ label: "move an app's code onto this server from its live release", keys: 'grant', apiKey: 'allow', perApp: true }),
   manage_api_keys: Object.freeze({ label: 'create or rotate API keys', keys: 'allow', perApp: false }),
   security_settings: Object.freeze({ label: 'change sign-in, SSO, SCIM or security settings', keys: 'grant', apiKey: 'allow', perApp: false }),

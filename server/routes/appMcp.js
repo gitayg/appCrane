@@ -18,6 +18,9 @@ import { identityHeadersFor } from '../services/appMcp/identityHeaders.js';
 import { callApp, takeCall, LIMITS, UpstreamError } from '../services/appMcp/upstream.js';
 import { recordToolCall } from '../services/appMcp/record.js';
 import { observeAppToolCall, observeAppRefusal } from '../services/mcpBehaviour/index.js';
+import { evaluateTools, proxiedToolRefusal, withheldMessage, knownToolNames } from '../services/appMcp/toolPins.js';
+import { inspectInstructions, ruleList } from '../services/appMcp/toolPoisoning.js';
+import { logAudit } from '../middleware/audit.js';
 import { effectiveScopes, applyCredentialScopes } from '../services/mcpBlueprints.js';
 import { SCOPE } from '../services/mcpScopes.js';
 
@@ -162,6 +165,11 @@ function requireAppMcpAuth(req, res, next) {
   });
 }
 
+// Tools whose definition waits for an owner's review (services/appMcp/toolPins.js).
+function withheldOf(db, app, env, decl) {
+  return decl.mode === 'tools' ? evaluateTools(db, app, env, decl.tools, 'tools').withheld : new Map();
+}
+
 function toolVisible(tool, { appRole, readOnly, rules }) {
   if (!roleSatisfies(appRole, minRole(tool.roles))) return false;
   if (readOnly && !tool.readOnly) return false;
@@ -236,8 +244,10 @@ router.post('/:slug', requireAppMcpAuth, async (req, res) => {
         return res.json({ jsonrpc: '2.0', id, result: info });
       case 'ping':
         return res.json({ jsonrpc: '2.0', id, result: {} });
-      case 'tools/list':
-        return res.json({ jsonrpc: '2.0', id, result: { tools: decl.tools.filter((tl) => toolVisible(tl, ctx)).map(toolListing) } });
+      case 'tools/list': {
+        const withheld = withheldOf(db, app, t.env, decl);
+        return res.json({ jsonrpc: '2.0', id, result: { tools: decl.tools.filter((tl) => !withheld.has(tl.name) && toolVisible(tl, ctx)).map(toolListing) } });
+      }
       case 'tools/call':
         return res.json(await callTool(id, params, ctx));
       default:
@@ -261,6 +271,11 @@ async function callTool(id, params, ctx) {
     });
     observeAppToolCall({ req: ctx.req, app, env, tool: tool.name, outcome, readOnly: tool.readOnly });
   };
+  const held = withheldOf(ctx.db, app, env, ctx.decl).get(tool.name);
+  if (held) {
+    rec('withheld');
+    return rpcError(id, -32000, withheldMessage(tool.name, held));
+  }
   const need = minRole(tool.roles);
   if (!roleSatisfies(ctx.appRole, need)) {
     rec('refused_role');
@@ -326,17 +341,25 @@ async function proxyToApp(req, res, ctx) {
   const { app, env, user, decl } = ctx;
   const body = req.body;
   const isCall = body.method === 'tools/call';
-  const toolName = isCall && typeof body.params?.name === 'string' ? body.params.name.slice(0, 64) : null;
-  // The app serves its own tools, so AppCrane cannot tell a read from a
-  // write: the behaviour detector counts every proxied call as a write.
+  // The refusal check reads the exact name that is forwarded; only the
+  // recorded copy is shortened. The app serves its own tools, so AppCrane
+  // cannot tell a read from a write: the behaviour detector counts every
+  // proxied call as a write.
+  const toolName = isCall ? body.params?.name : null;
+  const logName = typeof toolName === 'string' ? toolName.slice(0, 64) : null;
   const rec = (outcome, extra = {}) => {
     if (!isCall) return;
     recordToolCall({
-      user, app, env, tool: toolName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
+      user, app, env, tool: logName || '(none)', method: 'POST', pathTemplate: decl.path, outcome,
       via: ctx.via, client: ctx.client, agent: ctx.agent, ...extra,
     });
-    observeAppToolCall({ req: ctx.req, app, env, tool: toolName || '(none)', outcome, readOnly: false });
+    observeAppToolCall({ req: ctx.req, app, env, tool: logName || '(none)', outcome, readOnly: false });
   };
+  const held = isCall ? proxiedToolRefusal(ctx.db, app.id, env, toolName) : null;
+  if (held) {
+    rec('withheld');
+    return res.json(rpcError(body.id, -32000, withheldMessage(logName ?? '(none)', held)));
+  }
   if (isCall && ctx.readOnly) {
     rec('refused_read_only');
     return res.json(rpcError(body.id, -32000, `Forbidden: '${app.slug}' serves its own MCP tools, so AppCrane cannot tell which are read-only; this credential is read-only`));
@@ -380,6 +403,27 @@ async function proxyToApp(req, res, ctx) {
       : `'${app.slug}' answered HTTP ${r.status} without a JSON-RPC message`));
   }
   rec(msg.error || msg.result?.isError ? 'app_error' : 'ok', { status: r.status, ms: Date.now() - started });
+  if (body.method === 'tools/list' && msg.result && Array.isArray(msg.result.tools)) {
+    // The app's own definitions pass the same check as declared ones; a tool
+    // with no name is dropped (an agent could not call it anyway).
+    const { withheld } = evaluateTools(ctx.db, app, env, msg.result.tools, 'proxy');
+    msg.result.tools = msg.result.tools.filter((tl) => tl && typeof tl.name === 'string' && !withheld.has(tl.name));
+  }
+  if (body.method === 'initialize' && msg.result && typeof msg.result.instructions === 'string') {
+    // The server instructions are read by the agent like a tool description;
+    // with a finding they are dropped (initialize itself still succeeds).
+    const findings = inspectInstructions(msg.result.instructions, { ownTools: knownToolNames(ctx.db, app.id, env) });
+    if (findings.length) {
+      msg.result.instructions = '';
+      try {
+        logAudit(null, app.id, 'mcp.tool_instructions_stripped', {
+          env, rules: ruleList(findings), findings: findings.slice(0, 5).map((f) => ({ rule: f.rule, excerpt: f.excerpt })),
+        }, 'system');
+      } catch (e) {
+        log.warn(`[app-mcp] instructions audit failed: ${e.message}`);
+      }
+    }
+  }
   return res.json(msg);
 }
 
@@ -394,6 +438,7 @@ router.get('/:slug', requireAppMcpAuth, (req, res) => {
 
 function appEntry(req, app, env, decl, role, readOnly, rules) {
   const url = appResourceOf(req, app.slug, env);
+  const withheld = withheldOf(getDb(), app, env, decl);
   const name = `${targetOf(app.slug, env)}`.replace(/[^a-z0-9-]/g, '-');
   return {
     slug: app.slug,
@@ -402,7 +447,7 @@ function appEntry(req, app, env, decl, role, readOnly, rules) {
     url,
     mode: decl.mode,
     role,
-    tools: decl.mode === 'proxy' ? null : decl.tools.filter((tl) => toolVisible(tl, { appRole: role, readOnly, rules })).length,
+    tools: decl.mode === 'proxy' ? null : decl.tools.filter((tl) => !withheld.has(tl.name) && toolVisible(tl, { appRole: role, readOnly, rules })).length,
     claude_command: `claude mcp add --transport http ${name} ${url}`,
   };
 }
@@ -438,13 +483,16 @@ router.get('/:slug/tools', requireAuth, (req, res) => {
     const decl = getAppMcp(db, app.id, env);
     if (!decl) { envs[env] = null; continue; }
     const rules = effectiveRules(db, app.id, env);
+    const withheld = withheldOf(db, app, env, decl);
     envs[env] = {
       ...appEntry(req, app, env, decl, role, readOnly, rules),
       mcp_path: decl.path,
       updated_at: decl.updated_at,
       tool_list: decl.tools.map((tl) => ({
         name: tl.name, description: tl.description, method: tl.method, path: tl.path,
-        roles: tl.roles, readOnly: tl.readOnly, allowed: toolVisible(tl, { appRole: role, readOnly, rules }),
+        roles: tl.roles, readOnly: tl.readOnly,
+        allowed: !withheld.has(tl.name) && toolVisible(tl, { appRole: role, readOnly, rules }),
+        withheld: withheld.has(tl.name) ? { reason: withheld.get(tl.name).reason, review_id: withheld.get(tl.name).review_id } : null,
       })),
     };
   }
