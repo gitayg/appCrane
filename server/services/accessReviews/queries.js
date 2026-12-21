@@ -1,6 +1,7 @@
 import { AppError } from '../../utils/errors.js';
 import { canView, canDecide, SCIM_MESSAGE } from './decisions.js';
 import { staleInfoFor } from '../signinRisk/stale.js';
+import { agentItemsOf } from './agentItems.js';
 
 function shape(db, user, r) {
   const items = db.prepare(`SELECT i.*, d.name AS decided_by_name FROM access_review_items i LEFT JOIN users d ON d.id = i.decided_by
@@ -19,6 +20,7 @@ function shape(db, user, r) {
     campaign: { id: r.campaign_id, name: r.c_name, status: r.c_status, started_at: r.c_started, due_at: r.c_due },
     can_decide: r.c_status === 'open' && canDecide(db, user, r),
     reviewers, items,
+    agent_items: agentItemsOf(db, r.id),
   };
 }
 

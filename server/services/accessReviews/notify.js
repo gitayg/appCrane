@@ -44,7 +44,8 @@ const greet = (u) => `Hi${u.name ? ` ${u.name}` : ''},`;
 
 function pendingByReviewer(db, campaignId) {
   const rows = db.prepare(`SELECT rv.user_id, u.name, u.email, r.id AS review_id, r.app_name, r.kind,
-                                  (SELECT COUNT(*) FROM access_review_items i WHERE i.review_id = r.id AND i.decision IS NULL) AS left_n
+                                  (SELECT COUNT(*) FROM access_review_items i WHERE i.review_id = r.id AND i.decision IS NULL) AS left_n,
+                                  (SELECT COUNT(*) FROM access_review_agent_items a WHERE a.review_id = r.id AND a.decision IS NULL) AS agent_left
                              FROM access_reviews r
                              JOIN access_review_reviewers rv ON rv.review_id = r.id
                              JOIN users u ON u.id = rv.user_id
@@ -58,7 +59,9 @@ function pendingByReviewer(db, campaignId) {
   return [...by.values()];
 }
 
-const reviewLine = (r) => `${r.kind === 'platform' ? 'Platform admins' : r.app_name}: ${r.left_n} access(es) to review`;
+const agentPart = (n) => (n ? `, ${n} agent credential(s)` : '');
+const reviewLine = (r) => `${r.kind === 'platform' ? 'Platform admins' : r.app_name}: ${r.left_n} access(es)${agentPart(r.agent_left)} to review`;
+const hasAgents = (reviews) => reviews.some(r => r.agent_left > 0);
 
 export function sendStartMails(db, campaignId) {
   const c = db.prepare('SELECT * FROM access_review_campaigns WHERE id = ?').get(campaignId);
@@ -67,7 +70,7 @@ export function sendStartMails(db, campaignId) {
     if (queueOnce({
       to: user.email, key: `start:${campaignId}:${user.id}`, greeting: greet(user),
       subject: `[AppCrane] Access review: please review who has access, due ${day(c.due_at)}`,
-      intro: `${c.name} has started. Confirm, remove or change each person's access by ${day(c.due_at)}.`,
+      intro: `${c.name} has started. Confirm, remove or change each person's access${hasAgents(reviews) ? ', and keep or revoke each agent credential (MCP keys, OAuth connections, Crew tokens, API keys),' : ''} by ${day(c.due_at)}.`,
       lines: reviews.map(reviewLine), cta: { label: 'Open my reviews', path: myReviewsPath },
       footer: 'You get this because you own an app (or are a platform admin) in this access review.',
     })) n++;
@@ -97,9 +100,10 @@ function platformAdmins(db) {
 function pendingReviewLines(db, campaignId) {
   return db.prepare(`SELECT r.app_name, r.kind,
                             (SELECT COUNT(*) FROM access_review_items i WHERE i.review_id = r.id AND i.decision IS NULL) AS left_n,
+                            (SELECT COUNT(*) FROM access_review_agent_items a WHERE a.review_id = r.id AND a.decision IS NULL) AS agent_left,
                             (SELECT group_concat(u.name, ', ') FROM access_review_reviewers rv JOIN users u ON u.id = rv.user_id WHERE rv.review_id = r.id) AS reviewers
                        FROM access_reviews r WHERE r.campaign_id = ? AND r.status = 'pending' ORDER BY r.id LIMIT 25`).all(campaignId)
-    .map(r => `${r.kind === 'platform' ? 'Platform admins' : r.app_name}: ${r.left_n} unreviewed (reviewers: ${r.reviewers || 'none'})`);
+    .map(r => `${r.kind === 'platform' ? 'Platform admins' : r.app_name}: ${r.left_n} unreviewed${agentPart(r.agent_left)} (reviewers: ${r.reviewers || 'none'})`);
 }
 
 export function sendEscalationMails(db, campaignId) {
