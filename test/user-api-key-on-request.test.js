@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { generateKeyPairSync, createSign, randomBytes } from 'crypto';
+import { generateKeyPairSync, createSign } from 'crypto';
 import { inflateRawSync } from 'zlib';
 import express from 'express';
 import Database from 'better-sqlite3';
@@ -191,6 +191,7 @@ test('SAML first sign-in auto-provisions the account with no API key', async (t)
   assert.equal(start.status, 302);
   const req = inflateRawSync(Buffer.from(new URL(start.headers.get('location')).searchParams.get('SAMLRequest'), 'base64')).toString();
   const requestId = /\sID="([^"]+)"/.exec(req)[1];
+  const acs = /AssertionConsumerServiceURL="([^"]+)"/.exec(req)[1];
   // The XML signature check is node-saml's, tested there; what is under test
   // here is what AppCrane does with a verified profile.
   t.mock.method(SAML.prototype, 'validatePostResponseAsync', async () => ({
@@ -199,7 +200,9 @@ test('SAML first sign-in auto-provisions the account with no API key', async (t)
   const cb = await fetch(`${BASE}/api/auth/saml/callback`, {
     method: 'POST', redirect: 'manual',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookiesOf(start) },
-    body: new URLSearchParams({ SAMLResponse: randomBytes(8).toString('base64'), RelayState: '' }).toString(),
+    // Unsigned, as validation is mocked, but shaped to pass the callback's own
+    // precheck (services/samlPrecheck.js), which runs before the library.
+    body: new URLSearchParams({ SAMLResponse: Buffer.from(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" Destination="${acs}"/>`).toString('base64'), RelayState: '' }).toString(),
   });
   assert.equal(cb.status, 302);
   assert.match(cb.headers.get('location'), /\/login\?sso_code=/, cb.headers.get('location'));
