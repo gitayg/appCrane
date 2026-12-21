@@ -257,7 +257,13 @@ export function revokeCredential(db, item, actorId, ctx) {
       const u = db.prepare(`SELECT id, api_key_hash, api_key_issued_at,
           (api_key_expires_at IS NOT NULL AND datetime(api_key_expires_at) <= datetime('now')) AS expired
           FROM users WHERE id = ?`).get(item.credential_id);
-      if (!u || !u.api_key_hash || u.expired || isExpiredHash(u.api_key_hash) || fingerprint(u.api_key_hash) !== item.key_fingerprint) return 'already_gone';
+      if (!u || !u.api_key_hash || isExpiredHash(u.api_key_hash) || fingerprint(u.api_key_hash) !== item.key_fingerprint) return 'already_gone';
+      if (u.expired) {
+        // Expired by date but not yet swept: some lookups match on the hash alone until the
+        // expiry sweep moves it aside, so do that now. The reviewer did not end it; its date did.
+        expireUserKey(db, u.id);
+        return 'already_gone';
+      }
       db.transaction(() => {
         expireUserKey(db, u.id);
         db.prepare("UPDATE users SET api_key_expires_at = datetime('now') WHERE id = ?").run(u.id);

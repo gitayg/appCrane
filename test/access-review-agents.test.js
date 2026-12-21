@@ -278,7 +278,8 @@ test('a credential that expired by date after the campaign started is already_go
   const hash = db.prepare('SELECT api_key_hash FROM users WHERE id = ?').get(carol.id).api_key_hash;
   const fp = (await import('crypto')).createHash('sha256').update(`access-review:${hash}`).digest('hex').slice(0, 32);
   assert.equal(revokeCredential(db, { kind: 'api_key', credential_id: carol.id, key_fingerprint: fp }, admin1.id, {}), 'already_gone');
-  assert.equal(db.prepare('SELECT api_key_hash FROM users WHERE id = ?').get(carol.id).api_key_hash, hash, 'the key is not touched');
+  assert.match(db.prepare('SELECT api_key_hash FROM users WHERE id = ?').get(carol.id).api_key_hash, /^expired:/, 'moved aside as the expiry sweep would, so no hash-only lookup still matches it');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE api_key_hash = ?").get(hash).n, 0);
   // OAuth connection past its lifetime but never revoked.
   const old = grant(carol.id);
   db.prepare("UPDATE oauth_grants SET created_at = datetime('now', '-400 days') WHERE id = ?").run(old);
