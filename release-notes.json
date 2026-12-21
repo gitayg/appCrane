@@ -1,4 +1,7 @@
 {
+  "2.190.1": [
+    "The LICENSE file now carries the Elastic License 2.0 in its standard plain-text form, word for word the same terms, so GitHub and other tools recognise it as Elastic-2.0 instead of an unknown licence. Nothing in AppCrane itself changes."
+  ],
   "2.190.0": [
     "Embedding now needs an AppCrane Pro licence (a 30-day trial counts, and so does the 14-day grace after a licence expires). It is the third feature a licence unlocks, after backups and single sign-on, and covers three things: another website showing one of your apps in a frame through the app's \"Allowed embedders\" setting, the Launcher API (GET /api/launcher) that lists a person's apps inside another web app, and AppCrane's sign-in page working inside another site's frame.",
     "What changes on a server without a valid licence: an app's \"Allowed embedders\" list is kept but not applied, so an outside site that frames the app sees a blank frame (an app set to 'none' stays locked down); the Launcher API answers HTTP 402 PRO_REQUIRED; the sign-in pages are no longer frameable, so someone who is not signed in has to sign in in a full browser tab; and setting a new embedders list is refused with HTTP 402 PRO_REQUIRED. Clearing a list is still allowed. The app page and the Manage table say the list is saved but not applied.",
