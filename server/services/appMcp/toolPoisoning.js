@@ -42,9 +42,28 @@ const HIDDEN_RE_G = new RegExp(HIDDEN_RE.source, 'gu');
 //     U+FE0F or skin-tone modifier);
 //   - a soft hyphen (U+00AD) inside a word.
 // Anywhere else they are flagged like the rest.
-const JOINING_SCRIPTS = ['Arabic', 'Syriac', 'Nko', 'Mongolian', 'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya',
-  'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Thai', 'Lao', 'Tibetan', 'Myanmar', 'Khmer']
-  .map((sc) => new RegExp(`^\\p{Script_Extensions=${sc}}$`, 'u'));
+// Literal patterns (no RegExp from a string), one per script.
+const JOINING_SCRIPTS = [
+  /^\p{Script_Extensions=Arabic}$/u,
+  /^\p{Script_Extensions=Syriac}$/u,
+  /^\p{Script_Extensions=Nko}$/u,
+  /^\p{Script_Extensions=Mongolian}$/u,
+  /^\p{Script_Extensions=Devanagari}$/u,
+  /^\p{Script_Extensions=Bengali}$/u,
+  /^\p{Script_Extensions=Gurmukhi}$/u,
+  /^\p{Script_Extensions=Gujarati}$/u,
+  /^\p{Script_Extensions=Oriya}$/u,
+  /^\p{Script_Extensions=Tamil}$/u,
+  /^\p{Script_Extensions=Telugu}$/u,
+  /^\p{Script_Extensions=Kannada}$/u,
+  /^\p{Script_Extensions=Malayalam}$/u,
+  /^\p{Script_Extensions=Sinhala}$/u,
+  /^\p{Script_Extensions=Thai}$/u,
+  /^\p{Script_Extensions=Lao}$/u,
+  /^\p{Script_Extensions=Tibetan}$/u,
+  /^\p{Script_Extensions=Myanmar}$/u,
+  /^\p{Script_Extensions=Khmer}$/u,
+];
 const LETTER_OR_MARK = /^[\p{L}\p{M}]$/u;
 const LETTER = /^\p{L}$/u;
 const PICTOGRAPH = /^\p{Extended_Pictographic}$/u;
