@@ -17,7 +17,7 @@ It is for teams that have to self-host — data residency, a customer contract, 
 
 Self-hosted PaaS caught up on governance during 2026. Coolify shipped structured audit logging and first-class OIDC; Dokploy shipped SSO, SCIM, custom roles and audit logs. Komodo has had [granular per-resource permissions](https://komo.do/docs/configuration/permissioning) and a full audit trail for longer than either. Most of what used to be a differentiator here no longer is, and the claims below are the ones that survived checking their docs. Four things still stand out:
 
-**1. Most governance is in the free build.** Per-app roles, the audit log, two-factor sign-in and AppCrane's sign-in in front of every app are all in the source-available build (Elastic License 2.0) with nothing to activate. Sign-in through an outside identity provider (SAML 2.0, OIDC, SCIM provisioning) needs an AppCrane Pro licence since v2.189.0, as it does in Dokploy, which ships it as [Enterprise](https://docs.dokploy.com/docs/core/enterprise) gated on a license key. Coolify's is free, but its changelog lists OIDC and audit logging without SAML or SCIM. Komodo's is free too — GPL-3.0, with per-resource permissions and an audit trail in the box — but its [documented sign-on](https://komo.do/docs/intro) is username/password and OAuth (GitHub, Google, generic OIDC), with no SAML or SCIM in the docs.
+**1. Most governance is in the free build.** Per-app roles, the audit log, two-factor sign-in and AppCrane's sign-in in front of every app are all in the source-available build (Elastic License 2.0) with nothing to activate. Sign-in through an outside identity provider (SAML 2.0, OIDC, SCIM provisioning) needs an AppCrane Pro licence since v2.189.0 (so do backups and embedding), as it does in Dokploy, which ships it as [Enterprise](https://docs.dokploy.com/docs/core/enterprise) gated on a license key. Coolify's is free, but its changelog lists OIDC and audit logging without SAML or SCIM. Komodo's is free too — GPL-3.0, with per-resource permissions and an audit trail in the box — but its [documented sign-on](https://komo.do/docs/intro) is username/password and OAuth (GitHub, Google, generic OIDC), with no SAML or SCIM in the docs.
 
 **2. The built-in agent interface can change things.** Coolify's instance-level MCP server is deliberately **read-only** — ten list/get tools. AppCrane's 78 include `appcrane_deploy`, `appcrane_rollback`, `appcrane_promote`, `appcrane_set_secret` and `appcrane_grant_app_access`. Dokploy's official MCP package is write-capable too, and far larger (508 tools across 49 categories) — AppCrane's surface is smaller by choice, not by capability, and is paired with `appcrane_get_guide(topic="onboarding"|"operations")`, which serves the current playbook from the server so the agent reads the procedure instead of inferring it from a tool list. Komodo ships no MCP server of its own; neither its [repo](https://github.com/moghtech/komodo) nor its docs contain one, and the several that exist are third-party wrappers over its REST API.
 
@@ -1074,14 +1074,16 @@ policy; a `'none'` opt-out still applies), a new list and the Launcher API answe
 and the platform's same-site embedding default, the dashboard's own app frames and AppCrane's own
 `/launch` page stay free. Caddy is re-applied when the licence is saved or removed, and within 5
 minutes when it lapses or returns by time alone. Without a licence a server can have up to **5 apps**
-(one app = its sandbox and production; deleted apps don't count). A licence key removes the
-limit. Apps above the limit keep running and deploying; only adding a new app is refused
+(one app = its sandbox and production; deleted apps don't count). A licence key raises the
+limit (Pro: 25 apps) or removes it (Unlimited). Apps above the limit keep running and deploying; only adding a new app is refused
 (HTTP 402 `APP_LIMIT`, on the dashboard, `POST /api/apps`, adopt and the MCP create tools).
 
 A platform admin manages the licence on Settings > Security > AppCrane licence: paste or remove
 a key, copy the server's install ID (a key is issued for one install ID), or start a **30-day
 trial** with unlimited apps: the address given gets a link, and opening it shows the key. A licensed server shows a
-"Pro" badge next to the logo ("Pro trial" during a trial). To request a key:
+"Pro" badge next to the logo ("Pro trial" during a trial). Prices are per server: Pro $99 a month
+or $1,000 a year (25 apps), Unlimited $499 a month or $5,000 a year; see
+https://appcrane.dev/pricing.html. To request a key:
 https://appcrane.dev/contact.html#pro-licence
 
 | Route | Who | What |
