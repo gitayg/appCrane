@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { adminApi, ApiError } from '../adminApi'
-import { useMe } from '../hooks/useMe'
+import { isAdmin, useMe } from '../hooks/useMe'
 import { ClassificationBadge } from './intake/ClassificationBadge'
 import type { Level } from './intake/types'
 import { appOpenUrl } from '../lib/appLinks'
@@ -350,6 +350,16 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
                     >
                       Open in a new tab ↗
                     </a>
+                    {/* The people the Manage page itself lets in (AppManagePage). */}
+                    {(isAdmin(me) || isOwned(a)) && (
+                      <Link
+                        className="picker-menu-action"
+                        to={`/app?slug=${encodeURIComponent(a.slug)}`}
+                        onClick={() => setMenuFor(null)}
+                      >
+                        Manage app
+                      </Link>
+                    )}
                   </div>
                 )}
               </div>

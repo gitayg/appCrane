@@ -1,4 +1,7 @@
 {
+  "2.197.2": [
+    "On the Launch page, an app's three-dots menu now has Manage app for the app's owner and platform admins. It opens the app's Manage page."
+  ],
   "2.197.1": [
     "The CPU and memory warning e-mails to platform admins now name the app's owner and who started the deploy, and their button opens that deploy's log. Job Health is still linked in the text."
   ],
