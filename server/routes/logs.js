@@ -4,6 +4,7 @@ import { requireAuth, requireAppAccess } from '../middleware/auth.js';
 import { isAdmin } from '../utils/roles.js';
 import { userHasAppPermission, isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import { AppError } from '../utils/errors.js';
+import { auditDetailFor } from '../services/secretNames.js';
 
 const router = Router();
 
@@ -115,7 +116,8 @@ router.get('/audit', (req, res) => {
   sql += where + ' ORDER BY al.created_at DESC LIMIT ? OFFSET ?';
   params.push(limit, offset);
 
-  const entries = db.prepare(sql).all(...params);
+  const entries = db.prepare(sql).all(...params)
+    .map((e) => (e.app_id == null ? e : { ...e, detail: auditDetailFor(req.user, { id: e.app_id }, e.action, e.detail) }));
 
   // Actor breakdown so the UI can show "N agent actions / M human" without a
   // second round-trip. Carries the caller's scope for the same reason the
@@ -156,7 +158,7 @@ router.get('/:slug/audit', requireAppAccess, (req, res) => {
     WHERE al.app_id = ?
     ORDER BY al.created_at DESC
     LIMIT ?
-  `).all(req.appRow.id, limit);
+  `).all(req.appRow.id, limit).map((e) => ({ ...e, detail: auditDetailFor(req.user, req.appRow, e.action, e.detail) }));
 
   res.json({ entries });
 });

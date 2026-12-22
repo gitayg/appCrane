@@ -89,10 +89,12 @@ let keptBackup;
 test('on by default, for every app; the list and GET say so', async () => {
   assert.equal(prefs.appBackupEnabled(inApp.id), true);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM app_backup_prefs').get().n, 0, 'no row means included');
-  const g = await call(member, 'GET', `/api/apps/${outApp.slug}/backup-settings`);
+  assert.equal((await call(member, 'GET', `/api/apps/${outApp.slug}/backup-settings`)).status, 403);
+  assert.equal((await call(member, 'GET', `/api/apps/${outApp.slug}/backups`)).status, 403);
+  const g = await call(owner, 'GET', `/api/apps/${outApp.slug}/backup-settings`);
   assert.equal(g.status, 200);
   assert.equal(g.body.include_in_backups, true);
-  assert.equal((await call(member, 'GET', `/api/apps/${outApp.slug}/backups`)).body.include_in_backups, true);
+  assert.equal((await call(owner, 'GET', `/api/apps/${outApp.slug}/backups`)).body.include_in_backups, true);
   assert.deepEqual(prefs.excludedApps(), []);
 });
 
@@ -113,7 +115,7 @@ test('Back up now works while included and is refused with 409 while excluded; t
   assert.equal(off.body.include_in_backups, false);
   const audit = db.prepare("SELECT detail FROM audit_log WHERE action = 'backup-include-change' AND app_id = ?").get(outApp.id);
   assert.deepEqual(JSON.parse(audit.detail), { from: true, to: false });
-  assert.equal((await call(member, 'GET', `/api/apps/${outApp.slug}/backups`)).body.include_in_backups, false);
+  assert.equal((await call(owner, 'GET', `/api/apps/${outApp.slug}/backups`)).body.include_in_backups, false);
 
   const refused = await call(owner, 'POST', `/api/apps/${outApp.slug}/backup/production`);
   assert.equal(refused.status, 409);

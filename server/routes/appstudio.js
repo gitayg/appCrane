@@ -93,6 +93,13 @@ export function ensureAppAccessForEnh(req, enh) {
   if (!ok) throw new AppError('Forbidden', 403, 'FORBIDDEN');
 }
 
+// Plans, job output and logs are written from the app's code and quote it.
+function assertMayReadWork(req, enh) {
+  const app = getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(enh.app_slug);
+  const ok = app ? isAppOwnerOrPlatformAdmin(req.user, app) : req.user?.role === 'platform_admin';
+  if (!ok) throw new AppError("Only the app owner or a platform admin can read this: it quotes the app's code", 403, 'FORBIDDEN');
+}
+
 const AUTO_STATUSES = [
   'new', 'selected', 'planning', 'pending_user_review_plan',
   'plan_approved', 'coding', 'sandbox_ready', 'merged',
@@ -439,6 +446,7 @@ router.get('/:id/trace', async (req, res) => {
   const enh = db.prepare('SELECT id, app_slug, status, ai_log, ai_plan_json, pr_url, branch_name, fix_version FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
   ensureAppAccessForEnh(req, enh); // v1.27.34 C3
+  assertMayReadWork(req, enh);
 
   const jobs = db.prepare('SELECT * FROM enhancement_jobs WHERE enhancement_id = ? ORDER BY id ASC').all(enh.id);
 
@@ -498,6 +506,7 @@ router.get('/:id', (req, res) => {
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
   ensureAppAccessForEnh(req, enh); // v1.27.34 C3
+  assertMayReadWork(req, enh);
 
   const jobs = db.prepare('SELECT * FROM enhancement_jobs WHERE enhancement_id = ? ORDER BY id ASC').all(enh.id);
 

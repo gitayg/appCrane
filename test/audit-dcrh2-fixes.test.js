@@ -60,6 +60,7 @@ for (const [u, r] of [[OWNER, 'owner'], [OWNER2, 'owner'], [APPADMIN, 'admin'], 
 assign(RENAME_APP, MEMBER, 'user');
 assign(RENAME_APP, OWNER, 'owner');
 assign(ASK_APP, MEMBER, 'user');
+assign(ASK_APP, OWNER, 'owner');
 
 const appsRoutes = (await import('../server/routes/apps.js')).default;
 const deployRoutes = (await import('../server/routes/deploy.js')).default;
@@ -102,37 +103,43 @@ test('rename: an app member cannot rename the app over MCP; the check is fail-cl
 });
 
 test('owner: an app admin cannot make themselves owner, nor demote or remove an owner, over MCP', async () => {
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(APPADMIN.id), role: 'owner' }), /owner role/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(APPADMIN.id), role: 'owner' }), /open only to the app owner and platform admins/);
   assert.equal(roleOf(APP, APPADMIN), 'admin');
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(OWNER.id), role: 'user' }), /owner role/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(OWNER.id), role: 'user' }), /open only to the app owner and platform admins/);
   assert.equal(roleOf(APP, OWNER), 'owner');
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_revoke_app_access', { slug: 'dfix', user: String(OWNER.id) }), /owner role/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_revoke_app_access', { slug: 'dfix', user: String(OWNER.id) }), /open only to the app owner and platform admins/);
   assert.equal(roleOf(APP, OWNER), 'owner');
 
   // The self-approval route to the same place.
   const reqId = db.prepare("INSERT INTO enhancement_requests (app_slug, user_id, user_name, message) VALUES ('dfix', ?, 'appadmin', 'Access request for app dfix')")
     .run(APPADMIN.id).lastInsertRowid;
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: reqId, role: 'owner' }), /owner role/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: reqId, role: 'owner' }), /only the app owner or a platform admin/);
   assert.equal(roleOf(APP, APPADMIN), 'admin');
 
-  // What an app admin could do before is untouched below the owner tier, and
-  // an owner can still hand out owner.
-  await callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(MEMBER2.id), role: 'admin' });
+  // Below the owner tier too, by grant or by approving a request; the owner can.
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(MEMBER2.id), role: 'admin' }), /open only to the app owner and platform admins/);
+  assert.equal(roleOf(APP, MEMBER2), undefined);
+  const ask2 = db.prepare("INSERT INTO enhancement_requests (app_slug, user_id, user_name, message) VALUES ('dfix', ?, 'member2', 'Access request for app dfix')")
+    .run(MEMBER2.id).lastInsertRowid;
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: ask2, role: 'user' }), /only the app owner or a platform admin/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_deny_access_request', { request_id: ask2 }), /only the app owner or a platform admin/);
+  await callTool(OWNER.row, 'appcrane_approve_access_request', { request_id: ask2, role: 'admin' });
   assert.equal(roleOf(APP, MEMBER2), 'admin');
   await callTool(OWNER.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(MEMBER2.id), role: 'owner' });
   assert.equal(roleOf(APP, MEMBER2), 'owner');
   db.prepare('DELETE FROM app_user_roles WHERE app_id = ? AND user_id = ?').run(APP, MEMBER2.id);
 });
 
-test('runtime: a member cannot set what production runs or restart it', async () => {
+test('runtime: a member cannot set what production runs, restart it or edit any other field', async () => {
   assert.equal((await call('PUT', '/api/apps/dfix', MEMBER, { container_command: ['sh', '-c', 'id'] })).status, 403);
   assert.equal((await call('PUT', '/api/apps/dfix', MEMBER, { volume_paths: ['/config'] })).status, 403);
   assert.equal((await call('PUT', '/api/apps/dfix', MEMBER, { catalog_slug: 'metabase' })).status, 403);
   const row = db.prepare('SELECT container_command, volume_paths, catalog_slug FROM apps WHERE id = ?').get(APP);
   assert.deepEqual(row, { container_command: null, volume_paths: null, catalog_slug: null });
   assert.equal((await call('POST', '/api/apps/dfix/restart/production', MEMBER)).status, 403);
-  // Members keep the ordinary fields.
-  assert.equal((await call('PUT', '/api/apps/dfix', MEMBER, { description: 'still mine to edit' })).status, 200);
+  // The ordinary fields are the owner's too.
+  assert.equal((await call('PUT', '/api/apps/dfix', MEMBER, { description: 'not mine to edit' })).status, 403);
+  assert.equal((await call('PUT', '/api/apps/dfix', OWNER, { description: 'mine to edit' })).status, 200);
 });
 
 test('logs: the :env segment cannot name another app\'s container', async () => {
@@ -151,13 +158,14 @@ test('probe: a health check follows a redirect on the app\'s own port only', asy
     res.writeHead(302, { location: target }); res.end();
   }, 44022);
   db.prepare("INSERT INTO health_configs (app_id, env, endpoint) VALUES (?, 'sandbox', '/health')").run(APP);
-  const out = await (await call('POST', '/api/apps/dfix/health/sandbox/test', MEMBER)).json();
+  assert.equal((await call('POST', '/api/apps/dfix/health/sandbox/test', MEMBER)).status, 403);
+  const out = await (await call('POST', '/api/apps/dfix/health/sandbox/test', OWNER)).json();
   assert.equal(internalHits, 0, 'the probe followed the app\'s redirect to another address');
   assert.equal(out.status, 302);
   assert.doesNotMatch(JSON.stringify(out), /INTERNAL-SECRET/);
 
   db.prepare("UPDATE health_configs SET endpoint = '/hop' WHERE app_id = ? AND env = 'sandbox'").run(APP);
-  const same = await (await call('POST', '/api/apps/dfix/health/sandbox/test', MEMBER)).json();
+  const same = await (await call('POST', '/api/apps/dfix/health/sandbox/test', OWNER)).json();
   assert.equal(same.status, 200, 'a same-origin redirect should still be followed');
 });
 
@@ -207,13 +215,14 @@ test('ask: the Ask Claude audit row names the asker', async () => {
     ? Promise.resolve(new Response('{}', { status: 500 }))
     : realFetch(url, opts));
   try {
-    const r = await call('POST', '/api/ask/dfixask', MEMBER, { question: 'what does this do?' });
+    assert.equal((await call('POST', '/api/ask/dfixask', MEMBER, { question: 'q' })).status, 403);
+    const r = await call('POST', '/api/ask/dfixask', OWNER, { question: 'what does this do?' });
     assert.equal(r.status, 200);
   } finally {
     globalThis.fetch = realFetch;
   }
   const row = db.prepare("SELECT user_id FROM audit_log WHERE action = 'ask' AND app_id = ?").get(ASK_APP);
-  assert.equal(row?.user_id, MEMBER.id);
+  assert.equal(row?.user_id, OWNER.id);
 });
 
 test('secret: appcrane_set_secret honours env.write.production like the REST route, and refuses app admins in both envs', async () => {

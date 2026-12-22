@@ -36,6 +36,7 @@ const db = getDb();
 
 const { generateApiKey, hashApiKey } = await import('../server/services/encryption.js');
 const { checkAppOwnership } = await import('../server/services/appOwnership.js');
+const { nominateOwner } = await import('../server/services/appOwnerTransfers.js');
 const { getNextSlot } = await import('../server/services/portAllocator.js');
 
 let seq = 0;
@@ -307,15 +308,18 @@ test('nobody but the nominee can accept or decline, and a non-admin member canno
   assert.equal(c3.body.transfer.status, 'cancelled');
 });
 
-test('an app admin can nominate someone else while the app is orphaned, never themselves, and not when it has an owner', async () => {
+test('an app admin cannot nominate an owner, themselves or anyone else, orphaned app or not', async () => {
   const app = orphanedApp('oo-appadmin');
   const appAdmin = mkUser(); grant(app, appAdmin, 'admin');
   const self = await call(appAdmin, 'POST', `/api/apps/${app.slug}/owner-transfers`, { user_id: appAdmin.id });
   assert.equal(self.status, 403);
-  assert.equal(self.body.error.code, 'SELF_NOMINATION');
+  assert.equal(self.body.error.code, 'OWNER_ONLY');
+  assert.throws(() => nominateOwner(db, appAdmin, app, { user_id: appAdmin.id }), { code: 'SELF_NOMINATION' });
   const other = mkUser();
-  const ok = await call(appAdmin, 'POST', `/api/apps/${app.slug}/owner-transfers`, { user_id: other.id });
-  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  const no = await call(appAdmin, 'POST', `/api/apps/${app.slug}/owner-transfers`, { user_id: other.id });
+  assert.equal(no.status, 403);
+  assert.equal(no.body.error.code, 'OWNER_ONLY');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM app_owner_transfers WHERE app_id = ?').get(app.id).n, 0);
 
   const owned = mkApp('oo-appadmin-owned');
   const owner = mkUser(); grant(owned, owner, 'owner');
@@ -435,12 +439,12 @@ test('accept re-checks the orphan itself: a pending orphan nomination on an app 
   assert.equal(roleOf(app, nominee), null);
 });
 
-test('a nomination by an app admin who has since been demoted is refused and superseded', async () => {
+test('a nomination an app admin made before the Manage page closed to them, and who has since been demoted, is refused and superseded', async () => {
   const app = orphanedApp('oo-stale-admin');
   const appAdmin = mkUser(); grant(app, appAdmin, 'admin');
   const nominee = mkUser();
-  const n = await call(appAdmin, 'POST', `/api/apps/${app.slug}/owner-transfers`, { user_id: nominee.id });
-  assert.equal(n.status, 201);
+  assert.equal((await call(appAdmin, 'POST', `/api/apps/${app.slug}/owner-transfers`, { user_id: nominee.id })).status, 403);
+  const n = { body: { transfer: nominateOwner(db, appAdmin, app, { user_id: nominee.id }) } };
   const d = await call(PA, 'PUT', `/api/apps/${app.slug}/roles`, { user_id: appAdmin.id, app_role: 'user' });
   assert.equal(d.status, 200);
   const a = await call(nominee, 'POST', `/api/owner-transfers/${n.body.transfer.id}/accept`);

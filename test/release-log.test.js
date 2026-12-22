@@ -186,13 +186,13 @@ async function call(as, method, path, body) {
   return { status: res.status, body: json, type: res.headers.get('content-type') };
 }
 
-test('GET releases: owner, app admin and platform admin read; member and outsider 403; anonymous 401; unknown app 404', async () => {
-  for (const u of [owner, appAdmin, admin]) {
+test('GET releases: owner and platform admin read; app admin, member and outsider 403; anonymous 401; unknown app 404', async () => {
+  for (const u of [owner, admin]) {
     const r = await call(u, 'GET', `/api/apps/${app.slug}/releases?env=production`);
     assert.equal(r.status, 200, `${u.name}: ${JSON.stringify(r.body)}`);
     assert.equal(r.body.releases.length, 5);
   }
-  for (const u of [member, agent, outsider]) {
+  for (const u of [appAdmin, member, agent, outsider]) {
     const r = await call(u, 'GET', `/api/apps/${app.slug}/releases`);
     assert.equal(r.status, 403, u.name);
     assert.equal(r.body.releases, undefined);
@@ -213,13 +213,15 @@ test('GET releases?format=csv answers text/csv behind the same gate', async () =
   assert.equal((await call(member, 'GET', `/api/apps/${app.slug}/releases?format=csv`)).status, 403);
 });
 
-test('PUT label: validated, persisted, cleared with null; other apps\' releases and members refused', async () => {
+test('PUT label: validated, persisted, cleared with null; other apps\' releases, app admins and members refused', async () => {
   const p = `/api/apps/${app.slug}/releases/${d2}/label`;
   for (const bad of ['rules v3', 'x'.repeat(41), 'rüles', 42, ['a']]) {
     const r = await call(owner, 'PUT', p, { label: bad });
     assert.equal(r.status, 400, JSON.stringify(bad));
   }
-  assert.equal((await call(appAdmin, 'PUT', p, { label: 'rules=v2' })).status, 200);
+  assert.equal((await call(appAdmin, 'PUT', p, { label: 'rules=v2' })).status, 403);
+  assert.equal(db.prepare('SELECT release_label FROM deployments WHERE id = ?').get(d2).release_label, null);
+  assert.equal((await call(owner, 'PUT', p, { label: 'rules=v2' })).status, 200);
   assert.equal(db.prepare('SELECT release_label FROM deployments WHERE id = ?').get(d2).release_label, 'rules=v2');
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'release-label-update'").get().n, 1);
   assert.equal((await call(owner, 'PUT', p, { label: null })).status, 200);
@@ -251,7 +253,7 @@ async function tool(user, name, args) {
   return { isError: !!r?.isError, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })() };
 }
 
-test('MCP: appcrane_deploy refuses an invalid label before a row exists; appcrane_list_app_releases is gated to owners and admins', async () => {
+test('MCP: appcrane_deploy refuses an invalid label before a row exists; appcrane_list_app_releases is gated to owners and platform admins', async () => {
   const before = count();
   const bad = await tool(owner, 'appcrane_deploy', { slug: app.slug, env: 'sandbox', label: 'a/b', acknowledge_data_loss: true });
   assert.ok(bad.isError && /label must be/.test(bad.text), bad.text);
@@ -265,8 +267,11 @@ test('MCP: appcrane_deploy refuses an invalid label before a row exists; appcran
   assert.ok(!ok.isError, ok.text);
   assert.deepEqual(ok.json.releases.map(x => x.id), [d5, d4]);
   assert.equal(ok.json.releases[1].metrics.error_rate, null);
-  const m = await tool(member, 'appcrane_list_app_releases', { slug: app.slug });
-  assert.ok(m.isError && /owner or admin/.test(m.text), m.text);
+  assert.ok(!(await tool(admin, 'appcrane_list_app_releases', { slug: app.slug })).isError);
+  for (const u of [appAdmin, member]) {
+    const m = await tool(u, 'appcrane_list_app_releases', { slug: app.slug });
+    assert.ok(m.isError && /open only to the app owner and platform admins/.test(m.text), m.text);
+  }
   const o = await tool(outsider, 'appcrane_list_app_releases', { slug: app.slug });
   assert.ok(o.isError, o.text);
   assert.ok(!/rules=v3/.test(o.text));

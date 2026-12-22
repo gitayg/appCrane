@@ -7,7 +7,7 @@ import express from 'express';
 
 // Image auto-patch runs over HTTP (routes/autoPatch.js): GET /api/image-patch
 // (platform admin, every app) and the app's own runs in
-// GET /api/apps/:slug/auto-patch (image_runs, anyone with access to that app).
+// GET /api/apps/:slug/auto-patch (image_runs, the app's owner and platform admins).
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-image-api-'));
 process.env.ENCRYPTION_KEY = 'e'.repeat(64);
@@ -75,13 +75,15 @@ test('a non-admin cannot list every app\'s image runs', async () => {
   assert.equal((await get('/api/image-patch', ownerA)).status, 403);
 });
 
-test('an app\'s members see that app\'s image runs and only those', async () => {
-  for (const who of [ownerA, memberA]) {
-    const r = await get('/api/apps/img-a/auto-patch', who);
-    assert.equal(r.status, 200);
-    assert.deepEqual(r.body.image_runs.map((x) => x.id), [runA]);
-    assert.equal(r.body.image_runs[0].method, 'packages');
-  }
+test('an app\'s owner sees that app\'s image runs and only those; a member is refused', async () => {
+  const r = await get('/api/apps/img-a/auto-patch', ownerA);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.image_runs.map((x) => x.id), [runA]);
+  assert.equal(r.body.image_runs[0].method, 'packages');
+  const m = await get('/api/apps/img-a/auto-patch', memberA);
+  assert.equal(m.status, 403);
+  assert.equal(m.body.error.code, 'OWNER_ONLY');
+  assert.equal(m.body.image_runs, undefined);
   const b = await get('/api/apps/img-b/auto-patch', ownerB);
   assert.deepEqual(b.body.image_runs.map((x) => x.id), [runB], 'the ineligible run is left out, as for dependency runs');
 });

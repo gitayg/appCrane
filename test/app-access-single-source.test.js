@@ -28,10 +28,10 @@ const mkApp = (slug, slot) => db.prepare(
   "INSERT INTO apps (name,slug,slot,source_type,branch) VALUES (?,?,?,'managed','main')"
 ).run(slug, slug, slot).lastInsertRowid;
 
-const { requireAppUser } = await import('../server/middleware/auth.js');
-function gate(slug, user) {
+const { requireAppUser, requireAppMember } = await import('../server/middleware/auth.js');
+function gate(slug, user, mw = requireAppUser) {
   let out = null;
-  requireAppUser({ params: { slug }, user }, {}, (err) => { out = err ? err.code : 'allowed'; });
+  mw({ params: { slug }, user }, {}, (err) => { out = err ? err.code : 'allowed'; });
   return out;
 }
 
@@ -47,8 +47,10 @@ test('membership is the role table: removing the role removes access', () => {
   const U = mkUser('member', 'user');
   const appId = mkApp('notes', 2);
   db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'user')").run(appId, U);
-  assert.equal(gate('notes', { id: U, role: 'user' }), 'allowed');
+  assert.equal(gate('notes', { id: U, role: 'user' }, requireAppMember), 'allowed');
+  assert.equal(gate('notes', { id: U, role: 'user' }), 'OWNER_ONLY', "a member does not reach the app's data and env");
   db.prepare('DELETE FROM app_user_roles WHERE app_id = ? AND user_id = ?').run(appId, U);
+  assert.equal(gate('notes', { id: U, role: 'user' }, requireAppMember), 'FORBIDDEN');
   assert.equal(gate('notes', { id: U, role: 'user' }), 'FORBIDDEN');
 });
 

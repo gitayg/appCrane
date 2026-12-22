@@ -26,7 +26,7 @@ const { createGitHttpRouter } = await import('../server/routes/gitHttp.js');
 const appId = db.prepare(`INSERT INTO apps (name, slug, slot, source_type, repo_backend) VALUES ('a', 'gh-a', 1, 'managed', 'local')`).run().lastInsertRowid;
 const key = generateApiKey('dhk_user');
 const userId = db.prepare('INSERT INTO users (name, email, role, active, api_key_hash) VALUES (?, ?, ?, ?, ?)').run('m', 'm@t.test', 'user', 1, hashApiKey(key)).lastInsertRowid;
-db.prepare('INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, ?)').run(appId, userId, 'user');
+db.prepare('INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, ?)').run(appId, userId, 'owner');
 await lg.createAppRepo('gh-a');
 await lg.pushFilesToManagedRepo('gh-a', [{ path: 'secret.txt', content: 'source bytes\n' }], { branch: 'main', message: 'x' });
 const sha = execFileSync('git', ['--git-dir', lg.repoPath('gh-a'), 'rev-parse', 'refs/heads/main']).toString().trim();

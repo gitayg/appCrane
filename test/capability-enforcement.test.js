@@ -97,7 +97,7 @@ test('tcp_ports: an owner applies exactly the approved type and port, nothing el
   assign(app, member, 'user');
   const notOwner = await call(member, 'PUT', `/api/apps/${app.slug}`, { ingress_type: 'tcp', public_port: 31501 });
   assert.equal(notOwner.status, 403);
-  assert.match(notOwner.body.error.message, /or the app owner publishing within an approved tcp_ports capability grant/);
+  assert.equal(notOwner.body.error.code, 'OWNER_ONLY');
 
   const req = await requestCap(owner, app, 'tcp_ports', { ingress_type: 'tcp', public_port: 31501 });
   // Not yet approved: still refused, and the message names the open request.

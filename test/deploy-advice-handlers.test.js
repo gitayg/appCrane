@@ -150,11 +150,13 @@ test('context note never fails the push: an agent context at the size cap is lef
   assert.equal(readFileSync(ctxPath('adv-two'), 'utf8'), full, 'over-cap note must be skipped, not written');
 });
 
-test('a read-only caller sees half-pushed-build advice but does not get the note written into the agent context', async () => {
+test('a member sees single-file-pushes advice but no advice taken from the log, and does not get the note written into the agent context', async () => {
   _resetDeployAdvice();
   await tool('appcrane_create_managed_app', { name: 'Advice Viewer', slug: 'adv-viewer', description: 'advice' });
   const appId = db.prepare("SELECT id FROM apps WHERE slug = 'adv-viewer'").get().id;
+  const { recordPush } = await import('../server/services/deployAdvice.js');
   await tool('appcrane_push_to_managed_app', { slug: 'adv-viewer', files: [{ path: 'h.js', content: 'h' }] });
+  for (const commit of ['aaaa1111', 'bbbb2222']) recordPush('adv-viewer', { files: 1, commit });
   const dep = db.prepare(`INSERT INTO deployments (app_id, env, status, commit_hash, log, finished_at, started_at)
     VALUES (?, 'sandbox', 'failed', 'cafebabe', 'Cannot find module ./h2', datetime('now'), datetime('now', '-1 minute'))`)
     .run(appId).lastInsertRowid;
@@ -165,10 +167,17 @@ test('a read-only caller sees half-pushed-build advice but does not get the note
   const viewer = { id: viewerId, role: 'user', name: 'advviewer' };
   const before = existsSync(ctxPath('adv-viewer')) ? readFileSync(ctxPath('adv-viewer'), 'utf8') : '';
 
-  const r = await callTool(viewer, 'appcrane_get_deploy_log', { deployment_id: Number(dep) });
+  await assert.rejects(callTool(viewer, 'appcrane_get_deploy_log', { deployment_id: Number(dep) }), /open only to the app owner and platform admins/);
+  const r = await callTool(viewer, 'appcrane_wait_deploy', { deployment_id: Number(dep) });
   const res = JSON.parse(r.content[0].text);
   assert.ok(!r.isError, r.content[0].text);
-  assert.equal(res.advice?.[0]?.rule, 'half-pushed-build');
+  assert.deepEqual(res.advice?.map((a) => a.rule), ['single-file-pushes']);
+  assert.doesNotMatch(r.content[0].text, /h2/);
   const now = existsSync(ctxPath('adv-viewer')) ? readFileSync(ctxPath('adv-viewer'), 'utf8') : '';
   assert.equal(now, before);
+
+  // The same call by someone who may write the context shows both and writes the notes.
+  const full = await tool('appcrane_wait_deploy', { deployment_id: Number(dep) });
+  assert.deepEqual(full.advice.map((a) => a.rule), ['half-pushed-build', 'single-file-pushes']);
+  assert.ok(readFileSync(ctxPath('adv-viewer'), 'utf8').includes(MARKER));
 });

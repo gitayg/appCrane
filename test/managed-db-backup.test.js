@@ -350,11 +350,11 @@ function mkBackup(appId, slug, env, dbs) {
 
 test('POST backup dumps the env\'s scope into the same record; GET lists it with size', async () => {
   backupRoutes.__setBackupDbOpsForTests(recorder());
-  const r = await call('POST', '/api/apps/bk-a/backup/production', MEMBER);
+  const r = await call('POST', '/api/apps/bk-a/backup/production', OWNER);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body.backup.databases.map((d) => d.engine).sort(), [...ENGINES].sort());
   assert.ok(r.body.backup.databases.every((d) => d.env === 'production' && d.size_bytes > 0));
-  const list = await call('GET', '/api/apps/bk-a/backups', MEMBER);
+  const list = await call('GET', '/api/apps/bk-a/backups', OWNER);
   const row = list.body.backups.find((b) => b.id === Number(r.body.backup.id));
   assert.equal(row.includes_database, true);
   assert.ok(row.databases.every((d) => !('file' in d)), 'no host paths in the API');
@@ -385,12 +385,13 @@ test('restore gate: a SANDBOX backup whose database is production\'s shared one 
   backupRoutes.__setBackupDbOpsForTests(recorder());
   const shared = mkBackup(A, 'bk-a', 'sandbox', [['postgres', '', nA.database]]);
   assert.equal((await call('POST', `/api/apps/bk-a/restore/${shared}`, MEMBER, {})).status, 403);
-  const filesOnly = await call('POST', `/api/apps/bk-a/restore/${shared}`, MEMBER, { include_database: false });
-  assert.equal(filesOnly.status, 200, 'sandbox files alone stay open to members');
+  assert.equal((await call('POST', `/api/apps/bk-a/restore/${shared}`, MEMBER, { include_database: false })).status, 403, 'nor the files alone');
+  const filesOnly = await call('POST', `/api/apps/bk-a/restore/${shared}`, OWNER, { include_database: false });
+  assert.equal(filesOnly.status, 200);
   assert.deepEqual(filesOnly.body.databases_restored, []);
   const own = mkBackup(A, 'bk-a', 'sandbox', [['postgres', SANDBOX_TENANT, nAs.database]]);
-  const r = await call('POST', `/api/apps/bk-a/restore/${own}`, MEMBER, {});
-  assert.equal(r.status, 200, 'the separate sandbox database follows the sandbox rule');
+  assert.equal((await call('POST', `/api/apps/bk-a/restore/${own}`, MEMBER, {})).status, 403);
+  assert.equal((await call('POST', `/api/apps/bk-a/restore/${own}`, OWNER, {})).status, 200);
 });
 
 test('restore route refuses a record naming another app\'s database (cross-app), before touching anything', async () => {

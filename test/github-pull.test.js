@@ -365,6 +365,13 @@ test('a saved token stays with its repository: another repository needs a token 
   await call('PUT', 'bind/github-pull', { repo_url: WIDGET, branch: 'main', token: TOKEN });
   const blob = stored(a.id).token_encrypted;
 
+  for (const body of [{ branch: 'release/v1' }, { repo_url: WIDGET, token: TOKEN }, { repo_url: WIDGET, token: null }]) {
+    assert.equal((await call('PUT', 'bind/github-pull', body, SECOND)).status, 403, `an app admin saved ${Object.keys(body)}`);
+  }
+  assert.equal((await call('POST', 'bind/github-pull/run', null, SECOND)).status, 403, 'an app admin pulled');
+  assert.equal(stored(a.id).token_encrypted, blob);
+  makeOwner(a.id, SECOND);
+
   for (const body of [{ branch: 'release/v1' }, { repo_url: 'https://github.com/ACME/Widget.git/' }, { repo_url: WIDGET, auto_pull: true }]) {
     const r = await call('PUT', 'bind/github-pull', body, SECOND);
     assert.equal(r.body.has_token, true, `${JSON.stringify(body)} keeps the token`);
@@ -385,8 +392,6 @@ test('a saved token stays with its repository: another repository needs a token 
     assert.ok(stub.auth.length > 0 && stub.auth.every((h) => h === null), 'the other repository is asked without the token');
   } finally { remote.schemes = ['file']; }
 
-  for (const token of [TOKEN, null]) assert.equal((await call('PUT', 'bind/github-pull', { repo_url: WIDGET, token }, SECOND)).status, 403, 'an app admin changed the token');
-  makeOwner(a.id, SECOND);
   const both = await call('PUT', 'bind/github-pull', { repo_url: WIDGET, token: TOKEN }, SECOND);
   assert.equal(both.body.has_token, true);
   assert.equal(stored(a.id).token_set_by, SECOND.id);

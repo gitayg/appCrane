@@ -256,7 +256,7 @@ test('over MCP: the owner can rename, an app admin is refused', async () => {
   const id = ownedApp('mcp-old');
   await assert.rejects(
     callTool(APPADMIN.row, 'appcrane_rename_app', { slug: 'mcp-old', new_slug: 'mcp-admin' }),
-    /Only the app owner or a platform admin/,
+    /Forbidden: .*open only to the app owner and platform admins/,
   );
   assert.equal(slugOf(id), 'mcp-old');
   const out = await callTool(OWNER.row, 'appcrane_rename_app', { slug: 'mcp-old', new_slug: 'mcp-new' });

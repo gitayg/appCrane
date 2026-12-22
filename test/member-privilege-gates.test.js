@@ -66,11 +66,13 @@ test('H3: a member cannot upload a production deploy', async () => {
   assert.equal(r.status, 403, `upload to production was not refused: ${r.status} ${await r.text()}`);
 });
 
-test('H3: a member cannot switch on automatic production deploys', async () => {
+test('H3: a member cannot switch on automatic deploys, to production or sandbox; the owner can', async () => {
   const r = await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { auto_deploy_prod: true });
   assert.equal(r.status, 403, `auto_deploy_prod was accepted: ${r.status}`);
-  const ok = await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { auto_deploy_sandbox: true });
-  assert.notEqual(ok.status, 403, 'the sandbox switch must stay open to members');
+  const s = await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { auto_deploy_sandbox: true });
+  assert.equal(s.status, 403, `auto_deploy_sandbox was accepted: ${s.status}`);
+  const ok = await call('PUT', '/api/apps/gated/webhook', OWNER.key, { auto_deploy_sandbox: true });
+  assert.notEqual(ok.status, 403, 'the sandbox switch must stay open to the owner');
 });
 
 for (const tool of ['appcrane_deploy_artifact', 'appcrane_push_staged_file']) {
@@ -103,10 +105,14 @@ test('H3 follow-up: with prod auto-deploy on, a member cannot retarget it by cha
   assert.equal(db.prepare('SELECT branch_filter b FROM webhook_configs WHERE app_id = ?').get(APP).b, 'main');
 });
 
-test('H3 follow-up: a member may switch prod auto-deploy OFF, and echo the current value', async () => {
+test('H3 follow-up: only the owner may switch prod auto-deploy OFF, and echo the current value', async () => {
   db.prepare('UPDATE webhook_configs SET auto_deploy_prod = 1 WHERE app_id = ?').run(APP);
-  assert.equal((await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { auto_deploy_prod: false })).status, 200);
-  assert.equal((await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { auto_deploy_prod: false, auto_deploy_sandbox: true })).status, 200);
-  assert.equal((await call('PUT', '/api/apps/gated/webhook', MEMBER.key, { branch_filter: 'develop' })).status, 200,
+  for (const body of [{ auto_deploy_prod: false }, { auto_deploy_prod: true }]) {
+    assert.equal((await call('PUT', '/api/apps/gated/webhook', MEMBER.key, body)).status, 403);
+  }
+  assert.equal(db.prepare('SELECT auto_deploy_prod p FROM webhook_configs WHERE app_id = ?').get(APP).p, 1);
+  assert.equal((await call('PUT', '/api/apps/gated/webhook', OWNER.key, { auto_deploy_prod: false })).status, 200);
+  assert.equal((await call('PUT', '/api/apps/gated/webhook', OWNER.key, { auto_deploy_prod: false, auto_deploy_sandbox: true })).status, 200);
+  assert.equal((await call('PUT', '/api/apps/gated/webhook', OWNER.key, { branch_filter: 'develop' })).status, 200,
     'with prod auto-deploy off, the branch filter only affects sandbox');
 });

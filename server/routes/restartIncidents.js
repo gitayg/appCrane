@@ -7,11 +7,8 @@ import { listIncidents, getStability, incidentCounts, lastIncident, loopSettings
 
 // Restart incidents (services/restartIncidents.js). Mounted at /api.
 //
-//   GET /api/apps/:slug/incidents?env=&limit=   anyone with access to the app
+//   GET /api/apps/:slug/incidents?env=&limit=   app owner or platform admin
 //
-// Every member sees the summaries, memory figures and exit state. The log tail
-// is container output, so it follows GET /api/:slug/logs/:env: the app owner or
-// a platform admin only.
 
 const router = Router();
 const ENVS = ['production', 'sandbox'];

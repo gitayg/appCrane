@@ -226,14 +226,14 @@ async function call(as, method, path, body) {
 
 const path = `/api/apps/${app.slug}/usage?from=2026-11-14&to=2026-11-20`;
 
-test('per-app authz: owner, app admin and platform admin read; member and outsider 403; anonymous 401', async () => {
-  for (const u of [u1, u2, admin]) {
+test('per-app authz: owner and platform admin read; app admin, member and outsider 403; anonymous 401', async () => {
+  for (const u of [u1, admin]) {
     const r = await call(u, 'GET', path);
     assert.equal(r.status, 200, `${u.email}: ${JSON.stringify(r.body)}`);
     assert.equal(r.body.summary.mau, 5);
     assert.equal(r.body.top_users[0].email, u1.email);
   }
-  for (const u of [u3, u7, outsider]) {
+  for (const u of [u2, u3, u7, outsider]) {
     const r = await call(u, 'GET', path);
     assert.equal(r.status, 403, u.email);
     assert.equal(r.body.top_users, undefined);
@@ -258,7 +258,8 @@ test('aggregates-only: only readers set it, it is audited, and it hides per-user
     assert.equal(r.body.funnel.granted, 6);
     assert.ok(!JSON.stringify(r.body).includes(u1.email), 'an email reached an aggregates-only response');
   }
-  assert.equal((await call(u2, 'PUT', s, { aggregates_only: false })).status, 200);
+  assert.equal((await call(u2, 'PUT', s, { aggregates_only: false })).status, 403);
+  assert.equal((await call(u1, 'PUT', s, { aggregates_only: false })).status, 200);
   assert.equal((await call(u1, 'GET', path)).body.top_users.length, 3);
 });
 

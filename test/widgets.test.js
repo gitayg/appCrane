@@ -216,7 +216,7 @@ test('members and app-keys are off per app until an owner turns each on (audited
 
   const settings = (key, method = 'GET', body) => call('/api/apps/hub/widget-scopes', { host: 'crane.example.test', method, body, headers: { 'X-API-Key': key } });
   assert.deepEqual((await settings('key-olivia')).json, { members: false, app_keys: false, can_change: true });
-  assert.equal((await settings('key-alice')).json.can_change, false);
+  assert.equal((await settings('key-alice')).status, 403, 'a member cannot read it');
   const denied = await settings('key-alice', 'PUT', { members: true });
   assert.equal(denied.status, 403, 'a member cannot turn it on');
   assert.equal((await settings('key-bob', 'GET')).status, 403, 'a non-member cannot even read it');

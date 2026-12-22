@@ -7,7 +7,7 @@ import { TableScroll } from '../TableScroll'
 type View = 'pending' | 'unreviewed' | 'active' | 'flagged'
 
 const VIEWS: { id: View; label: string; hint: string }[] = [
-  { id: 'pending', label: 'Pending', hint: 'Requests from owners, app admins and agents. Approve (optionally narrowing the scope and setting an expiry) or deny.' },
+  { id: 'pending', label: 'Pending', hint: 'Requests from app owners and their agents. Approve (optionally narrowing the scope and setting an expiry) or deny.' },
   { id: 'unreviewed', label: 'Unreviewed', hint: 'Capabilities apps already used before approvals existed. Nothing changed for them; confirm to keep, revoke to end.' },
   { id: 'active', label: 'Active grants', hint: 'Every grant in force. Revoking a sign-in bypass, headless, public visibility, e-mail or LLM gateway grant removes the setting; a database, port or secret store grant is only flagged.' },
   { id: 'flagged', label: 'Expired in place', hint: 'Grants that expired on a capability AppCrane does not remove by itself (database, port, secret store). Decide what to do with each.' },

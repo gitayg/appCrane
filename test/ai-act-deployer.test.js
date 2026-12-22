@@ -98,7 +98,7 @@ async function call(method, path, key, body) {
 
 const audits = (appId, action) => db.prepare('SELECT detail FROM audit_log WHERE app_id IS ? AND action = ? ORDER BY id').all(appId, action).map((r) => JSON.parse(r.detail));
 
-test('AI use: stored and audited, owners edit, members and outsiders cannot, the literacy statement is acknowledged once', async () => {
+test('AI use: stored and audited, owners read and edit, members and outsiders do neither, the literacy statement is acknowledged once', async () => {
   const app = makeApp('ai-cls');
 
   assert.equal((await call('GET', '/api/apps/ai-cls/ai-act', OUTSIDER.key)).status, 403);
@@ -106,10 +106,12 @@ test('AI use: stored and audited, owners edit, members and outsiders cannot, the
   assert.equal((await call('PUT', '/api/apps/ai-cls/ai-use', MEMBER.key, { ai_use: 'none' })).status, 403);
   assert.equal((await call('PUT', '/api/apps/ai-cls/ai-notice', MEMBER.key, { enabled: true })).status, 403);
 
-  const view = await call('GET', '/api/apps/ai-cls/ai-act', MEMBER.key);
+  assert.equal((await call('GET', '/api/apps/ai-cls/ai-act', MEMBER.key)).status, 403);
+
+  const view = await call('GET', '/api/apps/ai-cls/ai-act', OWNER.key);
   assert.equal(view.status, 200);
   assert.equal(view.body.ai.ai_use, null);
-  assert.equal(view.body.can_edit, false);
+  assert.equal(view.body.can_edit, true);
   assert.equal(view.body.options.annex_iii_categories.length, 8);
 
   const none = await call('PUT', '/api/apps/ai-cls/ai-use', OWNER.key, { ai_use: 'none' });
@@ -151,7 +153,8 @@ test('AI use: stored and audited, owners edit, members and outsiders cannot, the
   const intake = await call('PUT', '/api/apps/ai-cls/intake', OWNER.key, { purpose: 'screening', ai_use: 'assistive' });
   assert.equal(intake.status, 200, 'the intake form carries the AI-use answer');
   assert.equal(intake.body.ai.ai_use, 'assistive');
-  assert.equal((await call('GET', '/api/apps/ai-cls/intake', MEMBER.key)).body.ai.ai_use, 'assistive');
+  assert.equal((await call('GET', '/api/apps/ai-cls/intake', OWNER.key)).body.ai.ai_use, 'assistive');
+  assert.equal((await call('GET', '/api/apps/ai-cls/intake', MEMBER.key)).status, 403);
 });
 
 test('Annex III: an owner\'s answer closes production until a platform admin approves; the release check runs at the confidential policy', async () => {
@@ -346,8 +349,8 @@ test('retention: AI apps keep gateway logs at least 184 days whatever the settin
   assert.equal(put.body.ai_effective_days, 184);
   assert.equal(audits(null, 'llm-gateway-retention-change').at(-1).to, 30);
 
-  assert.equal((await call('GET', '/api/apps/ret-ai/ai-act', MEMBER.key)).body.retention.llm_gateway_logs_days, 184);
-  const plainView = (await call('GET', '/api/apps/ret-plain/ai-act', MEMBER.key)).body.retention;
+  assert.equal((await call('GET', '/api/apps/ret-ai/ai-act', OWNER.key)).body.retention.llm_gateway_logs_days, 184);
+  const plainView = (await call('GET', '/api/apps/ret-plain/ai-act', OWNER.key)).body.retention;
   assert.equal(plainView.llm_gateway_logs_days, 30);
   assert.equal(plainView.floor_applied, false);
 

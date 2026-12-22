@@ -71,7 +71,7 @@ test('app admin, member and former global admin are refused with 403, and nothin
   for (const who of [APP_ADMIN, MEMBER, EX_ADMIN]) {
     const r = await put(who, { show_sandbox: false });
     assert.equal(r.status, 403, `${who.name} should be refused`);
-    assert.match((await r.json()).error?.message ?? '', /owner or a platform admin/, who.name);
+    assert.match((await r.json()).error?.message ?? '', /open only to the app owner and platform admins/, who.name);
   }
   assert.equal(stored(), undefined);
 });

@@ -16,11 +16,11 @@ import { ResourcesTab } from './ResourcesTab'
 import { UsageTab } from './UsageTab'
 import { LogsTab } from './LogsTab'
 
-const ADMIN_TABS: TabId[] = ['releases', 'usage']
-// Secrets are the owner's and platform admins' alone; the server refuses everyone else.
-const OWNER_TABS: TabId[] = ['env']
-
-/** /app?slug=<slug>&tab=<tab>: one page for everything about one app. */
+/**
+ * /app?slug=<slug>&tab=<tab>: one page for everything about one app. The app
+ * owner's and platform admins' alone; the server refuses everyone else on
+ * every API behind it (server/services/manageAccess.js).
+ */
 export function AppManagePage({ slug }: { slug: string }) {
   const [params, setParams] = useSearchParams()
   const me = useMe()
@@ -57,12 +57,11 @@ export function AppManagePage({ slug }: { slug: string }) {
 
   const isPlatformAdmin = isAdmin(me)
   const role = app?.app_role
-  const canAdmin = isPlatformAdmin || role === 'owner' || role === 'admin'
   const isOwner = role === 'owner'
+  const canAdmin = isPlatformAdmin || isOwner
 
   const requested = (params.get('tab') || 'overview') as TabId
-  const visibleTabs = TABS.filter(t => (canAdmin || !ADMIN_TABS.includes(t.id)) && (isOwner || isPlatformAdmin || !OWNER_TABS.includes(t.id)))
-  const tab: TabId = visibleTabs.some(t => t.id === requested) ? requested : 'overview'
+  const tab: TabId = TABS.some(t => t.id === requested) ? requested : 'overview'
 
   const setTab = useCallback((t: TabId, extra?: Record<string, string>) => {
     const next = new URLSearchParams({ slug })
@@ -81,7 +80,14 @@ export function AppManagePage({ slug }: { slug: string }) {
       </div>
     )
   }
-  if (!app) {
+  if (app && me && !canAdmin) {
+    return (
+      <div className="app-manager am2"><style>{PAGE_CSS}</style>
+        <div className="am2-wrap"><div className="am2-empty">Only the owner of {app.name} and platform admins can open its Manage page. <a href={`/launch/${encodeURIComponent(slug)}`}>Open the app</a></div></div>
+      </div>
+    )
+  }
+  if (!app || !me) {
     return <div className="app-manager am2"><style>{PAGE_CSS}</style><div className="am2-wrap"><div className="am2-empty">Loading…</div></div></div>
   }
 
@@ -94,7 +100,7 @@ export function AppManagePage({ slug }: { slug: string }) {
         <nav className="am2-crumb" aria-label="Breadcrumb"><a href="/applications">Apps</a> / {app.name}</nav>
         <ManageHeader ctx={ctx} />
         <div className="am2-tabs" role="tablist" aria-label="App sections">
-          {visibleTabs.map(t => (
+          {TABS.map(t => (
             <button
               key={t.id}
               role="tab"

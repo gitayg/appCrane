@@ -127,10 +127,10 @@ test('owner, assigned platform admin: allowed on every route', async () => {
   }
 });
 
-test('app admin, plain user, another app\'s owner, unassigned platform admin: 403 on every route, nothing changes', async () => {
+test('app admin, plain user, another app\'s owner: 403 on every route, nothing changes', async () => {
   store.putStoredEnvFile(db, APP.id, 'sandbox', '.env.keep', `KEEP=${MARK}\n`);
   const before = rowOf(APP, 'sandbox', '.env.keep');
-  for (const who of [APP_ADMIN, PLAIN, OTHER_OWNER, PLATFORM_UNASSIGNED]) {
+  for (const who of [APP_ADMIN, PLAIN, OTHER_OWNER]) {
     const rs = [
       await call(who, 'GET', '/api/apps/ef-app/env-files'),
       await call(who, 'GET', `/api/apps/ef-app/env-files/content?${qs('sandbox', '.env.keep')}`),
@@ -144,6 +144,14 @@ test('app admin, plain user, another app\'s owner, unassigned platform admin: 40
   }
   assert.deepEqual(rowOf(APP, 'sandbox', '.env.keep'), before);
   store.deleteStoredEnvFile(db, APP.id, 'sandbox', '.env.keep');
+});
+
+test('an unassigned platform admin is added to the app, audited once, and then reads it', async () => {
+  const role = () => db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(APP.id, PLATFORM_UNASSIGNED.id)?.app_role;
+  assert.equal(role(), undefined);
+  for (let i = 0; i < 2; i++) assert.equal((await call(PLATFORM_UNASSIGNED, 'GET', '/api/apps/ef-app/env-files')).status, 200);
+  assert.equal(role(), 'user');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_log WHERE app_id = ? AND user_id = ? AND detail LIKE '%platform-admin-auto%'").get(APP.id, PLATFORM_UNASSIGNED.id).n, 1);
 });
 
 test('not Crane-hosted (GitHub-backed managed, upload): 409 for the owner', async () => {

@@ -164,7 +164,7 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
   // Security audit 2026-10-06, H3: automatic production deploys are deploys to
   // production on every push, so turning them ON, or choosing which branch
   // they follow while they are on, needs deploy.production. Turning them off,
-  // echoing the current value and the sandbox switch stay open to members.
+  // echoing the current value and the sandbox switch need nothing more.
   {
     const cur = db.prepare('SELECT auto_deploy_prod, branch_filter FROM webhook_configs WHERE app_id = ?').get(req.appRow.id) || {};
     const prodOnAfter = auto_deploy_prod !== undefined ? !!auto_deploy_prod : !!cur.auto_deploy_prod;

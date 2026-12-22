@@ -1,3 +1,5 @@
+import { ensureAppMembership } from '../services/platformAdminAccess.js';
+import { manageRouteRefusal } from '../services/manageAccess.js';
 import { getDb } from '../db.js';
 import { hashApiKey } from '../services/encryption.js';
 import { AppError } from '../utils/errors.js';
@@ -324,6 +326,21 @@ export function requirePlatformAdmin(req, res, next) {
  * Admin can see app info but NOT env/data routes (enforced separately).
  */
 export function requireAppAccess(req, res, next) {
+  return requireAppMember(req, res, (err) => (err ? next(err) : manageGate(req, next)));
+}
+
+// Past the membership check: everything not in MEMBER_ROUTES is the owner's
+// and platform admins' (services/manageAccess.js).
+function manageGate(req, next) {
+  const refusal = manageRouteRefusal(req, req.appRow);
+  return refusal ? next(new AppError(refusal, 403, 'OWNER_ONLY')) : next();
+}
+
+/**
+ * Membership alone, for a door that is not a per-app API route and does its own
+ * checks (git over HTTPS). Everything else uses requireAppAccess.
+ */
+export function requireAppMember(req, res, next) {
   const { slug } = req.params;
   const db = getDb();
 
@@ -361,16 +378,16 @@ export function requireAppAccess(req, res, next) {
  * Require app user (or platform_admin) — for env vars, data, deploy
  * operations.
  *
- * The "admin cannot access app data/env" guardrail applies to platform
- * admins: they're responsible for hub-level config and shouldn't
- * accidentally tamper with a specific app's prod env vars. To do that they
- * must "step down" by assigning themselves to the app as a regular user.
- *
- * Platform admins have been held to this rule since v2.39.0: they must be
- * assigned too (see the comment in the body). Assignment means a role row
- * in app_user_roles; app_users is a read-only view of it since v2.94.0.
+ * A platform admin who is not a member of the app is added to it as one, with
+ * an audit row, before the request goes on (services/platformAdminAccess.js).
+ * Membership means a role row in app_user_roles; app_users is a read-only view
+ * of it since v2.94.0.
  */
 export function requireAppUser(req, res, next) {
+  return requireAssignedAppUser(req, res, (err) => (err ? next(err) : manageGate(req, next)));
+}
+
+function requireAssignedAppUser(req, res, next) {
   const { slug } = req.params;
   const db = getDb();
 
@@ -385,37 +402,10 @@ export function requireAppUser(req, res, next) {
     return next(new AppError('You are not assigned to this app', 403, 'FORBIDDEN'));
   }
 
-  // Assignment is authoritative for EVERY role, including platform_admin.
-  //
-  // v2.39.0. This gate covers env vars (including ?reveal=true plaintext),
-  // backup/restore/copy-data, health config, notifications and webhooks — the
-  // app's own data and secrets, as distinct from platform administration.
-  // platform_admin used to return early here with no assignment at all, which
-  // is what let a single lifted admin session read the DECRYPTED env vars of
-  // every app on the box. The role check was doing the opposite of the rule
-  // envVars.js states at the top of the file: "assigned app users only —
-  // admins are explicitly NOT granted access to env-var values".
-  //
-  // A platform admin who genuinely needs access assigns themselves through the
-  // normal member-management route, which is itself admin-gated and audited.
-  // That turns a silent, invisible capability into a deliberate, attributable
-  // act — the same guardrail `admin` already had.
-  const assignment = db.prepare(
-    'SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?'
-  ).get(app.id, req.user.id);
-
-  if (assignment) return next();
-
-  // Not assigned. Platform admins get the actionable message.
-  //
-  // The admin branch used to sit BEFORE this lookup, so an admin who did
-  // exactly what the error told them — assign themselves — stayed blocked. The
-  // advice was unreachable. Checking assignment first makes it true.
-  if (req.user.role === 'platform_admin') {
-    return next(new AppError(
-      `Admin access does not include app data/env. Assign yourself to '${slug}' as an app user first.`,
-      403, 'ADMIN_BLOCKED'));
-  }
+  // Everyone reaching an app's own data (env vars, backups, its database) is a
+  // member of it. A platform admin who is not is added here, with an audit row
+  // (services/platformAdminAccess.js), so the access is never silent.
+  if (ensureAppMembership(req.user, app)) return next();
 
   return next(new AppError('You are not assigned to this app', 403, 'FORBIDDEN'));
 }

@@ -79,7 +79,8 @@ test('the owner adds a destination; the URL is stored encrypted and never return
   const row = db.prepare('SELECT * FROM app_chat_destinations').get();
   assert.ok(!row.url_enc.includes('hooks.slack.com'));
   assert.equal(decrypt(row.url_enc), SLACK);
-  const list = await req(viewer.key, 'GET', '/api/apps/expenses/chat-destinations');
+  assert.equal((await req(viewer.key, 'GET', '/api/apps/expenses/chat-destinations')).status, 403);
+  const list = await req(owner.key, 'GET', '/api/apps/expenses/chat-destinations');
   assert.equal(list.body.destinations.length, 1);
   assert.ok(!JSON.stringify(list.body).includes('abcdefghijklmnop'));
   const audit = db.prepare("SELECT detail FROM audit_log WHERE action = 'chat-destination-create'").get();

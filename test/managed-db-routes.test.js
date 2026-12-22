@@ -191,14 +191,19 @@ test('an UNASSIGNED former global admin is blocked from provisioning', async () 
   assert.deepEqual(calls, []);
 });
 
-test('an UNASSIGNED platform_admin is blocked from provisioning', async () => {
+test('an UNASSIGNED platform_admin is added to the app, audited, and can provision', async () => {
+  const member = () => db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = (SELECT id FROM users WHERE role = \'platform_admin\')').get(APP_ID);
+  assert.equal(member(), undefined);
   const { status, body } = await provision(PLATFORM);
-  assert.equal(status, 403);
-  assert.equal(body.error.code, 'ADMIN_BLOCKED');
-  assert.deepEqual(calls, []);
+  assert.equal(status, 200);
+  assert.equal(body.database.engine, 'postgres');
+  assert.equal(member().app_role, 'user');
+  const audit = db.prepare("SELECT detail FROM audit_log WHERE app_id = ? AND action = 'app-set-role'").all(APP_ID);
+  assert.equal(audit.length, 1);
+  assert.match(audit[0].detail, /platform-admin-auto/);
 });
 
-test('the assigned app user is allowed', async () => {
+test('the app owner is allowed', async () => {
   const { status, body } = await provision(OWNER);
   assert.equal(status, 200);
   assert.equal(body.database.engine, 'postgres');

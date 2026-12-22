@@ -98,6 +98,11 @@ async function cloneAs(key, slug = 'gp-a') {
   assert.equal(r.code, 0, r.out);
   return dir;
 }
+async function assertCannotClone(key) {
+  const r = await git(['clone', urlFor('gp-a', key), join(HOME, `w${++dirSeq}`)]);
+  assert.notEqual(r.code, 0, r.out);
+  assert.match(r.out, /only the app owner and platform admins can read the code of 'gp-a'/);
+}
 async function commit(dir, name, content = `${name}\n`) {
   writeFileSync(join(dir, name), content);
   await git(['add', name], dir);
@@ -131,11 +136,12 @@ test('an owner fast-forward push moves the branch and is audited with the refs i
   assert.ok(!JSON.stringify(row).includes(OWNER.key), 'the key reached the audit log');
 });
 
-test('an app admin and a platform admin may push; a new branch and a new tag are accepted', async () => {
+test('an app admin, who cannot clone, and a platform admin may push; a new branch and a new tag are accepted', async () => {
+  await assertCannotClone(ADMIN.key);
   for (const who of [ADMIN, PLATFORM_ADMIN]) {
-    const dir = await cloneAs(who.key);
+    const dir = await cloneAs(OWNER.key);
     const sha = await commit(dir, `by-${who.uid}.txt`);
-    const p = await git(['push', 'origin', 'HEAD:main', `HEAD:refs/heads/feature-${who.uid}`], dir);
+    const p = await git(['push', urlFor('gp-a', who.key), 'HEAD:main', `HEAD:refs/heads/feature-${who.uid}`], dir);
     assert.equal(p.code, 0, p.out);
     assert.equal(tip('refs/heads/main'), sha);
     assert.equal(tip(`refs/heads/feature-${who.uid}`), sha);
@@ -221,12 +227,13 @@ test('refs outside branches and tags, and another user\'s agent branch, are refu
   assert.equal(tip(`refs/heads/agent/${OWNER.uid}/mine`), sha);
 });
 
-test('a member who can clone but not push gets 403 and nothing changes; the refusal is audited', async () => {
-  const dir = await cloneAs(MEMBER.key);
+test('a member can neither clone nor push: 403 and nothing changes; the refused push is audited', async () => {
+  await assertCannotClone(MEMBER.key);
+  const dir = await cloneAs(OWNER.key);
   await commit(dir, 'member.txt');
   const refs = bareGit('for-each-ref');
   const n = pushRows().length;
-  const p = await git(['push', 'origin', 'HEAD:main'], dir);
+  const p = await git(['push', urlFor('gp-a', MEMBER.key), 'HEAD:main'], dir);
   assert.notEqual(p.code, 0, p.out);
   assert.match(p.out, /requires admin or owner role/);
   assert.match(p.out, /403/);
@@ -406,9 +413,11 @@ test('a push to another branch, a refused push and a forbidden push leave the re
   assert.notEqual(forced.code, 0, forced.out);
   assert.equal(recorded(APP), rec, 'a refused push moved the record');
 
-  const mdir = await cloneAs(MEMBER.key);
+  const mdir = await cloneAs(OWNER.key);
   await commit(mdir, 'member-record.txt');
-  assert.notEqual((await git(['push', 'origin', 'HEAD:main'], mdir)).code, 0);
+  const member = await git(['push', urlFor('gp-a', MEMBER.key), 'HEAD:main'], mdir);
+  assert.notEqual(member.code, 0, member.out);
+  assert.match(member.out, /requires admin or owner role/);
   assert.equal(recorded(APP), rec, 'a forbidden push moved the record');
   assert.equal((await verifyDeploy('gp-a', APP, 'main')).ok, true);
 });

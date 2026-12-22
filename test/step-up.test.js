@@ -473,7 +473,7 @@ test('API keys and MCP agents: production reveal and delete need a person\'s gra
   const viewerKey = `dhk_user_${crypto.randomBytes(16).toString('hex')}`;
   const viewer = Number(db.prepare("INSERT INTO users (name,email,role,active,kind,api_key_hash) VALUES ('catviewer','catviewer@t.test','user',1,'human',?)").run(hashApiKey(viewerKey)).lastInsertRowid);
   db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'user')").run(APPS.shop, viewer);
-  assert.match(mcpText(await mcp({ key: viewerKey }, 'appcrane_cat', catProd)), /Forbidden: reading a container's files/);
+  assert.match(mcpText(await mcp({ key: viewerKey }, 'appcrane_cat', catProd)), /Forbidden: .*open only to the app owner and platform admins/);
 
   // The grant: from a dashboard session, itself behind a fresh step-up.
   const stale = session(U.owner.id, 30);

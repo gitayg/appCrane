@@ -13,7 +13,7 @@ export const requestCapabilityTool = {
   name: 'appcrane_request_capability',
   description:
     'Ask a platform admin to approve a sensitive capability for an app: a managed database, sign-in bypass paths, headless mode, public visibility, '
-    + 'a raw TCP/UDP host port, a custom domain without AppCrane sign-in, outbound e-mail, an external secret store connection, the LLM gateway, outbound internet hosts (egress) or a platform API connection (connection:<name>). Owner or app admin of the app. '
+    + 'a raw TCP/UDP host port, a custom domain without AppCrane sign-in, outbound e-mail, an external secret store connection, the LLM gateway, outbound internet hosts (egress) or a platform API connection (connection:<name>). App owner only. '
     + 'Give a reason and the narrowest scope that works; the admin may narrow it further and set an expiry. One open request per app and capability: '
     + 'asking again returns the open one. This only files the request: a platform admin decides it in the dashboard, and an agent can never approve one. '
     + `Scope by capability (examples): ${scopeHelp}.`,
@@ -49,8 +49,8 @@ export const requestCapabilityTool = {
 export const listCapabilityRequestsTool = {
   name: 'appcrane_list_capability_requests',
   description:
-    'See capability approvals. With slug: that app\'s policy per capability, its active grants (including grandfathered, unreviewed ones) and open requests; any member of the app. '
-    + 'Without slug: platform admins get the platform-wide queue (status pending by default; unreviewed, active, flagged, denied or all), others get the open requests of the apps they own or administer.',
+    'See capability approvals. With slug: that app\'s policy per capability, its active grants (including grandfathered, unreviewed ones) and open requests; app owner or platform admin. '
+    + 'Without slug: platform admins get the platform-wide queue (status pending by default; unreviewed, active, flagged, denied or all), others get the open requests of the apps they own.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -73,7 +73,7 @@ export const listCapabilityRequestsTool = {
       const inScope = (slug) => { try { resolveMcpApp(user, slug); return true; } catch (_) { return false; } };
       return { requests: all.filter((q) => q.app && inScope(q.app.slug)) };
     }
-    const apps = db.prepare("SELECT a.id, a.slug FROM app_user_roles r JOIN apps a ON a.id = r.app_id WHERE r.user_id = ? AND r.app_role IN ('owner', 'admin')").all(user.id);
+    const apps = db.prepare("SELECT a.id, a.slug FROM app_user_roles r JOIN apps a ON a.id = r.app_id WHERE r.user_id = ? AND r.app_role = 'owner'").all(user.id);
     const requests = [];
     for (const a of apps) {
       try { resolveMcpApp(user, a.slug); } catch (_) { continue; }

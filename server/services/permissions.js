@@ -183,7 +183,13 @@ export function getMatrix() {
 }
 
 // Granted to these roles at most, whatever a matrix save says.
-const MAX_ROLES = { 'env.write.production': ['owner', 'platform_admin'] };
+const OWNER_AT_MOST = ['owner', 'platform_admin'];
+const MAX_ROLES = {
+  'env.write.production': OWNER_AT_MOST,
+  'code.modify_repo_settings': OWNER_AT_MOST,
+  'app.delete': OWNER_AT_MOST,
+  'app.logs.view': OWNER_AT_MOST,
+};
 
 /**
  * Bulk-set grants. Body shape: { permission: { user, admin, owner } }.

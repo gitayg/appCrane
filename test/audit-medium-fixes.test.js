@@ -101,7 +101,7 @@ test('M2: dropping the managed database, restoring production and copy-data need
 test('M5: runtime logs are the owner\'s or a platform admin\'s, over REST and MCP', async () => {
   for (const who of [MEMBER, APPADMIN, GLOBALADMIN]) {
     assert.equal((await call('GET', '/api/mfix/logs/production', who)).status, 403, `${who.row.name} read logs over REST`);
-    await assert.rejects(callTool(who.row, 'appcrane_get_logs', { slug: 'mfix', env: 'production' }), /owner or a platform admin/,
+    await assert.rejects(callTool(who.row, 'appcrane_get_logs', { slug: 'mfix', env: 'production' }), /open only to the app owner and platform admins/,
       `${who.row.name} read logs over MCP`);
   }
   assert.notEqual((await call('GET', '/api/mfix/logs/production', OWNER)).status, 403);

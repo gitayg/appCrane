@@ -308,26 +308,29 @@ test('forward_auth counts a request; a direct verify call (no X-Forwarded-Uri) d
   assert.deepEqual(db.prepare("SELECT user_id FROM env_activity_users WHERE app_id = ? AND env = 'sandbox' AND day = ?").all(authzApp.id, day).map(r => r.user_id), [member.id]);
 });
 
-test('settings: owners, app admins and platform admins may change them; members and outsiders may not', async () => {
+test('settings: owners and platform admins may read and change them; app admins, members and outsiders may not', async () => {
   const path = `/api/apps/${authzApp.slug}/sleep`;
   assert.equal((await call(outsider, 'GET', path)).status, 403, 'an outsider read the settings');
-  const seen = await call(member, 'GET', path);
+  for (const who of [appAdmin, member]) {
+    assert.equal((await call(who, 'GET', path)).status, 403, `${who.email} read the settings`);
+    assert.equal((await call(who, 'PUT', path, { sandbox_idle_minutes: 30 })).status, 403, `${who.email} changed the settings`);
+  }
+  const seen = await call(owner, 'GET', path);
   assert.equal(seen.status, 200);
-  assert.equal(seen.body.can_edit, false);
-  assert.equal((await call(member, 'PUT', path, { sandbox_idle_minutes: 30 })).status, 403, 'a member changed the settings');
+  assert.equal(seen.body.can_edit, true);
   assert.equal((await call(outsider, 'PUT', path, { sandbox_idle_minutes: 30 })).status, 403, 'an outsider changed the settings');
   assert.equal(policy.getAppPolicy(db, authzApp.id).sandbox_idle_minutes, null);
   const o = await call(owner, 'PUT', path, { sandbox_idle_minutes: 30 });
   assert.equal(o.status, 200, JSON.stringify(o.body));
   assert.equal(o.body.effective.sandbox_idle_minutes, 30);
-  assert.equal((await call(appAdmin, 'PUT', path, { inactive_days: 14 })).status, 200);
+  assert.equal((await call(owner, 'PUT', path, { inactive_days: 14 })).status, 200);
   assert.equal((await call(admin, 'PUT', path, { sandbox_schedule: { days: [1], start: '09:00', end: '17:00', tz: 'UTC' } })).status, 200);
   assert.equal((await call(owner, 'PUT', path, { sandbox_idle_minutes: 3 })).status, 400);
   const p = policy.getAppPolicy(db, authzApp.id);
   assert.equal(p.sandbox_idle_minutes, 30);
   assert.equal(p.inactive_days, 14);
   const audits = db.prepare("SELECT user_id FROM audit_log WHERE app_id = ? AND action = 'sleep-settings-update' ORDER BY id").all(authzApp.id);
-  assert.deepEqual(audits.map(a => a.user_id), [owner.id, appAdmin.id, admin.id]);
+  assert.deepEqual(audits.map(a => a.user_id), [owner.id, owner.id, admin.id]);
 });
 
 test('platform defaults: platform admins only', async () => {
@@ -350,7 +353,7 @@ test('a sleeping env is listed as sleeping, not down', async () => {
   const list = await call(owner, 'GET', '/api/apps');
   const row = list.body.apps.find(a => a.slug === authzApp.slug);
   assert.equal(row.sandbox.health.status, 'sleeping');
-  const s = await call(member, 'GET', `/api/apps/${authzApp.slug}/sleep`);
+  const s = await call(owner, 'GET', `/api/apps/${authzApp.slug}/sleep`);
   assert.equal(s.body.envs.sandbox.state, 'sleeping');
 });
 

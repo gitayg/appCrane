@@ -27,7 +27,7 @@ function fresh(slug) {
 }
 const expireNow = (id) => db.prepare("UPDATE capability_requests SET expires_at = datetime('now', '-1 minute') WHERE id = ?").run(id);
 
-test('requesters: owner and app admin may; a plain member and an outsider may not; one open request per capability', async () => {
+test('requesters: the owner may; an app admin, a plain member and an outsider may not; one open request per capability', async () => {
   const { app, owner } = fresh('lc-who');
   const appAdmin = mkUser(); assign(app, appAdmin, 'admin');
   const member = mkUser(); assign(app, member, 'user');
@@ -36,18 +36,21 @@ test('requesters: owner and app admin may; a plain member and an outsider may no
   const body = { capability: 'headless', scope: {}, reason: 'public status page' };
   const first = await call(owner, 'POST', `/api/apps/${app.slug}/capability-requests`, body);
   assert.equal(first.status, 201, JSON.stringify(first.body));
-  const again = await call(appAdmin, 'POST', `/api/apps/${app.slug}/capability-requests`, body);
+  const again = await call(owner, 'POST', `/api/apps/${app.slug}/capability-requests`, body);
   assert.equal(again.status, 200);
   assert.equal(again.body.request.id, first.body.request.id, 'the open request comes back, no duplicate');
-  assert.equal((await call(member, 'POST', `/api/apps/${app.slug}/capability-requests`, body)).status, 403);
+  for (const who of [appAdmin, member]) {
+    assert.equal((await call(who, 'POST', `/api/apps/${app.slug}/capability-requests`, body)).status, 403);
+    assert.equal((await call(who, 'GET', `/api/apps/${app.slug}/capabilities`)).status, 403);
+  }
   assert.equal((await call(outsider, 'POST', `/api/apps/${app.slug}/capability-requests`, body)).status, 403);
   assert.equal((await call(outsider, 'GET', `/api/apps/${app.slug}/capabilities`)).status, 403);
   assert.equal((await call(null, 'GET', `/api/apps/${app.slug}/capabilities`)).status, 401);
   assert.equal((await call(owner, 'POST', `/api/apps/${app.slug}/capability-requests`, { capability: 'headless', scope: {} })).status, 400, 'reason is required');
   assert.equal((await call(owner, 'POST', `/api/apps/${app.slug}/capability-requests`, { capability: 'ai_annex_iii', reason: 'x' })).status, 400);
-  const view = await call(member, 'GET', `/api/apps/${app.slug}/capabilities`);
+  const view = await call(owner, 'GET', `/api/apps/${app.slug}/capabilities`);
   assert.equal(view.status, 200);
-  assert.equal(view.body.can_request, false);
+  assert.equal(view.body.can_request, true);
   assert.equal(view.body.capabilities.headless.pending.id, first.body.request.id);
   assert.ok('ai_annex_iii' in view.body.external);
   // E-mail to the platform admins, not to the requester.
@@ -107,7 +110,7 @@ test('step-up: approve, deny, confirm and revoke on a dashboard session signed i
   assert.equal((await approve(stale, req.id)).status, 'approved');
 });
 
-test('MCP: no tool can approve; an agent may request and is recorded as one; list shows the queue', async () => {
+test('MCP: no tool can approve; an agent that owns the app may request, an app admin may not, and it is recorded as one; list shows the queue', async () => {
   const names = getToolCatalog().map((t) => t.name);
   assert.ok(names.includes('appcrane_request_capability'));
   assert.ok(names.includes('appcrane_list_capability_requests'));
@@ -115,7 +118,11 @@ test('MCP: no tool can approve; an agent may request and is recorded as one; lis
 
   const { app } = fresh('lc-mcp');
   const agent = mkUser({ name: 'Coder agent', kind: 'agent' });
-  assign(app, agent, 'admin');
+  assign(app, agent, 'owner');
+  const appAdmin = mkUser();
+  assign(app, appAdmin, 'admin');
+  await assert.rejects(callTool(appAdmin, 'appcrane_request_capability', { slug: app.slug, capability: 'headless', reason: 'x' }), /Forbidden/);
+  await assert.rejects(callTool(appAdmin, 'appcrane_list_capability_requests', { slug: app.slug }), /Forbidden/);
   const res = await callTool(agent, 'appcrane_request_capability', { slug: app.slug, capability: 'auth_bypass_paths', scope: { paths: ['/ws'] }, reason: 'websocket runner' });
   const out = JSON.parse(res.content[0].text);
   assert.equal(out.created, true);

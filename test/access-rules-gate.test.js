@@ -220,11 +220,13 @@ test('dashboard rules take effect without a redeploy, alongside the manifest one
   assert.equal((await gate('member', 'GET', '/admin')).status, 403, 'manifest rule still applies');
   assert.equal((await gate('admin', 'GET', '/billing')).status, 200);
 
-  const list = await (await asUser('admin', '/api/apps/gate-app/access-rules')).json();
+  assert.equal((await asUser('admin', '/api/apps/gate-app/access-rules')).status, 403, 'an app admin does not read the rules');
+  assert.equal((await asUser('admin', '/api/apps/gate-app/access-rules/production', { method: 'PUT', body: JSON.stringify({ rules: [] }) })).status, 403, 'nor write them');
+  const list = await (await asUser('owner', '/api/apps/gate-app/access-rules')).json();
   assert.deepEqual(list.rules.production.dashboard, [{ path: '/billing/*', roles: ['admin'] }]);
   assert.equal(list.rules.production.manifest.length, 3);
 
-  const clear = await asUser('admin', '/api/apps/gate-app/access-rules/production', { method: 'PUT', body: JSON.stringify({ rules: [] }) });
+  const clear = await asUser('owner', '/api/apps/gate-app/access-rules/production', { method: 'PUT', body: JSON.stringify({ rules: [] }) });
   assert.equal(clear.status, 200);
   assert.equal((await gate('member', 'GET', '/billing/invoices')).status, 200);
 });

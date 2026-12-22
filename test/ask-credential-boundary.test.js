@@ -180,6 +180,8 @@ grant(ghApp, owner, 'owner');
 grant(ghApp, appAdmin, 'admin');
 grant(ghApp, member, 'user');
 grant(localApp, member, 'user');
+grant(localApp, appAdmin, 'admin');
+grant(localApp, owner, 'owner');
 
 const realFetch = globalThis.fetch;
 const apiCalls = [];
@@ -241,10 +243,13 @@ for (const [who, user] of [['the owner', owner], ['a platform admin', platformAd
   });
 }
 
-test('a member keeps Ask on a local app: answered in-process with no container', async () => {
+test('Ask on a local app: a member and an app admin are refused; the owner is answered in-process with no container', async () => {
   resetDocker();
   apiCalls.length = 0;
-  const res = await post(localSlug, member);
+  const before = db.prepare('SELECT COUNT(*) AS n FROM ask_messages').get().n;
+  for (const user of [member, appAdmin]) assert.equal((await post(localSlug, user)).status, 403);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ask_messages').get().n, before, 'a refused question was stored');
+  const res = await post(localSlug, owner);
   assert.equal(res.status, 200);
   const { session_id: sessionId } = await res.json();
   await until(() => db.prepare("SELECT 1 FROM ask_messages WHERE session_id = ? AND role = 'assistant'").get(sessionId), 'the answer');
