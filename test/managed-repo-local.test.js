@@ -437,3 +437,17 @@ test('SHA check: an unknown marker on a managed app fails the check instead of r
   assert.equal(fetchCalls.length, 0);
 });
 
+
+test('a sandbox deploy does not change the tenant setting of an app that runs in production, and a health path off the app stops it', async () => {
+  await tool('appcrane_create_managed_app', { name: 'Lc Manifest', slug: 'lc-manifest' });
+  const push = async (manifest) => {
+    await tool('appcrane_push_to_managed_app', { slug: 'lc-manifest', files: [{ path: 'deployhub.json', content: JSON.stringify(manifest) }, { path: 'package.json', content: '{"name":"x","version":"1.0.0"}' }] });
+    return deploy(appRow('lc-manifest'));
+  };
+  await push({ name: 'x', multitenant: true });
+  assert.equal(appRow('lc-manifest').multitenant, 1, 'no production yet: the sandbox deploy sets it');
+  db.prepare("INSERT INTO deployments (app_id, env, status, deployed_by) VALUES (?, 'production', 'live', ?)").run(appRow('lc-manifest').id, adminId);
+  await push({ name: 'x', multitenant: false });
+  assert.equal(appRow('lc-manifest').multitenant, 1, 'production runs: a sandbox deploy leaves it alone');
+  assert.match(await push({ name: 'x', be: { entry: 'a.js', health: '@127.0.0.1:1/' } }), /be\.health must be a path on the app/);
+});

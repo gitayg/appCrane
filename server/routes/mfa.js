@@ -8,7 +8,7 @@ import * as mfa from '../services/mfa.js';
 import { BOUNDS, DEFAULTS, issueSession, policyFor, readPolicy, writePolicy } from '../services/sessionPolicy.js';
 import { refuseUnlessSsoOptional } from '../services/authPolicy.js';
 import { markSessionMfa, requireStepUp } from '../services/stepUp.js';
-import { onSignInSuccess } from '../services/signinRisk/index.js';
+import { guardPasswordAttempt, onPasswordFailure, onPasswordSuccess, onSignInSuccess } from '../services/signinRisk/index.js';
 import { REMEMBER_MAX_DAYS, listDevices, rememberDays, revokeAllDevices, revokeDevice, setRememberDays, trustDevice } from '../services/trustedDevices.js';
 
 // Mounted at /api/identity/mfa. Two halves:
@@ -163,11 +163,17 @@ router.get('/session-policy', requireAuth, (req, res) => {
   });
 });
 
-function requirePasswordIfSet(user, password) {
+// A wrong password here counts like one at sign-in: same lockout, same signals.
+function requirePasswordIfSet(db, req, res, user, password) {
   if (!user.password_hash) return;
-  if (!password || typeof password !== 'string' || !verifyPassword(password, user.password_hash)) {
+  if (!password || typeof password !== 'string') throw new AppError('Your current password is incorrect', 403, 'INVALID_CURRENT_PASSWORD');
+  const attempt = { user, login: null, ip: ipOf(req) };
+  const risk = guardPasswordAttempt(db, req, res, attempt);
+  if (!verifyPassword(password, user.password_hash)) {
+    onPasswordFailure(db, risk, { ...attempt, method: 'mfa-settings' });
     throw new AppError('Your current password is incorrect', 403, 'INVALID_CURRENT_PASSWORD');
   }
+  onPasswordSuccess(db, risk);
 }
 
 function fullUser(db, req) {
@@ -178,7 +184,7 @@ router.post('/setup', requireAuth, (req, res) => {
   const db = getDb();
   const user = fullUser(db, req);
   const { password, algorithm, current_code } = req.body || {};
-  requirePasswordIfSet(user, password);
+  requirePasswordIfSet(db, req, res, user, password);
   if (mfa.isEnrolled(db, user.id)) {
     const r = mfa.verifyCode(db, user, String(current_code || ''), { ip: ipOf(req) });
     if (!r.ok) throw codeError(r);
@@ -207,7 +213,7 @@ router.post('/disable', requireAuth, (req, res) => {
   if (mfa.mfaRequiredFor(user, db)) {
     throw new AppError('Two-factor sign-in is required for your account on this instance.', 403, 'MFA_REQUIRED_BY_POLICY');
   }
-  requirePasswordIfSet(user, password);
+  requirePasswordIfSet(db, req, res, user, password);
   const r = mfa.verifyCode(db, user, String(code || ''), { ip: ipOf(req) });
   if (!r.ok) throw codeError(r);
   mfa.disable(db, user, { ip: ipOf(req) });

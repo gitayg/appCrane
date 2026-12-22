@@ -92,6 +92,7 @@ if (argv[0] === 'build') {
 
 if (argv[0] === 'image' && argv[1] === 'inspect') {
   const ref = argv[2];
+  if (ref.startsWith('node:')) ok('null|null\\n');
   const im = read().images.find((i) => i.tag === ref || i.id === ref);
   if (!im) nope('Error: No such image: ' + ref);
   ok(im.id + '\\n');
@@ -141,6 +142,7 @@ getDb().prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('container
 const db = getDb();
 
 const { deployApp, rollbackApp } = await import('../server/services/deployer.js');
+const { imageTagFor } = await import('../server/services/docker.js');
 const { getPortsForSlot } = await import('../server/services/portAllocator.js');
 
 // ---------------------------------------------------------------------------
@@ -285,8 +287,8 @@ test('at the default (1) a rollback to the previous release re-uses its image �
   assert.equal(buildCount(), 2, 'a new commit must build');
 
   assert.deepEqual(tagsFor(app.slug), [
-    `appcrane-${app.slug}-${env}:${COMMIT_A}`,
-    `appcrane-${app.slug}-${env}:${COMMIT_B}`,
+    imageTagFor(app.slug, env, COMMIT_A),
+    imageTagFor(app.slug, env, COMMIT_B),
   ].sort(), 'the prune must keep TWO images at image_retention = 1 — the running one and the previous one');
 
   const fresh = db.prepare('SELECT * FROM apps WHERE id = ?').get(app.id);
@@ -316,7 +318,7 @@ test('at 0 the previous image is pruned and the same rollback rebuilds', async (
   await deploy(app, env, COMMIT_B, r2, 1);
   assert.equal(buildCount() - base, 2);
 
-  assert.deepEqual(tagsFor(app.slug), [`appcrane-${app.slug}-${env}:${COMMIT_B}`],
+  assert.deepEqual(tagsFor(app.slug), [imageTagFor(app.slug, env, COMMIT_B)],
     'image_retention = 0 must still mean "keep only the running image" — an operator who sets it ' +
     'is asking for the pre-v2.78.0 behaviour and must get it');
 

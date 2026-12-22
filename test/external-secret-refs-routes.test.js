@@ -78,10 +78,11 @@ ssm.state.params.set('/appcrane/aaa/json', JSON.stringify({ inner: V.ssmjson }))
 const SHIM = join(ROOT, 'bin');
 const ARGV = join(ROOT, 'docker-argv.log');
 mkdirSync(SHIM, { recursive: true });
+const RECORDER = new URL('./fixtures/docker-argv-recorder.cjs', import.meta.url).pathname;
 writeFileSync(join(SHIM, 'docker'), `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(ARGV)}, JSON.stringify(args) + '\\n');
+require(${JSON.stringify(RECORDER)})(${JSON.stringify(ARGV)}, args);
 if (args[0] === 'version') { process.stdout.write('29.0.0\\n'); process.exit(0); }
 if (args[0] === 'network' && args[1] === 'inspect') { process.stdout.write('false|172.20.0.0/16 '); process.exit(0); }
 if (args[0] === 'image' && args[1] === 'inspect') { process.stdout.write('bs@sha256:' + 'b4'.repeat(32) + '\\n'); process.exit(0); }

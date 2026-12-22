@@ -12,17 +12,49 @@
 // that 301s /health to /health/ keeps working); a redirect anywhere else is
 // returned as the 3xx it is, and the probe reads it as unhealthy.
 
-const MAX_REDIRECTS = 5;
+//
+// The answer is bounded in size and in time as a whole, whatever the caller
+// does with it: an app that streams its health answer for ever must not fill
+// AppCrane's memory or hold a probe open. Over either limit the read fails.
 
-export async function fetchAppProbe(url, options = {}) {
+const MAX_REDIRECTS = 5;
+export const PROBE_MAX_BYTES = 1024 * 1024;
+export const PROBE_MAX_MS = 30_000;
+
+function capped(res, maxBytes, signal) {
+  if (!res.body) return res;
+  let seen = 0;
+  const reader = res.body.getReader();
+  const body = new ReadableStream({
+    async pull(ctl) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) return ctl.close();
+        seen += value.byteLength;
+        if (seen > maxBytes) throw new Error(`the app answered with more than ${maxBytes} bytes`);
+        ctl.enqueue(value);
+      } catch (e) {
+        reader.cancel(e).catch(() => {});
+        ctl.error(signal.aborted && signal.reason ? signal.reason : e);
+      }
+    },
+    cancel: (why) => reader.cancel(why),
+  }, { highWaterMark: 0 });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+export async function fetchAppProbe(url, { maxBytes = PROBE_MAX_BYTES, maxMs = PROBE_MAX_MS, signal, ...options } = {}) {
+  const deadline = AbortSignal.timeout(maxMs);
+  const all = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const finish = (res) => capped(res, maxBytes, all);
   let current = new URL(url);
   for (let hop = 0; ; hop++) {
-    const res = await fetch(current, { ...options, redirect: 'manual' });
+    const res = await fetch(current, { ...options, signal: all, redirect: 'manual' });
     const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
-    if (!location || hop >= MAX_REDIRECTS) return res;
+    if (!location || hop >= MAX_REDIRECTS) return finish(res);
     let next;
-    try { next = new URL(location, current); } catch { return res; }
-    if (next.origin !== current.origin) return res;
+    try { next = new URL(location, current); } catch { return finish(res); }
+    if (next.origin !== current.origin) return finish(res);
     await res.body?.cancel().catch(() => {});
     current = next;
   }

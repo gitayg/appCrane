@@ -279,7 +279,7 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
   const eventCol = status === 'success' ? 'on_deploy_success' : 'on_deploy_fail';
 
   const configs = db.prepare(`
-    SELECT nc.email FROM notification_configs nc
+    SELECT nc.email, nc.user_id, u.role FROM notification_configs nc LEFT JOIN users u ON u.id = nc.user_id
     WHERE nc.app_id = ? AND nc.${eventCol} = 1
   `).all(app.id);
 
@@ -292,15 +292,20 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
   body += `Status: ${status.toUpperCase()}\n`;
   body += `Time: ${new Date().toISOString()}\n`;
 
-  if (errorMsg) {
-    body += `\nError: ${errorMsg}\n`;
-  }
-  const html = brandedFromText({
-    text: body,
-    preheader: `${app.slug} ${env} deploy of ${version}: ${status}.`,
-    cta: { label: 'Open the app', url: appPageUrl(app.slug) },
-    footer: `You get this because ${app.slug}'s deploy notifications are sent to this address.`,
-  });
+  // The failure text comes from the deploy log, which is the app owner's and
+  // platform admins'. An address someone else once saved still hears that the
+  // deploy failed, not why.
+  const { isAppOwnerOrPlatformAdmin } = await import('./permissions.js');
+  const message = (config) => {
+    const full = !errorMsg || isAppOwnerOrPlatformAdmin({ id: config.user_id, role: config.role }, app);
+    const text = errorMsg ? `${body}\n${full ? `Error: ${errorMsg}` : 'The app owner can see why in the deploy log.'}\n` : body;
+    return { text, html: brandedFromText({
+      text,
+      preheader: `${app.slug} ${env} deploy of ${version}: ${status}.`,
+      cta: { label: 'Open the app', url: appPageUrl(app.slug) },
+      footer: `You get this because ${app.slug}'s deploy notifications are sent to this address.`,
+    }) };
+  };
 
   for (const config of configs) {
     // v2.21.29: send as the app's own name ("AgentClub <appcrane@example.com>").
@@ -308,7 +313,8 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
     // client falls back to the shared mailbox's directory name ("AIMI"), so
     // every app's notifications looked identical. The address stays
     // platform-controlled — only the display name is per-app.
-    await sendEmail({ to: config.email, subject, text: body, html, fromName: app.name }).catch(e => {
+    const { text, html } = message(config);
+    await sendEmail({ to: config.email, subject, text, html, fromName: app.name }).catch(e => {
       log.error(`Failed to send deploy notification to ${config.email}: ${e.message}`);
     });
   }

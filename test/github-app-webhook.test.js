@@ -149,7 +149,7 @@ async function adminCall(method, path, key, body) {
 test('server/index.js reads the raw body before express.json() and mounts the receiver ahead of the admin-only router', () => {
   const src = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
   const raw = src.indexOf("app.use('/api/github-app/webhook', rawWebhookBody)");
-  const json = src.indexOf('app.use(express.json(');
+  const json = src.indexOf('app.use(createJsonBody(');
   const receiver = src.indexOf("app.use('/api/github-app/webhook', githubAppWebhookRoutes)");
   const admin = src.indexOf("app.use('/api/github-app', githubAppRoutes)");
   assert.ok(raw > 0 && json > 0 && raw < json, 'raw parser must precede express.json()');

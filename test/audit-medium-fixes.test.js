@@ -66,10 +66,11 @@ const call = (method, path, who, body) => fetch(base + path, {
   body: body ? JSON.stringify(body) : undefined,
 });
 
-test('M1: a global admin cannot reset another user\'s password; a platform admin can', async () => {
+test('M1: a global admin cannot reset another user\'s password, nor can a platform admin\'s API key without a confirmation', async () => {
   assert.equal((await call('PUT', `/api/users/${MEMBER.id}/password`, GLOBALADMIN, { password: 'a-long-enough-password' })).status, 403);
   assert.equal((await call('PUT', `/api/users/${PLATFORM.id}/password`, GLOBALADMIN, { password: 'a-long-enough-password' })).status, 403);
-  assert.equal((await call('PUT', `/api/users/${MEMBER.id}/password`, PLATFORM, { password: 'a-long-enough-password' })).status, 200);
+  assert.equal((await call('PUT', `/api/users/${MEMBER.id}/password`, PLATFORM, { password: 'a-long-enough-password' })).status, 403, 'an API key alone cannot: it needs a confirmed grant');
+  assert.equal((await call('PUT', `/api/users/${PLATFORM.id}/password`, PLATFORM, { password: 'a-long-enough-password' })).status, 403, 'nor its own');
 });
 
 test('M2: deleting a production env var is the owner\'s or a platform admin\'s call', async () => {

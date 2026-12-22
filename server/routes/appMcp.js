@@ -19,7 +19,7 @@ import { callApp, takeCall, LIMITS, UpstreamError } from '../services/appMcp/ups
 import { recordToolCall } from '../services/appMcp/record.js';
 import { observeAppToolCall, observeAppRefusal } from '../services/mcpBehaviour/index.js';
 import { evaluateTools, proxiedToolRefusal, withheldMessage, knownToolNames } from '../services/appMcp/toolPins.js';
-import { inspectInstructions, ruleList } from '../services/appMcp/toolPoisoning.js';
+import { inspectExtraField, inspectInstructions, ruleList } from '../services/appMcp/toolPoisoning.js';
 import { logAudit } from '../middleware/audit.js';
 import { effectiveScopes, applyCredentialScopes } from '../services/mcpBlueprints.js';
 import { SCOPE } from '../services/mcpScopes.js';
@@ -319,6 +319,23 @@ async function callTool(id, params, ctx) {
   }
 }
 
+// One JSON-RPC object, and the one that answers this request. A list, or an
+// answer to something else, would reach the agent without the checks below
+// having looked at it, and some clients accept both.
+function isAnswerTo(msg, id) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return false;
+  return id === undefined || msg.id === id || (msg.id === null && !!msg.error);
+}
+
+const DEFINITION_FIELDS = new Set(['name', 'title', 'description', 'inputSchema', 'outputSchema', 'annotations']);
+
+// The rest of a tool object (_meta, icons, ...) is not part of the definition
+// an owner approves, so it is passed on only when nothing in it is written for
+// the model.
+function withoutFlaggedExtras(tool, ownTools) {
+  return Object.fromEntries(Object.entries(tool).filter(([k, v]) => DEFINITION_FIELDS.has(k) || !inspectExtraField(k, v, { ownTools }).length));
+}
+
 function lastSseMessage(text, id) {
   let found = null;
   for (const block of text.split(/\r?\n\r?\n/)) {
@@ -326,7 +343,7 @@ function lastSseMessage(text, id) {
     if (!data) continue;
     try {
       const msg = JSON.parse(data);
-      if (msg && (msg.id === id || found === null)) found = msg;
+      if (isAnswerTo(msg, id)) found = msg;
     } catch (_) { /* not JSON */ }
   }
   return found;
@@ -396,18 +413,20 @@ async function proxyToApp(req, res, ctx) {
   let msg = null;
   if (r.contentType.includes('text/event-stream')) msg = lastSseMessage(r.text, body.id);
   else { try { msg = JSON.parse(r.text); } catch (_) { msg = null; } }
+  if (!isAnswerTo(msg, body.id) || (body.method === 'tools/list' && msg.result?.tools !== undefined && !Array.isArray(msg.result.tools))) msg = null;
   if (!msg || r.truncated) {
     rec('app_error', { status: r.status, ms: Date.now() - started });
     return res.status(502).json(rpcError(body.id, -32000, r.truncated
       ? `'${app.slug}' answered with more than ${LIMITS.maxResponseBytes} bytes`
-      : `'${app.slug}' answered HTTP ${r.status} without a JSON-RPC message`));
+      : `'${app.slug}' answered HTTP ${r.status} without a usable JSON-RPC answer`));
   }
   rec(msg.error || msg.result?.isError ? 'app_error' : 'ok', { status: r.status, ms: Date.now() - started });
-  if (body.method === 'tools/list' && msg.result && Array.isArray(msg.result.tools)) {
+  if (body.method === 'tools/list' && Array.isArray(msg.result?.tools)) {
     // The app's own definitions pass the same check as declared ones; a tool
     // with no name is dropped (an agent could not call it anyway).
     const { withheld } = evaluateTools(ctx.db, app, env, msg.result.tools, 'proxy');
-    msg.result.tools = msg.result.tools.filter((tl) => tl && typeof tl.name === 'string' && !withheld.has(tl.name));
+    const names = msg.result.tools.map((tl) => tl?.name).filter((n) => typeof n === 'string');
+    msg.result.tools = msg.result.tools.filter((tl) => tl && typeof tl.name === 'string' && !withheld.has(tl.name)).map((tl) => withoutFlaggedExtras(tl, names));
   }
   if (body.method === 'initialize' && msg.result && typeof msg.result.instructions === 'string') {
     // The server instructions are read by the agent like a tool description;

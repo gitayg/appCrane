@@ -1,9 +1,9 @@
 import { execFile, execFileSync, spawn } from 'child_process';
 import { pipeline } from 'stream/promises';
-import { randomBytes } from 'crypto';
+import { createHmac, randomBytes } from 'crypto';
 import { promisify } from 'util';
-import { basename, dirname, isAbsolute } from 'path';
-import { mkdirSync, lstatSync } from 'fs';
+import { basename, dirname, isAbsolute, join } from 'path';
+import { mkdirSync, lstatSync, readFileSync } from 'fs';
 import { getDb } from '../db.js';
 import {
   publicPortForApp, dataPlanePortForApp, effectiveDataPlaneProtocol, releasePendingPortAfterRecreate, CONTROL_PLANE_PORT,
@@ -15,6 +15,9 @@ import {
   HELPER_IMAGE, createTarGuard,
 } from './volumeHelper.js';
 import log from '../utils/logger.js';
+import { deriveSecret } from './encryption.js';
+import { runEnvArgs } from './runEnv.js';
+import { dockerfileImages, onbuildReason } from './imageRefGuard.js';
 import { admitContainer, reserveMemory, guaranteedMb } from './memoryAdmission.js';
 import { startGuaranteeMb } from './memoryGuarantee.js';
 import { markAwakeBySlug } from './envSleepState.js';
@@ -303,7 +306,26 @@ function imageTag(slug, env, commitHash) {
   // Must be env-scoped: Vite/other bundlers bake APP_BASE_PATH into the artifact
   // at build time, so sandbox (/<slug>-sandbox/) and production (/<slug>/) MUST
   // have different images even when built from the same commit.
-  return `appcrane-${slug}-${env}:${safe}`;
+  // The last part is keyed to this server, so no app can name another's image.
+  const key = createHmac('sha256', deriveSecret('image-tag')).update(`${slug}\0${env}\0${safe}`).digest('hex').slice(0, 24);
+  return `${legacyImageTag(slug, env, safe.slice(0, 96))}-${key}`;
+}
+
+// The tag of an image built before v2.197.0: still found, never written.
+function legacyImageTag(slug, env, safeCommit) { return `appcrane-${slug}-${env}:${safeCommit}`; }
+
+/** Both tags a commit's image can carry, the one written today first. */
+export function imageTagsFor(slug, env, commitHash) {
+  return [imageTag(slug, env, commitHash), legacyImageTag(slug, env, commitHash.replace(/[^a-zA-Z0-9._-]/g, '-'))];
+}
+
+/** The tag of the image already built for this commit, or null. */
+export async function builtImageTag(slug, env, commitHash) {
+  if (!commitHash || commitHash === 'unknown') return null;
+  for (const tag of imageTagsFor(slug, env, commitHash)) {
+    if (await imageExists(tag)) return tag;
+  }
+  return null;
 }
 
 // v2.21.10: exposed so the Nixpacks path can tag its image identically.
@@ -314,12 +336,10 @@ export async function buildImageIfNeeded({ slug, env, contextDir, commitHash, ap
   if (freshBase) {
     return buildImage({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile, tag: freshBaseTag(tag) });
   }
-  if (commitHash && commitHash !== 'unknown') {
-    try {
-      await dockerExec(['image', 'inspect', tag, '--format', '{{.Id}}'], { timeout: 5000 });
-      onLog?.(`Using cached image: ${tag} (skipping rebuild)`);
-      return tag;
-    } catch (_) {}
+  const cached = await builtImageTag(slug, env, commitHash);
+  if (cached) {
+    onLog?.(`Using cached image: ${cached} (skipping rebuild)`);
+    return cached;
   }
   return buildImage({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile });
 }
@@ -366,12 +386,18 @@ export async function getContainerImage(slug, env) {
   return ref || image;
 }
 
-export async function buildImage({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile = false, tag: tagOverride = null }) {
+// One hold from the first look at the base image to the last build step: a prune
+// in between can take the image, or the lease a pull holds (services/buildGate.js).
+export function buildImage(opts) { return withBuild(() => buildImageHeld(opts)); }
+
+async function buildImageHeld({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile = false, tag: tagOverride = null }) {
   const tag = tagOverride || imageTag(slug, env, commitHash);
   const prep = await prepareBuildBase({ contextDir, appDockerfile, db: safeDb(), run: dockerExec, onLog });
+  if (appDockerfile) await assertBaseImages(contextDir);
+  const network = await buildNetworkArgs();
   // --force-rm: the classic builder otherwise keeps a failed RUN step's
   // container, and its layers, forever (services/buildLeftovers.js).
-  const args = ['build', '--force-rm', '-t', tag, '--label', APPCRANE_LABEL, '--label', `slug=${slug}`, '--label', `env=${env}`, ...prep.labelArgs, ...buildResourceArgs()];
+  const args = ['build', '--force-rm', '-t', tag, '--label', APPCRANE_LABEL, '--label', `slug=${slug}`, '--label', `env=${env}`, ...prep.labelArgs, ...buildResourceArgs(), ...network];
   // Build-time only: bundlers (Vite, CRA, Next) need APP_BASE_PATH to emit
   // correct asset URLs. Caddy strips this prefix at runtime, so it must NOT
   // appear in the runtime container env — see bugs/2026-04-26-appcrane-app-base-path-resolution.md
@@ -383,6 +409,56 @@ export async function buildImage({ slug, env, contextDir, commitHash, appBasePat
   args.push(contextDir);
 
   return buildWithPullFallback({ args, buildPull: prep.buildPull, onLog, runBuild: (a) => runDockerBuild(a, tag, onLog) });
+}
+
+// A base image's ONBUILD steps run in this build, so they are held to the same
+// rule as the Dockerfile's own lines (imageRefGuard.js). And whatever name got
+// here, an image on this host that carries AppCrane's label is an app's.
+async function assertBaseImages(contextDir) {
+  const { external, copied } = dockerfileImages(readFileSync(join(contextDir, 'Dockerfile'), 'utf8'));
+  const refuse = (msg) => { throw Object.assign(new Error(`Dockerfile validation failed:\n  • ${msg}`), { refused: true }); };
+  const read = async (ref) => {
+    const out = await dockerExec(['image', 'inspect', ref, '--format', '{{json .Config.OnBuild}}|{{json .Config.Labels}}'], { timeout: 30000 });
+    const cut = String(out || '').indexOf('|');
+    const parse = (t) => { try { return JSON.parse(t || 'null'); } catch (_) { return null; } };
+    const [key, value] = APPCRANE_LABEL.split('=');
+    if (cut !== -1 && parse(out.slice(cut + 1))?.[key] === value) refuse(`${ref} is an image AppCrane built for an app; an app cannot build on it or copy from it`);
+    return parse(cut === -1 ? out : out.slice(0, cut));
+  };
+  for (const ref of external) {
+    let list;
+    try { list = await read(ref); } catch (e) {
+      if (e.refused) throw e;
+      // A base named through an ARG has not been pulled yet.
+      try { await dockerExec(['pull', '--quiet', ref], { timeout: 5 * 60 * 1000 }); list = await read(ref); } catch (e2) { if (e2.refused) throw e2; refuse(`cannot read the base image ${ref}: ${e2.message.split('\n')[0]}`); }
+    }
+    const why = onbuildReason(list);
+    if (why) refuse(`the base image ${ref} has an ONBUILD step AppCrane does not run: ${why}`);
+  }
+  // One that is not here comes from its registry, not from another app.
+  for (const ref of copied) if (await imageExists(ref)) await read(ref);
+}
+
+// Build steps are the app's code, and on Docker's default bridge they would sit
+// beside the managed database containers. BuildKit takes no custom network, so
+// this applies to the classic builder, which is what production hosts run.
+const BUILD_NETWORK = 'appcrane-build';
+async function buildNetworkArgs() {
+  const { buildKitEnabled } = await import('./buildkitMode.js');
+  if (buildKitEnabled()) return [];
+  try {
+    await dockerExec(['network', 'inspect', BUILD_NETWORK, '--format', '{{.Id}}'], { timeout: 10000 });
+    return ['--network', BUILD_NETWORK];
+  } catch (_) { /* not there yet */ }
+  try {
+    await dockerExec(['network', 'create', '--label', APPCRANE_LABEL, '--opt', `${ICC_OPTION}=false`, BUILD_NETWORK], { timeout: 20000 });
+  } catch (e) {
+    if (!/already exists/i.test(e.message)) {
+      log.warn(`SECURITY: could not create the docker network ${BUILD_NETWORK} (${e.message}); this build runs on Docker's default bridge`);
+      return [];
+    }
+  }
+  return ['--network', BUILD_NETWORK];
 }
 
 function safeDb() {
@@ -1189,9 +1265,7 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
     args.push('-v', vol.readOnly === true ? `${vol.host}:${vol.container}:ro` : `${vol.host}:${vol.container}`);
   }
 
-  const runtimeEnv = {
-    ...envVars,
-    ...(egress?.env || {}),
+  const platformEnv = {
     // Tracks the published port rather than staying pinned at 3000. An image
     // that DOES honour $PORT (most buildpack output, and AppCrane's own builds)
     // must be told the same number the -p above targets; telling it 3000 while
@@ -1202,9 +1276,14 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
     NODE_ENV: env === 'production' ? 'production' : 'development',
     DATA_DIR: '/data',  // platform guarantee — every app container has /data mounted
   };
-  for (const [k, v] of Object.entries(runtimeEnv)) {
-    args.push('-e', `${k}=${v}`);
-  }
+  // The app's own values stay out of the command line (services/runEnv.js).
+  // docker applies -e over an env file, so the platform's names win either way.
+  const appEnv = Object.fromEntries(Object.entries({ ...envVars, ...(egress?.env || {}) }).filter(([k]) => !(k in platformEnv)));
+  const passed = runEnvArgs(appEnv);
+  let id;
+  args.push(...passed.args);
+  for (const [k, v] of Object.entries(platformEnv)) args.push('-e', `${k}=${v}`);
+  try {
 
   if (egress) {
     const { appArgs, publish } = egressMod.applyEgressPlan(args, egress);
@@ -1236,7 +1315,10 @@ async function runAppContainer({ slug, env, image, imageId = null, hostPort, env
   // across the run and closed to everyone else once its address is read.
   // Never fails or blocks the start.
   const { withDbAccessDuringStart } = await import('./hostFirewall/dbChain.js');
-  const id = await withDbAccessDuringStart(name, () => dockerExec(args));
+  id = await withDbAccessDuringStart(name, () => dockerExec(args, passed.childEnv ? { env: { ...process.env, ...passed.childEnv } } : {}));
+  } finally {
+    passed.dispose();
+  }
   invalidatePublishedPortsCache();   // the bindings just changed
   invalidateResourcesCache();        // and so did the applied limits
   log.info(

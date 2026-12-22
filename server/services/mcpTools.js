@@ -30,6 +30,7 @@ import { redactAuditArgs } from '../utils/auditRedact.js';
 import { usesLocalRepo } from './managedRepo.js';
 import { deploymentFor } from './deployLog.js';
 import { MANAGE_REFUSAL, MEMBER_TOOLS } from './manageAccess.js';
+import { appsNamedBy, assertToolArgs } from './mcpArgs.js';
 import { refuseEnvFilePaths, redactEnvFileContentInArgs } from './envFilePushGuard.js';
 import { assertFinding } from './scanShapes.js';
 import { coverageOf, coverageSentence, assuranceNote, reasonCounts, isScannedRow, normalizeReason } from './scanCoverage.js';
@@ -781,6 +782,9 @@ async function validateImageFields(args) {
       out.image_ref = null;
     } else {
       const parsed = parseImageRef(args.image_ref);
+      const { foreignImageReason } = await import('./imageRefGuard.js');
+      const foreign = foreignImageReason(args.image_ref);
+      if (foreign) throw new Error(`image_ref ${foreign}`);
       // Same rule, same wording as validateImageRef in server/routes/apps.js:
       // no digest and either no tag or the literal ':latest'. The two gates are
       // separate code because a route helper is not importable from a service,
@@ -1455,7 +1459,7 @@ const TOOLS = [
       'List enhancement requests filed against an app via the AppCrane intake form. ' +
       'Use this when the user asks "what should I work on?", "what\'s queued for X?", or wants to pick up tickets. ' +
       'Returns id, message, app_slug, submitter, and bucket. Buckets: triage (unclaimed), in_progress (someone is working on it), shipped (merged + deployed), validated (requester confirmed). ' +
-      'Filter by bucket="triage" to find work to pick up.',
+      'Filter by bucket="triage" to find work to pick up. App owners and platform admins see every request on their apps; everyone else sees the ones they filed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1499,6 +1503,16 @@ const TOOLS = [
           where.push('user_id = ?');
           params.push(user.id);
         }
+      }
+      if (!coder && !isAdmin(user)) {
+        // As GET /api/enhancements: another person's request is for whoever
+        // holds request.view_app on its app; everyone else sees their own.
+        const all = accessibleSlugs.filter((slug) => {
+          const app = db.prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
+          return app && userHasAppPermission(user, app, 'request.view_app');
+        });
+        where.push(`(user_id = ?${all.length ? ` OR app_slug IN (${all.map(() => '?').join(',')})` : ''})`);
+        params.push(user.id, ...all);
       }
       const whereClause = where.length ? `WHERE ${where.join(' AND ')}` : '';
       params.push(limit);
@@ -2101,6 +2115,10 @@ const TOOLS = [
         throw new Error('Forbidden: changing production requires the deploy.production permission for this app.');
       }
       const safeDest = validateContainerPath(args.dest);
+      // Outside /data the file is code: with dual approval on, it is a release.
+      if (env === 'production' && safeDest !== '/data' && !safeDest.startsWith('/data/')) {
+        assertDirectProductionAllowed(getDb(), app, 'pushing a file');
+      }
 
       const db = getDb();
       const row = db.prepare('SELECT * FROM staged_files WHERE token = ?').get(args.token);
@@ -2815,7 +2833,7 @@ const TOOLS = [
   {
     name: 'appcrane_get_app_context',
     description:
-      "Read an app's agent context — the operator notes at DATA_DIR/apps/<slug>/agent-context.md that are injected into every AppCrane coder dispatch for that app. Use this before writing, so an append or a replace is an informed one. Returns an empty string when no context has been written yet. App admin or owner (or platform admin) required, because these notes routinely contain internal detail about how an app is built and operated.",
+      "Read an app's agent context — the operator notes at DATA_DIR/apps/<slug>/agent-context.md that are injected into every AppCrane coder dispatch for that app. Use this before writing, so an append or a replace is an informed one. Returns an empty string when no context has been written yet. App owner or platform admin required, because these notes routinely contain internal detail about how an app is built and operated.",
     inputSchema: {
       type: 'object',
       properties: { slug: { type: 'string', description: 'App slug.' } },
@@ -2826,7 +2844,7 @@ const TOOLS = [
     readOnly: true,
     handler: async (user, args) => {
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error(`Forbidden: app admin or owner required for '${app.slug}'.`);
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error(`Forbidden: owner of '${app.slug}' or platform admin required.`);
       const content = readAgentContext(app.slug);
       return { slug: app.slug, content, bytes: Buffer.byteLength(content, 'utf8') };
     },
@@ -2835,7 +2853,7 @@ const TOOLS = [
   {
     name: 'appcrane_append_app_context',
     description:
-      "Append a note to an app's agent context, so the AppCrane coder knows what you just learned. This is the tool to reach for by default: it cannot destroy what someone else wrote, which appcrane_set_app_context can. The note is added under a timestamped heading. Write what would be expensive for the next agent to rediscover — a constraint, a gotcha, why something is the way it is — not a transcript of what you did. App admin or owner required.",
+      "Append a note to an app's agent context, so the AppCrane coder knows what you just learned. This is the tool to reach for by default: it cannot destroy what someone else wrote, which appcrane_set_app_context can. The note is added under a timestamped heading. Write what would be expensive for the next agent to rediscover — a constraint, a gotcha, why something is the way it is — not a transcript of what you did. App owner or platform admin required.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2849,7 +2867,7 @@ const TOOLS = [
     requiredRole: 'app_admin',
     handler: async (user, args) => {
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error(`Forbidden: app admin or owner required for '${app.slug}'.`);
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error(`Forbidden: owner of '${app.slug}' or platform admin required.`);
       const note = String(args.note ?? '');
       if (!note.trim()) throw new Error('note is empty — nothing to append.');
       assertAgentContextSize(note);
@@ -2869,7 +2887,7 @@ const TOOLS = [
   {
     name: 'appcrane_set_app_context',
     description:
-      "REPLACE an app's entire agent context. Destructive: whatever a human or another agent wrote is gone. Prefer appcrane_append_app_context unless you are deliberately rewriting the whole document — and read it first with appcrane_get_app_context so you know what you are discarding. Pass an empty string to clear it. App admin or owner required.",
+      "REPLACE an app's entire agent context. Destructive: whatever a human or another agent wrote is gone. Prefer appcrane_append_app_context unless you are deliberately rewriting the whole document — and read it first with appcrane_get_app_context so you know what you are discarding. Pass an empty string to clear it. App owner or platform admin required.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2882,7 +2900,7 @@ const TOOLS = [
     requiredRole: 'app_admin',
     handler: async (user, args) => {
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error(`Forbidden: app admin or owner required for '${app.slug}'.`);
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error(`Forbidden: owner of '${app.slug}' or platform admin required.`);
       const content = String(args.content ?? '');
       assertAgentContextSize(content);
       const previous = readAgentContext(app.slug);
@@ -5695,16 +5713,9 @@ const CREATE_TOOLS = new Set(['appcrane_create_app', 'appcrane_create_managed_ap
 function assertManageTool(user, tool, args) {
   // A create tool names a new app; on a taken slug its handler says so itself.
   if (MEMBER_TOOLS.has(tool.name) || CREATE_TOOLS.has(tool.name)) return;
-  const db = getDb();
-  let app = null;
-  if (tool.inputSchema?.properties?.slug && typeof args.slug === 'string') {
-    app = db.prepare('SELECT id, slug FROM apps WHERE slug = ?').get(args.slug);
-  }
-  if (!app && args.deployment_id != null && tool.inputSchema?.properties?.deployment_id) {
-    app = db.prepare('SELECT a.id, a.slug FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = ?').get(args.deployment_id);
-  }
-  // No such app: a create tool, or the handler's own "not found".
-  if (!app || isAppOwnerOrPlatformAdmin(user, app)) return;
+  // Every app the call names, so a slug the caller owns cannot carry another
+  // app's deployment_id. No such app: the handler's own "not found".
+  if (appsNamedBy(getDb(), args).every((app) => isAppOwnerOrPlatformAdmin(user, app))) return;
   throw new Error(`Forbidden: ${MANAGE_REFUSAL}`);
 }
 
@@ -5720,6 +5731,7 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
   // must hear "this key is read-only" whatever role its issuer holds — an
   // admin's read-only key is still read-only.
   try {
+    assertToolArgs(tool, args); // first: every gate below reads them
     assertToolAllowedForKey(user, tool, userMcpKey);
     assertToolScope(scopesOf(user, userMcpKey), tool.name, args);
     assertCoderToolAllowed(user, tool.name, args, userMcpKey);
@@ -5763,8 +5775,11 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
   // app could still rewrite it — flip its visibility to public, add
   // auth_bypass_paths that disable SSO forward_auth, or rotate its GitHub PAT.
   // A ceiling that holds for reads and not for writes is not a ceiling.
-  if (scope && typeof (args || {}).slug === 'string' && !scope.includes(args.slug)) {
-    const err = new Error(`Forbidden: app ${args.slug} is outside this key's MCP scope`);
+  const outside = !scope ? null
+    : typeof args?.slug === 'string' && !scope.includes(args.slug) ? `app ${args.slug}`
+      : appsNamedBy(getDb(), args).some((app) => !scope.includes(app.slug)) ? 'that deployment' : null;
+  if (outside) {
+    const err = new Error(`Forbidden: ${outside} is outside this key's MCP scope`);
     auditMcpCall(user, name, args, err);
     throw err;
   }

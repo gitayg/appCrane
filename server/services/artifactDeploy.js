@@ -96,8 +96,9 @@ export async function deployArtifact({
   try {
     // SECURITY: see server/utils/safeExtract.js — validates every archive
     // entry against zip-slip / tar-slip before writing.
-    const { safeExtract } = await import('../utils/safeExtract.js');
+    const { safeExtract, dropGitMetadata } = await import('../utils/safeExtract.js');
     await safeExtract(filePath, releaseDir, filename);
+    dropGitMetadata(releaseDir);
   } catch (e) {
     drop();
     throw new Error(`Extract failed: ${e.message}`);

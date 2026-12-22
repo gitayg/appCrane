@@ -16,10 +16,11 @@ process.env.ENCRYPTION_KEY = 'f'.repeat(64);
 const SHIM = join(process.env.DATA_DIR, 'bin');
 const LOG = join(process.env.DATA_DIR, 'docker-argv.log');
 mkdirSync(SHIM, { recursive: true });
+const RECORDER = new URL('./fixtures/docker-argv-recorder.cjs', import.meta.url).pathname;
 writeFileSync(join(SHIM, 'docker'), `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(LOG)}, JSON.stringify(args) + '\\n');
+require(${JSON.stringify(RECORDER)})(${JSON.stringify(LOG)}, args);
 if (args[0] === 'network' && args[1] === 'inspect') { process.stdout.write('false|172.20.0.0/16 '); process.exit(0); }
 if (args[0] === 'inspect' && args.join(' ').includes('.Config.Env')) {
   process.stdout.write(JSON.stringify(['PATH=/usr/bin', 'APPCRANE_TENANT_ROOT=/data/tenants', 'APPCRANE_TENANT_QUOTA_BYTES=52428800', 'SECRET_NOT_PLATFORM=x']) + '\\n');

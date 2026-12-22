@@ -15,6 +15,7 @@ const ACTION_LABELS: Record<string, string> = {
   reveal_production_secret: 'reveal production secrets',
   delete_app: 'delete the app',
   security_settings: 'change sign-in, SSO, SCIM or security settings',
+  set_user_password: "set another user's password",
   grant_platform_admin: 'grant platform admin',
   approve_capability_request: 'approve capability requests',
   disable_mfa: "turn off a user's two-factor sign-in",

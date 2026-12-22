@@ -252,6 +252,7 @@ const GATED = () => [
   ['security_settings', 'PUT', '/api/identity/step-up/policy', { window_minutes: 10 }],
   ['security_settings', 'PUT', '/api/auth/oidc/config', { enabled: true, discovery_url: idpBase, client_id: CLIENT_ID }],
   ['disable_mfa', 'POST', `/api/identity/mfa/users/${U.target.id}/reset`, {}],
+  ['set_user_password', 'PUT', `/api/users/${U.target.id}/password`, { password: 'another-long-passphrase' }],
   ['grant_platform_admin', 'PUT', `/api/users/${U.target.id}/role`, { role: 'platform_admin' }],
 ];
 

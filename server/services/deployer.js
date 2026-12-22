@@ -1,7 +1,8 @@
 import { execFileSync } from 'child_process';
 import { assertNoRestoreInProgress } from './managedDbRestoreGuard.js';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, symlinkSync, cpSync, writeFileSync, readlinkSync, lstatSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, symlinkSync, cpSync, writeFileSync, readlinkSync, lstatSync, chmodSync } from 'fs';
 import { join, resolve, basename } from 'path';
+import { isGitMetadataName } from '../utils/safeExtract.js';
 import net from 'net';
 import { getDb } from '../db.js';
 import { identitySecretFor } from './identitySignature.js';
@@ -31,7 +32,7 @@ import { parseAppMcp, storeManifestMcp } from './appMcp/manifest.js';
 import { checkDeclaredAtDeploy } from './appMcp/toolPins.js';
 import { managedDbScopeFor, SANDBOX_TENANT } from './sandboxDb.js';
 import { parseContainerCommand, parseVolumePaths, resolveVolumeMounts, declaredVolumePathsFor } from './containerRuntimeSpec.js';
-import { resolveHealthProbe } from './healthProbeTarget.js';
+import { resolveHealthProbe, isHealthPath } from './healthProbeTarget.js';
 import { fetchAppProbe } from './appProbeFetch.js';
 import { imagesToKeep } from './imageRetention.js';
 import { regularFileInside } from '../utils/paths.js';
@@ -1320,6 +1321,9 @@ export async function promoteApp(app, userId, opts = {}) {
       recursive: true,
       dereference: false,
       filter: (src) => {
+        // An uploaded release never carries a .git (utils/safeExtract.js); one
+        // uploaded before that rule may still have it.
+        if (sandboxDeploy.artifact_sha256 && isGitMetadataName(basename(src))) return false;
         if (!runtimeLinks.has(resolve(src))) return true;
         try { return !lstatSync(src).isSymbolicLink(); } catch (_) { return false; }
       },
@@ -1336,7 +1340,8 @@ export async function promoteApp(app, userId, opts = {}) {
     }).join('\n');
     const fullEnv = `${envContent}\nPORT=${prodPorts.prod_be}\nFE_PORT=${prodPorts.prod_fe}\nNODE_ENV=production\n`;
     mkdirSync(prodSharedDir, { recursive: true });
-    writeFileSync(join(prodSharedDir, '.env.production'), fullEnv);
+    writeFileSync(join(prodSharedDir, '.env.production'), fullEnv, { mode: 0o600 });
+    chmodSync(join(prodSharedDir, '.env.production'), 0o600); // the mode above is for a new file only
     const envDest = join(newReleaseDir, '.env');
     try { unlinkSync(envDest); } catch (_) {}
     symlinkSync(join(prodSharedDir, '.env.production'), envDest);
@@ -1602,6 +1607,9 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
       const { parseImageRef, pullImage, resolveDigest } = await import('./imageSource.js');
       const parsed = parseImageRef(requestedRef);
+      const { foreignImageReason } = await import('./imageRefGuard.js');
+      const foreign = foreignImageReason(requestedRef);
+      if (foreign) throw new Error(`image_ref ${foreign}`);
 
       // PULL FIRST, ALWAYS. A tag is a moving pointer on purpose, so
       // redeploying 'odoo:19' has to keep picking up patch releases; preferring
@@ -2025,6 +2033,9 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
     // A catalogue entry with a `build` recipe (catalogBuildRecipe.js) says how
     // to build a project that ships no Dockerfile and no deployhub.json.
+    if (manifest.be?.health && !isHealthPath(manifest.be.health)) {
+      throw new Error('deployhub.json be.health must be a path on the app, such as /api/health (it starts with / and has no @, .. or spaces)');
+    }
     const { catalogRecipeFor, applyRecipeHealth } = await import('./catalogBuildRecipe.js');
     const catalogRecipe = catalogRecipeFor(app, isImageDeploy);
     if (catalogRecipe) {
@@ -2034,8 +2045,12 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
     // Sync the per-tenant DB opt-in from the manifest onto the app row, so the
     // revoke path (which runs outside a deploy) knows whether to purge tenant
-    // data. Only touch the column when the manifest states it explicitly.
-    if (typeof manifest.multitenant === 'boolean') {
+    // data. Only touch the column when the manifest states it explicitly, and
+    // once production runs, only from production: the row decides what happens
+    // to production's tenant data, and a sandbox deploy may be anyone's who can
+    // ship code there.
+    const ownsRow = () => env === 'production' || !db.prepare("SELECT 1 FROM deployments WHERE app_id = ? AND env = 'production' AND status = 'live'").get(app.id);
+    if (typeof manifest.multitenant === 'boolean' && ownsRow()) {
       db.prepare('UPDATE apps SET multitenant = ? WHERE id = ?').run(manifest.multitenant ? 1 : 0, app.id);
     }
 
@@ -2128,7 +2143,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
     db.prepare("UPDATE deployments SET status = 'deploying' WHERE id = ?").run(deployId);
 
-    const { dockerAvailable, buildImageIfNeeded, getContainerImage, startApp: dockerStart, stopApp: dockerStop, pruneOldImages, pruneDanglingImages, imageExists, imageTagFor } = await import('./docker.js');
+    const { dockerAvailable, buildImageIfNeeded, getContainerImage, startApp: dockerStart, stopApp: dockerStop, pruneOldImages, pruneDanglingImages, imageExists, builtImageTag } = await import('./docker.js');
     const { ensureDockerfile, injectAppBasePathArg } = await import('./dockerfileGen.js');
     const { validateDockerfile } = await import('./dockerfileValidator.js');
     const { validateDistConsistency } = await import('./distValidator.js');
@@ -2186,6 +2201,12 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
         );
       }
       appendLog('No Dockerfile + non-Node app → building with Nixpacks…');
+      const { nixpacksFileReason } = await import('./imageRefGuard.js');
+      for (const name of ['nixpacks.toml', 'nixpacks.json']) {
+        const file = join(releaseDir, name);
+        const why = existsSync(file) ? nixpacksFileReason(readFileSync(file, 'utf8')) : null;
+        if (why) throw new Error(`${name}: ${why}`);
+      }
       image = imageTagFor(app.slug, env, commitHash);
       await verifyTreeBeforeBuild();
       await nixpacksBuild({
@@ -2219,7 +2240,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
 
       await verifyTreeBeforeBuild();
       appendLog('Building docker image...');
-      const wasCached = opts.freshBase === true ? false : await imageExists(imageTagFor(app.slug, env, commitHash));
+      const wasCached = opts.freshBase === true ? false : !!(await builtImageTag(app.slug, env, commitHash));
       image = await buildImageIfNeeded({
         slug: app.slug,
         env,

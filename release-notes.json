@@ -1,4 +1,10 @@
 {
+  "2.197.0": [
+    "A security update found by a full review of AppCrane: apps are better separated from each other, and AppCrane checks and limits more of what it receives. Please update soon.",
+    "App owners and platform admins only: the notes given to the AI coder, starting and approving AppStudio runs, health check details and the list of people on an app. Members still see whether an app is up, and the requests they filed themselves.",
+    "Setting someone else's password now asks a platform admin to confirm it is them. Your own password is changed on the Account page. With two-person approval on, files can no longer be pushed straight into production's code.",
+    "Requests over 1 MB need a valid sign-in or key, and compressed JSON requests are refused. A Dockerfile, or the health path in deployhub.json, that points outside the app is refused with the reason, and a .git folder in an uploaded bundle is left out."
+  ],
   "2.196.0": [
     "Secret files can no longer slip into an app's code. A git push to AppCrane, or a pull from GitHub, that adds or changes a .env file is refused with the file's name and what to do: take it out and set the values under Manage > Env vars. Templates such as .env.example still go through, and so does deleting a .env that is already there.",
     "For a git push, every commit in it is checked, so a .env added and then deleted again is caught too. If a pull from GitHub is refused for this, replace the keys that were in the file: they stay in GitHub's history."

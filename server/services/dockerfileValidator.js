@@ -1,5 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { dockerfileImages } from './imageRefGuard.js';
 
 const FORBIDDEN_ENV_PATTERNS = [
   /ENV\s+\w*(SECRET|PASSWORD|PASS|TOKEN|KEY|CRED|AUTH)\w*\s*=/i,
@@ -89,6 +90,7 @@ function stripHeredocs(rawLines) {
  *  - Must not hardcode secrets in ENV instructions
  *  - Must not override managed env vars (APP_BASE_PATH, CRANE_URL, DATA_DIR)
  *  - Must not bind-mount or reference /data in VOLUME (AppCrane manages that)
+ *  - Must not build on or copy from an image AppCrane built (imageRefGuard.js)
  */
 export function validateDockerfile(releaseDir, { expectedPort } = {}) {
   const path = join(releaseDir, 'Dockerfile'); // nosemgrep: path-join-resolve-traversal — releaseDir is an internal computed path
@@ -194,6 +196,9 @@ export function validateDockerfile(releaseDir, { expectedPort } = {}) {
   if (!hasFrom) {
     errors.push('Dockerfile must start with a FROM instruction.');
   }
+
+  // --- Never another app's image ---
+  errors.push(...dockerfileImages(content).errors);
 
   return { valid: errors.length === 0, errors, warnings };
 }

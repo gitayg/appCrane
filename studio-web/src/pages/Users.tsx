@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { adminApi } from '../adminApi'
 import { serverDate } from '../utils/serverDate'
 import { PasswordInput } from '../components/secret/PasswordInput'
+import { useMe } from '../hooks/useMe'
 import { SetUserPasswordModal } from '../components/SetUserPasswordModal'
 import { UserApiKeyCell } from '../components/UserApiKeyCell'
 import { ResetMfaButton } from '../components/mfa/ResetMfaButton'
@@ -65,6 +66,7 @@ export function Users() {
   // stay in sync, and the modal is easier with many apps. The wide
   // matrix stays for now as a power-user / bulk-edit affordance.
   const [appsModalUser, setAppsModalUser] = useState<User | null>(null)
+  const me = useMe() // your own password is changed on the Account page
   const [passwordUser, setPasswordUser] = useState<User | null>(null)
   const [newKind, setNewKind] = useState<'human' | 'agent'>('human')
   const [kindFilter, setKindFilter] = useState<'all' | 'human' | 'agent'>('human')
@@ -450,7 +452,7 @@ export function Users() {
                   {u.has_password && (
                     <span style={{ color: 'var(--green)', marginRight: 6 }}>&#10003;</span>
                   )}
-                  <button className="btn btn-xs" onClick={() => setPasswordUser(u)}>set</button>
+                  {u.id !== me?.user.id && <button className="btn btn-xs" onClick={() => setPasswordUser(u)}>set</button>}
                 </td>
                 <td>
                   <span style={{ color: 'var(--dim)', fontSize: '0.82rem' }} title={abs}>{rel}</span>

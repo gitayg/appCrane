@@ -239,7 +239,9 @@ router.post('/:id/regenerate-key', requireAdmin, requireStepUp('manage_api_keys'
  */
 // Security audit 2026-10-06, M1: platform admins only. A global admin could
 // reset a platform admin's password and sign in as them.
-router.put('/:id/password', requirePlatformAdmin, auditMiddleware('user-set-password'), (req, res) => {
+// Whoever sets a password can sign in as that person, so it needs a fresh
+// sign-in, and an API key a grant a person made: a leaked key must not reach it.
+router.put('/:id/password', requirePlatformAdmin, requireStepUp('set_user_password'), auditMiddleware('user-set-password'), (req, res) => {
   const { password } = req.body;
   if (!password || password.length < 12) throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION');
 
@@ -249,6 +251,10 @@ router.put('/:id/password', requirePlatformAdmin, auditMiddleware('user-set-pass
   refuseUnlessSsoOptional(db, req, { method: 'admin-set-password', userId: req.user.id });
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(parseInt(req.params.id));
   if (!user) throw new AppError('User not found', 404, 'NOT_FOUND');
+
+  if (user.id === req.user.id) {
+    throw new AppError('Change your own password on your account page, where the current one is checked.', 400, 'OWN_PASSWORD');
+  }
 
   const pwHash = hashPassword(password);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(pwHash, user.id);

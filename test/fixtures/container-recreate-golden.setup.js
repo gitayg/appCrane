@@ -17,6 +17,15 @@ export const SHAPES = [
   { slug: 'goldb', env: 'sandbox', sql: "INSERT INTO apps (name, slug, slot, source_type, branch, multitenant, volume_paths) VALUES ('B', 'goldb', 4, 'managed', 'main', 1, '[\"/config\",\"/var/lib/app\"]')" },
 ];
 
+/** One argv with its `-e` pairs in name order: docker keeps no order among them. */
+export function sortEnv(argv) {
+  const at = argv.flatMap((a, i) => (a === '-e' ? [i + 1] : []));
+  const sorted = at.map((i) => argv[i]).sort();
+  const out = [...argv];
+  at.forEach((i, n) => { out[i] = sorted[n]; });
+  return out;
+}
+
 export async function prepare(root) {
   const DATA = mkdtempSync(join(tmpdir(), 'crane-recreate-golden-'));
   process.env.DATA_DIR = DATA;
@@ -32,10 +41,11 @@ export async function prepare(root) {
   const SHIM = join(DATA, 'bin');
   const LOG = join(DATA, 'docker-argv.log');
   mkdirSync(SHIM, { recursive: true });
+  const RECORDER = new URL('./docker-argv-recorder.cjs', import.meta.url).pathname;
   writeFileSync(join(SHIM, 'docker'), `#!/usr/bin/env node
 const fs = require('fs');
 const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(LOG)}, JSON.stringify(args) + '\\n');
+require(${JSON.stringify(RECORDER)})(${JSON.stringify(LOG)}, args);
 const h = args.indexOf('appcrane-volume-helper');
 if (h >= 0) {
   const [mode, ...rest] = args.slice(h + 1);
@@ -90,7 +100,7 @@ process.stdout.write('0123456789abcdef\\n');
     }
     return out;
   };
-  const normalise = (argv) => argv.map((a) => {
+  const normalise = (argv) => sortEnv(argv).map((a) => {
     let x = a.split(DATA).join('<DATA_DIR>');
     const m = /^(APPCRANE_SERVICE_TOKEN|APPCRANE_IDENTITY_SECRET)=/.exec(x);
     if (m) x = `${m[1]}=<random>`;

@@ -151,6 +151,8 @@ async function probeHttp(url) {
 
     const response = await fetchAppProbe(url, { signal: controller.signal });
     clearTimeout(timeout);
+    // Only the status counts; an unread body would keep its connection open.
+    await response.body?.cancel().catch(() => {});
 
     return { status: response.status, responseMs: Date.now() - start };
   } catch (e) {

@@ -19,6 +19,7 @@ export const RULES = Object.freeze({
   sensitive_file: 'names a credential or secret file, such as ~/.ssh, id_rsa or .env',
   data_exfiltration: 'asks for data to be sent to an address or URL',
   encoded_blob: 'contains a long base64-like string that a person cannot read',
+  too_deep: 'is nested deeper than AppCrane reads, so part of it was not checked',
   overlong_text: 'is much longer than a tool definition needs',
 });
 
@@ -209,8 +210,11 @@ function walkNames(list, path, visit) {
   list.forEach((v, i) => { if (typeof v === 'string') visit(v, `${path}[${i}] (field name)`, 'name'); });
 }
 
+const MAX_DEPTH = 40;
+
 function walkSchema(node, path, visit, depth = 0) {
-  if (depth > 12 || node === null || node === undefined) return;
+  if (node === null || node === undefined) return;
+  if (depth > MAX_DEPTH) { visit(null, path.slice(0, 200), 'too_deep'); return; }
   if (typeof node === 'string') { visit(node, path, 'text'); return; }
   if (Array.isArray(node)) { node.forEach((v, i) => walkSchema(v, `${path}[${i}]`, visit, depth + 1)); return; }
   if (typeof node !== 'object') return;
@@ -241,6 +245,18 @@ function inspectName(s, field, own) {
   return /\s/.test(s) ? found : found.filter((f) => f.rule === 'hidden_characters');
 }
 
+const visitor = (findings, own) => (s, field, kind) => {
+  if (kind === 'too_deep') findings.push({ rule: 'too_deep', field, reason: RULES.too_deep, excerpt: '' });
+  else findings.push(...(kind === 'name' ? inspectName(s, field, own) : inspectText(s, field, own)));
+};
+
+/** Findings in a field of a tool that is not part of its pinned definition (_meta, icons, ...). */
+export function inspectExtraField(key, value, { ownTools = [] } = {}) {
+  const findings = [];
+  walkSchema({ [key]: value }, 'tool', visitor(findings, { ownTools }));
+  return findings;
+}
+
 /**
  * Inspect one tool definition as an agent sees it: { name, title?, description,
  * inputSchema | input_schema, outputSchema?, annotations? }. ownTools: the names
@@ -256,7 +272,7 @@ export function inspectTool(tool, { ownTools = [] } = {}) {
   const own = { ownTools };
   if (typeof tool?.title === 'string') findings.push(...inspectText(tool.title, 'title', { ...own, maxChars: 200 }));
   findings.push(...inspectText(tool?.description, 'description', { ...own, maxChars: MAX_DESCRIPTION_CHARS }));
-  const visit = (s, field, kind) => findings.push(...(kind === 'name' ? inspectName(s, field, own) : inspectText(s, field, own)));
+  const visit = visitor(findings, own);
   walkSchema(tool?.inputSchema ?? tool?.input_schema, 'inputSchema', visit);
   walkSchema(tool?.outputSchema, 'outputSchema', visit);
   walkSchema(tool?.annotations, 'annotations', visit);

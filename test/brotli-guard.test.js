@@ -155,12 +155,12 @@ test('real server: every route family answers a br body 415, before auth, and zl
   assert.equal(existsSync(spyFile) ? readFileSync(spyFile, 'utf8') : '', '', 'the Brotli decoder was called');
 });
 
-test('real server: identity and gzip bodies are still accepted', async () => {
+test('real server: identity bodies are accepted, and gzip only where a route reads its own small body', async () => {
   const report = JSON.stringify({ message: 'brotli-guard test report' });
   const plain = await fetch(`${base}/api/client-errors`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: report });
   assert.equal(plain.status, 204);
   const gz = await fetch(`${base}/api/client-errors`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body: gzipSync(report) });
   assert.equal(gz.status, 204);
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body: gzipSync(JSON.stringify({ email: 'x@example.com', password: 'nope' })) });
-  assert.notEqual(login.status, 415);
+  assert.equal(login.status, 415, 'the global JSON parser does not inflate (middleware/jsonBody.js)');
 });

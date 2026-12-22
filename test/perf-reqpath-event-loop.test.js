@@ -26,7 +26,7 @@ process.env.LOG_LEVEL = 'error';
 const real = (cmd) => execFileSync('/bin/sh', ['-c', `command -v ${cmd}`]).toString().trim();
 const SHIM = join(process.env.DATA_DIR, 'bin');
 mkdirSync(SHIM, { recursive: true });
-for (const cmd of ['tar', 'rsync', 'cp']) {
+for (const cmd of ['tar', 'cp']) {
   writeFileSync(join(SHIM, cmd), `#!/bin/sh\nsleep ${SLOW_S}\nexec ${real(cmd)} "$@"\n`, { mode: 0o755 });
 }
 writeFileSync(join(SHIM, 'du'), `#!/bin/sh\nsleep ${SLOW_S}\nprintf '4242\\t%s\\n' "$2"\n`, { mode: 0o755 });
@@ -117,7 +117,7 @@ test('POST /restore: tar -x runs without blocking the event loop', async () => {
   assertLoopFree(r, 'restore');
 });
 
-test('POST /copy-data: rsync runs without blocking the event loop', async () => {
+test('POST /copy-data: the copy runs without blocking the event loop', async () => {
   const r = await withTicker(() => call('POST', '/api/apps/rp-app/copy-data'));
   assert.equal(r.result.status, 200, JSON.stringify(r.result.body));
   assertLoopFree(r, 'copy-data');

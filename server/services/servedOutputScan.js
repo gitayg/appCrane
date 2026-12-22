@@ -116,7 +116,7 @@ async function readCapped(res) {
  *   baseUrl is the loopback origin (http://localhost:<port>); basePath is the
  *   public mount Caddy strips (/<slug>-sandbox/), removed from asset URLs.
  */
-export async function crawlServed({ baseUrl, basePath = '/', fetchImpl = fetchAppProbe, timeoutMs = 5000, deadlineMs = 30000 }) {
+export async function crawlServed({ baseUrl, basePath = '/', fetchImpl = (u, o) => fetchAppProbe(u, { ...o, maxBytes: 2 * MAX_BYTES }), timeoutMs = 5000, deadlineMs = 30000 }) {
   const out = result();
   const origin = new URL(baseUrl).origin;
   const mount = `/${String(basePath || '').replace(/^\/+|\/+$/g, '')}`;

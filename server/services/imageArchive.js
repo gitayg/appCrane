@@ -105,7 +105,7 @@ import { join, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { getDb } from '../db.js';
 import { parseImageRef } from './imageSource.js';
-import { imageTagFor, saveImagesTo, loadImagesFrom, tagImage, inspectImages } from './docker.js';
+import { imageTagsFor, saveImagesTo, loadImagesFrom, tagImage, inspectImages } from './docker.js';
 import log from '../utils/logger.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -183,8 +183,8 @@ export function liveDeploymentImages(scope = 'live') {
       out.push({ ...r, ref: null, archive_tag: null, skip_reason: 'deployment has no commit hash, so its build tag cannot be derived' });
       continue;
     }
-    const tag = imageTagFor(r.slug, r.env, r.commit_hash);
-    out.push({ ...r, ref: tag, archive_tag: tag, skip_reason: null });
+    const [tag, legacy] = imageTagsFor(r.slug, r.env, r.commit_hash);
+    out.push({ ...r, ref: tag, legacy_ref: legacy, archive_tag: tag, skip_reason: null });
   }
   return out;
 }
@@ -214,8 +214,10 @@ export function liveDeploymentImages(scope = 'live') {
  */
 export async function planImageArchive(scope = 'live') {
   const entries = liveDeploymentImages(scope);
-  const refs = entries.filter((e) => e.ref).map((e) => e.ref);
+  const refs = entries.flatMap((e) => [e.ref, e.legacy_ref]).filter(Boolean);
   const info = await inspectImages([...new Set(refs)]);
+  // Built before v2.197.0: it carries the older tag, and the export adds today's.
+  for (const e of entries) if (e.legacy_ref && !info.get(e.ref)?.present && info.get(e.legacy_ref)?.present) e.ref = e.legacy_ref;
 
   const images = [];
   const missing = [];
@@ -375,12 +377,13 @@ export async function verifyImageSet(scope = 'live') {
   for (const e of entries) {
     if (e.ref) probes.push(e.ref);
     if (e.archive_tag) probes.push(e.archive_tag);
+    if (e.legacy_ref) probes.push(e.legacy_ref);
   }
   const info = await inspectImages([...new Set(probes)]);
 
   const rows = entries.map((e) => {
     const direct = e.ref ? !!info.get(e.ref)?.present : false;
-    const viaTag = e.archive_tag ? !!info.get(e.archive_tag)?.present : false;
+    const viaTag = [e.archive_tag, e.legacy_ref].some((t) => t && !!info.get(t)?.present);
     return {
       slug: e.slug, env: e.env, source_type: e.source_type,
       ref: e.ref, archive_tag: e.archive_tag,

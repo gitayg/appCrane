@@ -21,8 +21,8 @@
  * `git push` to a Crane-hosted app and a pull from GitHub are held to
  * isSecretEnvFilePath: the same names minus templates (.env.example, .sample,
  * .template, .dist), which most repositories carry and which hold no values.
- *   - A push is checked commit by commit, because a file added in one commit
- *     and deleted in the next is still in the history.
+ *   - A push is checked over every new commit's files (pushedTreeScan.js), because
+ *     a file added in one commit and deleted in the next is still in the history.
  *   - A pull is checked by its result against AppCrane's copy: what an old
  *     GitHub commit held can only be undone by rewriting GitHub's history.
  * Neither blocks a deletion, or a .env that was there before and is unchanged.
@@ -47,12 +47,6 @@ export function isSecretEnvFilePath(path) {
 // The server's git runs with literal pathspecs; this one is a pattern.
 const ENV_PATHSPEC = ':(top,glob,icase)**/.env*';
 const RAW = ['--no-renames', '--no-abbrev', '--raw', '-z'];
-
-/** git arguments listing .env* changes in the commits of `sha` no ref of the repository reaches yet. */
-export function envChangesInNewCommitsArgs(sha) {
-  return ['--no-literal-pathspecs', '-c', 'log.showRoot=true', '-c', 'log.showSignature=false', 'log', '--no-color', '--full-history', '--format=', '-c', ...RAW,
-    sha, '--not', '--all', '--', ENV_PATHSPEC];
-}
 
 /** git arguments listing .env* differences from commit `from` to commit `to`. */
 export function envChangesBetweenArgs(from, to) {

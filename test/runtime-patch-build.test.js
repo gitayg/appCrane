@@ -24,6 +24,7 @@ case "$1" in
   pull) if [ "$FAKE_PULL_FAIL" = 1 ]; then echo 'Error response from daemon: failed to resolve reference "php:8.3-apache": dial tcp: i/o timeout' >&2; exit 1; fi; echo "docker.io/library/php:8.3-apache"; exit 0 ;;
   image)
     case "$*" in
+      *OnBuild*) echo null; exit 0 ;;
       *RepoDigests*) echo '["php@${DIGEST}"]'; exit 0 ;;
       *) exit 1 ;;
     esac ;;
@@ -64,7 +65,7 @@ function build(dockerfile, opts = {}) {
 
 test('generated Dockerfile: the base is pulled before the build, and the image is labelled with base and digest', async () => {
   const { tag, lines } = await build('FROM php:8.3-apache\nRUN true\n');
-  assert.equal(tag, 'appcrane-web-sandbox:abc1234');
+  assert.equal(tag, docker.imageTagFor('web', 'sandbox', 'abc1234'));
   assert.deepEqual(pulls(), ['pull --quiet php:8.3-apache']);
   const order = calls().map((c) => c.split(' ')[0]);
   assert.ok(order.indexOf('pull') < order.indexOf('build'), order.join(','));
@@ -79,7 +80,7 @@ test('generated Dockerfile: the base is pulled before the build, and the image i
 test('pull fails (offline, rate limited): the build still runs on the cached copy, with a warning in the deploy log', async () => {
   process.env.FAKE_PULL_FAIL = '1';
   const { tag, lines } = await build('FROM php:8.3-apache\n');
-  assert.equal(tag, 'appcrane-web-sandbox:abc1234');
+  assert.equal(tag, docker.imageTagFor('web', 'sandbox', 'abc1234'));
   assert.equal(builds().length, 1);
   const w = lines.find((l) => l.startsWith('⚠ Could not pull a fresh php:8.3-apache'));
   assert.ok(w, lines.join('\n'));
@@ -117,7 +118,7 @@ test('a FROM with an ARG cannot be pre-pulled: the build runs with --pull, and o
 
 test('freshBase: never reuses the cached image and builds under its own tag, so the image it replaces keeps its tag', async () => {
   const { tag } = await build('FROM php:8.3-apache\n', { freshBase: true });
-  assert.match(tag, /^appcrane-web-sandbox:abc1234-rt[0-9a-z]+$/);
+  assert.match(tag, /^appcrane-web-sandbox:abc1234-[0-9a-f]{24}-rt[0-9a-z]+$/);
   assert.equal(calls().filter((c) => /--format \{\{\.Id\}\}/.test(c)).length, 0, 'no cache lookup');
   assert.match(builds()[0], new RegExp(`-t ${tag.replace(/[.]/g, '\\.')} `));
 });
