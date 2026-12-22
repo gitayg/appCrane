@@ -70,7 +70,7 @@ function storedCredential(name: string): string {
 // so users don't click a dead link. Old bookmarks still hit Security.
 const SETTINGS_SUB = [
   // v2.188.0: the personal Account tab moved to its own page, /account (the
-  // account menu, top right, for every role); /settings#account redirects there.
+  // account menu, for every role); /settings#account redirects there.
   // v2.13.0: MCP moved under Settings; visible to app-owners + platform-admins.
   { id: 'mcp',        label: 'MCP',         href: '#mcp',      ownerOrAdmin: true },
   { id: 'skills',     label: 'Skills',      href: '#skills',   adminOnly: true },

@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react'
 import { AppFrame } from './AppFrame'
 import { AppPicker } from '../components/AppPicker'
 
@@ -20,6 +21,15 @@ interface Props {
 }
 
 export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props) {
+  // Apps whose own topbar is hidden. The tab strip hides with it while that app
+  // is the one shown; "Show topbar" in the app's thin strip brings back both.
+  const [folded, setFolded] = useState<string[]>([])
+  const onFoldChange = useCallback((slug: string, on: boolean) => {
+    setFolded(f => (on ? [...f.filter(s => s !== slug), slug] : f.filter(s => s !== slug)))
+  }, [])
+  const close = (slug: string) => { onFoldChange(slug, false); onClose(slug) }
+  const stripHidden = activeSlug !== null && folded.includes(activeSlug)
+
   // v2.32.0: with nothing open, show the apps this user can actually open as
   // tiles instead of telling them to go find the sidebar. `onSelect` already
   // navigates to /launch/<slug>, which opens the tab.
@@ -28,7 +38,7 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props
   }
   return (
     <div className="app-tabs">
-      <div className="app-tabs-bar" role="tablist">
+      <div className="app-tabs-bar" role="tablist" style={stripHidden ? { display: 'none' } : undefined}>
         {activeSlug === null ? (
           <div role="tab" aria-selected className="app-tab active" title="Launch">
             <span className="app-tab-name">Launch</span>
@@ -55,7 +65,7 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props
             <span className="app-tab-name">{t.name}</span>
             <button
               className="app-tab-close"
-              onClick={e => { e.stopPropagation(); onClose(t.slug) }}
+              onClick={e => { e.stopPropagation(); close(t.slug) }}
               aria-label={`Close ${t.name}`}
               title={`Close ${t.name}`}
             >×</button>
@@ -64,7 +74,7 @@ export function AppTabs({ tabs, activeSlug, onSelect, onClose, onLaunch }: Props
       </div>
       <div className="app-tabs-body">
         {tabs.map(t => (
-          <AppFrame key={t.slug} slug={t.slug} active={t.slug === activeSlug} onClose={() => onClose(t.slug)} />
+          <AppFrame key={t.slug} slug={t.slug} active={t.slug === activeSlug} onClose={() => close(t.slug)} onFoldChange={onFoldChange} />
         ))}
         {activeSlug === null && (
           <div className="app-tabs-launch"><AppPicker onOpen={onSelect} /></div>

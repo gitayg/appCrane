@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 // Before it, the caller's own settings (password, two-factor, sessions, alert
 // mail, API key, Claude token) were the Account tab of Settings, and the
 // Settings sidebar entry is shown only to app owners and platform admins: a
-// plain user had no link to their own password form. Now a round account
-// button sits at the top right on every page and screen size, its menu links
+// plain user had no link to their own password form. Now an account button
+// sits at the bottom of the side nav (in the top bar on phones), its menu links
 // /account, and the cards live there once.
 //
 // tsc cannot see any of this: a card rendered on both pages, a route the
@@ -29,16 +29,23 @@ const css = web('admin.css');
 
 const PERSONAL_CARDS = ['ChangePasswordCard', 'TwoFactorCard', 'MySessionsCard', 'MyAlertsCard', 'ClaudeTokenCard', 'ApiKeyCard'];
 
-test('the Layout renders the account menu twice: desktop bar and phone top bar', () => {
+test('the Layout renders the account menu twice: side nav and phone top bar', () => {
   assert.match(layout, /import \{ AccountMenu, type AccountUser \} from '\.\/account\/AccountMenu'/);
-  const uses = layout.match(/<AccountMenu user=\{account\} theme=\{theme\} onToggleTheme=\{toggleTheme\} onSignOut=\{signOut\} viewAs=\{viewAs\} \/>/g) || [];
-  assert.equal(uses.length, 2, 'one in .mobile-topbar, one in .content-topbar');
-  assert.match(layout, /<div className="mobile-topbar-actions">\s*<AccountMenu /);
-  assert.match(layout, /<div className="content-topbar">\s*<AccountMenu /);
+  assert.equal((layout.match(/<AccountMenu /g) || []).length, 2, 'one in .mobile-topbar, one in .sidebar-account');
+  assert.match(layout, /<div className="mobile-topbar-actions">\s*<AccountMenu user=\{account\} theme=\{theme\} onToggleTheme=\{toggleTheme\} onSignOut=\{signOut\} viewAs=\{viewAs\} \/>/);
+  assert.match(layout, /<div className="sidebar-account">\s*<AccountMenu user=\{account\} [^>]*viewAs=\{viewAs\} inSidebar onOpenChange=\{onAccountOpenChange\} \/>\s*<\/div>\s*<\/aside>/);
   // Exactly one of the two shows at a time.
-  assert.match(css, /\.mobile-topbar \{ display: flex; \}\s*\.content-topbar \{ display: none; \}/);
-  // The app tabs overlay starts below the desktop bar, so the button stays reachable on /launch.
-  assert.match(css, /\.persistent-app-tabs \{[^}]*position: fixed; top: 53px;/);
+  assert.match(css, /\.mobile-topbar \{ display: flex; \}\s*\.sidebar-account \{ display: none; \}/);
+  // The desktop bar over the page is gone, and the app tabs overlay takes its space.
+  assert.doesNotMatch(layout + css, /content-topbar/);
+  assert.match(css, /\.persistent-app-tabs \{[^}]*position: fixed; top: 0;/);
+});
+
+test('the side nav stays open while its account menu, portalled out of it, is open', () => {
+  assert.match(layout, /if \(pinned \|\| accountOpen\.current\) return/, 'pointer leaves');
+  assert.match(layout, /if \(pinned \|\| pointerInside\.current \|\| accountOpen\.current\) return/, 'focus moves to the menu');
+  assert.match(layout, /if \(accountOpen\.current\) return\s*if \(sidebarRef\.current/, 'a press inside the menu');
+  assert.match(menu, /inSidebar\) setPos\(\{ bottom: /, 'the menu opens upwards');
 });
 
 test('the sidebar footer no longer duplicates the menu', () => {
