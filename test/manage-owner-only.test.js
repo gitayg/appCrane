@@ -67,6 +67,7 @@ for (const guard of [requireAppAccess, requireAppUser]) {
   for (const g of guarded) r[g.method.toLowerCase()](g.path, requireAuth, guard, (_q, s) => s.json({ past: true }));
   a.use(guard === requireAppUser ? '/user' : '/access', r);
 }
+a.use('/api', (await import('../server/routes/events.js')).default);
 for (const f of ['deploy', 'health', 'apps', 'webhooks', 'envVars']) a.use('/api/apps', (await import(`../server/routes/${f}.js`)).default);
 a.use('/api', (await import('../server/routes/logs.js')).default);
 a.use(errorHandler);
@@ -134,6 +135,19 @@ test('capability and access requests asked for without an app show an app admin 
     assert.equal(/canary-reason/.test(unwrap(await callTool(who.row(), 'appcrane_list_capability_requests', {}))), sees, `${who.name} capability requests`);
     assert.equal(/Access request/.test(unwrap(await callTool(who.row(), 'appcrane_list_access_requests', {}))), sees, `${who.name} access requests`);
   }
+});
+
+test('app events are the owner\'s; anyone else sees only their own, without the details', async () => {
+  const ofOwner = db.prepare("SELECT id FROM events WHERE app_id = ? AND user_id = ? ORDER BY id LIMIT 1").get(APP, OWNER.id).id;
+  logAudit(APPADMIN.id, APP, 'env-set', { env: 'sandbox', keys: ['CANARY_NAME'] });
+  const own = db.prepare('SELECT id FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(APPADMIN.id).id;
+  assert.equal((await call(APPADMIN, `/api/events/${ofOwner}`)).status, 404);
+  for (const p of [`/api/events/${own}`, `/api/events/${own}/related`, '/api/me/events?limit=200']) {
+    const r = await call(APPADMIN, p);
+    assert.equal(r.status, 200);
+    assert.doesNotMatch(r.text, /CANARY_NAME/, p);
+  }
+  assert.match((await call(OWNER, `/api/events/${ofOwner}/related`)).text, /CANARY_NAME/);
 });
 
 test('no route or tool left open to them names a secret, shows a deploy log or the health check', async () => {

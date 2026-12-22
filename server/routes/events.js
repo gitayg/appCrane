@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requirePlatformAdmin, requireAppAccess } from '../middleware/auth.js';
 import { userHasAppPermission } from '../services/permissions.js';
-import { listEvents, getEvent, canSeeEvent, relatedEvents, distinctKinds } from '../services/eventQuery.js';
+import { listEvents, getEvent, canSeeEvent, eventFor, ownedAppIds, relatedEvents, distinctKinds } from '../services/eventQuery.js';
 import { getRetention, setRetention, validRetentionDays, RETENTION_DEFAULTS, RETENTION_MIN_DAYS, RETENTION_MAX_DAYS } from '../services/eventRetention.js';
 import { logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
@@ -47,7 +47,7 @@ function visibleEvent(req) {
   const id = Number(req.params.id);
   const ev = Number.isInteger(id) && id > 0 ? getEvent(id) : null;
   if (!ev || !canSeeEvent(req.user, ev)) throw new AppError('Event not found', 404, 'NOT_FOUND');
-  return ev;
+  return eventFor(req.user, ev);
 }
 
 /** GET /api/events/:id - one event the caller may see. */
@@ -61,7 +61,7 @@ router.get('/events/:id/related', requireAuth, (req, res) => {
   res.json({ event: ev, related: relatedEvents(ev, req.user) });
 });
 
-/** GET /api/apps/:slug/events - the app's timeline (owner, admin of the app, platform admin). */
+/** GET /api/apps/:slug/events - the app's timeline (owner, platform admin). */
 router.get('/apps/:slug/events', requireAuth, requireAppAccess, (req, res) => {
   if (!userHasAppPermission(req.user, req.appRow, 'app.audit.view')) {
     throw new AppError("Viewing this app's events is not permitted by your role", 403, 'FORBIDDEN');
@@ -71,7 +71,9 @@ router.get('/apps/:slug/events', requireAuth, requireAppAccess, (req, res) => {
 
 /** GET /api/me/events - what I did, and what was done to my account. */
 router.get('/me/events', requireAuth, (req, res) => {
-  res.json(listEvents(queryOf(req), { userId: req.user.id }));
+  const page = listEvents(queryOf(req), { userId: req.user.id });
+  const owned = ownedAppIds(req.user);
+  res.json({ ...page, events: page.events.map(e => eventFor(req.user, e, owned)) });
 });
 
 export default router;

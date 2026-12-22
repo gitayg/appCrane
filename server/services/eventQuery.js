@@ -1,6 +1,6 @@
 import { getDb } from '../db.js';
 import { SEVERITIES } from './eventStore.js';
-import { userHasAppPermission } from './permissions.js';
+import { isAppOwnerOrPlatformAdmin } from './permissions.js';
 
 export const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
@@ -85,11 +85,11 @@ export function getEvent(id) {
   return row ? shape(row) : null;
 }
 
-/** App ids on which `user` may read the app's events (same gate as its audit trail). */
-export function auditableAppIds(user) {
+/** App ids whose events `user` may read: apps they own. An event's data carries secret names and failure text. */
+export function ownedAppIds(user) {
   const db = getDb();
   const apps = db.prepare('SELECT a.* FROM apps a JOIN app_users au ON au.app_id = a.id WHERE au.user_id = ?').all(user.id);
-  return new Set(apps.filter(a => userHasAppPermission(user, a, 'app.audit.view')).map(a => a.id));
+  return new Set(apps.filter(a => isAppOwnerOrPlatformAdmin(user, a)).map(a => a.id));
 }
 
 export function canSeeEvent(user, ev, appIds = null) {
@@ -97,7 +97,7 @@ export function canSeeEvent(user, ev, appIds = null) {
   if (user.role === 'platform_admin') return true;
   if (ev.user_id === user.id || ev.subject_user_id === user.id) return true;
   if (ev.app_id == null) return false;
-  return (appIds || auditableAppIds(user)).has(ev.app_id);
+  return (appIds || ownedAppIds(user)).has(ev.app_id);
 }
 
 /** Events for the same app or the same person within ±2h of `ev`, oldest first. */
@@ -114,8 +114,14 @@ export function relatedEvents(ev, user) {
       AND (${match.map(m => `(${m})`).join(' OR ')})
     ORDER BY e.ts ASC, e.id ASC LIMIT ?
   `).all(...args, RELATED_LIMIT * 2).map(shape);
-  const appIds = user?.role === 'platform_admin' ? null : auditableAppIds(user);
-  return rows.filter(r => canSeeEvent(user, r, appIds)).slice(0, RELATED_LIMIT);
+  const appIds = user?.role === 'platform_admin' ? null : ownedAppIds(user);
+  return rows.filter(r => canSeeEvent(user, r, appIds)).slice(0, RELATED_LIMIT).map(r => eventFor(user, r, appIds));
+}
+
+/** An event as `user` may read it: their own on an app they do not own comes without its data or failure text. */
+export function eventFor(user, ev, appIds = null) {
+  if (user.role === 'platform_admin' || ev.app_id == null || (appIds || ownedAppIds(user)).has(ev.app_id)) return ev;
+  return { ...ev, data: null, summary: ev.kind.startsWith('deploy') ? String(ev.summary || '').split(': ')[0] : ev.summary };
 }
 
 export function distinctKinds() {
