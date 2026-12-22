@@ -201,3 +201,11 @@ test('the star, the details button and its menu sit above the hovered tile', () 
     assert.ok(z(s) > tile, `${s} z-index ${z(s)} must be above the hovered tile's ${tile}`);
   }
 });
+
+test('the three-dots menu offers Manage app to the owner and platform admins only', () => {
+  const link = pickerSrc.indexOf('Manage app\n');
+  assert.ok(link > 0);
+  const guarded = pickerSrc.slice(pickerSrc.lastIndexOf('{(isAdmin', link), link);
+  assert.match(guarded, /^\{\(isAdmin\(me\) \|\| isOwned\(a\)\) && \(/);
+  assert.match(guarded, /to=\{`\/app\?slug=\$\{encodeURIComponent\(a\.slug\)\}`\}/);
+});
