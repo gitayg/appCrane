@@ -13,6 +13,7 @@ import { dumpScope, restoreDatabase, rowsForScope } from '../services/managedDbB
 import { runWithAppStopped, envsForRestore, restoreStatus, describeSteps } from '../services/managedDbRestoreGuard.js';
 import { logAudit } from '../middleware/audit.js';
 import { isPlatformAdmin } from '../utils/roles.js';
+import { copyAppData } from '../services/copyAppData.js';
 import { isDiskFull, diskFullError, assertDataMounted } from '../services/appDataWrite.js';
 import { assertBackupsLicensed, backupsLicence } from '../services/backupLicence.js';
 import { appBackupEnabled, setAppBackupEnabled } from '../services/appBackupPrefs.js';
@@ -358,16 +359,10 @@ router.post('/:slug/copy-data', requireAppUser, auditMiddleware('copy-data'), as
   mkdirSync(sandData, { recursive: true });
 
   try {
-    await execFileAsync('rsync', ['-a', '--delete', prodData + '/', sandData + '/'], { timeout: 120000 });
+    await copyAppData({ from: prodData, to: sandData });
   } catch (e) {
     if (isDiskFull(e)) throw await diskFullError({ slug: req.appRow.slug, env: 'sandbox', what: 'Copy' });
-    // Fallback to cp if rsync not available
-    try {
-      await execFileAsync('cp', ['-r', prodData + '/.', sandData + '/'], { timeout: 120000 });
-    } catch (e2) {
-      if (isDiskFull(e2)) throw await diskFullError({ slug: req.appRow.slug, env: 'sandbox', what: 'Copy' });
-      throw new AppError(`Copy failed: ${e2.message}`, 500, 'COPY_FAILED');
-    }
+    throw new AppError(`Copy failed: ${e.message}`, 500, 'COPY_FAILED');
   }
 
   res.json({ message: `Copied production data to sandbox for ${req.appRow.slug}` });

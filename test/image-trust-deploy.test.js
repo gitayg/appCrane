@@ -154,7 +154,7 @@ test('enforce: a cached tag that now names other bytes is not signed and the dep
     const d = await deploy('itd-app');
     assert.equal(d.row.status, 'failed');
     assert.match(d.log, /Using cached image/);
-    assert.match(d.log, /Supply chain: not signed — cached image appcrane-itd-app-sandbox:[0-9a-f]+ now points at sha256:c{64}, but this instance signed sha256:b{64} under that name/);
+    assert.match(d.log, /Supply chain: not signed — cached image appcrane-itd-app-sandbox:[0-9a-f]+-[0-9a-f]{24} now points at sha256:c{64}, but this instance signed sha256:b{64} under that name/);
     assert.match(d.log, /IMAGE_UNTRUSTED: refusing to start itd-app\/sandbox deploy: TAMPERED/);
     assert.deepEqual(containerTouched(d.ev), [], 'a container was stopped or started for a tampered image');
   } finally {

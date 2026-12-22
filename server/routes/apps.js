@@ -155,6 +155,7 @@ function effectiveAuthMode(raw) {
 import { userHasAppPermission, userHasPlatformPermission, roleForUserOnApp, isAppOwnerOrPlatformAdmin, isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
 import { getSeparateSandboxDb, setSeparateSandboxDb, parseSeparateSandboxDb, SEPARATE_SANDBOX_DB_NOTE } from '../services/sandboxDb.js';
 import { getAppWhatsNewEmail, setAppWhatsNewEmail, parseAppWhatsNewEmail } from '../services/appWhatsNewMail.js';
+import { foreignImageReason } from '../services/imageRefGuard.js';
 import { getShowSandbox, showSandboxByAppId, setShowSandbox, sandboxVisibleFor, parseShowSandbox } from '../services/sandboxVisibility.js';
 import { isAdmin } from '../utils/roles.js';
 import { assertEmbeddingLicensed, embeddingLicence, frameAncestorsWriteNeedsLicence } from '../services/embeddingLicence.js';
@@ -293,6 +294,8 @@ function validateImageRef(ref) {
   } catch (e) {
     throw new AppError(`image_ref is not a valid image reference: ${e.message}`, 400, 'VALIDATION');
   }
+  const foreign = foreignImageReason(ref);
+  if (foreign) throw new AppError(`image_ref ${foreign}`, 400, 'VALIDATION');
 
   // v1 refuses a reference where the operator named no version at all — a bare
   // name ('odoo', which Docker resolves as ':latest') or an explicit ':latest'.
@@ -559,6 +562,13 @@ router.get('/', async (req, res) => {
     const lastDeploySand = lastDeployByKey.get(`${app.id}:sandbox`);
 
     const users = usersByApp.get(app.id) ?? [];
+    // Everyone gets the one word the launcher's dot needs; the rest of the
+    // health check is the owner's and platform admins'.
+    const manages = isAppOwnerOrPlatformAdmin(req.user, app);
+    const healthOf = (h) => ({
+      status: h?.is_down ? 'down' : h?.last_status === 200 ? 'healthy' : 'unknown',
+      ...(h && manages && { last_check: h.last_check_at, response_ms: h.last_response_ms }),
+    });
 
     // The app's owners. Usually one, but multiple are allowed — v2.21.0
     // returns them all (`owners`); `owner` stays as the first for back-compat.
@@ -600,14 +610,15 @@ router.get('/', async (req, res) => {
       urls,
       base_path: { production: `/${app.slug}/`, sandbox: `/${app.slug}-sandbox/` },
       production: {
-        health: sleepingHealth(db, app.id, 'production') ?? (healthProd ? { status: healthProd.is_down ? 'down' : (healthProd.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthProd.last_check_at, response_ms: healthProd.last_response_ms } : { status: 'unknown' }),
+        health: sleepingHealth(db, app.id, 'production') ?? healthOf(healthProd),
         deploy: lastDeployProd || null,
       },
       sandbox: {
-        health: sleepingHealth(db, app.id, 'sandbox') ?? (healthSand ? { status: healthSand.is_down ? 'down' : (healthSand.last_status === 200 ? 'healthy' : 'unknown'), last_check: healthSand.last_check_at, response_ms: healthSand.last_response_ms } : { status: 'unknown' }),
+        health: sleepingHealth(db, app.id, 'sandbox') ?? healthOf(healthSand),
         deploy: lastDeploySand || null,
       },
-      users,
+      // The Manage page's (services/manageAccess.js), as in the detail route.
+      ...(manages && { users }),
       // v2.24.4: old domains that 301-redirect to this app's primary domain.
       domain_aliases: aliasesByApp.get(app.id) ?? [],
     };

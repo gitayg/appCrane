@@ -109,7 +109,7 @@ async function pool(items, n, fn) {
  *   timeoutMs?: number, deadlineMs?: number, maxRoutes?: number }} opts
  *   baseUrl is the sandbox's loopback origin; anything else is refused.
  */
-export async function probeUnauthEndpoints({ baseUrl, routes, probeWrites = false, fetchImpl = fetchAppProbe, timeoutMs = 4000, deadlineMs = 30000, maxRoutes = MAX_ROUTES }) {
+export async function probeUnauthEndpoints({ baseUrl, routes, probeWrites = false, fetchImpl = (u, o) => fetchAppProbe(u, { ...o, maxBytes: 2 * OPENAPI_MAX_BYTES }), timeoutMs = 4000, deadlineMs = 30000, maxRoutes = MAX_ROUTES }) {
   const origin = new URL(baseUrl);
   if (!LOOPBACK.has(origin.hostname) || origin.protocol !== 'http:') throw new Error('probeUnauthEndpoints only probes an app over its loopback port');
   const deadline = Date.now() + deadlineMs;

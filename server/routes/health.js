@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { getDb } from '../db.js';
 import { requireAuth, requireAppUser, requireAppAccess } from '../middleware/auth.js';
 import { auditMiddleware } from '../middleware/audit.js';
+import { isHealthPath } from '../services/healthProbeTarget.js';
 import { AppError } from '../utils/errors.js';
 import { fetchAppProbe } from '../services/appProbeFetch.js';
 import { getPortsForSlot } from '../services/portAllocator.js';
@@ -45,7 +46,7 @@ router.put('/:slug/health/:env', requireAppUser, auditMiddleware('health-config'
   const values = [];
 
   if (endpoint !== undefined) {
-    if (typeof endpoint !== 'string' || !endpoint.startsWith('/') || endpoint.includes('@') || endpoint.includes('..')) {
+    if (!isHealthPath(endpoint)) {
       throw new AppError('endpoint must start with / and contain no @ or .. characters', 400, 'VALIDATION');
     }
     updates.push('endpoint = ?'); values.push(endpoint);
@@ -97,15 +98,13 @@ router.post('/:slug/health/:env/test', requireAppAccess, async (req, res) => {
 
   const start = Date.now();
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-
-    const response = await fetchAppProbe(url, { signal: controller.signal });
-    clearTimeout(timeout);
+    // One time limit for the headers and the body together.
+    const response = await fetchAppProbe(url, { signal: AbortSignal.timeout(5000) });
 
     const elapsed = Date.now() - start;
-    let body = null;
-    try { body = await response.json(); } catch (e) { body = await response.text().catch(() => null); }
+    const text = await response.text();
+    let body;
+    try { body = JSON.parse(text); } catch (_) { body = text.slice(0, 4096); }
 
     // Update health state
     db.prepare(`
@@ -132,7 +131,7 @@ router.post('/:slug/health/:env/test', requireAppAccess, async (req, res) => {
       url: publicUrl,
       status: 0,
       response_ms: elapsed,
-      error: err.name === 'AbortError' ? 'Timeout (5s)' : err.message,
+      error: err.name === 'AbortError' || err.name === 'TimeoutError' ? 'Timeout (5s)' : err.message,
       healthy: false,
     });
   }
@@ -153,10 +152,7 @@ router.get('/:slug/live-version/:env', requireAppAccess, async (req, res) => {
   const url = `http://localhost:${port}${endpoint}`;
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3000);
-    const response = await fetchAppProbe(url, { signal: controller.signal });
-    clearTimeout(timeout);
+    const response = await fetchAppProbe(url, { signal: AbortSignal.timeout(3000) });
 
     if (response.ok) {
       const body = await response.json();
@@ -167,7 +163,7 @@ router.get('/:slug/live-version/:env', requireAppAccess, async (req, res) => {
       res.json({ version: null, error: `HTTP ${response.status}` });
     }
   } catch (e) {
-    res.json({ version: null, error: e.name === 'AbortError' ? 'Timeout' : 'Not reachable' });
+    res.json({ version: null, error: e.name === 'AbortError' || e.name === 'TimeoutError' ? 'Timeout' : 'Not reachable' });
   }
 });
 

@@ -1,4 +1,5 @@
 import express from 'express';
+import { createJsonBody } from './middleware/jsonBody.js';
 import { basename, dirname, join, resolve, sep } from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, unlinkSync } from 'fs';
@@ -381,8 +382,8 @@ app.use('/api/service/llm', (await import('./routes/llmGateway.js')).default); /
 app.use('/api/service/audit', (await import('./routes/appAuditService.js')).default); // app audit events write path (service-token auth, internal-only, own 32 KB parser; before the 50 MB parser)
 app.use('/api/stage', stageUploadRoutes); // PUT /api/stage/upload: single-use token in Authorization is its only credential (appcrane_stage_upload_url); raw streamed body, so before both global parsers
 app.use('/api', clientErrorsRoutes); // POST /api/client-errors: browser error reports, own 8 KB parser (before the 50 MB one)
-app.use(express.json({ limit: '50mb', type: ['application/json', 'application/scim+json'] }));
-app.use(express.urlencoded({ extended: true }));
+app.use(createJsonBody()); // middleware/jsonBody.js: no compressed bodies, 1 MB without a live credential, 50 MB with one
+app.use(express.urlencoded({ extended: true, inflate: false }));
 
 // CORS for dashboard — restrict to CRANE_DOMAIN when configured
 const CRANE_ORIGIN = process.env.CRANE_DOMAIN ? `https://${process.env.CRANE_DOMAIN}` : null;

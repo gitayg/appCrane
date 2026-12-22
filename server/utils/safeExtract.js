@@ -18,7 +18,7 @@
 // path-traversal before extraction; never trust system unzip/tar."
 
 import { execFileSync } from 'child_process';
-import { existsSync, lstatSync, readdirSync, readlinkSync, statSync, realpathSync } from 'fs';
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'fs';
 import { join, resolve, sep } from 'path';
 
 const UNSAFE_ENTRY_RE = /(?:^|[/\\])\.\.(?:[/\\]|$)/;
@@ -153,6 +153,28 @@ function walkAndAssertContained(current, root) {
     }
     if (e.isDirectory()) walkAndAssertContained(full, root);
   }
+}
+
+const GIT_NAMES = new Set(['.git', 'git~1']);
+
+/** Whether a file name is git's own directory (or its Windows short name). */
+export function isGitMetadataName(name) {
+  return GIT_NAMES.has(String(name).toLowerCase());
+}
+
+/**
+ * Remove every .git below dir. An uploaded bundle has no use for one here, and
+ * its configuration is the uploader's: nothing on the host may act on it.
+ * Links are never followed. Returns how many were removed.
+ */
+export function dropGitMetadata(dir) {
+  let n = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, e.name);
+    if (isGitMetadataName(e.name)) { rmSync(full, { recursive: true, force: true }); n += 1; }
+    else if (e.isDirectory()) n += dropGitMetadata(full);
+  }
+  return n;
 }
 
 /**

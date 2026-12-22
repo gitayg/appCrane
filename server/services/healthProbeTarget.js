@@ -37,6 +37,14 @@
 export const DEFAULT_HEALTH_PATH = '/api/health';
 
 /**
+ * A path on the app and nothing else. It is appended to http://localhost:<port>,
+ * so '@host/...' would send the probe, and its answer, to another machine.
+ */
+export function isHealthPath(value) {
+  return typeof value === 'string' && value.length <= 500 && /^\/[^\s@\\]*$/.test(value) && !value.includes('..');
+}
+
+/**
  * The front controller. A generated PHP image serves DocumentRoot from
  * `public/` when the release has one and from the release root otherwise, so
  * '/' reaches index.php in both layouts.
@@ -53,7 +61,7 @@ export const PHP_DEFAULT_HEALTH_PATH = '/';
  * @returns {{ path: string, strict: boolean, source: string }}
  */
 export function resolveHealthProbe({ manifest, app, runtime = null, catalogBuild = false }) {
-  const declared = manifest?.be?.health;
+  const declared = isHealthPath(manifest?.be?.health) ? manifest.be.health : null;
   const column = app?.health_path;
 
   // Neither an image, a generated PHP build nor a catalogue app built from its

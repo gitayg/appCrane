@@ -86,17 +86,16 @@ const scim = await import('../server/routes/scim.js');
 // tests red and the vendor-shape findings would be invisible underneath it. The
 // transport defect gets its own test instead. Now that production is fixed WIDE
 // and PROD describe the same parser, and the media-type test proves it.
+const { createJsonBody } = await import('../server/middleware/jsonBody.js');
 function prodParser() {
   const src = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
-  const m = /app\.use\(express\.json\((\{[\s\S]*?\})\)\)/.exec(src);
-  assert.ok(m, 'could not find the express.json() body parser in server/index.js — '
-    + 'this test derives production config from that line and must not silently '
-    + 'fall back to a guess');
-  return Function(`"use strict"; return (${m[1]});`)();
+  assert.ok(src.includes('app.use(createJsonBody());'), 'server/index.js no longer mounts createJsonBody() — '
+    + 'this test uses the parser production mounts and must not silently fall back to a guess');
+  return createJsonBody();
 }
 function mkServer(jsonOpts) {
   const app = express();
-  app.use(express.json(jsonOpts));
+  app.use(typeof jsonOpts === 'function' ? jsonOpts : express.json(jsonOpts));
   app.use('/api/scim/v2', scim.default);
   app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
   return app;

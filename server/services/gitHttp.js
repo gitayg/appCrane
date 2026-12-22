@@ -28,7 +28,8 @@ import { createReadStream, createWriteStream, mkdirSync, mkdtempSync, rmSync, st
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { hardenedGitInvocation, repoPath } from './localGit.js';
-import { envChangesInNewCommitsArgs, namedPaths, secretEnvPathsIn } from './envFilePushGuard.js';
+import { namedPaths } from './envFilePushGuard.js';
+import { hasTooManyFiles, secretEnvFilesInPush } from './pushedTreeScan.js';
 import log from '../utils/logger.js';
 
 export const GIT_HTTP_LIMITS = Object.freeze({
@@ -155,7 +156,8 @@ export function serveUploadPack(req, res, { slug, userId, advertise, limits = GI
  *      objects as an alternate, so nothing lands in the repo) and
  *      `merge-base --is-ancestor old new` must hold. Any refusal refuses the
  *      whole push before receive-pack ever runs.
- *      The same quarantine is searched for .env files (envFilePushGuard.js).
+ *      The same quarantine is searched for .env files (pushedTreeScan.js), each
+ *      directory object once: never list the PATHS of a pushed tree unbounded.
  *   2. receive-pack itself runs with denyNonFastForwards / denyDeletes /
  *      fsckObjects / maxInputSize pinned on the command line, where repo config
  *      cannot undo them. git applies denyNonFastForwards to refs/heads only, so
@@ -329,14 +331,14 @@ async function refTips(slug, refs, children) {
   return tips;
 }
 
-const ENV_LISTING_MAX = 4 * 1024 * 1024;
+const MAX_BRANCH_MOVES = 500;
 
 /**
  * The fast-forward and .env checks, against a quarantine copy of the pushed
  * objects. Returns { error } for a pack AppCrane cannot index, else
  * { refused: Map, envPaths }.
  */
-async function checkQuarantined(slug, file, packOffset, commands, { maxPushBytes, children, dir }) {
+async function checkQuarantined(slug, file, packOffset, commands, { maxPushBytes, children, dir, stopped = () => false }) {
   const repo = repoPath(slug);
   const objects = join(dir, 'objects');
   mkdirSync(join(objects, 'pack'), { recursive: true });
@@ -348,24 +350,32 @@ async function checkQuarantined(slug, file, packOffset, commands, { maxPushBytes
     if (r.code !== 0) return { error: `pack rejected: ${r.err.trim().split('\n').pop() || `index-pack exited ${r.code}`}` };
   }
   const refused = new Map();
-  const envPaths = new Set();
-  for (const cmd of commands) {
-    if (cmd.old === ZERO_SHA || !cmd.ref.startsWith('refs/heads/')) continue;
+  const moves = commands.filter((c) => c.old !== ZERO_SHA && c.ref.startsWith('refs/heads/'));
+  if (moves.length > MAX_BRANCH_MOVES) return { error: `a push may update at most ${MAX_BRANCH_MOVES} existing branches` };
+  for (const cmd of moves) {
+    if (stopped()) return { refused, envPaths: [] };
     const mb = hardenedGitInvocation([`--git-dir=${repo}`, 'merge-base', '--is-ancestor', cmd.old, cmd.new]);
     const r = await runGit(mb.args, env, { children });
     if (r.code === 1) refused.set(cmd.ref, NON_FF);
     else if (r.code !== 0) refused.set(cmd.ref, 'AppCrane could not verify this update is a fast-forward');
   }
-  for (const cmd of commands) {
-    if (refused.has(cmd.ref)) continue;
-    const ls = hardenedGitInvocation([`--git-dir=${repo}`, ...envChangesInNewCommitsArgs(cmd.new)]);
-    const r = await runGit(ls.args, env, { children, capture: ENV_LISTING_MAX });
-    if (r.code !== 0 || r.out.length >= ENV_LISTING_MAX) { refused.set(cmd.ref, 'AppCrane could not check this push for .env files'); continue; }
-    const paths = secretEnvPathsIn(r.out);
-    if (paths.length) refused.set(cmd.ref, `contains .env file(s): ${namedPaths(paths)}`);
-    paths.forEach((p) => envPaths.add(p));
+  if (refused.size || stopped()) return { refused, envPaths: [] };
+  // Every ref of the push at once: a refusal refuses all of them anyway.
+  const refuseEach = (why) => commands.forEach((c) => refused.set(c.ref, why));
+  let envPaths = [];
+  try {
+    envPaths = await secretEnvFilesInPush({ repo, tips: commands.map((c) => c.new), pushEnv: env, repoEnv: base.env, children });
+  } catch (e) {
+    log.warn(`git push to ${slug}: .env check failed: ${e.message}`);
+    refuseEach('AppCrane could not check this push for .env files');
+    return { refused, envPaths };
   }
-  return { refused, envPaths: [...envPaths] };
+  if (envPaths.length) { refuseEach(`contains .env file(s): ${namedPaths(envPaths)}`); return { refused, envPaths }; }
+  for (const tip of new Set(commands.filter((c) => c.ref.startsWith('refs/heads/')).map((c) => c.new))) {
+    if (stopped()) break;
+    if (await hasTooManyFiles({ repo, tip, env, children })) { refuseEach('it holds more files than AppCrane can check out'); break; }
+  }
+  return { refused, envPaths };
 }
 
 /**
@@ -477,7 +487,7 @@ export function serveReceivePack(req, res, { slug, userId, advertise, limits = G
       return refuseAll(results.map((r) => ({ ...r, error: r.error || NOT_APPLIED })), { message });
     }
     if (commands.length) {
-      const q = await checkQuarantined(slug, file, parsed.packOffset, commands, { maxPushBytes, children, dir: join(dir, 'q') });
+      const q = await checkQuarantined(slug, file, parsed.packOffset, commands, { maxPushBytes, children, dir: join(dir, 'q'), stopped: () => finished });
       if (finished) return;
       if (q.error) return refuseAll(results.map((r) => ({ ...r, error: 'unpacker error' })), { unpack: q.error.replace(/\n/g, ' '), message: `AppCrane: ${q.error}`, reason: q.error });
       results = results.map((r) => ({ ...r, error: q.refused.get(r.ref) || null }));

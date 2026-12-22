@@ -19,7 +19,7 @@ const CALLERS = {
   'server/services/productionApproval.js': { gate: ['approvedPromotionId'], why: 'the gate itself: promotes only an approved request, pinned to its sandbox deployment' },
   'server/services/deployer.js': { gate: ['assertPromotionApproved', 'assertProductionDeployApproved'], why: 'promoteApp and deployApp check every production release; rollbackApp passes rollback: true' },
   'server/routes/deploy.js': { gate: ['assertDirectProductionAllowed', 'dualApprovalOn', 'requestPromotion'], why: 'POST /deploy/production and /deploy/upload refuse; POST /promote creates a request' },
-  'server/services/mcpTools.js': { gate: ['assertDirectProductionAllowed', 'requestPromotion'], min: { assertDirectProductionAllowed: 2 }, why: 'appcrane_deploy and appcrane_deploy_artifact refuse production; appcrane_promote creates a request' },
+  'server/services/mcpTools.js': { gate: ['assertDirectProductionAllowed', 'requestPromotion'], min: { assertDirectProductionAllowed: 4 }, why: 'appcrane_deploy, appcrane_deploy_artifact and appcrane_push_staged_file (outside /data) refuse production; appcrane_promote creates a request' },
   'server/services/artifactDeploy.js': { gate: ['assertDirectProductionAllowed'], why: 'shared by the upload route and appcrane_deploy_artifact' },
   'server/services/deployTrigger.js': { gate: ['dualApprovalOn'], why: 'deploy-on-push (GitHub webhook, GitHub App, local managed push) skips production' },
   'server/services/autoPatch/worker.js': { gate: ['dualApprovalOn', 'requestPromotion'], why: 'files a promotion request instead of promoting' },

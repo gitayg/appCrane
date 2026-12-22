@@ -35,7 +35,6 @@ export const MEMBER_TOOLS = new Set([
   'appcrane_deploy', 'appcrane_wait_deploy', 'appcrane_deploy_artifact', 'appcrane_push_staged_file',
   'appcrane_stage_from_url', 'appcrane_stage_upload_url', 'appcrane_stage_chunk', 'appcrane_stage_assemble',
   'appcrane_push_to_managed_app', 'appcrane_managed_push_chunk', 'appcrane_managed_assemble',
-  'appcrane_get_app_context', 'appcrane_append_app_context', 'appcrane_set_app_context',
   'appcrane_get_app_scan',                // what a developer needs to fix a dependency
   'appcrane_get_audit',
 ]);

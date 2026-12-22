@@ -41,7 +41,7 @@ export function createBrotliGuard({ now = Date.now, warn = (m) => log.warn(m) } 
     res.status(415).json({
       error: {
         code: 'UNSUPPORTED_CONTENT_ENCODING',
-        message: 'Request bodies compressed with Brotli (Content-Encoding: br) are not accepted. Send the body uncompressed or with gzip.',
+        message: 'Request bodies compressed with Brotli (Content-Encoding: br) are not accepted. Send the body uncompressed.',
       },
     });
   };

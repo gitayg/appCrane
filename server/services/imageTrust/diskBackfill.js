@@ -21,13 +21,12 @@ async function candidates(db) {
   const bySlug = new Map(apps.map((a) => [a.slug, a]));
   const deps = db.prepare(`SELECT id, app_id, env, commit_hash, image_ref, status FROM deployments
     WHERE status IN ('live', 'rolled_back') ORDER BY id DESC`).all();
-  const { imageTagFor } = await import('../docker.js');
+  const { imageTagsFor } = await import('../docker.js');
   const tagToDep = new Map();
   for (const d of deps) {
     const app = apps.find((a) => a.id === d.app_id);
     if (!app || !ENVS.includes(d.env) || !d.commit_hash || d.commit_hash === 'unknown') continue;
-    const tag = imageTagFor(app.slug, d.env, d.commit_hash);
-    if (!tagToDep.has(tag)) tagToDep.set(tag, d);
+    for (const tag of imageTagsFor(app.slug, d.env, d.commit_hash)) if (!tagToDep.has(tag)) tagToDep.set(tag, d);
   }
 
   const out = [];

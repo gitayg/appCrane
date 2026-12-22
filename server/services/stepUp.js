@@ -51,6 +51,7 @@ export const ACTIONS = Object.freeze({
   approve_mcp_tool: Object.freeze({ label: "approve or reject an app's withheld MCP tool", keys: 'grant', apiKey: 'grant', perApp: true }),
   move_repo_from_release: Object.freeze({ label: "move an app's code onto this server from its live release", keys: 'grant', apiKey: 'allow', perApp: true }),
   manage_api_keys: Object.freeze({ label: 'create or rotate API keys', keys: 'allow', perApp: false }),
+  set_user_password: Object.freeze({ label: "set another user's password", keys: 'grant', apiKey: 'grant', perApp: false }),
   security_settings: Object.freeze({ label: 'change sign-in, SSO, SCIM or security settings', keys: 'grant', apiKey: 'allow', perApp: false }),
   grant_platform_admin: Object.freeze({ label: 'grant platform admin', keys: 'grant', apiKey: 'allow', perApp: false }),
   // routes/capabilities.js: approve, deny, confirm and revoke.

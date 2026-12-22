@@ -1,6 +1,6 @@
 import { execFileSync } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'fs';
+import { basename, join } from 'path';
 import { regularFileInside } from '../../utils/paths.js';
 import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
@@ -9,6 +9,7 @@ import { ensureStudioImage } from './generator.js';
 import { runWorkspaceGit } from '../builder/workspaceRunner.js';
 import { readWorkspaceFiles } from '../builder/workspaceReader.js';
 import { isCoderWorkspace, liveContainerNameFor } from '../builder/appContainer.js';
+import { isolatedGitArgs, isolatedGitEnv } from '../localGit.js';
 import { getPlatformAnthropicKey } from '../platformAnthropicKey.js';
 
 const MODEL        = process.env.APPSTUDIO_PLANNER_MODEL || 'claude-sonnet-4-6';
@@ -23,25 +24,54 @@ const STUDIO_IMAGE = process.env.APPSTUDIO_IMAGE || 'appcrane-studio:latest';
 // builderSession calls this for the coder workspace on every first turn. So
 // for a coder workspace the git runs inside the session's container (or a
 // throwaway helper), never on the host (builder/workspaceRunner.js). Every
-// other caller passes production/current, a release directory AppCrane cloned
-// and no agent has mounted, which keeps host git.
+// other caller passes production/current, a release directory no agent has
+// mounted. A release can also be an uploaded bundle, whose files, git
+// configuration included, are the uploader's. So host git reads only a real
+// .git directory at the root (never one it discovers), with the isolated
+// environment and no transport at all; anything else is listed without git.
 function repoGit(repoDir, args, timeout) {
   if (isCoderWorkspace(repoDir)) {
     return runWorkspaceGit(repoDir, args, { container: liveContainerNameFor(repoDir), timeout }).toString('utf8');
   }
-  return execFileSync('git', ['-c', `safe.directory=${repoDir}`, ...args], { // host-git-ok: release dir, never a coder workspace
+  if (!hasGitDir(repoDir)) throw new Error('not a git checkout');
+  return execFileSync('git', isolatedGitArgs(join(repoDir, '.git'), ['-c', `safe.directory=${repoDir}`, ...args]), { // host-git-ok: release dir, never a coder workspace
     cwd: repoDir, encoding: 'utf8', timeout, stdio: 'pipe',
+    env: isolatedGitEnv({ GIT_ALLOW_PROTOCOL: 'none', GIT_NO_LAZY_FETCH: '1' }),
   });
+}
+
+function hasGitDir(repoDir) {
+  return lstatSync(join(repoDir, '.git'), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/** Regular files of a release with no .git, relative, sorted, capped. */
+const TREE_MAX_FILES = 5000;
+function listFiles(root) {
+  const out = [];
+  const walk = (dir, rel) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (out.length >= TREE_MAX_FILES) return;
+      if (e.name === 'node_modules' || e.name.includes('\n')) continue;
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(join(dir, e.name), p);
+      else if (e.isFile()) out.push(p);
+    }
+  };
+  walk(root, '');
+  return out.sort().join('\n');
 }
 
 function getGitHash(repoDir) {
   try {
+    // An uploaded release has no commit; its directory name is unique to it.
+    if (!isCoderWorkspace(repoDir) && !hasGitDir(repoDir)) return `release:${basename(realpathSync(repoDir))}`;
     return repoGit(repoDir, ['rev-parse', 'HEAD'], 5000).trim();
   } catch (_) { return null; }
 }
 
 function getFileTree(repoDir) {
   try {
+    if (!isCoderWorkspace(repoDir) && !hasGitDir(repoDir)) return listFiles(repoDir);
     return repoGit(repoDir, ['ls-tree', '-r', '--name-only', 'HEAD'], 10000).trim();
   } catch (_) { return ''; }
 }
@@ -241,7 +271,7 @@ Update the context document to reflect these changes. Update only the sections a
 
 function getChangedFiles(repoDir, oldHash, newHash) {
   try {
-    const out = repoGit(repoDir, ['diff', '--name-status', oldHash, newHash], 10000).trim();
+    const out = repoGit(repoDir, ['diff', '--no-ext-diff', '--name-status', oldHash, newHash], 10000).trim();
     return out.split('\n').filter(Boolean).map(line => {
       const [status, ...parts] = line.split('\t');
       return status.startsWith('R')

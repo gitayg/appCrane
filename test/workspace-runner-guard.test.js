@@ -153,7 +153,6 @@ const ALLOWED_HOST_READS = {
   'server/services/builder/builderSession.js': 1,   // DATA_DIR/apps/<slug>/agent-context.md
   'server/services/builder/coderAttachments.js': 2, // AppCrane's attachments dir: the image sniff, and the bytes streamed into the container
   'server/services/appstudio/contextBuilder.js': 1, // release dirs only; coder workspaces go through workspaceReader
-  'server/services/appstudio/codebaseCache.js': 3,  // no caller passes a coder workspace
   'server/services/appstudio/generator.js': 1,      // infra/studio.Dockerfile
   'server/services/appstudio/planner.js': 1,        // production/current
   'server/services/appstudio/worker.js': 2,         // agent-context.md, production/current/package.json

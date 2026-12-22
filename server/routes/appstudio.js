@@ -7,7 +7,7 @@ import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import { agentCredentialKind, NO_CREDENTIAL_MESSAGE } from '../services/llm/runAgent.js';
-import { isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
+import { isAppOwnerOrPlatformAdmin, userHasAppPermission } from '../services/permissions.js';
 import {
   setPlatformAnthropicKey, clearPlatformAnthropicKey, status as platformAnthropicKeyStatus, InvalidAnthropicKeyError,
 } from '../services/platformAnthropicKey.js';
@@ -66,7 +66,20 @@ function isAppAdmin(userId, appSlug) {
   const app = db.prepare('SELECT id FROM apps WHERE slug = ?').get(appSlug);
   if (!app) return false;
   const row = db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(app.id, userId);
-  return row?.app_role === 'admin';
+  return row?.app_role === 'admin' || row?.app_role === 'owner';
+}
+
+// Starting an AppStudio run spends the platform's AI key and puts an agent in a
+// container that holds it, and approving the result merges it to the app's
+// default branch and deploys it to production. So these are the app owner's and
+// platform admins', like plan feedback; the merge also needs deploy.production.
+function assertMayDriveStudio(user, enh, { ships = false } = {}) {
+  if (user?.role === 'platform_admin') return;
+  const app = enh.app_slug ? getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(enh.app_slug) : null;
+  if (!app || !isAppOwnerOrPlatformAdmin(user, app)) throw new AppError('Only the app owner or a platform admin can do this', 403, 'FORBIDDEN');
+  if (ships && !userHasAppPermission(user, app, 'deploy.production')) {
+    throw new AppError('This merges and deploys to production, which needs the deploy.production permission for this app', 403, 'FORBIDDEN');
+  }
 }
 
 /**
@@ -144,9 +157,7 @@ router.post('/:id/approve-plan', auditMiddleware('appstudio.approve-plan'), (req
   const db = getDb();
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
-  if (req.user.role !== 'platform_admin' && !isAppAdmin(req.user.id, enh.app_slug)) {
-    throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  }
+  assertMayDriveStudio(req.user, enh);
   if (!enh.ai_plan_json) throw new AppError('No plan to approve', 400, 'NO_PLAN');
 
   db.prepare("UPDATE enhancement_requests SET status = 'plan_approved' WHERE id = ?").run(enh.id);
@@ -207,9 +218,7 @@ router.post('/:id/redo', auditMiddleware('appstudio.redo'), (req, res) => {
   const db = getDb();
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
-  if (req.user.role !== 'platform_admin' && !isAppAdmin(req.user.id, enh.app_slug)) {
-    throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  }
+  assertMayDriveStudio(req.user, enh);
 
   // Optional reset_branch=true also clears the branch_name so the next
   // coder run starts on a fresh branch (caller wants a clean slate).
@@ -257,9 +266,7 @@ router.post('/:id/recode', auditMiddleware('appstudio.recode'), async (req, res)
   const db = getDb();
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
-  if (req.user.role !== 'platform_admin' && !isAppAdmin(req.user.id, enh.app_slug)) {
-    throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  }
+  assertMayDriveStudio(req.user, enh);
   if (!enh.ai_plan_json) throw new AppError('No plan to re-code from — run /redo to plan first', 400, 'NO_PLAN');
 
   // Best-effort: close any open PR and delete the remote branch BEFORE
@@ -320,9 +327,7 @@ router.post('/:id/approve-sandbox', auditMiddleware('appstudio.approve-sandbox')
   const db = getDb();
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(req.params.id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
-  if (req.user.role !== 'platform_admin' && !isAppAdmin(req.user.id, enh.app_slug)) {
-    throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  }
+  assertMayDriveStudio(req.user, enh, { ships: true });
 
   // branch_name is set by handleCode AFTER the push succeeds. When the
   // user is asking AppCrane to merge an existing PR (e.g. v1.27.79's
@@ -541,6 +546,7 @@ router.get('/jobs/list', requireAdmin, (req, res) => {
 // ── Agent context per app ───────────────────────────────────────────────
 
 function agentContextPath(slug) {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(String(slug))) throw new AppError('App not found', 404, 'NOT_FOUND');
   return join(resolve(process.env.DATA_DIR || './data'), 'apps', slug, 'agent-context.md');
 }
 

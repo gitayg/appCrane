@@ -39,7 +39,8 @@ const fake = globalThis.__appDiskFake ??= { calls: [], impl: {} };
 
 const here = dirname(fileURLToPath(import.meta.url));
 const GOLDEN = JSON.parse(readFileSync(join(here, 'fixtures', 'container-recreate-golden-argv.json'), 'utf8'));
-const { prepare, SHAPES } = await import('./fixtures/container-recreate-golden.setup.js');
+const { prepare, SHAPES, sortEnv } = await import('./fixtures/container-recreate-golden.setup.js');
+for (const g of Object.values(GOLDEN)) g.argv = g.argv.map(sortEnv);
 const h = await prepare(join(here, '..', 'server'));
 after(() => { h.close(); rmSync(FAKE_DIR, { recursive: true, force: true }); });
 

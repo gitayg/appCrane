@@ -16,8 +16,8 @@ From [go.dev/doc/security/fips140](https://go.dev/doc/security/fips140):
 
 When this was written, the newest Go releases were 1.26.11 and 1.27.4, and the
 newest `golang` images on Docker Hub were the same. Neither links the validated
-copy of `v1.26.0`. So the builds use **`GOFIPS140=v1.0.0` (CMVP #5247) on
-`golang:1.26.11`**. `infra/fips/check-go-fips.sh` runs first in every build and
+copy of `v1.26.0`. So the builds use **`GOFIPS140=v1.0.0` (CMVP #5247)**, since
+fips-go-v4 on `golang:1.26.12` for its security fixes. `infra/fips/check-go-fips.sh` runs first in every build and
 refuses `v1.26.0` on a Go older than 1.26.12 / 1.27.5.
 
 To move to `v1.26.0` once Go 1.26.12 (or 1.27.5) is out: change `GO_IMAGE` (tag

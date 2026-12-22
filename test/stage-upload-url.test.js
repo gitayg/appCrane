@@ -291,7 +291,7 @@ test('server/index.js mounts it before both body parsers and before every pathle
   const src = readFileSync(join(root, 'server/index.js'), 'utf8');
   const at = src.indexOf("app.use('/api/stage', stageUploadRoutes)");
   assert.ok(at > 0, 'stage upload route not mounted');
-  assert.ok(at < src.indexOf('app.use(express.json('), 'mounted after express.json');
+  assert.ok(at < src.indexOf('app.use(createJsonBody('), 'mounted after express.json');
   assert.ok(at < src.indexOf('app.use(express.urlencoded('), 'mounted after express.urlencoded');
   const re = /^import (\w+) from '\.\/routes\/([\w-]+)\.js';$/gm;
   let checked = 0;

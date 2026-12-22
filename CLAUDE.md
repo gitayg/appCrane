@@ -436,3 +436,20 @@ Manage permission below owner. `test/manage-owner-only.test.js` asks every guard
 Reading an app's code (git fetch, Ask, plans and job output, anything that quotes source) is owner and platform admin only too.
 A platform admin reaching an app's own data is made a member by `ensureAppMembership` (services/platformAdminAccess.js), with its
 audit row, never refused and never let in silently; under View as it adds nobody.
+
+## What AppCrane reads before it trusts it (v2.197.0)
+The global JSON parser is `middleware/jsonBody.js`: `inflate: false`, 1 MB, and 50 MB only with a live credential
+(any new credential type must be added to `hasLiveCredential`, or its large uploads get 413). A probe of a hosted
+app goes through `fetchAppProbe` (1 MB, 30 s). A push is scanned by object (`pushedTreeScan.js`), never by
+expanding paths. `callTool` runs `assertToolArgs` before any gate: better-sqlite3 binds `['app']` like `'app'`.
+Any reference to an image an app supplies (Dockerfile, ONBUILD, `image_ref`, nixpacks file) passes
+`imageRefGuard.js`, and `imageTagFor` puts a keyed part in the tag so it cannot be guessed; look an image up with
+`builtImageTag` (it also finds tags from before v2.197.0). App variables go to `docker run` through `runEnv.js`,
+never as `-e KEY=value`; test shims record them with `test/fixtures/docker-argv-recorder.cjs`. Builds use the
+`appcrane-build` network with the classic builder only: BuildKit takes no custom network and nixpacks starts its
+own build, so those stay on the default bridge.
+`buildImage` also refuses a base or copied image that carries the `appcrane=true` label, whatever its name, and a base
+it cannot read. Files of a release are never trusted by a program on the host: an uploaded bundle loses every `.git`
+(`dropGitMetadata`), and host git on a release runs only through `repoGit` in contextBuilder.js (explicit git dir,
+isolated environment, no transport). Never copy or walk an app's `/data` on the host while its container runs: use a
+helper container that mounts only those directories (`copyAppData.js`, `volumeHelper.js`).

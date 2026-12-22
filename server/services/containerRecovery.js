@@ -162,7 +162,7 @@ async function defaultDeps() {
   const { getPortsForSlot } = await import('./portAllocator.js');
   const { restoreInProgress } = await import('./managedDbRestoreGuard.js');
   const { envIsSleeping } = await import('./envSleepState.js');
-  const { imageExists, imageTagFor } = await import('./docker.js');
+  const { imageExists, builtImageTag } = await import('./docker.js');
   const { logAudit } = await import('../middleware/audit.js');
   return {
     db: getDb(),
@@ -173,7 +173,7 @@ async function defaultDeps() {
     deployApp: deployer.deployApp,
     getPortsForSlot,
     imageCached: async (slug, env, commitHash) =>
-      (commitHash && commitHash !== 'unknown') ? imageExists(imageTagFor(slug, env, commitHash)) : false,
+      builtImageTag(slug, env, commitHash).then(Boolean),
     fileExists: existsSync,
     logAudit,
     notify: notifyRecovery,

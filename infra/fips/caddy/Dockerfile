@@ -13,7 +13,7 @@
 # validated copy from Go 1.26. GOFIPS140=v1.26.0 is CMVP #5581 only from Go
 # 1.26.12 / 1.27.5 / 1.28; check-go-fips.sh refuses it on an earlier Go.
 
-ARG GO_IMAGE=golang:1.26.11@sha256:6e59e17a20f13c102e49d82dffab66d41cffe6c266b225d82794328aea859ab5
+ARG GO_IMAGE=golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3
 
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG GOFIPS140=v1.0.0

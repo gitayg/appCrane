@@ -128,6 +128,18 @@ function scimError(status, detail, scimType) {
   };
 }
 
+// Entra sends "True" and "False" as strings in a PATCH unless told otherwise.
+// Read as a JavaScript value, "False" is true, and a person the directory just
+// switched off stays signed in. Anything else is refused rather than guessed.
+function scimBoolean(value) {
+  if (typeof value === 'boolean') return value;
+  // Some clients wrap a single value in a list.
+  const v = Array.isArray(value) && value.length === 1 ? (value[0]?.value ?? value[0]) : value;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'string' && /^(true|false)$/i.test(v.trim())) return v.trim().toLowerCase() === 'true';
+  throw Object.assign(new Error('active must be true or false'), { scimType: 'invalidValue' });
+}
+
 function baseUrl(req) {
   return (process.env.CRANE_DOMAIN
     ? 'https://' + process.env.CRANE_DOMAIN
@@ -193,9 +205,10 @@ function applyUpdateToUser(db, id, attrs) {
     if (primary?.value) { updates.push('email = ?'); values.push(primary.value); }
   }
   if (attrs.active !== undefined) {
-    updates.push('active = ?'); values.push(attrs.active ? 1 : 0);
+    const active = scimBoolean(attrs.active);
+    updates.push('active = ?'); values.push(active ? 1 : 0);
     // Expire sessions of deactivated users immediately
-    if (!attrs.active) {
+    if (!active) {
       db.prepare("DELETE FROM identity_sessions WHERE user_id = ?").run(id);
       revokeAllGrantsForUser(id);
       revokeAllDevices(db, id, { reason: 'user-deactivated' });
@@ -578,7 +591,7 @@ router.post('/Users', requireScimToken, (req, res) => {
   }
 
   // No API key: a person gets one only by asking (Your account (/account)).
-  const active  = body.active !== false ? 1 : 0;
+  const active  = body.active === undefined || body.active === null || scimBoolean(body.active) ? 1 : 0;
   const dir     = directoryAttrs(body);
 
   const result = db.prepare(`
@@ -1143,6 +1156,11 @@ scimAdminRouter.put('/groups/:id/apps', requireAuth, requirePlatformAdmin, requi
       'SELECT COUNT(*) AS n FROM scim_group_access WHERE app_id IN (SELECT app_id FROM scim_group_app_roles WHERE group_id = ?)'
     ).get(id).n,
   });
+});
+
+router.use((err, _req, res, next) => {
+  if (err?.scimType) return res.status(400).json(scimError(400, err.message, err.scimType));
+  next(err);
 });
 
 export default router;

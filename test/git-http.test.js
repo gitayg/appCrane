@@ -389,6 +389,6 @@ test('repeated failed keys from one address are throttled', async () => {
 test('server/index.js mounts /git before the JSON body parser', () => {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'server', 'index.js'), 'utf8');
   const mount = src.indexOf("app.use('/git', gitHttpRoutes)");
-  const json = src.indexOf('app.use(express.json(');
+  const json = src.indexOf('app.use(createJsonBody(');
   assert.ok(mount > 0 && json > 0 && mount < json);
 });
