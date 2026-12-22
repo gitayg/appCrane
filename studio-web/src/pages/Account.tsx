@@ -33,7 +33,7 @@ const SECTIONS = [
  * person rather than the platform, for every role. It used to be the Account
  * tab of Settings, which plain users could not reach from the sidebar (the
  * Settings entry is for app owners and platform admins); /settings#account
- * now redirects here. Reached from the account button at the top right.
+ * now redirects here. Reached from the account button in the side nav (top bar on phones).
  *
  * Every card here calls a /api/me/... or /api/identity/... route that answers
  * any signed-in user about themselves. Name and e-mail are shown, not edited:

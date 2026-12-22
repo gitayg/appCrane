@@ -107,9 +107,11 @@ interface Props {
   slug: string
   active: boolean
   onClose: () => void
+  /** Told when the app's topbar is hidden or shown, so the tab strip goes with it. */
+  onFoldChange?: (slug: string, folded: boolean) => void
 }
 
-export function AppFrame({ slug, active, onClose }: Props) {
+export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   const [stage, setStage] = useState<Stage | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'notfound'>('loading')
   const [folded, setFolded] = useState(false)
@@ -261,7 +263,11 @@ export function AppFrame({ slug, active, onClose }: Props) {
       // in progress keeps running on the server and is there when you return.
       if (env !== 'sandbox') setCoderOpen(false)
     }
-    const onFold = (e: Event) => setFolded((e as CustomEvent<{ folded: boolean }>).detail.folded)
+    const onFold = (e: Event) => {
+      const next = (e as CustomEvent<{ folded: boolean }>).detail.folded
+      setFolded(next)
+      onFoldChange?.(slug, next)
+    }
     // preventDefault is the element's signal that we rendered a menu; without
     // it the bar leaves the browser's own context menu alone, which is what a
     // non-owner should still get.
@@ -292,7 +298,7 @@ export function AppFrame({ slug, active, onClose }: Props) {
       el.removeEventListener('crane-fold-toggle', onFold)
       el.removeEventListener('crane-env-menu',    onEnvMenu)
     }
-  }, [stage?.slug, stage?.isOwner, platformAdmin, onClose, navigate])
+  }, [slug, stage?.slug, stage?.isOwner, platformAdmin, onClose, onFoldChange, navigate])
 
   // Re-check the app's LIVE versions on open, env switch, and every refresh.
   //

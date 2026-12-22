@@ -165,6 +165,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pointerInside = useRef(false)
+  const accountOpen = useRef(false)
   const lastPointer = useRef<string>('mouse')
   const pointerDownAt = useRef(0)
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -185,7 +186,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
   const appsLimit = useAppsLimit()
   const licensed = appsLimit?.source === 'licence' || appsLimit?.source === 'trial'
   const [theme, setTheme] = useState(() => localStorage.getItem('cc_theme') || 'dark')
-  // The signed-in person, for the account button (top right).
+  // The signed-in person, for the account button.
   const [account, setAccount] = useState<AccountUser | null>(null)
   const viewAs = useViewAsOptions()
   // v2.5.9: AppCrane version + update info is platform_admin-only. We
@@ -452,10 +453,22 @@ export function Layout({ children, subItems, activeSub }: Props) {
     clearPeekTimers()
     openTimer.current = setTimeout(() => setPeek(true), HOVER_OPEN_MS)
   }
+  // The account menu is portalled out of the sidebar. While it is open the
+  // sidebar stays open under it; once it closes, the sidebar follows the
+  // pointer and the focus again.
+  const onAccountOpenChange = (open: boolean) => {
+    accountOpen.current = open
+    if (open) { clearPeekTimers(); return }
+    const bar = sidebarRef.current
+    pointerInside.current = lastPointer.current !== 'touch' && !!bar?.matches(':hover')
+    if (pinned || pointerInside.current || bar?.contains(document.activeElement)) return
+    clearPeekTimers()
+    setPeek(false)
+  }
   const onSidebarPointerLeave = (e: React.PointerEvent) => {
     if (e.pointerType === 'touch') return
     pointerInside.current = false
-    if (pinned) return
+    if (pinned || accountOpen.current) return
     clearPeekTimers()
     closeTimer.current = setTimeout(() => setPeek(false), HOVER_CLOSE_MS)
   }
@@ -475,7 +488,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
     setPeek(true)
   }
   const onSidebarBlur = (e: React.FocusEvent) => {
-    if (pinned || pointerInside.current) return
+    if (pinned || pointerInside.current || accountOpen.current) return
     if (e.relatedTarget && sidebarRef.current?.contains(e.relatedTarget as Node)) return
     setPeek(false)
   }
@@ -487,6 +500,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
   useEffect(() => {
     if (!peek || pinned) return
     const onDown = (ev: PointerEvent) => {
+      if (accountOpen.current) return
       if (sidebarRef.current && !sidebarRef.current.contains(ev.target as Node)) { clearPeekTimers(); setPeek(false) }
     }
     document.addEventListener('pointerdown', onDown)
@@ -937,8 +951,8 @@ export function Layout({ children, subItems, activeSub }: Props) {
           {gatedNav.filter(p => BOTTOM_NAV.has(p.id)).map(renderNavItem)}
         </nav>
 
-        {/* Footer — notifications and the pin. Who you are, View as..., the
-            theme and Sign out moved to the account menu (top right) in v2.188.0. */}
+        {/* Footer: notifications and the pin. Who you are, View as..., the
+            theme and Sign out are in the account menu below it. */}
         <div className="sidebar-footer">
           <div className="sidebar-footer-row">
             {/* v2.21.0: notifications live here now (moved from the topbar),
@@ -978,6 +992,12 @@ export function Layout({ children, subItems, activeSub }: Props) {
             </button>
           </div>
         </div>
+
+        {/* The account button. Below 900px the sidebar is a drawer, and the
+            button sits in the mobile top bar instead (one of the two is shown). */}
+        <div className="sidebar-account">
+          <AccountMenu user={account} theme={theme} onToggleTheme={toggleTheme} onSignOut={signOut} viewAs={viewAs} inSidebar onOpenChange={onAccountOpenChange} />
+        </div>
       </aside>
 
       {/* v2.21.0: drag handle to resize the sidebar (hidden in the icon rail). */}
@@ -994,11 +1014,6 @@ export function Layout({ children, subItems, activeSub }: Props) {
 
       {/* Page content */}
       <main className={`admin-content${pinned ? '' : ' collapsed'}`}>
-        {/* Desktop top bar: the account button, top right. Below 900px it sits
-            in the mobile top bar instead (one of the two is shown). */}
-        <div className="content-topbar">
-          <AccountMenu user={account} theme={theme} onToggleTheme={toggleTheme} onSignOut={signOut} viewAs={viewAs} />
-        </div>
         <ViewAsBanner />
         <CredentialAlertBanner />
         <Suspense fallback={null}>{children}</Suspense>

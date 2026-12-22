@@ -44,18 +44,23 @@ interface Props {
   onSignOut: () => void
   /** useViewAsOptions(), fetched once by the Layout for both menus. */
   viewAs: ViewAsOptions | null
+  /** The row at the bottom of the side nav: name and role beside the picture, menu opening upwards. */
+  inSidebar?: boolean
+  /** Told when the menu or the View as panel opens and closes. */
+  onOpenChange?: (open: boolean) => void
 }
 
 /**
- * The account button at the top right (v2.188.0), on every page and every
- * screen size, for every signed-in role: who you are, "Your account" (/account),
- * View as... when the server offers it, the theme and Sign out.
+ * The account button (v2.188.0), on every page and every screen size, for every
+ * signed-in role: who you are, "Your account" (/account), View as... when the
+ * server offers it, the theme and Sign out. It is the bottom row of the side
+ * nav on desktop, and sits in the top bar on phones, where the nav is a drawer.
  *
  * A menu button (aria-haspopup="menu"): Enter, Space or ArrowDown opens it on
  * the first item, ArrowUp on the last; arrows, Home and End move; Escape closes
  * it and puts focus back on the button; Tab or a click outside closes it.
  */
-export function AccountMenu({ user, theme, onToggleTheme, onSignOut, viewAs }: Props) {
+export function AccountMenu({ user, theme, onToggleTheme, onSignOut, viewAs, inSidebar, onOpenChange }: Props) {
   const navigate = useNavigate()
   const id = useId()
   const menuId = `account-menu-${id}`
@@ -76,20 +81,30 @@ export function AccountMenu({ user, theme, onToggleTheme, onSignOut, viewAs }: P
     ;(focusOn === 'last' ? list[list.length - 1] : list[0])?.focus()
   }, [open, focusOn])
 
-  // The menu is portalled to <body> and placed under the button with fixed
-  // coordinates: the top bars are stacking contexts (sticky, z-index), and
-  // launcher tiles (z-index 30) would otherwise paint over a menu inside one.
+  const anyOpen = open || viewAsOpen
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current === anyOpen) return
+    wasOpen.current = anyOpen
+    onOpenChange?.(anyOpen)
+  }, [anyOpen, onOpenChange])
+
+  // The menu is portalled to <body> and placed under the button (above it in
+  // the side nav) with fixed coordinates: the phone bar and the side nav are
+  // stacking contexts, and launcher tiles (z-index 30) would otherwise paint
+  // over a menu inside one; the nav would also clip it.
   useLayoutEffect(() => {
     if (!open && !viewAsOpen) return
     const place = () => {
       const r = btnRef.current?.getBoundingClientRect()
-      if (r) setPos({ top: Math.round(r.bottom + 6), right: Math.max(8, Math.round(window.innerWidth - r.right)) })
+      if (r && inSidebar) setPos({ bottom: Math.max(8, Math.round(window.innerHeight - r.top + 6)), left: Math.max(8, Math.round(r.left)) })
+      else if (r) setPos({ top: Math.round(r.bottom + 6), right: Math.max(8, Math.round(window.innerWidth - r.right)) })
     }
     place()
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
-  }, [open, viewAsOpen])
+  }, [open, viewAsOpen, inSidebar])
 
   // A press anywhere outside the button, the menu and the View as panel closes them.
   useEffect(() => {
@@ -135,7 +150,7 @@ export function AccountMenu({ user, theme, onToggleTheme, onSignOut, viewAs }: P
   const label = user?.name || user?.email || 'Account'
 
   return (
-    <div className="account-menu">
+    <div className={inSidebar ? 'account-menu in-sidebar' : 'account-menu'}>
       <button
         ref={btnRef}
         type="button"
@@ -149,6 +164,12 @@ export function AccountMenu({ user, theme, onToggleTheme, onSignOut, viewAs }: P
         onKeyDown={onButtonKey}
       >
         <Avatar user={user} size={32} />
+        {inSidebar && (
+          <span className="account-btn-who">
+            <span className="account-btn-name">{label}</span>
+            {role && <span className="account-btn-role">{role}</span>}
+          </span>
+        )}
       </button>
 
       {open && createPortal(

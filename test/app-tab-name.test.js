@@ -20,3 +20,15 @@ test('tabs named by their slug get the app name written back', () => {
 test('the tab context can update an open tab', () => {
   assert.match(src('components/AppTabsContext.tsx'), /const updateTab = \(slug: string, patch/);
 });
+
+test('hiding an app\'s topbar hides the app tab strip with it', () => {
+  const frame = src('pages/AppFrame.tsx');
+  const tabs = src('pages/AppTabs.tsx');
+  assert.match(frame, /setFolded\(next\)\s*onFoldChange\?\.\(slug, next\)/);
+  assert.match(tabs, /onFoldChange=\{onFoldChange\}/);
+  // Only while the app shown is the hidden one: the launcher tab has no control to bring the strip back.
+  assert.match(tabs, /const stripHidden = activeSlug !== null && folded\.includes\(activeSlug\)/);
+  assert.match(tabs, /className="app-tabs-bar" role="tablist" style=\{stripHidden \? \{ display: 'none' \} : undefined\}/);
+  // A closed app does not come back with the strip hidden.
+  assert.match(tabs, /const close = \(slug: string\) => \{ onFoldChange\(slug, false\); onClose\(slug\) \}/);
+});
