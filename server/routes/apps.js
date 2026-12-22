@@ -905,6 +905,7 @@ router.get('/:slug', requireAppAccess, async (req, res) => {
   const observedDetail = observedMap ? (observedMap.get(`${app.slug}:production`) ?? null) : null;
   const showSandbox = getShowSandbox(db, app.id);
 
+  const manages = isAppOwnerOrPlatformAdmin(req.user, app);
   res.json({
     app: {
       ...withoutSecretColumns(app), ...appUrlFields(db, app.slug), resource_limits: JSON.parse(app.resource_limits || '{}'), auth_bypass_paths: parseBypassPathsField(app.auth_bypass_paths), auth_mode: effectiveAuthMode(app.auth_mode), ...ingressFields(app, true, observedDetail, drainingPorts(db, app.id)), ...codeSourceFields(app, attachedInstallationIds([app.id])),
@@ -921,13 +922,16 @@ router.get('/:slug', requireAppAccess, async (req, res) => {
     urls: urlsDetail,
     base_path: { production: `/${app.slug}/`, sandbox: `/${app.slug}-sandbox/` },
     ...(isAdmin(req.user) ? { ports } : {}),
-    users,
     deployments,
-    health: {
-      production: { config: healthConfigProd, state: healthProd },
-      sandbox: { config: healthConfigSand, state: healthSand },
-    },
-    webhook: webhook ? { ...webhook, url: `/api/webhooks/${webhook.token}` } : null,
+    // The Manage page's: members, health check and webhook (services/manageAccess.js).
+    ...(manages && {
+      users,
+      health: {
+        production: { config: healthConfigProd, state: healthProd },
+        sandbox: { config: healthConfigSand, state: healthSand },
+      },
+      webhook: webhook ? { ...webhook, url: `/api/webhooks/${webhook.token}` } : null,
+    }),
     // v2.190.0: "Allowed embedders" applies only with a licence (services/embeddingLicence.js).
     embedding_licence: embeddingLicence(),
   });

@@ -75,7 +75,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 // Middleware that establishes the caller may act on THIS app (or is a
 // platform-wide admin, which is allowed everywhere by design).
 export const APP_GUARDS = [
-  'requireAppAccess', 'requireAppUser', 'requireAdmin', 'requirePlatformAdmin',
+  'requireAppAccess', 'requireAppMember', 'requireAppUser', 'requireAdmin', 'requirePlatformAdmin',
 ];
 
 // Evidence of an ownership/access check performed inside the handler itself.
@@ -83,6 +83,7 @@ export const IN_HANDLER_MARKERS = [
   'requireAppAccess', 'getAppForUser', 'roleForUserOnApp', 'userHasAppPermission',
   'FROM app_users', 'FROM app_user_roles', 'isAppAdmin', 'appForServiceToken',
   'requireDomainAdmin',
+  'assertMayReadCode', // ask.js: app owner or platform admin of the app passed in
   // An explicit platform-admin-only gate inside the handler is also
   // sufficient: a platform admin is authorized on every app by design. (This
   // matched role !== 'admin' until the global admin role was retired, v2.98.0.)
@@ -144,9 +145,10 @@ export const ID_ALLOWLIST = {
   'appstudio.js POST /:id/mark-done': 'isAppAdmin(req.user.id, enh.app_slug) or platform_admin, on the loaded row',
   'appstudio.js POST /:id/approve-sandbox': 'isAppAdmin(req.user.id, enh.app_slug) or platform_admin, on the loaded row',
   'appstudio.js POST /:id/reject': 'isAppAdmin(req.user.id, enh.app_slug) or platform_admin, on the loaded row',
-  'appstudio.js GET /:id/trace': 'ensureAppAccessForEnh(req, enh) on the loaded row',
-  'appstudio.js GET /:id': 'ensureAppAccessForEnh(req, enh) on the loaded row',
-  'ask.js GET /session/:sessionId': 'session.user_id must be the caller (or platform_admin): a per-user row',
+  'appstudio.js GET /:id/trace': 'ensureAppAccessForEnh(req, enh), then owner/platform admin, on the loaded row',
+  'appstudio.js GET /:id': 'ensureAppAccessForEnh(req, enh), then owner/platform admin, on the loaded row',
+  'ask.js GET /session/:sessionId': 'session.user_id must be the caller (or platform_admin), then assertMayReadCode on the row\'s app',
+  'ask.js GET /stream/:jobId': 'the job must be the caller\'s (or platform_admin), then assertMayReadCode on the session row\'s app',
   'enhancements.js PUT /:id/bucket': 'app_user_roles admin/owner on the row\'s app_slug (or platform_admin); request.ship for shipped',
   'enhancements.js POST /:id/delete': 'row.user_id must be the caller (or platform_admin): the submitter deletes their own request',
   'enhancements.js GET /:id': 'canViewRequest(): submitter, or member of the row\'s app with request.view_app; else 404',

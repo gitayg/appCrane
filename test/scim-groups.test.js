@@ -504,20 +504,23 @@ test('a group grants app access only once a platform admin maps it to an app', a
   assert.deepEqual(rowsFor(APP_ID, ALICE.id), { member: true, role: 'admin' });
 
   // The gates that actually decide access agree.
-  const { requireAppUser, requireAppAccess } = await import('../server/middleware/auth.js');
+  const { requireAppUser, requireAppAccess, requireAppMember } = await import('../server/middleware/auth.js');
   const { roleForUserOnApp } = await import('../server/services/permissions.js');
   const gate = (mw) => {
     let out = null;
     mw({ params: { slug: 'legal' }, user: { id: ALICE.id, role: 'user' } }, {}, (err) => { out = err ? (err.code || err.message) : 'allowed'; });
     return out;
   };
-  assert.equal(gate(requireAppUser), 'allowed');
-  assert.equal(gate(requireAppAccess), 'allowed');
+  assert.equal(gate(requireAppMember), 'allowed');
+  // An app admin is a member, not an owner: the Manage gates know the row and refuse it.
+  assert.equal(gate(requireAppUser), 'OWNER_ONLY');
+  assert.equal(gate(requireAppAccess), 'OWNER_ONLY');
   assert.equal(roleForUserOnApp({ id: ALICE.id, role: 'user' }, { id: APP_ID }), 'admin');
 
   // Removing her from the group takes it all back.
   await scimReq('PATCH', `/Groups/${g.id}`, { body: { Operations: [{ op: 'remove', path: `members[value eq "${ALICE.id}"]` }] } });
   assert.deepEqual(rowsFor(APP_ID, ALICE.id), { member: false, role: null });
+  assert.equal(gate(requireAppMember), 'FORBIDDEN');
   assert.equal(gate(requireAppUser), 'FORBIDDEN');
 });
 

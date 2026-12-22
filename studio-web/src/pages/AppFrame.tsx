@@ -342,9 +342,11 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   const [healthNonce, setHealthNonce] = useState(0)
   const [openAnyway, setOpenAnyway] = useState(false)
   const [frameFailed, setFrameFailed] = useState(false)
+  // The health check is the app owner's and platform admins' to read; for others
+  // the app just opens, and a failed frame still shows the panel.
   // Polled for hidden tabs too (every 30 s while up): a tab that waited for a
   // first answer on becoming active would drop the iframe it keeps alive.
-  const health = useEnvHealth(stage?.slug, stage?.env, true, healthNonce)
+  const health = useEnvHealth(stage?.slug, stage?.env, !!stage?.isOwner || platformAdmin, healthNonce)
   // A fresh URL, as Refresh makes: the iframe and everything keyed on its URL
   // (the coder panel, the picker) attach to the new element.
   const reloadFrame = () => setStage(s => {
@@ -364,7 +366,9 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
     if (wasPanel.current && !showPanel) reloadFrame()
     wasPanel.current = showPanel
   }, [showPanel])
-  const waitingForHealth = health.phase === 'checking'
+  // Only the owner waits for the first reading: nobody else but a platform admin
+  // may read it, and theirs starts once /api/me has answered.
+  const waitingForHealth = !!stage?.isOwner && health.phase === 'checking'
 
   return (
     <div
@@ -390,7 +394,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
             {...(stage.prodUndeployed ? { 'prod-undeployed': '' } : {})}
             env={stage.env}
             current-url={stage.url}
-            {...(stage.canRelease || platformAdmin ? { 'releases-url': `/app?slug=${encodeURIComponent(stage.slug)}&tab=releases` } : {})}
+            {...(stage.isOwner || platformAdmin ? { 'releases-url': `/app?slug=${encodeURIComponent(stage.slug)}&tab=releases` } : {})}
             {...(folded ? { folded: '' } : {})}
           >
             <span slot="actions" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -432,7 +436,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
               env={stage.env}
               status={health}
               frameFailed={frameFailed}
-              manageUrl={stage.canRelease || platformAdmin ? `/app?slug=${encodeURIComponent(stage.slug)}` : undefined}
+              manageUrl={stage.isOwner || platformAdmin ? `/app?slug=${encodeURIComponent(stage.slug)}` : undefined}
               onRetry={() => { setFrameFailed(false); setHealthNonce(n => n + 1) }}
               onOpenAnyway={() => { setFrameFailed(false); setOpenAnyway(true) }}
             />

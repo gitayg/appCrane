@@ -265,14 +265,15 @@ function seedTimeline() {
   insertAt.run(ago(0), 'login.failed', 'warning', null, null, null, owner.id, 'owner sign-in failed');
 }
 
-test('per-app events: owner and app admin and platform admin allowed; member, outsider and another app refused', async () => {
+test('per-app events: owner and platform admin allowed; app admin, member, outsider and another app refused', async () => {
   seedTimeline();
-  for (const who of [owner, appAdmin, admin]) {
+  for (const who of [owner, admin]) {
     const r = await get('/api/apps/ev-a/events', who.key);
     assert.equal(r.status, 200);
     const body = await r.json();
     assert.deepEqual(body.events.map(e => e.summary), ['A deploy']);
   }
+  assert.equal((await get('/api/apps/ev-a/events', appAdmin.key)).status, 403);
   assert.equal((await get('/api/apps/ev-a/events', member.key)).status, 403);
   assert.equal((await get('/api/apps/ev-a/events', outsider.key)).status, 403);
   assert.equal((await get('/api/apps/ev-b/events', owner.key)).status, 403);

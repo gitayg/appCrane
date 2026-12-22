@@ -24,7 +24,7 @@ const db = getDb();
 const APP = db.prepare("INSERT INTO apps (name,slug,slot,source_type,branch) VALUES ('aaa','aaa',14300,'github','main')").run().lastInsertRowid;
 const key = generateApiKey('dhk_user');
 const USER = db.prepare("INSERT INTO users (name,email,role,active,api_key_hash) VALUES ('m','m@t.test','user',1,?)").run(hashApiKey(key)).lastInsertRowid;
-db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'user')").run(APP, USER);
+db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(APP, USER);
 db.prepare("INSERT INTO metrics_history (app_id, env, cpu_percent, mem_mb, recorded_at) VALUES (?, 'sandbox', 1, 2, datetime('now', '-3 hours'))").run(APP);
 
 const { requireAuth, requireAppAccess, requireAppUser } = await import('../server/middleware/auth.js');

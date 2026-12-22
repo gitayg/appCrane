@@ -5,6 +5,7 @@
 
 import { getDb } from '../../db.js';
 import { userHasAppPermission } from '../permissions.js';
+import { auditDetailFor } from '../secretNames.js';
 import { redactAuditArgs } from '../../utils/auditRedact.js';
 import { resolveMcpApp } from './access.js';
 import { listAppEvents } from '../appAudit/store.js';
@@ -31,7 +32,7 @@ export const getAuditTool = {
     "Read an app's audit trail: who deployed, who changed env vars or secrets, who was granted access, every MCP tool call against it, newest first. " +
     'Needs the app.audit.view permission on that app (default: the app owner, app admins and platform admins; plain members are refused unless the role matrix grants it). ' +
     'Paginate with before: pass the next_before value from the previous page to get older rows; next_before is null on the last page. limit defaults to 50, max 200. ' +
-    'action filters by a substring of the action name, e.g. "deploy", "env", "mcp.appcrane_set_secret". Credential-bearing fields in detail are shown as [redacted]. ' +
+    'action filters by a substring of the action name, e.g. "deploy", "env", "mcp.appcrane_set_secret". Credential-bearing fields in detail are shown as [redacted], and secret names are hidden from everyone but the app owner and platform admins. ' +
     'source "app" reads instead the audit events the app itself wrote (POST /api/service/audit/events with its service token): action is then an exact action or a prefix ending in "." (e.g. "invoice."), and each event carries actor, targets, context and metadata; actor.verified is false when the actor is only what the app reported.',
   inputSchema: {
     type: 'object',
@@ -84,7 +85,7 @@ export const getAuditTool = {
       entries: page.map((r) => ({
         id: r.id, created_at: r.created_at, action: r.action,
         actor: { user_id: r.user_id, name: r.user_name, kind: r.actor_kind },
-        detail: scrubDetail(r.detail),
+        detail: auditDetailFor(user, app, r.action, scrubDetail(r.detail)),
       })),
       limit,
       next_before: more ? page[page.length - 1].id : null,

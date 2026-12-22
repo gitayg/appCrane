@@ -57,6 +57,15 @@ function resolveUser(req) {
   return null;
 }
 
+// Ask reads the app's code, and stored answers quote it: the app owner and
+// platform admins only, past answers included.
+function assertMayReadCode(user, app) {
+  if (!app || !isAppOwnerOrPlatformAdmin({ id: user.userId, role: user.role }, app)) {
+    throw new AppError("Only the app owner or a platform admin can use Ask Claude: it reads the app's code", 403, 'FORBIDDEN');
+  }
+}
+const appBySlug = (slug) => getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
+
 // POST /api/ask/:appSlug — submit a question
 router.post('/:appSlug', async (req, res) => {
   const user = resolveUser(req);
@@ -68,17 +77,8 @@ router.post('/:appSlug', async (req, res) => {
   // A local-backed managed app has no github_url; its source is on this host.
   if (!app.github_url && !usesLocalRepo(app)) throw new AppError('App has no GitHub repository — Ask Claude requires source code access', 400, 'NO_REPO');
 
-  if (user.role !== 'platform_admin') {
-    const access = db.prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?').get(app.id, user.userId);
-    if (!access) throw new AppError('Access denied', 403, 'FORBIDDEN');
-  }
-  // A GitHub app is answered by an agent in a container that holds the platform
-  // API key or the app's Claude login, with permissions off: whoever writes the
-  // prompt can read them from /proc/1/environ. A local app has no container, so
-  // members keep it. Same boundary as the coder (coder.js).
-  if (!usesLocalRepo(app) && !isAppOwnerOrPlatformAdmin({ id: user.userId, role: user.role }, app)) {
-    throw new AppError('Only the app owner or a platform admin can use Ask Claude on a GitHub-backed app', 403, 'FORBIDDEN');
-  }
+  // The answer quotes the app's source, so asking is for those who may read it.
+  assertMayReadCode(user, app);
 
   // A dispatch needs exactly ONE credential and there are three sources:
   // the caller's own Claude subscription token, the app's uploaded
@@ -177,6 +177,9 @@ router.get('/stream/:jobId', (req, res) => {
     return res.status(403).json({ error: 'Forbidden' });
   }
 
+  const asked = getDb().prepare('SELECT app_slug FROM ask_sessions WHERE id = ?').get(job.sessionId);
+  assertMayReadCode(user, appBySlug(asked?.app_slug));
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -208,6 +211,7 @@ router.get('/stream/:jobId', (req, res) => {
 router.get('/sessions/:appSlug', (req, res) => {
   const user = resolveUser(req);
   if (!user) throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+  assertMayReadCode(user, appBySlug(req.params.appSlug));
   const sessions = getDb().prepare('SELECT id, title, created_at, updated_at FROM ask_sessions WHERE app_slug = ? AND user_id = ? ORDER BY updated_at DESC LIMIT 20').all(req.params.appSlug, user.userId);
   res.json({ sessions });
 });
@@ -220,6 +224,7 @@ router.get('/session/:sessionId', (req, res) => {
   const session = db.prepare('SELECT * FROM ask_sessions WHERE id = ?').get(parseInt(req.params.sessionId, 10));
   if (!session) throw new AppError('Session not found', 404, 'NOT_FOUND');
   if (session.user_id !== user.userId && user.role !== 'platform_admin') throw new AppError('Access denied', 403, 'FORBIDDEN');
+  assertMayReadCode(user, appBySlug(session.app_slug));
   const messages = db.prepare('SELECT role, content, created_at FROM ask_messages WHERE session_id = ? ORDER BY id').all(session.id);
   res.json({ session, messages });
 });

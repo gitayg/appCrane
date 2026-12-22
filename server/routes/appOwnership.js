@@ -10,7 +10,7 @@ import {
 // is per route. Who may do what is decided in services/appOwnerTransfers.js.
 const router = Router();
 
-/** GET /api/apps/:slug/ownership — active owners, orphan state and the pending nomination. Any member. */
+/** GET /api/apps/:slug/ownership — active owners, orphan state and the pending nomination. */
 router.get('/apps/:slug/ownership', requireAuth, requireAppAccess, (req, res) => {
   res.json(ownershipOf(getDb(), req.appRow, req.user));
 });

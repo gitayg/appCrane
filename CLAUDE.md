@@ -417,9 +417,14 @@ root-owned and Caddy, running as `caddy`, cannot open it: every reload fails unt
 `runuser -u caddy -- caddy validate`; `caddyApply.validate` also chowns a root-owned visits log to caddy first: lstat, a plain file with one
 link only, `chown -h` (the log directory is caddy's, so a link there must never get a root file chowned).
 
-## Secrets are the owner's and platform admins' alone (services/permissions.js canAccessAppSecrets)
-Both environments, key names included. A new route or tool that lists, reads or writes env vars, container files or
-container output checks `canAccessAppSecrets` / `isAppOwnerOrPlatformAdmin`, never app admin or the role matrix.
-`deployments.log` holds container output from a failed boot: hand it out only through `deployLogFor(user, app, text)`
-(services/deployLog.js), which removes the blocks between its two marker lines; keep the markers in deployer.js and there
-in step. `test/secrets-owner-only.test.js` covers every door.
+## The Manage page is the owner's and platform admins' alone (services/manageAccess.js)
+Secrets (names included), deploy logs, the health check and every other per-app setting. `requireAppAccess`, `requireAppUser`
+and `callTool` refuse app admins and members on everything not in `MEMBER_ROUTES` / `MEMBER_TOOLS`, so a new per-app route or
+tool is closed until listed there; list one only when somebody who is not the owner needs it outside the Manage page, and keep
+its answer free of secret names, log text and health detail. The guard reads `req.route.path`, never the URL. `requireAppMember`
+(membership only) is for git over HTTPS. A row of `deployments` goes out through `deploymentFor(user, app, row)`, an audit row's
+detail through `auditDetailFor` (services/secretNames.js). `MAX_ROLES` in permissions.js keeps the role matrix from granting a
+Manage permission below owner. `test/manage-owner-only.test.js` asks every guarded route and app tool as an app admin and a member.
+Reading an app's code (git fetch, Ask, plans and job output, anything that quotes source) is owner and platform admin only too.
+A platform admin reaching an app's own data is made a member by `ensureAppMembership` (services/platformAdminAccess.js), with its
+audit row, never refused and never let in silently; under View as it adds nobody.

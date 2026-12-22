@@ -54,7 +54,7 @@ export function WhatsNewMailCard({ slug, reload, onMsg }: Props) {
         {on
           ? "Each new production version sends one e-mail with its What's new text to the app's owners and admins. Redeploys and rollbacks send nothing."
           : 'No e-mail is sent when a new version reaches production.'}
-        {' '}Owner, app admin or platform admin only.
+        {' '}App owner or platform admin only.
       </div>
     </div>
   )

@@ -17,6 +17,7 @@ import {
 import { isAdmin } from '../utils/roles.js';
 import { assertDirectProductionAllowed, requestPromotion, viewRequest, describeRequest } from './productionApproval.js';
 import { applyAppRole } from './appRoleChange.js';
+import { ensureAppMembership } from './platformAdminAccess.js';
 import log from '../utils/logger.js';
 import { validateBypassPaths } from '../utils/authBypassPaths.js';
 import {
@@ -27,7 +28,8 @@ import {
 } from './tcpIngress.js';
 import { redactAuditArgs } from '../utils/auditRedact.js';
 import { usesLocalRepo } from './managedRepo.js';
-import { deployLogFor, CONTAINER_OUTPUT_HIDDEN } from './deployLog.js';
+import { deploymentFor } from './deployLog.js';
+import { MANAGE_REFUSAL, MEMBER_TOOLS } from './manageAccess.js';
 import { refuseEnvFilePaths, redactEnvFileContentInArgs } from './envFilePushGuard.js';
 import { assertFinding } from './scanShapes.js';
 import { coverageOf, coverageSentence, assuranceNote, reasonCounts, isScannedRow, normalizeReason } from './scanCoverage.js';
@@ -417,12 +419,10 @@ function canWriteAgentContext(user, slug) {
   try { return isAppAdmin(user, getAppForUser(user, slug)); } catch (_) { return false; }
 }
 
-// Plaintext secrets and container files need an assignment to the app for
-// every role, platform admins included: the rule requireAppUser applies to the
-// env routes. An admin who needs one assigns themselves, which is audited.
+// Plaintext secrets and container files need membership of the app for every
+// role; a platform admin who is not a member is added, which is audited.
 function assertAssignedForSecrets(user, app) {
-  const assigned = getDb().prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?').get(app.id, user.id);
-  if (!assigned) throw new Error(`Forbidden: reading ${app.slug}'s secrets or files needs you assigned to the app, platform admins included. Assign yourself to the app (audited) and retry.`);
+  if (!ensureAppMembership(user, app)) throw new Error(`Forbidden: you are not assigned to ${app.slug}.`);
 }
 
 function isAppAdmin(user, app) {
@@ -469,50 +469,25 @@ function assertMayChangeMemberRole(user, app, { newRole = null, currentRole = nu
  * by anyone holding a platform key.
  */
 function requireAppRoleTier(user, app, { manage }) {
+  if (!manage) ensureAppMembership(user, app);
   const tier = roleForUserOnApp(user, app);
   if (manage ? (tier !== 'owner' && tier !== 'admin') : !tier) {
     throw new Error(
       manage
         ? `Forbidden: only an owner or admin of ${app.slug} can manage its app-defined roles`
-        : `Forbidden: you are not assigned to ${app.slug}. Assign yourself first (appcrane_grant_app_access) to read its app-defined roles.`
+        : `Forbidden: you are not assigned to ${app.slug}.`
     );
   }
 }
 
 /**
- * The MCP equivalent of the app-USER tier that guards /api/apps/:slug/database
- * on the HTTP side (server/middleware/auth.js requireAppUser): an explicit
- * `app_users` assignment is required, and it is authoritative for EVERY role
- * INCLUDING platform_admin.
- *
- * Deliberately NOT isAppAdmin(), which returns true for any AppCrane global
- * admin. That difference is the entire v2.39.0 guardrail: what sits behind this
- * tier is the app's own data and credentials — env var plaintext, backups, and
- * now a live database login — as distinct from platform administration. An
- * admin reaches it by assigning themselves, which is an audited, attributable
- * act, rather than by holding a platform key.
- *
- * It has to be repeated here rather than inherited, because an MCP caller
- * authenticates as an ordinary user against the same identities. If this gate
- * were the looser one, the MCP surface would be a documented way around a
- * guardrail the HTTP surface enforces — the escalation is not in the tool, it
- * is in the two surfaces disagreeing.
- *
- * isAdmin() rather than a role literal so platform_admin lands in the
- * actionable branch and not the flat refusal (scripts/check-role-patterns.sh).
+ * The MCP equivalent of requireAppUser (server/middleware/auth.js): the app's
+ * own data needs membership, and a platform admin who is not a member is added
+ * with an audit row. Both surfaces share services/platformAdminAccess.js, so
+ * they cannot disagree.
  */
 function requireAppUserTier(user, app, action) {
-  const assigned = getDb()
-    .prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?')
-    .get(app.id, user.id);
-  if (assigned) return;
-  if (isAdmin(user)) {
-    throw new Error(
-      `Forbidden: admin access does not include an app's own data and credentials. ` +
-      `Assign yourself to '${app.slug}' first (appcrane_grant_app_access), then ${action}.`
-    );
-  }
-  throw new Error(`Forbidden: you are not assigned to ${app.slug}, so you cannot ${action}.`);
+  if (!ensureAppMembership(user, app)) throw new Error(`Forbidden: you are not assigned to ${app.slug}, so you cannot ${action}.`);
 }
 
 /**
@@ -898,8 +873,8 @@ const TOOLS = [
   {
     name: 'appcrane_get_app',
     description:
-      'Get detailed info for a single app: URLs, current versions per environment, recent deployments, and ' +
-      'health state. Use this when the user asks "what\'s the status of <app>", "is <app> deployed", or after a ' +
+      'Get detailed info for a single app: URLs, current versions per environment, recent deployments, and, for the ' +
+      'app owner and platform admins only, health state and config. Use this when the user asks "what\'s the status of <app>", "is <app> deployed", or after a ' +
       'deploy to confirm what landed. Returns 404-equivalent error if the slug doesn\'t exist or the caller has no access. ' +
       'config.auth_mode tells you whether the app gets identity at all: `authenticated` means routes go through ' +
       'forward_auth and arrive at the container with X-AppCrane-* headers; `headless` means forward_auth is skipped ' +
@@ -947,6 +922,8 @@ const TOOLS = [
       return {
         ...enriched,
         recent_deployments: recentDeploys,
+        // The health check and the settings are the Manage page's.
+        ...(isAppOwnerOrPlatformAdmin(user, app) && {
         health: {
           production: envIsSleepingById(app.id, 'production', db)
             ? { status: 'sleeping' }
@@ -1002,7 +979,8 @@ const TOOLS = [
           show_sandbox:    getShowSandbox(db, app.id),
           separate_sandbox_db: getSeparateSandboxDb(db, app.id),
         },
-        ...appAdvice(db, app, recentDeploys, { persist: canWriteAgentContext(user, app.slug) }),
+        }),
+        ...appAdvice(db, app, isAppOwnerOrPlatformAdmin(user, app) ? recentDeploys : recentDeploys.map((d) => ({ ...d, log: '' })), { persist: canWriteAgentContext(user, app.slug) }),
       };
     },
   },
@@ -1082,7 +1060,7 @@ const TOOLS = [
       'app\'s configured health endpoint (default /api/health) on the internal port directly — no Caddy, no SSO ' +
       'redirect — and returns the response status + body. ' +
       'Also returns last_incident ({summary, created_at, trigger} of the newest restart, e.g. "memory 99% of 512 MB") and unstable (true while the env is in a restart loop and AppCrane backs off restarting it). ' +
-      'Defaults to sandbox; pass stage="production" only when the user asks about prod.',
+      'Defaults to sandbox; pass stage="production" only when the user asks about prod. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1362,7 +1340,7 @@ const TOOLS = [
       + 'rolled back / failed / auto-reverted / in progress), its label, What\'s New text, who deployed it (person or agent), '
       + 'commit, how long it was live, and what the app saw while it was live (requests, active users, restarts, and the same '
       + 'per day). Error rate and p95 latency are always null: AppCrane does not record them. Filter by env and label to '
-      + 'compare releases, e.g. label "rules=v3" against "rules=v2". Owner, app admin or platform admin only. '
+      + 'compare releases, e.g. label "rules=v3" against "rules=v2". App owner or platform admin only. '
       + 'For a plain deploy history any member can read, use appcrane_list_releases.',
     inputSchema: {
       type: 'object',
@@ -1375,12 +1353,12 @@ const TOOLS = [
       required: ['slug'],
       additionalProperties: false,
     },
-    requiredRole: 'any', // gated below: owner, app admin or platform admin
+    requiredRole: 'any', // gated below: owner or platform admin
     readOnly: true,
     handler: async (user, args) => {
       const app = getAppForUser(user, args.slug);
-      if (!isAppOwnerAdminOrPlatformAdmin(user, app)) {
-        throw new Error('Forbidden: only an owner or admin of this app can read its release log.');
+      if (!isAppOwnerOrPlatformAdmin(user, app)) {
+        throw new Error('Forbidden: only the app owner or a platform admin can read its release log.');
       }
       const q = parseReleaseQuery({ env: args.env, label: args.label });
       const limit = Math.min(Math.max(parseInt(args.limit, 10) || 50, 1), 200);
@@ -2216,11 +2194,12 @@ const TOOLS = [
         .get(id);
       if (!initial) throw new Error(`Deployment #${id} not found`);
       // getAppForUser throws Forbidden if the caller can't see the app.
-      getAppForUser(user, initial.app_slug);
+      const waitApp = getAppForUser(user, initial.app_slug);
       const withAdvice = (out) => ({
-        ...out,
+        ...deploymentFor(user, waitApp, out),
         ...deploymentAdvice(db, initial.app_id, initial.app_slug, {
           id, status: out.status, started_at: out.started_at, commit_hash: out.commit_hash,
+          ...(!isAppOwnerOrPlatformAdmin(user, waitApp) && { log: '' }), // advice quotes the log
         }, { persist: canWriteAgentContext(user, initial.app_slug) }),
       });
 
@@ -2307,7 +2286,7 @@ const TOOLS = [
   {
     name: 'appcrane_get_deploy_log',
     description:
-      'Read the deploy/build log for a specific deployment — the output that came out of clone / npm install / docker build / health-validate, BEFORE the container started running. This is what you want when a deploy fails fast (1-2 second failures are almost always pre-build errors that never reach the runtime container, so appcrane_get_logs has nothing to show). The container output a failed deploy captured is shown only to the app owner and platform admins. Pass a deployment_id from appcrane_deploy / appcrane_get_app.recent_deployments, OR omit it and pass slug+env to get the latest deployment\'s log.',
+      'Read the deploy/build log for a specific deployment — the output that came out of clone / npm install / docker build / health-validate, BEFORE the container started running. This is what you want when a deploy fails fast (1-2 second failures are almost always pre-build errors that never reach the runtime container, so appcrane_get_logs has nothing to show). App owner or platform admin only. Pass a deployment_id from appcrane_deploy / appcrane_get_app.recent_deployments, OR omit it and pass slug+env to get the latest deployment\'s log.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2347,8 +2326,7 @@ const TOOLS = [
         row.app_slug = app.slug;
       }
 
-      row.log = deployLogFor(user, { id: row.app_id }, row.log);
-      const fullLog = row.log;
+      const fullLog = row.log || '';
       const tail = Math.min(parseInt(args.tail, 10) || 500, 5000);
       const lines = fullLog.split('\n');
       const trimmed = lines.length > tail ? lines.slice(-tail) : lines;
@@ -3420,7 +3398,7 @@ const TOOLS = [
   {
     name: 'appcrane_list_app_members',
     description:
-      'List every user who has access to an app, with their per-app role (owner / admin / user / viewer / none). Use this before granting or revoking to see who is already in. Returns email + name + role for each member. App-admin or owner of the app required (or platform admin).',
+      'List every user who has access to an app, with their per-app role (owner / admin / user / viewer / none). Use this before granting or revoking to see who is already in. Returns email + name + role for each member. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: { slug: { type: 'string' } },
@@ -3436,7 +3414,7 @@ const TOOLS = [
         // a regular user reading the full member roster.
         const db = getDb();
         const row = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (row?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can list members');
+        if (row?.app_role !== 'owner') throw new Error('Forbidden: only the app owner or a platform admin can list members');
       }
       const db = getDb();
       const rows = db.prepare(`
@@ -3458,7 +3436,7 @@ const TOOLS = [
   {
     name: 'appcrane_grant_app_access',
     description:
-      'Grant a user access to an app at a specific per-app role. `user` accepts a numeric user id, an email, or a username — first match wins. role defaults to "user". Idempotent: existing rows are upgraded/downgraded to the new role. App-admin or owner of the app required (or platform admin); only an owner or platform admin can grant or change the owner role.',
+      'Grant a user access to an app at a specific per-app role. `user` accepts a numeric user id, an email, or a username — first match wins. role defaults to "user". Idempotent: existing rows are upgraded/downgraded to the new role. App owner or platform admin only; only an owner or platform admin can grant or change the owner role.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3475,7 +3453,7 @@ const TOOLS = [
       if (!isAppAdmin(user, app)) {
         const db = getDb();
         const r = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (r?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can grant access');
+        if (r?.app_role !== 'owner') throw new Error('Forbidden: only the app owner or a platform admin can grant access');
       }
       const role = args.role || 'user';
       if (!['user', 'admin', 'owner'].includes(role)) {
@@ -3506,7 +3484,7 @@ const TOOLS = [
   {
     name: 'appcrane_revoke_app_access',
     description:
-      'Remove a user\'s access from an app entirely. Idempotent: returns ok even if the user had no access. App-admin or owner of the app required (or platform admin); only an owner or platform admin can remove an owner. Refuses to remove the only remaining owner.',
+      'Remove a user\'s access from an app entirely. Idempotent: returns ok even if the user had no access. App owner or platform admin only; only an owner or platform admin can remove an owner. Refuses to remove the only remaining owner.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3522,7 +3500,7 @@ const TOOLS = [
       if (!isAppAdmin(user, app)) {
         const db = getDb();
         const r = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (r?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can revoke access');
+        if (r?.app_role !== 'owner') throw new Error('Forbidden: only the app owner or a platform admin can revoke access');
       }
       const db = getDb();
       const target = db.prepare(`
@@ -3558,7 +3536,7 @@ const TOOLS = [
   {
     name: 'appcrane_list_app_roles',
     description:
-      'List the roles an app defines FOR ITSELF (approver, auditor, reviewer — whatever that app invented). Any member sees the roles and how many hold each; an owner or admin also gets `members`, the roster of who holds what. ' +
+      'List the roles an app defines FOR ITSELF (approver, auditor, reviewer — whatever that app invented). App owner or platform admin only; includes `members`, the roster of who holds what. ' +
       'These are NOT AppCrane permissions: they grant nothing on the platform and are only handed to the app, in the X-AppCrane-App-Roles request header and in /api/me\'s app_roles array, for the app\'s own code to enforce. ' +
       'For AppCrane\'s own per-app tier — owner/admin/user/viewer, i.e. who may deploy, read env vars, or delete the app — use appcrane_list_app_members instead. ' +
       'Call this before creating a role (to avoid duplicating one) or before setting a user\'s roles (to see the valid keys). Requires being assigned to the app.',
@@ -3665,7 +3643,7 @@ const TOOLS = [
   {
     name: 'appcrane_list_access_requests',
     description:
-      'List pending access requests — enhancement_requests rows whose message starts with "Access request for app …" (the portal\'s Request-access button posts these). With slug, scopes to one app; without, returns access requests across every app the caller can administer. App-admin / owner / platform admin required.',
+      'List pending access requests — enhancement_requests rows whose message starts with "Access request for app …" (the portal\'s Request-access button posts these). With slug, scopes to one app; without, returns access requests across every app the caller owns. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: { slug: { type: 'string', description: 'Optional. Limit to one app.' } },
@@ -3675,19 +3653,12 @@ const TOOLS = [
     readOnly: true,
     handler: async (user, args) => {
       const db = getDb();
-      // Determine which slugs the caller can administer. Platform admins get
-      // every slug; otherwise only slugs where they are owner / admin.
+      // Platform admins get every slug; everyone else the apps they own.
       let scopedSlugs;
       if (isAdmin(user)) {
         scopedSlugs = null; // null = unrestricted
       } else {
         scopedSlugs = db.prepare(`
-          SELECT DISTINCT a.slug FROM apps a
-          JOIN app_user_roles aur ON aur.app_id = a.id AND aur.user_id = ?
-          WHERE aur.app_role IN ('owner', 'admin')
-        `).all(user.id).map(r => r.slug);
-        // A personal MCP key covers only the apps its holder owns (getAppForUser).
-        if (user._mcpUserKey) scopedSlugs = db.prepare(`
           SELECT DISTINCT a.slug FROM apps a
           JOIN app_user_roles aur ON aur.app_id = a.id AND aur.user_id = ?
           WHERE aur.app_role = 'owner'
@@ -3731,7 +3702,7 @@ const TOOLS = [
   {
     name: 'appcrane_approve_access_request',
     description:
-      'Approve a pending access request: grants the requester access to the app at `role` (default "user") and marks the enhancement_request as done. Verifies the request is actually an access request before acting. App-admin / owner / platform admin required; only an owner or platform admin can approve at the owner role.',
+      'Approve a pending access request: grants the requester access to the app at `role` (default "user") and marks the enhancement_request as done. Verifies the request is actually an access request before acting. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3752,10 +3723,7 @@ const TOOLS = [
       if (req.status === 'done') throw new Error(`Request ${args.request_id} is already closed`);
 
       const app = getAppForUser(user, req.app_slug);
-      if (!isAppAdmin(user, app)) {
-        const r = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (r?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can approve access');
-      }
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error('Forbidden: only the app owner or a platform admin can approve access');
 
       const role = args.role || 'user';
       // The schema's enum is advice to the client, not a check this server runs.
@@ -3785,7 +3753,7 @@ const TOOLS = [
   {
     name: 'appcrane_deny_access_request',
     description:
-      'Deny a pending access request: marks the enhancement_request as done WITHOUT granting access. Optionally appends a reason to the original message so the requester (and the audit trail) sees why. App-admin / owner / platform admin required.',
+      'Deny a pending access request: marks the enhancement_request as done WITHOUT granting access. Optionally appends a reason to the original message so the requester (and the audit trail) sees why. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3806,10 +3774,7 @@ const TOOLS = [
       if (req.status === 'done') throw new Error(`Request ${args.request_id} is already closed`);
 
       const app = getAppForUser(user, req.app_slug);
-      if (!isAppAdmin(user, app)) {
-        const r = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (r?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can deny access');
-      }
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error('Forbidden: only the app owner or a platform admin can deny access');
 
       const newMessage = args.reason
         ? `${req.message}\n\n[DENIED by ${user.email || user.username || user.id} on ${new Date().toISOString().slice(0, 19).replace('T', ' ')}]\n${args.reason}`
@@ -3826,7 +3791,7 @@ const TOOLS = [
     description:
       'Set the tile icon for an app (shown on the Dashboard, the Launcher cards, the Manage table, and the frame topbar). Accepts a base64-encoded image in PNG / SVG / WEBP / JPEG / GIF. ' +
       'For repo-tracked icons prefer committing public/icon.png to the repo — AppCrane picks it up automatically on each deploy. Use this MCP tool when the icon needs to change without a redeploy, or when the source isn\'t in the repo. ' +
-      'Replaces any existing icon. App-admin or owner required (or platform admin).',
+      'Replaces any existing icon. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3843,7 +3808,7 @@ const TOOLS = [
       if (!isAppAdmin(user, app)) {
         const db = getDb();
         const r = db.prepare("SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?").get(app.id, user.id);
-        if (r?.app_role !== 'owner') throw new Error('Forbidden: only app admins / owners can set the app icon');
+        if (r?.app_role !== 'owner') throw new Error('Forbidden: only the app owner or a platform admin can set the app icon');
       }
 
       const ext = String(args.format || '').toLowerCase();
@@ -4580,7 +4545,7 @@ const TOOLS = [
   {
     name: 'appcrane_cp',
     description:
-      'Copy/upload a file straight into the app\'s persistent /data volume on the host (aliases: appcrane_upload, appcrane_set_data_blob) — single hop, no container round-trip, no GitHub round-trip, no inline size ceiling. The bytes land at /data/apps/<slug>/<env>/shared/data/<path>, which is the SAME path the running container sees mounted as /data/<path>. Right tool for multi-MB datasets, large fixtures, or anything where appcrane_push_to_managed_app\'s tool-arg ceiling would force chunking. Returns the SHA-256 + byte count of what was stored so the caller can verify integrity. App-admin or owner of the app required. NEVER returns secrets in the response. Path must be repo-relative, no `..`, no leading slash.',
+      'Copy/upload a file straight into the app\'s persistent /data volume on the host (aliases: appcrane_upload, appcrane_set_data_blob) — single hop, no container round-trip, no GitHub round-trip, no inline size ceiling. The bytes land at /data/apps/<slug>/<env>/shared/data/<path>, which is the SAME path the running container sees mounted as /data/<path>. Right tool for multi-MB datasets, large fixtures, or anything where appcrane_push_to_managed_app\'s tool-arg ceiling would force chunking. Returns the SHA-256 + byte count of what was stored so the caller can verify integrity. App owner or platform admin only. NEVER returns secrets in the response. Path must be repo-relative, no `..`, no leading slash.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4597,7 +4562,7 @@ const TOOLS = [
     handler: async (user, args) => {
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: writing to /data requires admin or app-admin role on this app');
+      if (!isAppAdmin(user, app)) throw new Error('Forbidden: writing to /data is for the app owner or a platform admin');
 
       // Path validation — repo-relative, no traversal, no absolute. Symbolic
       // links the app planted are handled by writeAppData (security audit
@@ -4650,7 +4615,7 @@ const TOOLS = [
   {
     name: 'appcrane_list_cron',
     description:
-      'List the scheduled jobs of an app: those declared in its deployhub.json `cron` array (origin "manifest", kind "exec": a docker exec) and those AppCrane created from the `crons` of its vercel.json (origin "vercel", kind "http": GET http_path on the app\'s own container, with Authorization: Bearer CRON_SECRET when the app sets CRON_SECRET), as of the most recent deploy. Each entry includes the cron schedule (UTC), the command, when it last ran, the exit code (0 = success; for an http job, a 2xx answer), last_http_status for an http job, and the tail of the last run\'s output. Use to verify a job was registered, debug a missing run, or read the recent log. App-admin or owner; the output tail is shown only to the app owner and platform admins.',
+      'List the scheduled jobs of an app: those declared in its deployhub.json `cron` array (origin "manifest", kind "exec": a docker exec) and those AppCrane created from the `crons` of its vercel.json (origin "vercel", kind "http": GET http_path on the app\'s own container, with Authorization: Bearer CRON_SECRET when the app sets CRON_SECRET), as of the most recent deploy. Each entry includes the cron schedule (UTC), the command, when it last ran, the exit code (0 = success; for an http job, a 2xx answer), last_http_status for an http job, and the tail of the last run\'s output. Use to verify a job was registered, debug a missing run, or read the recent log. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4664,7 +4629,7 @@ const TOOLS = [
     readOnly: true,
     handler: async (user, args) => {
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: reading cron jobs requires admin or app-admin role on this app');
+      if (!isAppAdmin(user, app)) throw new Error('Forbidden: reading cron jobs is for the app owner or a platform admin');
       const db = getDb();
       const filters = args.env ? 'AND env = ?' : '';
       const params = args.env ? [app.id, args.env] : [app.id];
@@ -4675,8 +4640,6 @@ const TOOLS = [
         WHERE app_id = ? ${filters}
         ORDER BY env, name
       `).all(...params);
-      // A job's output is container output, read like the runtime logs.
-      if (!isAppOwnerOrPlatformAdmin(user, app)) for (const r of rows) if (r.last_log) r.last_log = CONTAINER_OUTPUT_HIDDEN;
       return { app: app.slug, jobs: rows };
     },
   },
@@ -4684,7 +4647,7 @@ const TOOLS = [
   {
     name: 'appcrane_run_cron_now',
     description:
-      'Trigger a scheduled cron job RIGHT NOW, regardless of its schedule. Useful for "I want to test my daily rebuild without waiting until midnight" or "rerun yesterday\'s failed job." Runs the same `docker exec` the tick loop would against the app\'s container, or for a job from vercel.json the same GET of its path; updates last_run_at / last_exit_code / last_log just like a scheduled run. Returns the exit code and last-log tail (the tail only for the app owner or a platform admin). App-admin or owner. Idempotent: if the job is already running (mutex held), reports it and skips rather than overlapping.',
+      'Trigger a scheduled cron job RIGHT NOW, regardless of its schedule. Useful for "I want to test my daily rebuild without waiting until midnight" or "rerun yesterday\'s failed job." Runs the same `docker exec` the tick loop would against the app\'s container, or for a job from vercel.json the same GET of its path; updates last_run_at / last_exit_code / last_log just like a scheduled run. Returns the exit code and last-log tail. App owner or platform admin only. Idempotent: if the job is already running (mutex held), reports it and skips rather than overlapping.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4699,7 +4662,7 @@ const TOOLS = [
     handler: async (user, args) => {
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: running cron jobs requires admin or app-admin role on this app');
+      if (!isAppAdmin(user, app)) throw new Error('Forbidden: running cron jobs is for the app owner or a platform admin');
       const db = getDb();
       const job = db.prepare(`
         SELECT id, app_id, env, name, schedule, command, timeout_seconds, kind, http_path
@@ -4710,7 +4673,6 @@ const TOOLS = [
       await (await import('./envWake.js')).ensureAwake(app, env, { reason: 'appcrane_run_cron_now', userId: user.id });
       const { runCronJob } = await import('./cronScheduler.js');
       const result = await runCronJob(job);
-      if (!isAppOwnerOrPlatformAdmin(user, app) && 'log' in result) result.log = CONTAINER_OUTPUT_HIDDEN;
       return { app: app.slug, env, name: job.name, ...result };
     },
   },
@@ -5454,7 +5416,7 @@ const TOOLS = [
       + 'It reports what AppCrane has on file; it does not connect to the engine, so it cannot tell you whether the server is up or whether the app\'s own '
       + 'connection is working. Each database carries env: "production" for the app\'s own database (which sandbox shares by default) or "sandbox" for the '
       + 'sandbox\'s own database under the Separate sandbox database setting; by_env says which database each environment\'s next deploy or restart uses. '
-      + 'ACCESS: requires access to the app.',
+      + 'ACCESS: app owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -5727,6 +5689,25 @@ export function listTools(user, userMcpKey = null) {
   }));
 }
 
+/** Tools on an app outside MEMBER_TOOLS are the owner's and platform admins' (services/manageAccess.js). */
+const CREATE_TOOLS = new Set(['appcrane_create_app', 'appcrane_create_managed_app']);
+
+function assertManageTool(user, tool, args) {
+  // A create tool names a new app; on a taken slug its handler says so itself.
+  if (MEMBER_TOOLS.has(tool.name) || CREATE_TOOLS.has(tool.name)) return;
+  const db = getDb();
+  let app = null;
+  if (tool.inputSchema?.properties?.slug && typeof args.slug === 'string') {
+    app = db.prepare('SELECT id, slug FROM apps WHERE slug = ?').get(args.slug);
+  }
+  if (!app && args.deployment_id != null && tool.inputSchema?.properties?.deployment_id) {
+    app = db.prepare('SELECT a.id, a.slug FROM deployments d JOIN apps a ON a.id = d.app_id WHERE d.id = ?').get(args.deployment_id);
+  }
+  // No such app: a create tool, or the handler's own "not found".
+  if (!app || isAppOwnerOrPlatformAdmin(user, app)) return;
+  throw new Error(`Forbidden: ${MANAGE_REFUSAL}`);
+}
+
 export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = null) {
   const canonicalName = canonicalToolName(name);
   const tool = TOOLS.find((t) => t.name === canonicalName);
@@ -5793,6 +5774,12 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
   // v2.11.0: 'stage' is the canonical sandbox/production param; bridge it to the
   // legacy 'env' the handlers still read (and vice-versa, so both callers work).
   const callArgs = { ...(args || {}) };
+  try {
+    assertManageTool(userWithKey, tool, callArgs);
+  } catch (err) {
+    auditMcpCall(user, name, args, err);
+    throw err;
+  }
   if (callArgs.stage != null && callArgs.env == null) callArgs.env = callArgs.stage;
   else if (callArgs.env != null && callArgs.stage == null) callArgs.stage = callArgs.env;
   try {

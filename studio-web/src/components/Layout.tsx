@@ -667,7 +667,6 @@ export function Layout({ children, subItems, activeSub }: Props) {
 
   const adminLike = userRole === 'platform_admin'
   const isOwner = navApps.some(a => a.app_role === 'owner')
-  const managesApp = navApps.some(a => a.app_role === 'owner' || a.app_role === 'admin')
   const currentPath = location.pathname
   // The catalogue can be switched off by a platform admin (Settings -> Security).
   // Default is ON: only an explicit '0' hides it, so an instance that has never
@@ -692,9 +691,9 @@ export function Layout({ children, subItems, activeSub }: Props) {
     if (p.ownerOrAdmin && !adminLike && !isOwner) return false
     if (p.id === 'settings' && !adminLike && !isOwner) return false
     if (p.id === 'catalog' && !catalogEnabled) return false
-    // v2.21.5: Manage is for app owners/admins (and it now lists only their
-    // apps). Plain users without any owned/admin app don't get a Manage entry.
-    if (p.id === 'applications' && !adminLike && !managesApp) return false
+    // Manage is for app owners and platform admins, and lists only the apps the
+    // person owns.
+    if (p.id === 'applications' && !adminLike && !isOwner) return false
     // v2.16.0: Requests is everyone's home for their own requests, so it's
     // always shown (plain users see + delete their own submissions there).
     return true

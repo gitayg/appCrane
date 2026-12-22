@@ -107,5 +107,5 @@ test('4: list_access_requests on a personal key lists only owned apps', async ()
   const viaOwner = JSON.parse((await callTool(owner.row, 'appcrane_list_access_requests', {}, personal)).content[0].text);
   assert.ok(viaOwner.requests.some((r) => r.app_slug === 'bravo'));
   const unscoped = JSON.parse((await callTool(admin.row, 'appcrane_list_access_requests', {})).content[0].text);
-  assert.ok(unscoped.requests.some((r) => r.app_slug === 'bravo'), 'an app admin on an unscoped key still sees them');
+  assert.equal(unscoped.count, 0, 'nor on an unscoped key: requests are the owner\'s to answer');
 });

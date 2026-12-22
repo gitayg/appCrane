@@ -292,7 +292,7 @@ test('cache: a second read within the TTL does not run git; refresh inside MIN_R
   assert.ok(spawned.length > n);
 });
 
-test('route: per-app authz refuses an unassigned user exactly as release-check does; an assigned user gets the status', async () => {
+test('route: per-app authz refuses an unassigned user exactly as release-check does, and a member; the owner gets the status', async () => {
   const { app } = await makeApp('route-app');
   let t = 5_000_000;
   sync._setGithubSyncDepsForTests({
@@ -303,7 +303,11 @@ test('route: per-app authz refuses an unassigned user exactly as release-check d
   const IN_KEY = generateApiKey('dhk_in');
   db.prepare("INSERT INTO users (name,email,role,api_key_hash,active,kind) VALUES ('Out','out@t.test','user',?,1,'human')").run(hashApiKey(OUT_KEY));
   const inId = db.prepare("INSERT INTO users (name,email,role,api_key_hash,active,kind) VALUES ('In','in@t.test','user',?,1,'human')").run(hashApiKey(IN_KEY)).lastInsertRowid;
-  db.prepare("INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, 'user')").run(app.id, inId);
+  const seat = db.prepare('INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, ?)');
+  seat.run(app.id, inId, 'owner');
+  const MEMBER_KEY = generateApiKey('dhk_member');
+  const memberId = db.prepare("INSERT INTO users (name,email,role,api_key_hash,active,kind) VALUES ('Mem','mem@t.test','user',?,1,'human')").run(hashApiKey(MEMBER_KEY)).lastInsertRowid;
+  seat.run(app.id, memberId, 'user');
 
   const api = express();
   api.use('/api', (await import('../server/routes/githubSyncStatus.js')).default);
@@ -320,6 +324,9 @@ test('route: per-app authz refuses an unassigned user exactly as release-check d
     const neighbour = await get('/api/apps/route-app/release-check', OUT_KEY);
     assert.equal(refused.status, 403);
     assert.deepEqual(refused, neighbour);
+    const member = await get('/api/apps/route-app/github-sync', MEMBER_KEY);
+    assert.equal(member.status, 403);
+    assert.equal(member.body.error.code, 'OWNER_ONLY');
     assert.equal((await get('/api/apps/route-app/github-sync', null)).status, 401);
     assert.equal((await get('/api/apps/no-such-app/github-sync', IN_KEY)).status, 404);
     const ok = await get('/api/apps/route-app/github-sync', IN_KEY);

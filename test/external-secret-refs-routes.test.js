@@ -242,7 +242,17 @@ test('platform connections: platform admin only, credentials go in and never com
   assert.equal(decrypt(row.credentials_enc), JSON.stringify({ token: CRED.vaultToken }));
 });
 
-test('app connections: the owner sets them, a member only lists them, another app cannot touch them, and SSM is platform only', async () => {
+// 1 when PLATFORM was added to the app automatically, as a member and with its audit row.
+function autoAdded(appId) {
+  const seat = db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(appId, PLATFORM.id);
+  const rows = db.prepare("SELECT detail FROM audit_log WHERE app_id = ? AND user_id = ? AND action = 'app-set-role'").all(appId, PLATFORM.id)
+    .filter((r) => JSON.parse(r.detail).via === 'platform-admin-auto');
+  assert.equal(rows.length, seat ? 1 : 0);
+  if (seat) assert.equal(seat.app_role, 'user');
+  return rows.length;
+}
+
+test('app connections: the owner sets and lists them, a member does neither, another app cannot touch them, a platform admin is added first, and SSM is platform only', async () => {
   const body = { name: 'own-vault', provider: 'vault', settings: { address: vault.url }, credentials: { token: CRED.otherToken } };
   assert.equal((await call(MEMBER, 'POST', '/api/apps/bbb/secret-connections', body)).status, 403);
   assert.equal((await call(OWNER, 'POST', '/api/apps/bbb/secret-connections', body)).status, 403, 'an owner of aaa created a connection on bbb');
@@ -258,18 +268,20 @@ test('app connections: the owner sets them, a member only lists them, another ap
   created['a-vault'] = own.json.connection.id;
   assert.equal((await call(OWNER, 'POST', '/api/apps/aaa/secret-connections', { name: 'a-ssm', provider: 'awsssm', settings: {} })).status, 403);
 
-  const asMember = await call(MEMBER, 'GET', '/api/apps/aaa/secret-connections');
-  assert.equal(asMember.status, 200);
-  assert.deepEqual(asMember.json.connections.map((c) => c.name), ['a-vault']);
-  assert.equal('settings' in asMember.json.connections[0], false, 'a member sees settings');
-  assert.ok(asMember.json.platform.some((c) => c.name === 'corp-vault'));
-  assert.ok(!asMember.json.connections.concat(asMember.json.platform).some((c) => c.name === 'b-vault'), 'app aaa lists app bbb\'s connection');
+  for (const who of [MEMBER, APPADMIN]) assert.equal((await call(who, 'GET', '/api/apps/aaa/secret-connections')).status, 403, `${who.row.name} listed connections`);
+  const asOwner = await call(OWNER, 'GET', '/api/apps/aaa/secret-connections');
+  assert.equal(asOwner.status, 200);
+  assert.deepEqual(asOwner.json.connections.map((c) => c.name), ['a-vault']);
+  assert.ok(asOwner.json.platform.some((c) => c.name === 'corp-vault'));
+  assert.ok(!asOwner.json.connections.concat(asOwner.json.platform).some((c) => c.name === 'b-vault'), 'app aaa lists app bbb\'s connection');
 
   // bbb's connection id through aaa's door is not found; aaa's owner cannot change it.
   assert.equal((await call(OWNER, 'PATCH', `/api/apps/aaa/secret-connections/${created['b-vault']}`, { credentials: { token: 'x' } })).status, 404);
   assert.equal((await call(OWNER, 'DELETE', `/api/apps/aaa/secret-connections/${created['b-vault']}`)).status, 404);
   assert.equal((await call(OWNER, 'DELETE', `/api/apps/bbb/secret-connections/${created['b-vault']}`)).status, 403);
-  assert.equal((await call(PLATFORM, 'DELETE', `/api/apps/bbb/secret-connections/${created['b-vault']}`)).status, 403, 'an unassigned platform admin reached an app connection');
+  assert.equal(autoAdded(OTHER), 0);
+  assert.equal((await call(PLATFORM, 'GET', '/api/apps/bbb/secret-connections')).status, 200);
+  assert.equal(autoAdded(OTHER), 1, 'a platform admin reached an app connection without being added to the app');
   assert.equal((await call(PLATFORM, 'DELETE', `/api/secret-connections/${created['b-vault']}`)).status, 404, 'the platform door reached an app connection');
   assert.ok(db.prepare('SELECT 1 FROM secret_connections WHERE id = ?').get(created['b-vault']));
 });
@@ -306,15 +318,19 @@ test('write: a reference is checked against the connections this app may use, on
   for (const f of [vault, infisical, onep, ssm]) assert.deepEqual(f.calls, [], 'a write reached a store');
 });
 
-test('write: who may set the app\'s env vars is who may add a reference', async () => {
+test('write: who may set the app\'s env vars is who may add a reference; a platform admin is added to the app first', async () => {
   reset();
   const ref = 'ref+op://Prod/Database/password';
   assert.equal((await call(OTHER_OWNER, 'PUT', '/api/apps/aaa/env/sandbox', { vars: { R: ref } })).status, 403, 'an outsider wrote a reference');
-  assert.equal((await call(PLATFORM, 'PUT', '/api/apps/aaa/env/sandbox', { vars: { R: ref } })).status, 403, 'an unassigned platform admin wrote a reference');
   assert.equal((await call(MEMBER, 'PUT', '/api/apps/aaa/env/production', { vars: { R: ref } })).status, 403, 'a member without env.write.production wrote a production reference');
   await assert.rejects(callTool(OTHER_OWNER.row, 'appcrane_set_secret', { slug: 'aaa', env: 'sandbox', key: 'R', value: ref }));
   assert.equal(rowPlain(APP, 'sandbox', 'R'), null);
   assert.equal(rowPlain(APP, 'production', 'R'), null);
+
+  assert.equal(autoAdded(APP), 0);
+  assert.equal((await call(PLATFORM, 'PUT', '/api/apps/aaa/env/sandbox', { vars: { R: ref } })).status, 200);
+  assert.equal(rowPlain(APP, 'sandbox', 'R'), ref);
+  assert.equal(autoAdded(APP), 1, 'a platform admin wrote a reference without being added to the app');
 });
 
 test('reads: a reference lists as its text with the store as source, and no read reaches a store', async () => {

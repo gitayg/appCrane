@@ -158,14 +158,13 @@ function expiryDays(v) {
 }
 
 export function canRequest(user, app) {
-  const appRole = roleForUserOnApp(user, app);
-  return appRole === 'owner' || appRole === 'admin';
+  return roleForUserOnApp(user, app) === 'owner';
 }
 
-/** An owner or app admin asks. Agents may ask; they are recorded as such. */
+/** The app owner asks. Agents may ask; they are recorded as such. */
 export function createRequest(db, { app, user, capability, scope, reason, via }) {
   const c = capabilityOf(capability);
-  if (!canRequest(user, app)) throw forbidden('Only an owner or an admin of this app can request a capability for it.');
+  if (!canRequest(user, app)) throw forbidden('Only the owner of this app can request a capability for it.');
   const why = cleanText(reason, REASON_MAX, 'reason');
   if (!why) throw new AppError('reason is required: say why the app needs it', 400, 'VALIDATION');
   const normalized = c.normalizeScope(scope);

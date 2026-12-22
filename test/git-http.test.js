@@ -48,22 +48,26 @@ const APP = mkApp('gh-a', 'local');
 const OTHER_APP = mkApp('gh-b', 'local');
 const GH_APP = mkApp('gh-github', 'github');
 
+const OWNER = mkUser();
 const MEMBER = mkUser();
+const APPADMIN = mkUser();
 const PEER = mkUser();
 const OUTSIDER = mkUser();
 const DEACTIVATED = mkUser({ active: 0 });
 const VIEWER_NONE = mkUser();
 const PLATFORM_ADMIN = mkUser({ role: 'platform_admin' });
+seat(APP, OWNER.uid, 'owner');
 seat(APP, MEMBER.uid, 'user');
+seat(APP, APPADMIN.uid, 'admin');
 seat(APP, PEER.uid, 'owner');
-seat(APP, DEACTIVATED.uid, 'user');
+seat(APP, DEACTIVATED.uid, 'owner');
 seat(APP, VIEWER_NONE.uid, 'none');
 seat(OTHER_APP, OUTSIDER.uid, 'owner');
-seat(GH_APP, MEMBER.uid, 'owner');
+seat(GH_APP, OWNER.uid, 'owner');
 
 const MCP_KEY = generateApiKey('dhk_mcp');
-db.prepare('INSERT INTO user_mcp_keys (user_id, key_hash, label) VALUES (?, ?, ?)').run(MEMBER.uid, hashApiKey(MCP_KEY), 'git test');
-const crewAgent = db.prepare("INSERT INTO crew_agents (name, owner_user_id, kind) VALUES ('git-test-agent', ?, 'mcp')").run(MEMBER.uid).lastInsertRowid;
+db.prepare('INSERT INTO user_mcp_keys (user_id, key_hash, label) VALUES (?, ?, ?)').run(OWNER.uid, hashApiKey(MCP_KEY), 'git test');
+const crewAgent = db.prepare("INSERT INTO crew_agents (name, owner_user_id, kind) VALUES ('git-test-agent', ?, 'mcp')").run(OWNER.uid).lastInsertRowid;
 const CREW_TOKEN = `dhk_crew_${'x'.repeat(43)}`;
 db.prepare('INSERT INTO crew_agent_tokens (agent_id, token_hash, hint) VALUES (?, ?, ?)').run(crewAgent, hashApiKey(CREW_TOKEN), 'xxxxxx');
 
@@ -85,9 +89,9 @@ function agentBranch(ref, msg) {
   bareGit('update-ref', ref, sha);
   return sha;
 }
-const OWN_AGENT = agentBranch(`refs/heads/agent/${MEMBER.uid}/s1`, 'member rescue');
+const OWN_AGENT = agentBranch(`refs/heads/agent/${OWNER.uid}/s1`, 'owner rescue');
 const PEER_AGENT = agentBranch(`refs/heads/agent/${PEER.uid}/s2`, 'peer rescue');
-const PREFIX_AGENT = agentBranch(`refs/heads/agent/${MEMBER.uid}0/s3`, 'prefix-neighbour rescue');
+const PREFIX_AGENT = agentBranch(`refs/heads/agent/${OWNER.uid}0/s3`, 'prefix-neighbour rescue');
 
 function startServer(router) {
   const api = express();
@@ -125,9 +129,9 @@ const freshDir = () => join(HOME, `w${++dirSeq}`);
 const basic = (key) => `Basic ${Buffer.from(`u:${key}`).toString('base64')}`;
 const auditRows = () => db.prepare("SELECT * FROM audit_log WHERE action = 'git-fetch' ORDER BY id").all();
 
-test('a member clones the repo and gets the right files and commit; a later fetch sees a new push', async () => {
+test('the owner clones the repo and gets the right files and commit; a later fetch sees a new push', async () => {
   const dir = freshDir();
-  const r = await git(['clone', urlFor('gh-a', MEMBER.key), dir]);
+  const r = await git(['clone', urlFor('gh-a', OWNER.key), dir]);
   assert.equal(r.code, 0, r.out);
   assert.equal(readFileSync(join(dir, 'src/hello.txt'), 'utf8'), 'hello from crane\n');
   const head = (await run('git', ['rev-parse', 'HEAD'], { cwd: dir, env: clientEnv })).stdout.trim();
@@ -140,22 +144,43 @@ test('a member clones the repo and gets the right files and commit; a later fetc
   assert.equal(remoteMain, await lg.getBranchHeadSha('gh-a', 'main'));
 });
 
+test('a member and an app admin are refused the code with 403, and nothing is served or audited as a fetch', async () => {
+  const n = auditRows().length;
+  const main = await lg.getBranchHeadSha('gh-a', 'main');
+  for (const who of [MEMBER, APPADMIN]) {
+    const dir = freshDir();
+    const c = await git(['clone', urlFor('gh-a', who.key), dir]);
+    assert.notEqual(c.code, 0, c.out);
+    assert.match(c.out, /only the app owner and platform admins can read the code of 'gh-a'/);
+    assert.equal(existsSync(join(dir, 'src/hello.txt')), false);
+    const want = `want ${main} ofs-delta\n`;
+    const post = await fetch(`${base}/git/gh-a.git/git-upload-pack`, {
+      method: 'POST', headers: { Authorization: basic(who.key), 'Content-Type': 'application/x-git-upload-pack-request' },
+      body: `${(want.length + 4).toString(16).padStart(4, '0')}${want}00000009done\n`,
+    });
+    assert.equal(post.status, 403);
+    assert.ok(!(await post.text()).includes('PACK'));
+    assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'git-fetch-refused' AND app_id = ? AND user_id = ?").get(APP, who.uid));
+  }
+  assert.equal(auditRows().length, n);
+});
+
 test('agent branches: the caller sees their own, never another user\'s, and cannot fetch one by id', async () => {
-  const mine = await git(['ls-remote', urlFor('gh-a', MEMBER.key)]);
+  const mine = await git(['ls-remote', urlFor('gh-a', OWNER.key)]);
   assert.equal(mine.code, 0, mine.out);
-  assert.match(mine.out, new RegExp(`${OWN_AGENT}\\s+refs/heads/agent/${MEMBER.uid}/s1`));
+  assert.match(mine.out, new RegExp(`${OWN_AGENT}\\s+refs/heads/agent/${OWNER.uid}/s1`));
   assert.ok(!mine.out.includes(PEER_AGENT), `peer agent branch leaked:\n${mine.out}`);
-  assert.ok(!mine.out.includes(PREFIX_AGENT), `agent/${MEMBER.uid}0 leaked through a prefix match:\n${mine.out}`);
+  assert.ok(!mine.out.includes(PREFIX_AGENT), `agent/${OWNER.uid}0 leaked through a prefix match:\n${mine.out}`);
   assert.match(mine.out, /refs\/heads\/main/);
 
   const peer = await git(['ls-remote', urlFor('gh-a', PEER.key)]);
   assert.match(peer.out, new RegExp(`refs/heads/agent/${PEER.uid}/s2`));
-  assert.ok(!peer.out.includes(OWN_AGENT), `member agent branch leaked to peer:\n${peer.out}`);
+  assert.ok(!peer.out.includes(OWN_AGENT), `owner agent branch leaked to peer:\n${peer.out}`);
 
   for (const version of ['0', '2']) {
     const dir = freshDir();
     await git(['init', '-q', dir]);
-    const r = await git(['-c', `protocol.version=${version}`, 'fetch', urlFor('gh-a', MEMBER.key), PEER_AGENT], dir);
+    const r = await git(['-c', `protocol.version=${version}`, 'fetch', urlFor('gh-a', OWNER.key), PEER_AGENT], dir);
     assert.notEqual(r.code, 0, `protocol.version=${version}: fetching another user's agent commit by id succeeded\n${r.out}`);
     const has = await git(['cat-file', '-e', PEER_AGENT], dir);
     assert.notEqual(has.code, 0, `protocol.version=${version}: peer's agent commit reached the client`);
@@ -181,8 +206,8 @@ test('no access, a "none" seat, an unknown slug and a GitHub-backed app are the 
   const outsider = await probe('gh-a', OUTSIDER.key);
   assert.equal(outsider.status, 404);
   assert.deepEqual(await probe('gh-a', VIEWER_NONE.key), outsider);
-  assert.deepEqual(await probe('no-such-app', MEMBER.key), outsider);
-  assert.deepEqual(await probe('gh-github', MEMBER.key), outsider);
+  assert.deepEqual(await probe('no-such-app', OWNER.key), outsider);
+  assert.deepEqual(await probe('gh-github', OWNER.key), outsider);
   const c = await git(['clone', urlFor('gh-a', OUTSIDER.key), freshDir()]);
   assert.notEqual(c.code, 0);
   const admin = await git(['ls-remote', urlFor('gh-a', PLATFORM_ADMIN.key)]);
@@ -191,16 +216,16 @@ test('no access, a "none" seat, an unknown slug and a GitHub-backed app are the 
 
 test('git push by a member without admin or owner role is refused, and the repo is unchanged', async () => {
   const dir = freshDir();
-  assert.equal((await git(['clone', urlFor('gh-a', MEMBER.key), dir])).code, 0);
+  assert.equal((await git(['clone', urlFor('gh-a', OWNER.key), dir])).code, 0);
   writeFileSync(join(dir, 'pushed.txt'), 'nope\n');
   await git(['add', 'pushed.txt'], dir);
   await git(['commit', '-qm', 'try push'], dir);
   const before = await lg.getBranchHeadSha('gh-a', 'main');
   const refsBefore = bareGit('for-each-ref');
-  const p = await git(['push', 'origin', 'HEAD:main'], dir);
+  const p = await git(['push', urlFor('gh-a', MEMBER.key), 'HEAD:main'], dir);
   assert.notEqual(p.code, 0, p.out);
   assert.match(p.out, /requires admin or owner role/);
-  const p2 = await git(['push', 'origin', 'HEAD:refs/heads/sneaky'], dir);
+  const p2 = await git(['push', urlFor('gh-a', MEMBER.key), 'HEAD:refs/heads/sneaky'], dir);
   assert.notEqual(p2.code, 0, p2.out);
   assert.equal(await lg.getBranchHeadSha('gh-a', 'main'), before);
   assert.equal(bareGit('for-each-ref'), refsBefore);
@@ -209,7 +234,7 @@ test('git push by a member without admin or owner role is refused, and the repo 
     method: 'POST', headers: { Authorization: basic(MEMBER.key), 'Content-Type': 'application/x-git-receive-pack-request' }, body: '0000',
   });
   assert.equal(post.status, 403);
-  const other = await fetch(`${base}/git/gh-a.git/info/refs?service=git-upload-archive`, { headers: { Authorization: basic(MEMBER.key) } });
+  const other = await fetch(`${base}/git/gh-a.git/info/refs?service=git-upload-archive`, { headers: { Authorization: basic(OWNER.key) } });
   assert.equal(other.status, 403);
 });
 
@@ -228,7 +253,7 @@ test('a gzip-encoded upload-pack request is decoded and answered', async () => {
   const body = `${(want.length + 4).toString(16).padStart(4, '0')}${want}00000009done\n`;
   const r = await fetch(`${base}/git/gh-a.git/git-upload-pack`, {
     method: 'POST',
-    headers: { Authorization: basic(MEMBER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Content-Encoding': 'gzip' },
+    headers: { Authorization: basic(OWNER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Content-Encoding': 'gzip' },
     body: gzipSync(Buffer.from(body)),
   });
   assert.equal(r.status, 200);
@@ -238,7 +263,7 @@ test('a gzip-encoded upload-pack request is decoded and answered', async () => {
   assert.equal(out.subarray(0, 8).toString(), '0008NAK\n');
   assert.ok(out.includes(Buffer.from('PACK')), 'no pack in the response');
 
-  const adv = await fetch(`${base}/git/gh-a.git/info/refs?service=git-upload-pack`, { headers: { Authorization: basic(MEMBER.key) } });
+  const adv = await fetch(`${base}/git/gh-a.git/info/refs?service=git-upload-pack`, { headers: { Authorization: basic(OWNER.key) } });
   assert.equal(adv.headers.get('content-type'), 'application/x-git-upload-pack-advertisement');
   assert.ok((await adv.text()).startsWith('001e# service=git-upload-pack\n0000'));
 });
@@ -246,7 +271,7 @@ test('a gzip-encoded upload-pack request is decoded and answered', async () => {
 function partialUploadPack(port) {
   const req = http.request({
     host: '127.0.0.1', port, method: 'POST', path: '/git/gh-a.git/git-upload-pack',
-    headers: { Authorization: basic(MEMBER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Transfer-Encoding': 'chunked' },
+    headers: { Authorization: basic(OWNER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Transfer-Encoding': 'chunked' },
   });
   req.on('error', () => {});
   req.write('0032want ');
@@ -289,7 +314,7 @@ test('an oversized request body is refused with 413', async () => {
   const body = head + have.repeat(Math.ceil(GIT_HTTP_LIMITS.maxBodyBytes / have.length) + 1);
   const r = await fetch(`${base}/git/gh-a.git/git-upload-pack`, {
     method: 'POST',
-    headers: { Authorization: basic(MEMBER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Content-Encoding': 'gzip' },
+    headers: { Authorization: basic(OWNER.key), 'Content-Type': 'application/x-git-upload-pack-request', 'Content-Encoding': 'gzip' },
     body: gzipSync(Buffer.from(body)),
   });
   assert.equal(r.status, 413);
@@ -298,7 +323,7 @@ test('an oversized request body is refused with 413', async () => {
 
 test('path tricks and dumb-HTTP paths are 404', async () => {
   const raw = (path) => new Promise((resolve) => {
-    http.get({ host: '127.0.0.1', port: server.address().port, path, headers: { Authorization: basic(MEMBER.key) } }, (res) => {
+    http.get({ host: '127.0.0.1', port: server.address().port, path, headers: { Authorization: basic(OWNER.key) } }, (res) => {
       res.resume();
       res.on('end', () => resolve(res.statusCode));
     });
@@ -331,7 +356,7 @@ test('repo config the server did not write cannot run a pack-objects hook', asyn
   chmodSync(hook, 0o755);
   bareGit('config', 'uploadpack.packObjectsHook', hook);
   try {
-    const r = await git(['clone', urlFor('gh-a', MEMBER.key), freshDir()]);
+    const r = await git(['clone', urlFor('gh-a', OWNER.key), freshDir()]);
     assert.equal(r.code, 0, r.out);
     assert.equal(existsSync(marker), false, 'repo-config packObjectsHook ran');
   } finally { bareGit('config', '--unset', 'uploadpack.packObjectsHook'); }
@@ -339,13 +364,13 @@ test('repo config the server did not write cannot run a pack-objects hook', asyn
 
 test('each clone/fetch is audited once, with who and which app, never the key', async () => {
   const n = auditRows().length;
-  const r = await git(['clone', urlFor('gh-a', MEMBER.key), freshDir()]);
+  const r = await git(['clone', urlFor('gh-a', OWNER.key), freshDir()]);
   assert.equal(r.code, 0, r.out);
   const rows = auditRows().slice(n);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].user_id, MEMBER.uid);
+  assert.equal(rows[0].user_id, OWNER.uid);
   assert.equal(rows[0].app_id, APP);
-  assert.ok(!rows[0].detail.includes(MEMBER.key));
+  assert.ok(!rows[0].detail.includes(OWNER.key));
   for (const row of auditRows()) assert.ok(!row.detail.includes('dhk_'), 'a key reached the audit log');
 });
 
@@ -357,7 +382,7 @@ test('repeated failed keys from one address are throttled', async () => {
     for (let i = 0; i < 31; i++) statuses.push((await fetch(url, { headers: { Authorization: basic(`dhk_user_bad${i}`) } })).status);
     assert.deepEqual(statuses.slice(0, 30), Array(30).fill(401));
     assert.equal(statuses[30], 429);
-    assert.equal((await fetch(url, { headers: { Authorization: basic(MEMBER.key) } })).status, 429);
+    assert.equal((await fetch(url, { headers: { Authorization: basic(OWNER.key) } })).status, 429);
   } finally { s.close(); }
 });
 

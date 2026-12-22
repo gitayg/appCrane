@@ -39,41 +39,13 @@ export function createDeployLog(deployId, db, logger = log) {
   return { lines, append, text, finish: () => { finished = true; } };
 }
 
-// A failed deploy keeps what the container printed at startup, and apps print
-// connection strings and tokens there. That is runtime output, so it is read
-// like GET /api/:slug/logs/:env: by the app owner or a platform admin. Everyone
-// else with access gets the deploy's own steps and the build output.
-const TS = String.raw`\[\d\d:\d\d:\d\d\] `;
-const OUTPUT_START_RE = new RegExp(`^${TS}── container stdout/stderr \\(`);
-const OUTPUT_END_RE = new RegExp(`^${TS}── end container output ──$`);
-const OMITTED_RE = /^\.\.\. \[\d+ characters of deploy log omitted\] \.\.\.$/;
-export const CONTAINER_OUTPUT_HIDDEN = '[container output hidden: only the app owner and platform admins can read it]';
+// The log names the app's secrets and holds build and container output, so it,
+// and the failure text taken from it, is the owner's and platform admins' to read.
+export const DEPLOY_LOG_HIDDEN = 'Only the app owner and platform admins can read why a deploy failed.';
 
-export function withoutContainerOutput(text) {
-  const src = String(text || '').split('\n');
-  const out = [];
-  let inside = false;
-  for (const [i, line] of src.entries()) {
-    if (inside) {
-      if (OUTPUT_END_RE.test(line)) inside = false;
-      continue;
-    }
-    if (OUTPUT_START_RE.test(line)) {
-      out.push(CONTAINER_OUTPUT_HIDDEN);
-      inside = true;
-      continue;
-    }
-    out.push(line);
-    // The cap may have cut the block's start away: what follows is still inside it.
-    if (OMITTED_RE.test(line)) {
-      const next = src.slice(i + 1).find((l) => OUTPUT_START_RE.test(l) || OUTPUT_END_RE.test(l));
-      if (next && OUTPUT_END_RE.test(next)) { out.push(CONTAINER_OUTPUT_HIDDEN); inside = true; }
-    }
-  }
-  return out.join('\n');
-}
-
-/** The deploy log as `user` may read it. */
-export function deployLogFor(user, app, text) {
-  return isAppOwnerOrPlatformAdmin(user, app) ? (text || '') : withoutContainerOutput(text);
+/** A deployments row without what only the owner and platform admins may read. */
+export function deploymentFor(user, app, row) {
+  if (isAppOwnerOrPlatformAdmin(user, app)) return row;
+  const { log: _log, release_path: _path, ...rest } = row;
+  return { ...rest, ...('failure_reason' in rest && { failure_reason: rest.failure_reason ? DEPLOY_LOG_HIDDEN : null }) };
 }

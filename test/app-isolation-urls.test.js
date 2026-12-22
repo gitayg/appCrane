@@ -154,12 +154,14 @@ test('custom_domain_auth: readable on the app object, 0 by default', async () =>
   assert.equal(r.body.app.custom_domain_auth, 0);
 });
 
-test('custom_domain_auth: a member cannot turn it on; echoing the current value is not a change', async () => {
+test('custom_domain_auth: a member cannot turn it on nor edit the app; the owner echoing the current value is not a change', async () => {
   const refused = await req('PUT', '/api/apps/hub', member.key, { custom_domain_auth: true });
   assert.equal(refused.status, 403, refused.text);
   assert.equal(db.prepare('SELECT custom_domain_auth FROM apps WHERE id = ?').get(appId).custom_domain_auth, 0);
-  const echo = await req('PUT', '/api/apps/hub', member.key, { custom_domain_auth: 0, description: 'echo' });
+  assert.equal((await req('PUT', '/api/apps/hub', member.key, { custom_domain_auth: 0, description: 'echo' })).status, 403);
+  const echo = await req('PUT', '/api/apps/hub', owner.key, { custom_domain_auth: 0, description: 'echo' });
   assert.equal(echo.status, 200, echo.text);
+  assert.equal(echo.body.app.custom_domain_auth, 0);
 });
 
 test('custom_domain_auth: the owner turns it on and off; a non-boolean is refused', async () => {

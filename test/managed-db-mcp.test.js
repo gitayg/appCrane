@@ -16,11 +16,10 @@ import { join } from 'path';
 //   1. AUTHORIZATION. An MCP caller authenticates as an ordinary user. A tool
 //      that provisions against any slug is a privilege escalation dressed as
 //      convenience — and the subtler half is the TIER: /api/apps/:slug/database
-//      is gated by requireAppUser, where an assignment is authoritative for
-//      EVERY role including platform_admin (the v2.39.0 guardrail). A tool
-//      gated by isAppAdmin() instead would hand every unassigned AppCrane admin
-//      a capability the HTTP route refuses them, and the escalation would live
-//      in the two surfaces disagreeing rather than in either one alone.
+//      is gated by requireAppUser: the app's owner and platform admins only, and
+//      an unassigned platform admin is added to the app, audited, on the way in.
+//      A tool gated by isAppAdmin() instead would hand app admins a capability
+//      the HTTP route refuses them, and use the database with no membership row.
 //
 //   2. CREDENTIAL LEAKAGE, twice over. provision() resolves to the plaintext
 //      password AND a URL with it embedded, correctly, because that is the
@@ -81,8 +80,9 @@ const MEMBER          = mkUser({ assignTo: APP_ID });                       // a
 const OUTSIDER        = mkUser({ assignTo: OTHER_APP_ID });                 // assigned, but elsewhere
 const ADMIN           = mkUser({ role: 'user' });                           // ex global admin (tier retired, migration 105), unassigned
 const PLATFORM        = mkUser({ role: 'platform_admin' });                 // unassigned
-const ASSIGNED_ADMIN  = mkUser({ role: 'platform_admin', assignTo: APP_ID }); // admin who did the audited step
+const ASSIGNED_ADMIN  = mkUser({ role: 'platform_admin', assignTo: APP_ID }); // already assigned
 const ROLE_ONLY       = mkUser({ roleOn: APP_ID, appRole: 'owner' });       // an owner of record
+const APP_ADMIN       = mkUser({ roleOn: APP_ID, appRole: 'admin' });       // an app admin
 const NONE_ROW        = mkUser({ roleOn: APP_ID, appRole: 'none' });        // a stored 'none': no access
 const SCOPED_OUT      = mkUser({ assignTo: APP_ID, scope: JSON.stringify(['someone-elses-app']) });
 
@@ -196,8 +196,8 @@ test('both tools are advertised, and only the read one is marked readOnly', () =
 
 // ── Authorization: who may provision ────────────────────────────────────────
 
-test('an assigned app user can provision — the baseline every refusal below is measured against', async () => {
-  const out = jsonOf(await callTool(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' }));
+test('the app owner can provision — the baseline every refusal below is measured against', async () => {
+  const out = jsonOf(await callTool(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' }));
   assert.equal(out.app, 'bookstack');
   assert.equal(out.database.engine, 'mariadb');
   assert.equal(out.database.database, `crane_a${APP_ID}`);
@@ -209,6 +209,14 @@ test('an assigned app user can provision — the baseline every refusal below is
   assert.equal(provisioned[0][2], 'mariadb');
 });
 
+test('a member and an app admin can neither provision nor list', async () => {
+  for (const user of [MEMBER, APP_ADMIN]) {
+    assert.match(await refusal(user, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' }), /Forbidden: .*open only to the app owner and platform admins/);
+    assert.match(await refusal(user, 'appcrane_list_databases', { slug: 'bookstack' }), /Forbidden: .*open only to the app owner and platform admins/);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('a user with no relationship to the app cannot provision against it', async () => {
   const msg = await refusal(OUTSIDER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
   assert.match(msg, /Forbidden/);
@@ -218,26 +226,29 @@ test('a user with no relationship to the app cannot provision against it', async
   assert.equal(db.prepare('SELECT COUNT(*) c FROM managed_databases').get().c, 0);
 });
 
-test('an UNASSIGNED platform_admin cannot provision, and is told how to proceed', async () => {
-  // The v2.39.0 guardrail, applied to a new resource. A platform admin gets past
-  // getAppForUser (they can see every app) and must still be refused here — this
-  // is the case where the MCP surface would silently become looser than the
-  // HTTP one. (There used to be a second, global 'admin' tier here too; it was
-  // retired in migration 105 and its holders became plain users — refused below.)
+test('an UNASSIGNED platform_admin is added to the app, audited, and can provision', async () => {
+  // A platform admin gets past getAppForUser (they can see every app); reaching
+  // the app's database must leave a membership and an audit row, as over HTTP.
+  // (The global 'admin' tier was retired in migration 105; its holders became
+  // plain users — refused below.)
   assert.match(await refusal(ADMIN, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' }),
     /Forbidden|not found|access/i, 'an ex global admin was not refused');
-  for (const [label, user] of [['platform_admin', PLATFORM]]) {
-    const msg = await refusal(user, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' });
-    assert.match(msg, /Forbidden/, `${label} was not refused`);
-    assert.match(msg, /Assign yourself to 'bookstack'/, `${label} got no actionable message`);
-    assert.match(msg, /appcrane_grant_app_access/);
-  }
   assert.deepEqual(calls.filter((c) => c[0] === 'provision'), []);
 
-  // Paired baseline: the same role, once assigned, is allowed. Without this the
-  // two assertions above would also pass if the tool refused everybody.
+  const roleOf = (user) => db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(APP_ID, user.id)?.app_role;
+  const joins = (user) => db.prepare("SELECT detail FROM audit_log WHERE app_id = ? AND user_id = ? AND action = 'app-set-role'").all(APP_ID, user.id);
+  assert.equal(roleOf(ADMIN), undefined, 'a refused user was added');
+  assert.equal(roleOf(PLATFORM), undefined);
+  const added = jsonOf(await callTool(PLATFORM, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' }));
+  assert.equal(added.database.engine, 'postgres');
+  assert.equal(roleOf(PLATFORM), 'user');
+  assert.equal(joins(PLATFORM).length, 1);
+  assert.match(joins(PLATFORM)[0].detail, /platform-admin-auto/);
+
+  // One who is already assigned is allowed too, with nothing added.
   const out = jsonOf(await callTool(ASSIGNED_ADMIN, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' }));
   assert.equal(out.database.engine, 'postgres');
+  assert.equal(joins(ASSIGNED_ADMIN).length, 0);
 });
 
 test('an owner of record passes both tiers, and a stored none passes neither', async () => {
@@ -257,12 +268,11 @@ test('an owner of record passes both tiers, and a stored none passes neither', a
 
 test('a read-only MCP key may list but may not provision', async () => {
   const readOnlyKey = { read_only: 1 };
-  const msg = await refusal(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' }, readOnlyKey);
+  const msg = await refusal(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' }, readOnlyKey);
   assert.match(msg, /read-only/);
   assert.deepEqual(calls.filter((c) => c[0] === 'provision'), []);
 
-  // Paired baseline. MEMBER is an owner of nothing, so drive the read with a
-  // user the personal-key path accepts.
+  // Paired baseline: the same user and key can read.
   const out = jsonOf(await callTool(ROLE_ONLY, 'appcrane_list_databases', { slug: 'bookstack' }, { read_only: 1 }));
   assert.equal(out.count, 0);
 });
@@ -274,7 +284,7 @@ test('an mcp_app_scope ceiling refuses provisioning outside it', async () => {
 });
 
 test('an unknown engine is refused before anything is created', async () => {
-  const msg = await refusal(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'sqlserver' });
+  const msg = await refusal(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'sqlserver' });
   assert.match(msg, /engine must be one of: postgres, mariadb/);
   assert.deepEqual(calls.filter((c) => c[0] === 'provision'), []);
 });
@@ -287,7 +297,7 @@ test('provisioning an app that does not exist does not disclose more than "not f
 // ── The credential never reaches the transcript ─────────────────────────────
 
 test('the provision result carries no password, no URL, and no host', async () => {
-  const result = await callTool(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
+  const result = await callTool(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
   const text = textOf(result);
 
   // Asserted on the serialized bytes, because that is what an MCP client, a
@@ -306,15 +316,15 @@ test('the provision result carries no password, no URL, and no host', async () =
 });
 
 test('the list result carries no password even when the row holds one', async () => {
-  await callTool(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
-  const text = textOf(await callTool(MEMBER, 'appcrane_list_databases', { slug: 'bookstack' }));
+  await callTool(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
+  const text = textOf(await callTool(ROLE_ONLY, 'appcrane_list_databases', { slug: 'bookstack' }));
   assert.ok(!text.includes(PASSWORD), `the password appeared in the list result:\n${text}`);
   assert.ok(!text.includes('password_enc'));
 });
 
 test('an engine failure is reported without echoing the engine message', async () => {
   engineMode = 'throws-raw';
-  const msg = await refusal(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' });
+  const msg = await refusal(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'postgres' });
 
   // The double throws the real shape: command output containing CREATE ROLE …
   // LOGIN PASSWORD '<pw>'. None of it may be relayed.
@@ -325,7 +335,7 @@ test('an engine failure is reported without echoing the engine message', async (
 });
 
 test('the audit trail records the call without recording a credential', async () => {
-  await callTool(MEMBER, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
+  await callTool(ROLE_ONLY, 'appcrane_provision_database', { slug: 'bookstack', engine: 'mariadb' });
   const row = db.prepare(
     "SELECT * FROM audit_log WHERE action = 'mcp.appcrane_provision_database' ORDER BY id DESC LIMIT 1"
   ).get();
@@ -345,7 +355,7 @@ test('listing reads real rows through the real module and returns no secret colu
     'INSERT INTO managed_databases (app_id,tenant,engine,db_name,db_user,password_enc) VALUES (?,?,?,?,?,?)'
   ).run(APP_ID, '', 'mariadb', 'crane_areal', 'crane_areal_u', encrypt(PASSWORD));
 
-  const result = await callTool(MEMBER, 'appcrane_list_databases', { slug: 'bookstack' });
+  const result = await callTool(ROLE_ONLY, 'appcrane_list_databases', { slug: 'bookstack' });
   const text = textOf(result);
   const out = jsonOf(result);
 

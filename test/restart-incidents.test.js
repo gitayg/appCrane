@@ -396,7 +396,7 @@ grant(routeApp, owner, 'owner'); grant(routeApp, appAdmin, 'admin'); grant(route
 await health(routeApp, 'sandbox', Date.now() - 60_000, [507 * MiB, 512 * MiB]);
 await ri.recordIncident({ appId: routeApp.id, env: 'production', trigger: 'crash', action: 'observed', capture: { log_tail: ['prod line'] }, detail: { exit_code: 1 } });
 
-test('GET incidents: owner and platform admin get the log tail; app admin and member get summaries only; outsider 403; anonymous 401; unknown 404', async () => {
+test('GET incidents: owner and platform admin get the log tail; app admin, member and outsider 403; anonymous 401; unknown 404', async () => {
   for (const u of [owner, admin]) {
     const r = await call(u, `/api/apps/${routeApp.slug}/incidents?env=sandbox`);
     assert.equal(r.status, 200, u.name);
@@ -410,33 +410,37 @@ test('GET incidents: owner and platform admin get the log tail; app admin and me
   }
   for (const u of [appAdmin, member]) {
     const r = await call(u, `/api/apps/${routeApp.slug}/incidents`);
-    assert.equal(r.status, 200, u.name);
-    assert.equal(r.body.log_tail_visible, false);
-    assert.equal(r.body.incidents.length, 2);
-    for (const i of r.body.incidents) assert.equal('log_tail' in i, false, `${u.name} must not see container output`);
-    assert.equal(r.body.incidents.find(i => i.env === 'sandbox').memory.current, 507 * MiB, 'the figures are not secret');
+    assert.equal(r.status, 403, u.name);
+    assert.equal(r.body.error.code, 'OWNER_ONLY');
+    assert.equal(r.body.incidents, undefined);
   }
+  const bare = ri.listIncidents({ appId: routeApp.id });
+  assert.equal(bare.length, 2);
+  for (const i of bare) assert.equal('log_tail' in i, false, 'container output is included only when asked for');
+  assert.equal(bare.find(i => i.env === 'sandbox').memory.current, 507 * MiB);
   assert.equal((await call(outsider, `/api/apps/${routeApp.slug}/incidents`)).status, 403);
   assert.equal((await call(null, `/api/apps/${routeApp.slug}/incidents`)).status, 401);
   assert.equal((await call(owner, '/api/apps/rs-nope/incidents')).status, 404);
   assert.equal((await call(owner, `/api/apps/${routeApp.slug}/incidents?env=b-production`)).status, 400);
 });
 
-test('GET health/:env carries last_incident and unstable', async () => {
-  const r = await call(member, `/api/apps/${routeApp.slug}/health/sandbox`);
+test('GET health/:env carries last_incident and unstable; a member is refused', async () => {
+  assert.equal((await call(member, `/api/apps/${routeApp.slug}/health/sandbox`)).status, 403);
+  const r = await call(owner, `/api/apps/${routeApp.slug}/health/sandbox`);
   assert.equal(r.status, 200);
   assert.equal(r.body.unstable, false);
   assert.equal(r.body.last_incident.summary, 'memory 99% of 512 MB (health check failed 3 times: ECONNREFUSED)');
   assert.equal(r.body.last_incident.trigger, 'health');
   assert.ok(r.body.last_incident.created_at);
-  const p = await call(member, `/api/apps/${routeApp.slug}/health/production`);
+  const p = await call(owner, `/api/apps/${routeApp.slug}/health/production`);
   assert.equal(p.body.last_incident.trigger, 'crash');
   assert.equal(existsSync(ROOT), true);
 });
 
-test('MCP appcrane_get_health carries last_incident and unstable', async () => {
+test('MCP appcrane_get_health carries last_incident and unstable; a member is refused', async () => {
   const { callTool } = await import('../server/services/mcpTools.js');
-  const r = await callTool(member, 'appcrane_get_health', { slug: routeApp.slug, env: 'sandbox' });
+  await assert.rejects(callTool(member, 'appcrane_get_health', { slug: routeApp.slug, env: 'sandbox' }), /open only to the app owner and platform admins/);
+  const r = await callTool(owner, 'appcrane_get_health', { slug: routeApp.slug, env: 'sandbox' });
   const out = JSON.parse(r.content[0].text);
   assert.equal(out.unstable, false);
   assert.equal(out.last_incident.summary, 'memory 99% of 512 MB (health check failed 3 times: ECONNREFUSED)');

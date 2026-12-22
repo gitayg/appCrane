@@ -1190,10 +1190,8 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
   function clearFilters() { setFilter({ vis: '', name: '', tag: '', code: '', ramMin: '', cpuMin: '' }) }
 
   const filtered = apps.filter(a => {
-    // v2.21.5: Manage is scoped to apps you actually own/admin. Global admins
-    // (admin / platform_admin) still see every app; owners/app-admins see only
-    // theirs, not the whole catalogue.
-    if (!adminLike && a.app_role !== 'owner' && a.app_role !== 'admin') return false
+    // Manage is the app owner's and platform admins' alone.
+    if (!adminLike && a.app_role !== 'owner') return false
     if (filter.vis  && visOf(a) !== filter.vis) return false
     if (filter.tag  && (a.category || '') !== filter.tag) return false
     if (filter.code && (a.code_source || 'none') !== filter.code) return false
@@ -1335,10 +1333,10 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
     </div>
   )
 
-  // v2.13.0: launcher dissolved into the main sidebar nav. Non-admins have no
-  // manage table — their apps live in the nav and open at /launch — so send
-  // them there. Admins fall through to the manage table below.
-  if (me !== null && !adminLike && !mayCreateApp) {
+  // Manage is for app owners, platform admins and people who may add an app.
+  // Everyone else's apps live in the nav and open at /launch, so send them there.
+  const ownsApp = apps.some(a => a.app_role === 'owner')
+  if (me !== null && !adminLike && !mayCreateApp && loaded && !ownsApp) {
     return <Navigate to="/launch" replace />
   }
 

@@ -203,7 +203,7 @@ test('the last visitor is captured per env on the forward_auth path and persiste
     'a sandbox visit was recorded for production');
 });
 
-test('GET /api/apps/:slug/sleep: last visit for members, last visitor for owners only, never when aggregates_only', async () => {
+test('GET /api/apps/:slug/sleep: last visit and visitor for the owner, a member is refused, no visitor when aggregates_only', async () => {
   const path = `/api/apps/${visited.slug}/sleep`;
   const o = await call(owner, 'GET', path);
   assert.equal(o.status, 200, JSON.stringify(o.body));
@@ -215,11 +215,15 @@ test('GET /api/apps/:slug/sleep: last visit for members, last visitor for owners
   assert.equal(o.body.envs.production.last_visit_at, null);
 
   const m = await call(member, 'GET', path);
-  assert.equal(m.status, 200);
-  assert.equal(m.body.envs.sandbox.last_visit_at, sb.last_visit_at);
-  assert.equal(m.body.envs.sandbox.last_visitor, null, 'a member saw who visited');
-  assert.equal(m.body.envs.sandbox.last_visitor_hidden, 'role');
+  assert.equal(m.status, 403);
+  assert.equal(m.body.error.code, 'OWNER_ONLY');
+  assert.equal(m.body.envs, undefined);
   assert.ok(!JSON.stringify(m.body).includes(owner.email), 'an e-mail reached a member');
+  const { lastVisitOf } = await import('../server/services/lastVisit.js');
+  const hidden = lastVisitOf(db, visited, 'sandbox', { showVisitor: false });
+  assert.equal(hidden.last_visit_at, sb.last_visit_at);
+  assert.equal(hidden.last_visitor, null);
+  assert.equal(hidden.last_visitor_hidden, 'role');
 
   const { setAggregatesOnly } = await import('../server/services/usageAnalytics.js');
   setAggregatesOnly(db, visited.id, true, owner.id);
@@ -252,7 +256,8 @@ test('a stopped env shows the note on the sleep card and in the app list', async
   const r = await wake.sleepEnv(visited, 'production', 'inactive', { inactive_days: 7 });
   assert.equal(r.ok, true);
   const expected = `Stopped after 7 days without visitors on ${r.slept_at.slice(0, 10)}. It starts again on the next visit.`;
-  const s = await call(member, 'GET', `/api/apps/${visited.slug}/sleep`);
+  assert.equal((await call(member, 'GET', `/api/apps/${visited.slug}/sleep`)).status, 403);
+  const s = await call(owner, 'GET', `/api/apps/${visited.slug}/sleep`);
   assert.equal(s.body.envs.production.note, expected);
   assert.equal(s.body.envs.sandbox.note, null);
   const list = await call(owner, 'GET', '/api/apps');
@@ -261,7 +266,7 @@ test('a stopped env shows the note on the sleep card and in the app list', async
   assert.equal(row.production.health.note, expected);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM email_queue WHERE app_id = ?").get(visited.id).n, 0, 'idle reclaim sent an e-mail');
   await wake.wakeEnv(visited, 'production', { reason: 'request' });
-  const after = await call(member, 'GET', `/api/apps/${visited.slug}/sleep`);
+  const after = await call(owner, 'GET', `/api/apps/${visited.slug}/sleep`);
   assert.equal(after.body.envs.production.note, null, 'the note outlived the wake');
 });
 

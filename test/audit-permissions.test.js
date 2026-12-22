@@ -181,7 +181,7 @@ test('an app owner reads runtime logs', async () => {
 test('a plain assigned user is refused runtime logs', async () => {
   const r = await get(plainUser, logsPath(APP_A));
   assert.equal(r.status, 403, JSON.stringify(r.body));
-  assert.equal(r.body.error.code, 'FORBIDDEN');
+  assert.equal(r.body.error.code, 'OWNER_ONLY');
   assert.doesNotMatch(JSON.stringify(r.body), /SECRET-abc|someone@example\.com/,
     'the refusal must not carry the log content it is refusing');
 });
@@ -189,8 +189,9 @@ test('a plain assigned user is refused runtime logs', async () => {
 test('a per-app admin is refused runtime logs — the split that was asked for', async () => {
   const r = await get(appAdmin, logsPath(APP_A));
   assert.equal(r.status, 403, JSON.stringify(r.body));
-  assert.match(r.body.error.message, /runtime logs/i,
-    'the message has to name what was refused; "Forbidden" sends the reader to the wrong setting');
+  assert.equal(r.body.error.code, 'OWNER_ONLY');
+  assert.match(r.body.error.message, /open only to the app owner and platform admins/,
+    'the message has to say who may; "Forbidden" sends the reader to the wrong setting');
 });
 
 test('a platform admin reads runtime logs', async () => {
@@ -270,10 +271,12 @@ test('a NULL app_id entry never reaches a non-admin', async () => {
   }
 });
 
-test('a per-app admin is scoped the same way — they hold app.audit.view on app A only', async () => {
+test('a per-app admin is scoped the same way — app A only, and secret names in the detail are hidden', async () => {
   const r = await get(appAdmin, '/api/audit');
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body.entries.map(e => e.detail).sort(), ['app A deploy', 'app A env']);
+  assert.deepEqual(r.body.entries.map(e => [e.action, e.detail]).sort(),
+    [['deploy-production', 'app A deploy'], ['env-write', '[secret name hidden]']]);
+  assert.equal(r.body.total, 2);
 });
 
 test('a plain user holds app.audit.view nowhere, so /api/audit is empty rather than forbidden', async () => {

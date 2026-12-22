@@ -245,10 +245,11 @@ test('plan floor runsc: no override can set runc, an older runc override is outr
   assert.equal(code(r), 'PLAN_RUNTIME_FLOOR');
 });
 
-test('health shows desired and applied runtime, with drift when the container predates the policy', async () => {
+test('health (owner only) shows desired and applied runtime, with drift when the container predates the policy', async () => {
   setHost(WITH_RUNSC);
   await call('PUT', '/api/apps/rt-app/runtime', { runtime: 'runsc' }, OWNER);
-  const h = await call('GET', '/api/apps/rt-app/health/production', null, MEMBER);
+  assert.equal((await call('GET', '/api/apps/rt-app/health/production', null, MEMBER)).status, 403, 'a member read the health check');
+  const h = await call('GET', '/api/apps/rt-app/health/production', null, OWNER);
   assert.equal(h.status, 200);
   assert.equal(h.body.runtime.desired, 'runsc');
   assert.equal(h.body.runtime.applied, 'runc');
@@ -256,7 +257,7 @@ test('health shows desired and applied runtime, with drift when the container pr
   assert.match(h.body.runtime.notice, /recreated/);
   applied = 'runsc';
   setHost(WITH_RUNSC);
-  const h2 = await call('GET', '/api/apps/rt-app/health/production', null, MEMBER);
+  const h2 = await call('GET', '/api/apps/rt-app/health/production', null, OWNER);
   assert.equal(h2.body.runtime.drift, false);
 });
 
@@ -343,7 +344,7 @@ test('runsc required explicitly on a host without runsc is refused, never run on
 });
 
 test('health on a host without runsc: a built-in-default app reports runc with the host-hardening notice, not drift', async () => {
-  const h = await call('GET', '/api/apps/rt-app/health/production', null, MEMBER);
+  const h = await call('GET', '/api/apps/rt-app/health/production', null, OWNER);
   assert.equal(h.status, 200);
   assert.equal(h.body.runtime.desired, 'runc');
   assert.equal(h.body.runtime.fallback_runc, true);

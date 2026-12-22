@@ -114,13 +114,13 @@ test('PUT: an app admin and a plain member are refused on a Crane-hosted app', a
   assert.equal(row('ghurl-appadmin').github_url, null);
 });
 
-test('PUT: an app admin whose role grants code.modify_repo_settings is still refused by the managed gate', async () => {
+test('PUT: an app admin whose role grants code.modify_repo_settings is still refused: app settings are the owner\'s', async () => {
   makeApp('ghurl-appadmin-rbac');
   db.prepare("INSERT INTO role_permissions (permission, role, granted) VALUES ('code.modify_repo_settings', 'admin', 1) ON CONFLICT(permission, role) DO UPDATE SET granted = 1").run();
   try {
     const a = await req(appAdmin, 'PUT', '/api/apps/ghurl-appadmin-rbac', { github_url: OWN });
     assert.equal(a.status, 403, JSON.stringify(a.body));
-    assert.match(a.body.error.message, MANAGED_REFUSAL);
+    assert.equal(a.body.error.code, 'OWNER_ONLY');
     assert.equal(row('ghurl-appadmin-rbac').github_url, null);
   } finally {
     db.prepare("DELETE FROM role_permissions WHERE permission = 'code.modify_repo_settings' AND role = 'admin'").run();

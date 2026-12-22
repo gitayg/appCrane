@@ -254,12 +254,12 @@ test('retention removes old app events under a signed window; the verifier count
   assert.equal(r.pruned, 1);
 });
 
-test('read: owner and app admins see only their app; a member and an outsider are refused; platform admins see every app', async () => {
+test('read: an owner sees only their app; an app admin, a member and an outsider are refused; platform admins see every app', async () => {
   const o = await get('/api/apps/aa-alpha/audit-events?limit=200', owner);
   assert.equal(o.status, 200);
   assert.ok(o.body.events.length > 0);
   assert.ok(o.body.events.every(e => e.app.slug === 'aa-alpha' && e.source === 'app'));
-  assert.equal((await get('/api/apps/aa-alpha/audit-events', appAdmin)).status, 200);
+  assert.equal((await get('/api/apps/aa-alpha/audit-events', appAdmin)).status, 403);
   assert.equal((await get('/api/apps/aa-alpha/audit-events', member)).status, 403);
   assert.equal((await get('/api/apps/aa-alpha/audit-events', outsider)).status, 403);
   assert.equal((await get('/api/apps/aa-alpha/audit-events/export?format=csv', member)).status, 403);
@@ -303,14 +303,15 @@ test('filters (action, prefix, actor, target, time) and CSV/JSON export', async 
   assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'app-audit-events-export' AND app_id = ?").get(ALPHA), 'exports are audited');
 });
 
-test('event types: owner and app admins register them, a member cannot', async () => {
+test('event types: the owner registers them, an app admin and a member cannot', async () => {
   const add = (u, action) => fetch(`${BASE}/api/apps/aa-alpha/audit-events/types`, {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': u.key }, body: JSON.stringify({ action }),
   });
   assert.equal((await add(member, 'x.y')).status, 403);
   assert.equal((await add(outsider, 'x.y')).status, 403);
-  assert.equal((await add(appAdmin, 'Bad Action')).status, 400);
-  assert.equal((await add(appAdmin, 'order.created')).status, 201);
+  assert.equal((await add(appAdmin, 'order.created')).status, 403);
+  assert.equal((await add(owner, 'Bad Action')).status, 400);
+  assert.equal((await add(owner, 'order.created')).status, 201);
   assert.equal((await add(owner, 'order.created')).status, 409);
   assert.equal((await write({ action: 'order.created' }, asApp(alphaToken))).status, 201);
   const cfg = await get('/api/apps/aa-alpha/audit-events/config', owner);

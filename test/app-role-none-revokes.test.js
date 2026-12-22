@@ -43,7 +43,7 @@ const APP = db.prepare(
 db.prepare('INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,?)').run(APP, OWNER, 'owner');
 
 const { roleForUserOnApp } = await import('../server/services/permissions.js');
-const { requireAppUser, requireAppAccess } = await import('../server/middleware/auth.js');
+const { requireAppUser, requireAppAccess, requireAppMember } = await import('../server/middleware/auth.js');
 
 /** Run a middleware and report 'allowed' or its error code. */
 function gate(mw, userId, role) {
@@ -68,8 +68,14 @@ function setRole(app_role) {
 
 test('baseline: a real member is allowed, so the assertions below can fail', () => {
   setRole('user');
+  assert.equal(gate(requireAppMember, TARGET, 'user'), 'allowed');
+  // Past membership, app data and settings are the owner's: a different refusal than FORBIDDEN.
+  assert.equal(gate(requireAppUser, TARGET, 'user'), 'OWNER_ONLY');
+  assert.equal(gate(requireAppAccess, TARGET, 'user'), 'OWNER_ONLY');
+  setRole('owner');
   assert.equal(gate(requireAppUser, TARGET, 'user'), 'allowed');
   assert.equal(gate(requireAppAccess, TARGET, 'user'), 'allowed');
+  setRole('user');
   assert.equal(roleForUserOnApp({ id: TARGET, role: 'user' }, { id: APP }), 'user');
 });
 
@@ -83,6 +89,7 @@ test("'none' leaves no row in either table", () => {
 
 test("every gate agrees after 'none' — the disagreement WAS the bug", () => {
   setRole('none');
+  assert.equal(gate(requireAppMember, TARGET, 'user'), 'FORBIDDEN');
   // requireAppUser guards ?reveal=true (decrypted production env vars) and
   // backup/restore/copy-data. It is the one that used to say 'allowed'.
   assert.equal(gate(requireAppUser, TARGET, 'user'), 'FORBIDDEN');
@@ -98,6 +105,7 @@ test("a stored 'none' row is never a grant, even if some writer leaves one", () 
               ON CONFLICT(app_id,user_id) DO UPDATE SET app_role = 'none'`).run(APP, TARGET);
   const m = db.prepare('SELECT COUNT(*) c FROM app_users WHERE app_id=? AND user_id=?').get(APP, TARGET).c;
   assert.equal(m, 0, "app_users view surfaces a 'none' row as membership");
+  assert.equal(gate(requireAppMember, TARGET, 'user'), 'FORBIDDEN');
   assert.equal(gate(requireAppUser, TARGET, 'user'), 'FORBIDDEN');
   assert.equal(gate(requireAppAccess, TARGET, 'user'), 'FORBIDDEN');
   assert.notEqual(roleForUserOnApp({ id: TARGET, role: 'user' }, { id: APP }), 'user');
@@ -107,8 +115,10 @@ test("a stored 'none' row is never a grant, even if some writer leaves one", () 
 test("re-adding after 'none' works — removal is not a tombstone", () => {
   setRole('none');
   setRole('admin');
-  assert.equal(gate(requireAppUser, TARGET, 'user'), 'allowed');
+  assert.equal(gate(requireAppMember, TARGET, 'user'), 'allowed');
   assert.equal(roleForUserOnApp({ id: TARGET, role: 'user' }, { id: APP }), 'admin');
+  setRole('owner');
+  assert.equal(gate(requireAppUser, TARGET, 'user'), 'allowed');
 });
 
 test("the route deletes on 'none' rather than writing a row", () => {

@@ -1,17 +1,18 @@
 import { Router } from 'express';
-import { requireAuth, requireAppAccess } from '../middleware/auth.js';
+import { requireAuth, requireAppMember } from '../middleware/auth.js';
 import { logAudit } from '../middleware/audit.js';
 import { clientIp } from '../utils/clientIp.js';
 import { assertSlug, localRepoExists } from '../services/localGit.js';
 import { GIT_HTTP_LIMITS, plain, serveReceivePack, serveUploadPack } from '../services/gitHttp.js';
 import { isAdmin } from '../utils/roles.js';
-import { roleForUserOnApp } from '../services/permissions.js';
+import { isAppOwnerOrPlatformAdmin, roleForUserOnApp } from '../services/permissions.js';
 import { viewAsRefusalMessage } from '../services/viewAs.js';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 
 // git clone/fetch/push over HTTPS for Crane-hosted apps (managed + repo_backend
-// 'local'). Clone and fetch need app access; push needs the bar every other
+// 'local'). Clone and fetch read the code, so they are the app owner's and
+// platform admins' alone; push needs the bar every other
 // commit path holds (mcpTools.isAppAdmin, coder.js requireAppAdmin): platform
 // admin, or admin/owner on this app. What a push may change (fast-forward
 // only, no deletions, no tag moves) is enforced in services/gitHttp.js.
@@ -78,7 +79,7 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
     try { slug = m ? assertSlug(m[1]) : null; } catch (_) { slug = null; }
     if (!slug) return notFound(res);
     req.params.slug = slug;
-    requireAppAccess(req, res, (err) => {
+    requireAppMember(req, res, (err) => {
       const app = req.appRow;
       if (err) return notFound(res);
       if (app.source_type !== 'managed' || app.repo_backend !== 'local' || !localRepoExists(slug)) return notFound(res);
@@ -96,7 +97,18 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
     } catch (_) { /* auditing must never break a push */ }
   }
 
-  // A member who can clone but not push gets 403 (they can see the repo); a
+  // Reading the code: the app owner and platform admins. A member gets 403, not
+  // the 404 outsiders get: they already know the app exists.
+  function authorizeRead(req, res, next) {
+    const { slug, app } = req.gitRepo;
+    if (isAppOwnerOrPlatformAdmin(req.user, app)) return next();
+    try {
+      logAudit(req.user.id, app.id, 'git-fetch-refused', { slug, transport: 'smart-http', ip: clientIp(req) });
+    } catch (_) { /* auditing must never break the refusal */ }
+    return plain(res, 403, `Forbidden: only the app owner and platform admins can read the code of '${slug}'`);
+  }
+
+  // A member who may not push gets 403; a
   // credential viewing as another role changes nothing, as on /api.
   function authorizePush(req, res, next) {
     const { slug, app } = req.gitRepo;
@@ -118,7 +130,7 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
     }
     next();
   }, authenticate, authorizeRepo, (req, res, next) => {
-    if (req.query.service !== 'git-receive-pack') return next();
+    if (req.query.service !== 'git-receive-pack') return authorizeRead(req, res, next);
     authorizePush(req, res, () => {
       serveReceivePack(req, res, { slug: req.gitRepo.slug, userId: req.user.id, advertise: true, limits });
     });
@@ -130,7 +142,7 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
     serveUploadPack(req, res, { slug, userId: req.user.id, advertise: true, limits });
   });
 
-  router.post('/:repo/git-upload-pack', authenticate, authorizeRepo, (req, res) => {
+  router.post('/:repo/git-upload-pack', authenticate, authorizeRepo, authorizeRead, (req, res) => {
     if (req.headers['content-type'] !== 'application/x-git-upload-pack-request') {
       return plain(res, 415, 'Expected Content-Type application/x-git-upload-pack-request');
     }

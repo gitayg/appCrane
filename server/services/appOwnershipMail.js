@@ -34,13 +34,15 @@ export function renderOrphaned({ app, user, reason, cause, recipientRole }) {
   const why = REASON_TEXT[reason] || REASON_TEXT['no-owner'];
   const next = recipientRole === 'platform_admin'
     ? 'Nominate a new owner, or assign one directly, from the app page.'
-    : 'As an app admin you can nominate a new owner from the app page; a platform admin can also assign one.';
+    : 'Ask a platform admin to assign a new owner: until then nobody but them can open its Manage page.';
   return build({
     subject: `[AppCrane] ${appName} has no owner`,
     greeting: hi(user),
     intro: `${appName} has no active owner: ${why}.`,
     lines: [`Detected by: ${cause}`, 'The app keeps running. Every app needs a named owner who is responsible for it and for who has access.', next],
-    cta: { label: `Open ${appName}`, url: appManageUrl(app.slug) },
+    cta: recipientRole === 'platform_admin'
+      ? { label: `Open ${appName}`, url: appManageUrl(app.slug) }
+      : { label: `Open ${appName}`, url: `${dashboardBaseUrl()}/launch/${encodeURIComponent(app.slug)}` },
     footer: 'You get this because you are a platform admin or an admin of this app on AppCrane.',
   });
 }

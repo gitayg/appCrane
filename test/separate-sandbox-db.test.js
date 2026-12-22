@@ -142,24 +142,26 @@ test('default off: sandbox and production get the same credentials, nothing prov
   prodBefore = parse(prod.url);
 });
 
-test('members and outsiders cannot turn it on; owner, app admin and platform admin can', async () => {
-  for (const who of [MEMBER, OUTSIDER]) {
+test('app admins, members and outsiders cannot turn it on; owner and platform admin can', async () => {
+  for (const who of [APP_ADMIN, MEMBER, OUTSIDER]) {
     const r = await putSetting(who, true);
     assert.ok([403, 404].includes(r.status), `${who.name} got ${r.status}`);
-    if (who === MEMBER) assert.equal(r.status, 403);
+    if (who !== OUTSIDER) assert.equal(r.status, 403);
   }
   assert.equal(getSeparateSandboxDb(db, appId), false, 'a refused request changed nothing');
   assert.equal((await putSetting(OWNER, 'yes')).status, 400, 'non-boolean refused');
 
-  for (const who of [APP_ADMIN, PLATFORM, OWNER]) {
+  for (const who of [PLATFORM, OWNER]) {
     const r = await putSetting(who, true);
     const body = await r.json();
     assert.equal(r.status, 200, `${who.name}: ${JSON.stringify(body)}`);
     assert.equal(body.app.separate_sandbox_db, true);
     assert.match(body.separate_sandbox_db_notice, /next sandbox deploy or restart/);
   }
-  assert.equal((await getDbCard(MEMBER)).can_change_separate_sandbox_db, false);
-  assert.equal((await getDbCard(APP_ADMIN)).can_change_separate_sandbox_db, true);
+  for (const who of [APP_ADMIN, MEMBER]) {
+    assert.equal((await fetch(`${base()}/database`, { headers: { 'x-api-key': who.key } })).status, 403, who.name);
+  }
+  assert.equal((await getDbCard(OWNER)).can_change_separate_sandbox_db, true);
 });
 
 test('on: production keeps its database and login; the sandbox deploy provisions its own', async () => {
@@ -197,7 +199,7 @@ test('restart re-injects the sandbox credentials, and provisions them if the set
 });
 
 test('GET database lists both, per env, and never a password', async () => {
-  const card = await getDbCard(MEMBER);
+  const card = await getDbCard(OWNER);
   assert.equal(card.separate_sandbox_db, true);
   assert.deepEqual(card.by_env, { production: [prodBefore.db], sandbox: [`crane_a${appId}_sandbox`] });
   assert.deepEqual(card.databases.map(d => d.env).sort(), ['production', 'sandbox']);

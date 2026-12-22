@@ -57,11 +57,20 @@ function resolveUser(req) {
   return null;
 }
 
+// A plan and its job output are written from the app's code and quote it, so
+// they are the app owner's and platform admins' alone.
+function assertMayReadPlan(user, slug) {
+  const app = getDb().prepare('SELECT * FROM apps WHERE slug = ?').get(slug);
+  const ok = app ? isAppOwnerOrPlatformAdmin({ id: user.userId, role: user.role }, app) : user.role === 'platform_admin';
+  if (!ok) throw new AppError("Only the app owner or a platform admin can read plans: they quote the app's code", 403, 'FORBIDDEN');
+}
+
 function getEnhancement(id, user) {
   const db = getDb();
   const enh = db.prepare('SELECT * FROM enhancement_requests WHERE id = ?').get(id);
   if (!enh) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
   if (enh.user_id !== user.userId && user.role !== 'platform_admin') throw new AppError('Access denied', 403, 'FORBIDDEN');
+  assertMayReadPlan(user, enh.app_slug);
   return enh;
 }
 
@@ -311,6 +320,8 @@ router.get('/job/:jobId', (req, res) => {
 
   if (!job) throw new AppError('Job not found', 404, 'NOT_FOUND');
   if (job.user_id !== user.userId && user.role !== 'platform_admin') throw new AppError('Access denied', 403, 'FORBIDDEN');
+
+  assertMayReadPlan(user, job.app_slug);
 
   let output = null;
   try { output = job.output_json ? JSON.parse(job.output_json) : null; } catch (_) {}

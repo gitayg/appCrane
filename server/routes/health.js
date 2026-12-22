@@ -48,13 +48,6 @@ router.put('/:slug/health/:env', requireAppUser, auditMiddleware('health-config'
     if (typeof endpoint !== 'string' || !endpoint.startsWith('/') || endpoint.includes('@') || endpoint.includes('..')) {
       throw new AppError('endpoint must start with / and contain no @ or .. characters', 400, 'VALIDATION');
     }
-    // The test and appcrane_get_health return this path's body, fetched past the
-    // proxy and its access rules: whoever picks the path can read any GET route
-    // of the app, a debug page or a served .env included.
-    const current = db.prepare('SELECT endpoint FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env)?.endpoint;
-    if (endpoint !== current && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
-      throw new AppError('Only the app owner or a platform admin can change the health endpoint', 403, 'FORBIDDEN');
-    }
     updates.push('endpoint = ?'); values.push(endpoint);
   }
   if (interval_sec !== undefined) { updates.push('interval_sec = ?'); values.push(interval_sec); }
@@ -167,7 +160,9 @@ router.get('/:slug/live-version/:env', requireAppAccess, async (req, res) => {
 
     if (response.ok) {
       const body = await response.json();
-      res.json({ version: body.version || null, status: body.status || null });
+      // Members get the version for the app's topbar; the rest is the health check's.
+      const version = typeof body.version === 'string' ? body.version.slice(0, 64) : null;
+      res.json({ version, ...(isAppOwnerOrPlatformAdmin(req.user, req.appRow) && { status: body.status || null }) });
     } else {
       res.json({ version: null, error: `HTTP ${response.status}` });
     }

@@ -108,7 +108,7 @@ const LOG = [
   '[10:00:03] DEPLOY FAILED: exit 1',
 ].join('\n');
 
-test('a failed deploy\'s container output is shown only to the owner and platform admins; the build log stays', async () => {
+test('a deploy\'s log is shown only to the owner and platform admins, build output included', async () => {
   for (const env of ENVS) {
     const id = db.prepare("INSERT INTO deployments (app_id, env, status, log) VALUES (?, ?, 'failed', ?)").run(APP, env, LOG).lastInsertRowid;
     const reads = async (who) => [
@@ -117,45 +117,50 @@ test('a failed deploy\'s container output is shown only to the owner and platfor
       unwrap(await callTool(who.row, 'appcrane_get_deploy_log', { deployment_id: Number(id) })).log,
       unwrap(await callTool(who.row, 'appcrane_get_deploy_log', { slug: SLUG, env })).log,
     ];
-    for (const who of REFUSED) for (const text of await reads(who)) {
-      assert.doesNotMatch(text, /canary/, `${who.name} read container output`);
-      for (const kept of [/npm run build ok/, /Container state: status=exited/, /DEPLOY FAILED/, /container output hidden/]) assert.match(text, kept);
+    for (const who of REFUSED) {
+      const direct = await call(who, 'GET', `${base}/deployments/${env}/${id}/log`);
+      assert.equal(direct.status, 403, who.name);
+      const list = await call(who, 'GET', `${base}/deployments/${env}`);
+      assert.equal(list.status, 200, who.name);
+      assert.equal(list.json.deployments[0].status, 'failed');
+      assert.equal('log' in list.json.deployments[0], false, `${who.name} got the log`);
+      for (const r of [direct, list]) assert.doesNotMatch(r.text, /canary|npm run build ok/, `${who.name} read the log`);
+      for (const args of [{ deployment_id: Number(id) }, { slug: SLUG, env }]) await assert.rejects(callTool(who.row, 'appcrane_get_deploy_log', args), /Forbidden/, who.name);
     }
     for (const who of ALLOWED) for (const text of await reads(who)) assert.match(text, /canary-boot[^]*canary-tail/);
   }
 });
 
-test('container output stays hidden when the log cap cut away the start of its block', async () => {
-  const { withoutContainerOutput, capDeployLog, MAX_DEPLOY_LOG_CHARS } = await import('../server/services/deployLog.js');
-  const filler = Array.from({ length: 40_000 }, (_, i) => `[10:00:01]   build line ${i} ${'x'.repeat(20)}`).join('\n');
-  const start = '[10:00:02] ── container stdout/stderr (last 200 lines) ──';
-  const end = '[10:00:02] ── end container output ──';
-  const out = Array.from({ length: 40_000 }, () => '[10:00:02]   canary-line-from-the-container').join('\n');
-  for (const text of [`${filler}\n${start}\n${out}\n${end}\nlast`, `${start}\n${out}\n${end}\nlast`, `${start}\n${out}`]) {
-    const capped = capDeployLog(text);
-    assert.ok(capped.length <= MAX_DEPLOY_LOG_CHARS && /omitted/.test(capped) && /canary/.test(capped));
-    assert.doesNotMatch(withoutContainerOutput(capped), /canary/);
+test('a deployment row for anyone else has no log at all, capped or not, and no failure text', async () => {
+  const { deploymentFor, capDeployLog, MAX_DEPLOY_LOG_CHARS, DEPLOY_LOG_HIDDEN } = await import('../server/services/deployLog.js');
+  const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(APP);
+  const capped = capDeployLog(`${LOG}\n${'[10:00:02]   canary-line-from-the-container\n'.repeat(40_000)}last`);
+  assert.ok(capped.length <= MAX_DEPLOY_LOG_CHARS && /omitted/.test(capped) && /canary/.test(capped));
+  for (const log of [capped, LOG, 'a\nb', null]) {
+    const row = { id: 1, status: 'failed', log, release_path: '/r/canary', failure_reason: 'canary-reason' };
+    for (const who of REFUSED) assert.deepEqual(deploymentFor(who.row, app, row), { id: 1, status: 'failed', failure_reason: DEPLOY_LOG_HIDDEN }, who.name);
+    for (const who of ALLOWED) assert.deepEqual(deploymentFor(who.row, app, row), row, who.name);
   }
-  assert.equal(withoutContainerOutput('a\nb'), 'a\nb');
-  assert.equal(withoutContainerOutput(null), '');
+  assert.equal(deploymentFor(MEMBER.row, app, { id: 2, status: 'live', log: 'x', failure_reason: null }).failure_reason, null);
 });
 
-test('cron output follows the same rule', async () => {
+test('cron jobs and their output follow the same rule', async () => {
   db.prepare("INSERT INTO app_cron_jobs (app_id, env, name, schedule, command, last_log) VALUES (?, 'sandbox', 'nightly', '0 0 * * *', 'true', 'canary-cron')").run(APP);
   const read = async (who) => JSON.stringify(unwrap(await callTool(who.row, 'appcrane_list_cron', { slug: SLUG })));
-  assert.doesNotMatch(await read(APPADMIN), /canary/);
-  assert.match(await read(APPADMIN), /nightly/);
-  for (const who of ALLOWED) assert.match(await read(who), /canary-cron/);
+  for (const who of REFUSED) await assert.rejects(read(who), /Forbidden/, who.name);
+  for (const who of ALLOWED) for (const seen of [/nightly/, /canary-cron/]) assert.match(await read(who), seen);
 });
 
-test('only the owner or a platform admin picks the health path, whose body the test returns', async () => {
+test('only the owner or a platform admin sets the health check, its path included, whose body the test returns', async () => {
   for (const env of ENVS) {
     db.prepare("INSERT INTO health_configs (app_id, env, endpoint) VALUES (?, ?, '/api/health')").run(APP, env);
     for (const who of REFUSED) {
       assert.equal((await call(who, 'PUT', `${base}/health/${env}`, { endpoint: '/.env' })).status, 403, who.name);
-      assert.equal((await call(who, 'PUT', `${base}/health/${env}`, { endpoint: '/api/health', interval_sec: 60 })).status, 200, 'the other settings stay open');
+      assert.equal((await call(who, 'PUT', `${base}/health/${env}`, { endpoint: '/api/health', interval_sec: 60 })).status, 403, 'the other settings are closed too');
     }
-    assert.equal(db.prepare('SELECT endpoint FROM health_configs WHERE app_id = ? AND env = ?').get(APP, env).endpoint, '/api/health');
+    const kept = db.prepare('SELECT endpoint, interval_sec FROM health_configs WHERE app_id = ? AND env = ?').get(APP, env);
+    assert.equal(kept.endpoint, '/api/health');
+    assert.notEqual(kept.interval_sec, 60);
     for (const who of ALLOWED) assert.equal((await call(who, 'PUT', `${base}/health/${env}`, { endpoint: `/up-${who.name}` })).status, 200);
   }
 });
@@ -189,7 +194,7 @@ test('the role matrix cannot hand production secret writes to an app admin or a 
   assert.deepEqual(granted(), ['owner', 'platform_admin']);
 });
 
-test('wiring: the deployer writes the markers the log filter looks for, and the Env vars tab is owner-only', () => {
+test('wiring: the deployer marks container output in the log, and the Manage page shows only a refusal to everyone but the owner and platform admins', () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
   const deployer = read('server/services/deployer.js');
   const starts = deployer.match(/appendLog\([`'][^`']*container stdout\/stderr[^`']*[`']\)/g);
@@ -197,6 +202,9 @@ test('wiring: the deployer writes the markers the log filter looks for, and the 
   for (const l of starts) assert.match(l, /[`']── container stdout\/stderr \(/);
   assert.equal(deployer.match(/appendLog\([`']── end container output ──[`']\)/g).length, 2);
   const page = read('studio-web/src/components/appManage/AppManagePage.tsx');
-  assert.match(page, /const OWNER_TABS: TabId\[\] = \['env'\]/);
-  assert.match(page, /\(isOwner \|\| isPlatformAdmin \|\| !OWNER_TABS\.includes\(t\.id\)\)/);
+  assert.match(page, /const isOwner = role === 'owner'\n/);
+  assert.match(page, /const canAdmin = isPlatformAdmin \|\| isOwner\n/);
+  const refusal = page.search(/if \(app && me && !canAdmin\) \{\s*return \([^]*?Only the owner of \{app\.name\} and platform admins can open its Manage page/);
+  assert.ok(refusal > 0, 'no refusal card');
+  assert.ok(refusal < page.indexOf('<ManageHeader') && refusal < page.indexOf('{TABS.map('), 'the page renders before the refusal');
 });
