@@ -63,7 +63,7 @@ iptables -P FORWARD DROP
 iptables -N DOCKER-USER
 iptables -A FORWARD -j DOCKER-USER
 iptables -A FORWARD -j ACCEPT
-for p in 5080 5081 31005; do ip netns exec app setsid socat TCP-LISTEN:$p,fork,reuseaddr SYSTEM:'echo ok' >/dev/null 2>&1 < /dev/null & done
+for p in 5080 5081 31005; do ip netns exec app setsid socat TCP-LISTEN:$p,fork,reuseaddr SYSTEM:'read l; echo ok' >/dev/null 2>&1 < /dev/null & done
 for p in 5082 5083; do ip netns exec app setsid socat UDP-RECVFROM:$p,fork SYSTEM:'echo ok' >/dev/null 2>&1 < /dev/null & done
 sleep 1
 echo READY
