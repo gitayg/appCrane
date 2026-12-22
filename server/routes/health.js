@@ -6,6 +6,7 @@ import { AppError } from '../utils/errors.js';
 import { fetchAppProbe } from '../services/appProbeFetch.js';
 import { getPortsForSlot } from '../services/portAllocator.js';
 import { appOrigin } from '../services/appOrigin.js';
+import { isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import { refreshAppChecks } from '../services/healthChecker.js';
 
 const router = Router();
@@ -46,6 +47,13 @@ router.put('/:slug/health/:env', requireAppUser, auditMiddleware('health-config'
   if (endpoint !== undefined) {
     if (typeof endpoint !== 'string' || !endpoint.startsWith('/') || endpoint.includes('@') || endpoint.includes('..')) {
       throw new AppError('endpoint must start with / and contain no @ or .. characters', 400, 'VALIDATION');
+    }
+    // The test and appcrane_get_health return this path's body, fetched past the
+    // proxy and its access rules: whoever picks the path can read any GET route
+    // of the app, a debug page or a served .env included.
+    const current = db.prepare('SELECT endpoint FROM health_configs WHERE app_id = ? AND env = ?').get(req.appRow.id, env)?.endpoint;
+    if (endpoint !== current && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
+      throw new AppError('Only the app owner or a platform admin can change the health endpoint', 403, 'FORBIDDEN');
     }
     updates.push('endpoint = ?'); values.push(endpoint);
   }

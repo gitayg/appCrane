@@ -165,39 +165,33 @@ const setVar = (appId, env, key, value) => db.prepare(
 ).run(appId, env, key, encrypt(value));
 
 const PADMIN_EMAIL = 'padmin@example.test';
-mkUser('Platform Admin', PADMIN_EMAIL, 'platform_admin', 'dhk_user_sn_padmin');
+const PADMIN = mkUser('Platform Admin', PADMIN_EMAIL, 'platform_admin', 'dhk_user_sn_padmin');
 
 // (1) reveal notice — an app WITH an owner.
 const OWNED_ID = mkApp('Owned App', 'sn-owned', 501);
 const OWNER_EMAIL = 'owner-a@example.test';
-const OWNER_A = mkUser('Owner A', OWNER_EMAIL, 'user', null);
-const MEMBER_EMAIL = 'member-a@example.test';
-const KEY_MEMBER_A = 'dhk_user_sn_member_a';
-const MEMBER_A = mkUser('Member A', MEMBER_EMAIL, 'user', KEY_MEMBER_A);
+const KEY_OWNER_A = 'dhk_user_sn_owner_a';
+const OWNER_A = mkUser('Owner A', OWNER_EMAIL, 'user', KEY_OWNER_A);
 assign(OWNED_ID, OWNER_A, 'owner');
-assign(OWNED_ID, MEMBER_A, 'user');
 const OWNED_KEYS = ['ALPHA_TOKEN', 'BETA_TOKEN', 'GAMMA_TOKEN', 'DELTA_TOKEN', 'EPSILON_TOKEN'];
 OWNED_KEYS.forEach((k, i) => setVar(OWNED_ID, 'sandbox', k, `owned-secret-${i}`));
 
 // (1b) reveal notice — an app with NO owner at all (admin fallback).
 const ORPHAN_ID = mkApp('Orphan App', 'sn-orphan', 502);
-const KEY_MEMBER_B = 'dhk_user_sn_member_b';
-const MEMBER_B = mkUser('Member B', 'member-b@example.test', 'user', KEY_MEMBER_B);
-assign(ORPHAN_ID, MEMBER_B, 'user');
+assign(ORPHAN_ID, PADMIN, 'user');
 setVar(ORPHAN_ID, 'sandbox', 'ORPHAN_TOKEN', 'orphan-secret');
 
 // (1c) reveal notice through the MCP door.
 const MCPMAIL_ID = mkApp('Mcp Mail App', 'sn-mcpmail', 599);
 const MCPMAIL_OWNER = mkUser('Mcp Owner', 'mcp-owner@example.test', 'user', null);
-const MCPMAIL_ADMIN = mkUser('Mcp App Admin', 'mcp-admin@example.test', 'user', null);
 assign(MCPMAIL_ID, MCPMAIL_OWNER, 'owner');
-assign(MCPMAIL_ID, MCPMAIL_ADMIN, 'admin');
+assign(MCPMAIL_ID, PADMIN, 'user');
 setVar(MCPMAIL_ID, 'sandbox', 'MCP_TOKEN', 'mcp-secret');
 
 // (2) throttle.
 const THROTTLE_ID = mkApp('Throttle App', 'sn-throttle', 503);
-const KEY_THROTTLE = 'dhk_user_sn_throttle';
-const THROTTLE_USER = mkUser('Throttle User', 'throttle@example.test', 'user', KEY_THROTTLE);
+const KEY_THROTTLE = 'dhk_user_sn_padmin';
+const THROTTLE_USER = PADMIN;
 const THROTTLE_OWNER = mkUser('Throttle Owner', 'throttle-owner@example.test', 'user', null);
 assign(THROTTLE_ID, THROTTLE_USER, 'user');
 assign(THROTTLE_ID, THROTTLE_OWNER, 'owner');
@@ -211,7 +205,7 @@ const CONTROL_ID = mkApp('Control App', 'sn-control', 505);
 const KEY_DOORS = 'dhk_user_sn_doors';
 const DOORS_USER = mkUser('Doors User', 'doors@example.test', 'user', KEY_DOORS);
 for (const id of [MCPDOOR_ID, CONTROL_ID]) {
-  assign(id, DOORS_USER, 'user');
+  assign(id, DOORS_USER, 'owner');
   setVar(id, 'sandbox', 'DOOR_KEY', 'door-secret');
 }
 
@@ -330,7 +324,7 @@ const auditCount = (userId, appId, action) => db.prepare(
 test('a plaintext reveal mails the app OWNERS exactly once, whatever the key count', async () => {
   const before = inbox.length;
 
-  const r = await reveal('sn-owned', KEY_MEMBER_A);
+  const r = await reveal('sn-owned', KEY_OWNER_A);
   assert.equal(r.status, 200);
   // The read really did hand over plaintext — otherwise "a notice was sent"
   // would be true of a route that returns nothing at all.
@@ -366,7 +360,7 @@ test('a plaintext reveal mails the app OWNERS exactly once, whatever the key cou
   for (const k of OWNED_KEYS) {
     assert.ok(text.includes(k), `the notice omits ${k}`);
   }
-  assert.ok(text.includes(MEMBER_EMAIL), 'the notice never names who read the secrets');
+  assert.ok(text.includes(OWNER_EMAIL), 'the notice never names who read the secrets');
   assert.ok(header(m.raw, 'Subject').includes('sn-owned'), 'the subject does not name the app');
   assert.ok(header(m.raw, 'Subject').includes('sandbox'), 'the subject does not name the env');
   assert.ok(header(m.raw, 'Subject').includes(`${OWNED_KEYS.length} key`),
@@ -378,7 +372,7 @@ test('a plaintext reveal mails the app OWNERS exactly once, whatever the key cou
     'the security notice is sent under the app\'s own display name');
 
   // The record the notice points at.
-  assert.equal(auditCount(MEMBER_A, OWNED_ID, 'env-reveal'), 1);
+  assert.equal(auditCount(OWNER_A, OWNED_ID, 'env-reveal'), 1);
 });
 
 test('a masked read — the ordinary Environment tab render — notifies nobody', async () => {
@@ -386,7 +380,7 @@ test('a masked read — the ordinary Environment tab render — notifies nobody'
   // mailed the owners, the SPA's every-visit render would bury the reveal that
   // matters, and "a notice arrived" would prove nothing about reveals.
   const before = inbox.length;
-  const r = await req('GET', '/api/apps/sn-owned/env/sandbox', { apiKey: KEY_MEMBER_A });
+  const r = await req('GET', '/api/apps/sn-owned/env/sandbox', { apiKey: KEY_OWNER_A });
   assert.equal(r.status, 200);
   assert.equal(r.json.vars[0].value, '********', 'a read without ?reveal=true returned plaintext');
 
@@ -396,12 +390,12 @@ test('a masked read — the ordinary Environment tab render — notifies nobody'
     [],
     'a masked list triggered a security notice',
   );
-  assert.equal(auditCount(MEMBER_A, OWNED_ID, 'env-reveal'), 1, 'a masked read wrote an env-reveal row');
+  assert.equal(auditCount(OWNER_A, OWNED_ID, 'env-reveal'), 1, 'a masked read wrote an env-reveal row');
 });
 
 test('an app with no owner falls back to the platform admins rather than telling nobody', async () => {
   const before = inbox.length;
-  const r = await reveal('sn-orphan', KEY_MEMBER_B);
+  const r = await reveal('sn-orphan', 'dhk_user_sn_padmin');
   assert.equal(r.status, 200);
 
   const notices = await waitFor(
@@ -418,7 +412,7 @@ test('an app with no owner falls back to the platform admins rather than telling
 test('an MCP reveal mails the app owners too, like the env route', async () => {
   const { callTool } = await import('../server/services/mcpTools.js');
   const before = inbox.length;
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(MCPMAIL_ADMIN);
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(PADMIN);
   const r = await callTool(user, 'appcrane_reveal_secret', { slug: 'sn-mcpmail', env: 'sandbox', key: 'MCP_TOKEN' });
   assert.match(JSON.stringify(r), /mcp-secret/);
   const notices = await waitFor(

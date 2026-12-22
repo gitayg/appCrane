@@ -31,8 +31,8 @@ const TOOL_GROUPS: { cat: string; tools: [string, string][] }[] = [
     ["appcrane_set_app_icon", "Set the tile icon for an app (Dashboard, Launcher cards, Manage table, frame topbar)"],
   ] },
   { cat: "Env, files & data", tools: [
-    ["appcrane_get_secret", "List env vars with MASKED values (preview + fingerprint) — safe for chat"],
-    ["appcrane_reveal_secret", "Reveal one env var's plaintext by key (lands in transcript; audited)"],
+    ["appcrane_get_secret", "Owner or platform admin: list env vars with MASKED values (preview + fingerprint) — safe for chat"],
+    ["appcrane_reveal_secret", "Owner or platform admin: reveal one env var's plaintext by key (lands in transcript; audited)"],
     ["appcrane_set_env", "Set or update an environment variable on an app"],
     ["appcrane_set_data_blob", "Write a blob straight to the app's persistent /data volume — no container/GitHub round-trip"],
     ["appcrane_ls", "List files inside a running app container at a path"],
@@ -87,7 +87,7 @@ const REST_FAMILIES: { name: string; rows: [string, string, string][] }[] = [
     ["POST", "/api/apps/:slug/promotion-requests/:id/cancel", "Cancel your own promotion request"],
   ] },
   { name: "Environment variables", rows: [
-    ["GET", "/api/apps/:slug/env/:env", "List vars (?reveal=true to decrypt)"],
+    ["GET", "/api/apps/:slug/env/:env", "List vars, app owner or platform admin (?reveal=true to decrypt)"],
     ["POST", "/api/apps/:slug/env/:env/:key/reveal", "Decrypt one var (audited, owners notified)"],
     ["PUT", "/api/apps/:slug/env/:env", "Upsert vars { vars: { KEY: value } }"],
     ["DELETE", "/api/apps/:slug/env/:env/:key", "Delete one var"],

@@ -321,7 +321,7 @@ test('reads: a reference lists as its text with the store as source, and no read
   reset();
   setRow(APP, 'sandbox', 'V_REF', 'ref+vault://secret/aaa/db?connection=corp-vault#password');
   setRow(APP, 'sandbox', 'S_REF', 'ref+awsssm:///appcrane/aaa/token');
-  const list = await call(MEMBER, 'GET', '/api/apps/aaa/env/sandbox');
+  const list = await call(OWNER, 'GET', '/api/apps/aaa/env/sandbox');
   const by = Object.fromEntries(list.json.vars.map((v) => [v.key, v]));
   assert.equal(by.V_REF.value, 'ref+vault://secret/aaa/db?connection=corp-vault#password');
   assert.equal(by.V_REF.source, 'vault');

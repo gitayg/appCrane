@@ -97,6 +97,9 @@ export function EnvVarsPanel({ slug, env, reload, onMsg, onChanged, compact }: E
     }
   }
 
+  // Nothing to add to a list this person may not open.
+  if (error && !data) return <div className="env-vars-panel"><span style={{ color: 'var(--red)' }}>{error}</span></div>
+
   const canReveal = data?.can_reveal !== false
   const inputStyle: CSSProperties = {
     minWidth: 0, background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)',

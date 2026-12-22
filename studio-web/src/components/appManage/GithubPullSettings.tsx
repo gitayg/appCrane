@@ -38,7 +38,7 @@ const repoKey = (s: string) => s.trim().toLowerCase().replace(/\/$/, '').replace
 export const needsTokenAgain = (hasToken: boolean, saved: string | null, typed: string) => hasToken && repoKey(saved || '') !== repoKey(typed)
 
 /** GitHub settings of a Crane-hosted app: pull its code from GitHub with the owner's own token; sandbox deploy only. */
-export function GithubPullSettings({ slug }: { slug: string }) {
+export function GithubPullSettings({ slug, maySetToken }: { slug: string; maySetToken: boolean }) {
   const [v, setV] = useState<PullView | null>(null)
   const [err, setErr] = useState('')
   const [repo, setRepo] = useState('')
@@ -109,12 +109,12 @@ export function GithubPullSettings({ slug }: { slug: string }) {
       <label className="am2-row">Branch
         <input className="am2-input" style={{ width: 160 }} value={branch} onChange={e => setBranch(e.target.value)} />
       </label>
-      <label className="am2-row">Token
+      {maySetToken ? <label className="am2-row">Token
         <PasswordInput label="GitHub token" className="am2-input" autoComplete="off" style={{ width: 360, maxWidth: '100%' }} value={token}
           placeholder={tokenAgain ? 'Token for the new repository' : v.has_token ? 'Saved (hidden). Type a new one to replace it' : 'GitHub token that can read the repository (optional for a public one)'}
           onChange={e => setToken(e.target.value)} />
         {v.has_token && <button className="btn btn-xs" disabled={busy} onClick={() => save({ token: null })}>Remove token</button>}
-      </label>
+      </label> : <p className="am2-dim am2-small" style={{ margin: 0 }}>Token: {v.has_token ? 'saved' : 'none'}. Only the app owner or a platform admin can change it.</p>}
       {tokenAgain && !token && (
         <p className="am2-small" style={{ margin: 0, color: '#fbbf24' }}>
           The saved token belongs to the current repository. Saving a different one removes it: enter the token again.

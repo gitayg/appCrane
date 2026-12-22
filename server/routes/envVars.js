@@ -13,9 +13,9 @@ import { requireAuth, requireAppUser } from '../middleware/auth.js';
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
 import log from '../utils/logger.js';
 import { encrypt, decrypt } from '../services/encryption.js';
-import { userHasAppPermission, isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
+import { userHasAppPermission, canAccessAppSecrets, SECRETS_REFUSAL } from '../services/permissions.js';
 import { recordSecretReveal } from '../services/secretReveal.js';
-import { secretFingerprint, secretPreview, opaquePreview } from '../services/secretMask.js';
+import { secretFingerprint, secretPreview } from '../services/secretMask.js';
 import { AppError } from '../utils/errors.js';
 import {
   REF_SOURCE, SecretRefError, assertStorableValue, assertStoreRequest, isSecretRef, refSource, retainedSecretName, storeAppSecrets,
@@ -24,6 +24,13 @@ import {
 const router = Router();
 
 router.use(requireAuth);
+
+// Assigned to the app (requireAppUser) AND its owner or a platform admin, for
+// both environments: listing, revealing, setting and deleting alike.
+function requireSecretsAccess(req, res, next) {
+  if (!canAccessAppSecrets(req.user, req.appRow)) return next(new AppError(SECRETS_REFUSAL, 403, 'FORBIDDEN'));
+  next();
+}
 
 function refused(e) {
   if (!(e instanceof SecretRefError)) return e;
@@ -36,21 +43,14 @@ function recordReveal(req, env, keys) {
 
 /**
  * GET /api/apps/:slug/env/:env - List env vars
- * Assigned app users only — admins do NOT see plaintext values, even
- * with ?reveal=true. If admins need a one-time read for incident
- * response, add a separate audited break-glass endpoint.
+ * The app owner or a platform admin, assigned to the app; ?reveal=true returns
+ * plaintext and is audited, and in production needs a step-up.
  */
-router.get('/:slug/env/:env', requireAppUser, (req, res) => {
+router.get('/:slug/env/:env', requireAppUser, requireSecretsAccess, (req, res) => {
   const { env } = req.params;
   // Express 5: req.query may be a getter; access safely
   const url = new URL(req.url, `http://${req.headers.host}`);
   const showValues = url.searchParams.get('reveal') === 'true';
-  // Operator decision (v2.107.5): reading production secret VALUES is the app
-  // owner's or a platform admin's call; everyone else with access still gets
-  // the masked list.
-  if (showValues && env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
-    throw new AppError('Revealing production secrets requires the app owner or a platform admin.', 403, 'FORBIDDEN');
-  }
   if (showValues && env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
   const db = getDb();
 
@@ -68,7 +68,6 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
   // the Environment tab, and logging that would bury the reads that matter.
   if (showValues && vars.length) recordReveal(req, env, vars.map(v => v.key));
 
-  const canReveal = env !== 'production' || isAppOwnerOrPlatformAdmin(req.user, req.appRow);
   const result = vars.map(v => {
     if (showValues) {
       const value = decrypt(v.value_encrypted);
@@ -83,19 +82,16 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
       // A reference is a name, not a value, and it is never fetched to be shown.
       value: isSecretRef(plain) ? plain : '********',
       ...(isSecretRef(plain) && { source: refSource(plain) }),
-      // Length, tail and fingerprint are for people who could read the whole value
-      // anyway: a member who can reveal sandbox would otherwise learn a production
-      // value by matching its fingerprint against a sandbox one.
-      ...(canReveal && { length: plain.length, fingerprint: secretFingerprint(plain) }),
-      preview: canReveal ? secretPreview(plain) : opaquePreview(plain),
+      length: plain.length,
+      fingerprint: secretFingerprint(plain),
+      preview: secretPreview(plain),
       updated_at: v.updated_at,
     };
   });
 
   // Check for matching values across envs (safety warning)
   const warnings = [];
-  // Comparing against production tells the reader something about production values.
-  if (env === 'sandbox' && isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
+  if (env === 'sandbox') {
     const prodVars = db.prepare(
       'SELECT key, value_encrypted FROM env_vars WHERE app_id = ? AND env = ?'
     ).all(req.appRow.id, 'production');
@@ -110,8 +106,7 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
 
   res.json({
     env, vars: result, warnings,
-    can_reveal: canReveal,
-    ...(!canReveal && { reveal_refusal: 'Revealing production secrets requires the app owner or a platform admin.' }),
+    can_reveal: true,
   });
 });
 
@@ -120,12 +115,9 @@ router.get('/:slug/env/:env', requireAppUser, (req, res) => {
  * POST, not GET: a reveal writes an audit row, spends the reveal budget and can
  * mail the owners, so it must not be cached, prefetched or replayed from a URL.
  */
-router.post('/:slug/env/:env/:key/reveal', requireAppUser, (req, res) => {
+router.post('/:slug/env/:env/:key/reveal', requireAppUser, requireSecretsAccess, (req, res) => {
   const { env, key } = req.params;
   if (!['production', 'sandbox'].includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
-  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
-    throw new AppError('Revealing production secrets requires the app owner or a platform admin.', 403, 'FORBIDDEN');
-  }
   if (env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
   const row = getDb().prepare(
     'SELECT key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? AND key = ?'
@@ -144,7 +136,7 @@ router.post('/:slug/env/:env/:key/reveal', requireAppUser, (req, res) => {
  * With store, each value goes to AWS Secrets Manager under this app+env's path
  * and env_vars holds only the reference.
  */
-router.put('/:slug/env/:env', requireAppUser, auditMiddleware('env-set'), async (req, res) => {
+router.put('/:slug/env/:env', requireAppUser, requireSecretsAccess, auditMiddleware('env-set'), async (req, res) => {
   const { env } = req.params;
   const { vars, store } = req.body;
 
@@ -213,14 +205,9 @@ router.put('/:slug/env/:env', requireAppUser, auditMiddleware('env-set'), async 
 /**
  * DELETE /api/apps/:slug/env/:env/:key - Delete single env var
  */
-router.delete('/:slug/env/:env/:key', requireAppUser, auditMiddleware('env-delete'), (req, res) => {
+router.delete('/:slug/env/:env/:key', requireAppUser, requireSecretsAccess, auditMiddleware('env-delete'), (req, res) => {
   const { env, key } = req.params;
   if (!['production', 'sandbox'].includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
-  // Security audit 2026-10-06, M2: deleting a production variable (a database
-  // URL, a session secret) is the owner's or a platform admin's call.
-  if (env === 'production' && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
-    throw new AppError('Only the app owner or a platform admin can delete production env vars', 403, 'FORBIDDEN');
-  }
   const db = getDb();
 
   const existing = db.prepare('SELECT value_encrypted FROM env_vars WHERE app_id = ? AND env = ? AND key = ?').get(req.appRow.id, env, key);

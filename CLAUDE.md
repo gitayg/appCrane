@@ -416,3 +416,10 @@ root-owned and Caddy, running as `caddy`, cannot open it: every reload fails unt
 (flybox: 44 refused reloads, 2026-12-17 to -18, after the visits log appeared). As root, validate with
 `runuser -u caddy -- caddy validate`; `caddyApply.validate` also chowns a root-owned visits log to caddy first: lstat, a plain file with one
 link only, `chown -h` (the log directory is caddy's, so a link there must never get a root file chowned).
+
+## Secrets are the owner's and platform admins' alone (services/permissions.js canAccessAppSecrets)
+Both environments, key names included. A new route or tool that lists, reads or writes env vars, container files or
+container output checks `canAccessAppSecrets` / `isAppOwnerOrPlatformAdmin`, never app admin or the role matrix.
+`deployments.log` holds container output from a failed boot: hand it out only through `deployLogFor(user, app, text)`
+(services/deployLog.js), which removes the blocks between its two marker lines; keep the markers in deployer.js and there
+in step. `test/secrets-owner-only.test.js` covers every door.

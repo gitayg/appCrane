@@ -82,7 +82,9 @@ test('M2: deleting a production env var is the owner\'s or a platform admin\'s c
   setEnv('production', 'SECRET');
   assert.equal((await call('DELETE', '/api/apps/mfix/env/production/SECRET', PLATFORM)).status, 200);
   setEnv('sandbox', 'SBX');
-  assert.equal((await call('DELETE', '/api/apps/mfix/env/sandbox/SBX', MEMBER)).status, 200, 'sandbox stays open to members');
+  assert.equal((await call('DELETE', '/api/apps/mfix/env/sandbox/SBX', MEMBER)).status, 403, 'a member deleted a sandbox secret');
+  assert.equal((await call('DELETE', '/api/apps/mfix/env/sandbox/SBX', APPADMIN)).status, 403, 'an app admin deleted a sandbox secret');
+  assert.equal((await call('DELETE', '/api/apps/mfix/env/sandbox/SBX', OWNER)).status, 200);
 });
 
 test('M2: dropping the managed database, restoring production and copy-data need the owner or a platform admin', async () => {

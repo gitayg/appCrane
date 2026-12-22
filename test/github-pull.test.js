@@ -352,6 +352,7 @@ test('automatic pulls run when due and not before', async () => {
 
 const SECOND = user('second', 'user');
 const makeAdmin = (id, u) => db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'admin')").run(id, u.id);
+const makeOwner = (id, u) => db.prepare("INSERT OR REPLACE INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(id, u.id);
 const stored = (id) => db.prepare('SELECT * FROM app_github_pull WHERE app_id = ?').get(id);
 const objectFiles = (slug) => readdirSync(join(lg.repoPath(slug), 'objects'), { recursive: true }).map(String).sort();
 const refs = (slug) => g(lg.repoPath(slug), ['for-each-ref']).trim();
@@ -384,6 +385,8 @@ test('a saved token stays with its repository: another repository needs a token 
     assert.ok(stub.auth.length > 0 && stub.auth.every((h) => h === null), 'the other repository is asked without the token');
   } finally { remote.schemes = ['file']; }
 
+  for (const token of [TOKEN, null]) assert.equal((await call('PUT', 'bind/github-pull', { repo_url: WIDGET, token }, SECOND)).status, 403, 'an app admin changed the token');
+  makeOwner(a.id, SECOND);
   const both = await call('PUT', 'bind/github-pull', { repo_url: WIDGET, token: TOKEN }, SECOND);
   assert.equal(both.body.has_token, true);
   assert.equal(stored(a.id).token_set_by, SECOND.id);
@@ -395,13 +398,13 @@ test('the token stops being used when the person who saved it loses their rights
   const src = ghRepo('holder', [SRC]);
   const a = await movedApp('holder', src);
   const leaver = user('leaver', 'user');
-  makeAdmin(a.id, leaver);
+  makeOwner(a.id, leaver);
   db.prepare('UPDATE app_github_pull SET auto_pull = 0').run();
   const put = (u) => call('PUT', 'holder/github-pull', { repo_url: WIDGET, branch: 'main', token: TOKEN, auto_pull: true }, u);
   remote.url = HTTP_URL; remote.schemes = ['http']; stub.status = 401;
   const lose = [
     ['demoted', () => db.prepare("UPDATE app_user_roles SET app_role = 'user' WHERE app_id = ? AND user_id = ?").run(a.id, leaver.id),
-      () => db.prepare("UPDATE app_user_roles SET app_role = 'admin' WHERE app_id = ? AND user_id = ?").run(a.id, leaver.id), /no longer an owner or admin/],
+      () => db.prepare("UPDATE app_user_roles SET app_role = 'owner' WHERE app_id = ? AND user_id = ?").run(a.id, leaver.id), /no longer an owner or admin/],
     ['deactivated', () => db.prepare('UPDATE users SET active = 0 WHERE id = ?').run(leaver.id),
       () => db.prepare('UPDATE users SET active = 1 WHERE id = ?').run(leaver.id), /is deactivated/],
   ];

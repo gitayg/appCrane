@@ -111,7 +111,8 @@ test('authz: unknown app 404, outsider and plain member 403, an API key or a sta
   assert.equal(out.status, 403, JSON.stringify(out.body));
   const mem = await rotate(a, fresh(MEMBER));
   assert.equal(mem.status, 403, JSON.stringify(mem.body));
-  assert.match(mem.body.error.message, /owner or an admin/);
+  assert.match(mem.body.error.message, /app owner or a platform admin/);
+  assert.equal((await rotate(a, fresh(ADMIN), { manual: true })).status, 403, 'an app admin got the webhook secret');
   const k = await rotate(a, key(OWNER));
   assert.equal(k.status, 403);
   assert.equal(k.body.error.code, 'SESSION_REQUIRED');
@@ -124,13 +125,13 @@ test('authz: unknown app 404, outsider and plain member 403, an API key or a sta
   assert.equal(audits(a).length, 0);
 });
 
-test('app admin rotates: GitHub hook config PATCHed with the new secret, no secret in the response, audited without it, old secret fails and new verifies', async () => {
+test('the owner rotates: GitHub hook config PATCHed with the new secret, no secret in the response, audited without it, old secret fails and new verifies', async () => {
   const a = mkApp('rot-ok');
   gh.hooks = [{ id: 7, config: { url: 'https://crane.example.test/api/webhooks/someone-else' } }, hookFor(a, 41)];
   gh.calls = [];
   gh.patchStatus = 200;
   assert.equal(await deliver(a, a.secret), 200, 'the original secret did not verify before rotating');
-  const r = await rotate(a, fresh(ADMIN));
+  const r = await rotate(a, fresh(OWNER));
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.github, 'updated');
   assert.equal(r.body.hook_id, 41);
@@ -145,7 +146,7 @@ test('app admin rotates: GitHub hook config PATCHed with the new secret, no secr
   const rows = audits(a);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].action, 'webhook-secret-rotate');
-  assert.equal(rows[0].user_id, ADMIN.id);
+  assert.equal(rows[0].user_id, OWNER.id);
   assert.deepEqual(JSON.parse(rows[0].detail), { slug: 'rot-ok', github: 'updated', hook_id: 41, manual: false });
   assert.ok(!rows[0].detail.includes(now) && !rows[0].detail.includes(a.secret));
   assert.equal(await deliver(a, a.secret), 401, 'the old secret still verifies');

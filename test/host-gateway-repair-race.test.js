@@ -112,7 +112,9 @@ before(async () => {
 after(() => {
   hg._setHostGatewayExecForTests(null);
   for (const s of servers) { s.closeAllConnections?.(); s.close(); }
-  rmSync(ROOT, { recursive: true, force: true });
+  // A background docker call the deploy left behind may still append to LOG while
+  // the tree is removed (ENOTEMPTY); it ends within moments, so try again.
+  rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 });
 
 const lines = () => readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));

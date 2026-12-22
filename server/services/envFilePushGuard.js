@@ -56,8 +56,12 @@ export function refuseEnvFilePaths(slug, paths, { github = false } = {}) {
  * replaced by its length. The push is refused, but the call is still audited,
  * and redactAuditArgs keeps the first 120 characters of a `content` string.
  */
-export function redactEnvFileContentInArgs(args) {
+export function redactEnvFileContentInArgs(args, toolName = '') {
   if (!args || typeof args !== 'object') return args;
+  // A file written to /data can be a key or a credentials file under any name.
+  if (toolName === 'appcrane_cp' && typeof args.content === 'string') {
+    return { ...args, content: `[redacted file content: ${args.content.length} chars]` };
+  }
   const mask = (v) => (typeof v === 'string' ? `[redacted .env content: ${v.length} chars]` : v);
   let out = args;
   if (Array.isArray(args.files) && args.files.some((f) => f && isEnvFilePath(f.path))) {

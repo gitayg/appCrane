@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireAppAccess } from '../middleware/auth.js';
 import { AppError } from '../utils/errors.js';
-import { isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
+import { isAppOwnerAdminOrPlatformAdmin, isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import { getPullView, savePullSettings, pullFromGithub } from '../services/githubPull.js';
 
 // Pull a Crane-hosted app's code from GitHub with the owner's own token
@@ -30,6 +30,9 @@ router.get('/apps/:slug/github-pull', requireAuth, requireAppAccess, requirePull
 router.put('/apps/:slug/github-pull', requireAuth, requireAppAccess, requirePullAdmin, async (req, res, next) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
+    if (body.token !== undefined && !isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
+      throw new AppError('Only the app owner or a platform admin can set or remove the GitHub token', 403, 'FORBIDDEN');
+    }
     res.json(await savePullSettings(req.appRow, body, req.user.id));
   } catch (e) { next(e); }
 });

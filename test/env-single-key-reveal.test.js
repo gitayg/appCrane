@@ -70,8 +70,8 @@ const mk = (name, role, appRole, appId = APP) => {
 const OWNER = mk('owner', 'user', 'owner');
 const APPADMIN = mk('appadmin', 'user', 'admin');
 const MEMBER = mk('member', 'user', 'user');
-const NOTIFIED = mk('fresh-member', 'user', 'user');
-const BUDGET = mk('budget-member', 'user', 'user');
+const NOTIFIED = mk('fresh-admin', 'platform_admin', 'user');
+const BUDGET = mk('budget-admin', 'platform_admin', 'user');
 const PLATFORM = mk('platform', 'platform_admin', 'user');
 mk('other-owner', 'user', 'owner', OTHER);
 
@@ -116,7 +116,7 @@ const decoded = (raw) => {
 const notices = (from, actor) => inbox.slice(from).filter(m => /SECRET REVEAL/.test(m.raw) && (!actor || decoded(m.raw).includes(`${actor.name}@example.test`)));
 
 test('a single-key reveal returns that key\'s value and no other', async () => {
-  const r = await revealOne(MEMBER, 'ONE_KEY');
+  const r = await revealOne(OWNER, 'ONE_KEY');
   assert.equal(r.status, 200);
   assert.equal(r.json.key, 'ONE_KEY');
   assert.ok(r.json.value === SECRETS.sandbox.ONE_KEY, 'the route did not return the requested value');
@@ -168,12 +168,12 @@ test('production: app admin and member get 403, owner and platform admin get the
 });
 
 test('an unknown key is a 404 that reveals and records nothing', async () => {
-  const rowsBefore = revealRows(MEMBER.id).length;
-  const r = await revealOne(MEMBER, 'NO_SUCH_KEY');
+  const rowsBefore = revealRows(OWNER.id).length;
+  const r = await revealOne(OWNER, 'NO_SUCH_KEY');
   assert.equal(r.status, 404);
   assert.equal(r.json?.error?.code, 'NOT_FOUND', 'the 404 did not come from the reveal route');
   assert.equal(leaked(r.body), 0, 'the 404 carried secret values');
-  assert.equal(revealRows(MEMBER.id).length, rowsBefore, 'a 404 wrote an env-reveal row');
+  assert.equal(revealRows(OWNER.id).length, rowsBefore, 'a 404 wrote an env-reveal row');
 });
 
 test('another app\'s key is refused', async () => {
@@ -199,7 +199,7 @@ test('the masked list carries masks and fingerprints, never plaintext, and recor
   const rowsBefore = db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'env-reveal'").get().n;
   const { secretFingerprint: fp } = await import('../server/services/secretMask.js');
 
-  const sb = await call(MEMBER, 'GET', '/api/apps/onekey/env/sandbox');
+  const sb = await call(OWNER, 'GET', '/api/apps/onekey/env/sandbox');
   assert.equal(sb.status, 200);
   assert.equal(leaked(sb.body), 0, 'the masked sandbox list carried plaintext');
   assert.equal(sb.json.can_reveal, true);
@@ -210,14 +210,11 @@ test('the masked list carries masks and fingerprints, never plaintext, and recor
     assert.equal(v.length, SECRETS.sandbox[v.key].length);
   }
 
-  const prodMember = await call(MEMBER, 'GET', '/api/apps/onekey/env/production');
-  assert.equal(prodMember.status, 200);
-  assert.equal(leaked(prodMember.body), 0, 'the masked production list carried plaintext');
-  assert.equal(prodMember.json.can_reveal, false, 'a member is told they can reveal production');
-  assert.match(prodMember.json.reveal_refusal, /owner or a platform admin/);
-  assert.match(prodMember.json.vars[0].preview, /^•+$/, 'a viewer who cannot reveal saw the value\'s tail');
-  assert.equal(prodMember.json.vars[0].fingerprint, undefined, 'a viewer who cannot reveal production got a fingerprint to match against sandbox');
-  assert.equal(prodMember.json.vars[0].length, undefined, 'a viewer who cannot reveal saw the value\'s length');
+  for (const who of [MEMBER, APPADMIN]) for (const env of ['sandbox', 'production']) {
+    const r = await call(who, 'GET', `/api/apps/onekey/env/${env}`);
+    assert.equal(r.status, 403, `${who.name} listed the ${env} secrets`);
+    for (const k of Object.keys(SECRETS[env])) assert.ok(!r.body.includes(k), `the refusal names ${k}`);
+  }
   const prodOwnerFp = (await call(OWNER, 'GET', '/api/apps/onekey/env/production')).json.vars[0].fingerprint;
   const plainHash = crypto.createHash('sha256').update(SECRETS.production.PROD_KEY).digest('hex').slice(0, 8);
   assert.equal(prodOwnerFp, fp(SECRETS.production.PROD_KEY));

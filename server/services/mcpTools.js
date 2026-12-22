@@ -6,7 +6,7 @@ import { appUrl, isolationEnabled } from './appOrigin.js';
 import { decrypt, encrypt } from './encryption.js';
 import { BUCKETS, bucketize, applyBucket } from './requestStatus.js';
 import { cleanDoneNote } from './requestDoneNote.js';
-import { userHasAppPermission, userHasPlatformPermission, roleForUserOnApp, isAppOwnerOrPlatformAdmin, isAppOwnerAdminOrPlatformAdmin } from './permissions.js';
+import { userHasAppPermission, userHasPlatformPermission, roleForUserOnApp, isAppOwnerOrPlatformAdmin, isAppOwnerAdminOrPlatformAdmin, canAccessAppSecrets, SECRETS_REFUSAL } from './permissions.js';
 import { parseLabel, parseReleaseQuery, listReleases } from './releaseLog.js';
 import { getSeparateSandboxDb, setSeparateSandboxDb, parseSeparateSandboxDb, envForTenant, SEPARATE_SANDBOX_DB_NOTE } from './sandboxDb.js';
 import { getShowSandbox, setShowSandbox, parseShowSandbox } from './sandboxVisibility.js';
@@ -27,6 +27,7 @@ import {
 } from './tcpIngress.js';
 import { redactAuditArgs } from '../utils/auditRedact.js';
 import { usesLocalRepo } from './managedRepo.js';
+import { deployLogFor, CONTAINER_OUTPUT_HIDDEN } from './deployLog.js';
 import { refuseEnvFilePaths, redactEnvFileContentInArgs } from './envFilePushGuard.js';
 import { assertFinding } from './scanShapes.js';
 import { coverageOf, coverageSentence, assuranceNote, reasonCounts, isScannedRow, normalizeReason } from './scanCoverage.js';
@@ -581,7 +582,7 @@ function auditMcpCall(user, toolName, args, error) {
     // Also truncates large strings so a file push can't write megabytes/call.
     const detail = JSON.stringify({
       tool: toolName,
-      args: redactAuditArgs(redactFeedbackAuditArgs(toolName, redactCrewArgs(toolName, redactEnvFileContentInArgs(args || {})))),
+      args: redactAuditArgs(redactFeedbackAuditArgs(toolName, redactCrewArgs(toolName, redactEnvFileContentInArgs(args || {}, toolName)))),
       ok: !error,
       error: error ? String(error.message || error) : null,
     });
@@ -1149,11 +1150,11 @@ const TOOLS = [
       'List an app\'s secrets (encrypted env vars) with their values MASKED — safe to show in chat. ' +
       'For each key you get: is_set, length, a short preview (last 3 chars, rest masked; fully masked for short values), ' +
       'a keyed `fingerprint` (compare two envs or detect a changed value without seeing it; it cannot be checked against guesses), and updated_at. ' +
-      'For a PRODUCTION value you may not reveal (anyone but the app owner or a platform admin), length and fingerprint are left out and the preview is fully masked. ' +
+      'For a PRODUCTION value read with a coder key, length and fingerprint are left out and the preview is fully masked. ' +
       'This is what you want for "is X set?", "did the key change?", "which vars exist?". ' +
       'Does NOT return plaintext — a secret never lands in the transcript. To read one actual value, use appcrane_reveal_secret with a specific key. ' +
       'A var that is a Secrets Manager reference also has source="secrets_manager" and value set to the reference text (secretsmanager:<NAME>[#field]); the value in AWS is never fetched. ' +
-      'Defaults to sandbox; pass env="production" only when the user explicitly says production. App-admin or AppCrane admin only.',
+      'Defaults to sandbox; pass env="production" only when the user explicitly says production. App owner or platform admin only.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1168,19 +1169,19 @@ const TOOLS = [
     handler: async (user, args) => {
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: env vars require admin or app-admin role');
+      if (!canAccessAppSecrets(user, app)) throw new Error(`Forbidden: ${SECRETS_REFUSAL}`);
 
       const db = getDb();
       const rows = db
         .prepare('SELECT key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key')
         .all(app.id, env);
-      const canReveal = env !== 'production' || (!isCoderKey(user, user._mcpUserKey) && isAppOwnerOrPlatformAdmin(user, app));
+      const canReveal = env !== 'production' || !isCoderKey(user, user._mcpUserKey);
       const vars = rows.map((r) => {
         let plain = null;
         try { plain = decrypt(r.value_encrypted); } catch (_) { /* below */ }
         if (plain == null) return { key: r.key, is_set: true, error: 'decrypt_failed', updated_at: r.updated_at };
         const ref = isSecretRef(plain) ? { value: plain, source: refSource(plain) } : {};
-        // An app admin who may not reveal production sees neither its length nor its tail.
+        // The coder's key sees neither a production value's length nor its tail.
         if (!canReveal) return { key: r.key, is_set: true, ...ref, preview: opaquePreview(plain), updated_at: r.updated_at };
         return { key: r.key, is_set: true, ...ref, length: plain.length, preview: secretPreview(plain), fingerprint: secretFingerprint(plain), updated_at: r.updated_at };
       });
@@ -1198,7 +1199,7 @@ const TOOLS = [
       'Reveal the PLAINTEXT of ONE secret by key. Use ONLY when the user explicitly needs the actual value — it will appear in this ' +
       'conversation transcript, so treat the transcript as sensitive afterward (and consider rotating the secret if the transcript may be stored/shared). ' +
       'For checking whether a var is set, comparing values, or seeing what exists, use appcrane_get_secret (masked) instead — do NOT reveal just to inspect config. ' +
-      'Single key only — it never dumps the whole env. Every reveal is audit-logged. For a Secrets Manager reference this returns the reference text with source="secrets_manager" and never fetches the value from AWS. Defaults to sandbox; env="production" only when the user explicitly asks. App admins can reveal sandbox values; a PRODUCTION value needs the app owner or a platform admin, and a person\'s recent confirmation: a call refused with STEP_UP_REQUIRED names a link for the user to open and confirm, then retry within the minutes it states.',
+      'Single key only — it never dumps the whole env. Every reveal is audit-logged. For a Secrets Manager reference this returns the reference text with source="secrets_manager" and never fetches the value from AWS. Defaults to sandbox; env="production" only when the user explicitly asks. App owner or platform admin only, in both environments. A PRODUCTION value also needs a person\'s recent confirmation: a call refused with STEP_UP_REQUIRED names a link for the user to open and confirm, then retry within the minutes it states.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1216,14 +1217,7 @@ const TOOLS = [
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
       assertAssignedForSecrets(user, app);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: revealing a secret requires admin or app-admin role');
-      // Operator decision (v2.107.5): a PRODUCTION secret's value is the app
-      // owner's or a platform admin's to read. App admins still manage the
-      // keys and see the masked list (appcrane_get_secret); sandbox reveals
-      // are unchanged.
-      if (env === 'production' && !isAppOwnerOrPlatformAdmin(user, app)) {
-        throw new Error('Forbidden: revealing a production secret requires the app owner or a platform admin. The masked value and fingerprint are available from appcrane_get_secret.');
-      }
+      if (!canAccessAppSecrets(user, app)) throw new Error(`Forbidden: ${SECRETS_REFUSAL}`);
       if (env === 'production') assertToolStepUp(user, 'reveal_production_secret', app);
 
       const db = getDb();
@@ -1650,7 +1644,7 @@ const TOOLS = [
   {
     name: 'appcrane_cat',
     description:
-      'Print the contents of a file inside a running app container. Read-only; bound to safe roots (/app and /data only). Refuses files larger than 256KB; truncate by reading the first N bytes via path tricks if you need a tail. env="production" needs the app owner or a platform admin and a person\'s recent confirmation, like appcrane_reveal_secret: a call refused with STEP_UP_REQUIRED names a link for the user to open and confirm.',
+      'Print the contents of a file inside a running app container. Read-only; bound to safe roots (/app and /data only). Refuses files larger than 256KB; truncate by reading the first N bytes via path tricks if you need a tail. App owner or platform admin only, since these files can hold secrets. env="production" also needs a person\'s recent confirmation, like appcrane_reveal_secret: a call refused with STEP_UP_REQUIRED names a link for the user to open and confirm.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1669,10 +1663,10 @@ const TOOLS = [
       const app = getAppForUser(user, args.slug);
       const safePath = validateContainerPath(args.path);
       assertAssignedForSecrets(user, app);
-      // A production container's files hold its secrets (an .env, a config):
-      // the same owner check and step-up as appcrane_reveal_secret.
-      if (env === 'production' && !isAppOwnerOrPlatformAdmin(user, app)) {
-        throw new Error('Forbidden: reading a production container\'s files requires the app owner or a platform admin.');
+      // A container's files hold its secrets (an .env, a config): the same
+      // owner check and production step-up as appcrane_reveal_secret.
+      if (!canAccessAppSecrets(user, app)) {
+        throw new Error('Forbidden: reading a container\'s files requires the app owner or a platform admin.');
       }
       if (env === 'production') assertToolStepUp(user, 'reveal_production_secret', app);
       await (await import('./envWake.js')).ensureAwake(app, env, { reason: 'appcrane_cat', userId: user.id });
@@ -2313,7 +2307,7 @@ const TOOLS = [
   {
     name: 'appcrane_get_deploy_log',
     description:
-      'Read the deploy/build log for a specific deployment — the output that came out of clone / npm install / docker build / health-validate, BEFORE the container started running. This is what you want when a deploy fails fast (1-2 second failures are almost always pre-build errors that never reach the runtime container, so appcrane_get_logs has nothing to show). Pass a deployment_id from appcrane_deploy / appcrane_get_app.recent_deployments, OR omit it and pass slug+env to get the latest deployment\'s log.',
+      'Read the deploy/build log for a specific deployment — the output that came out of clone / npm install / docker build / health-validate, BEFORE the container started running. This is what you want when a deploy fails fast (1-2 second failures are almost always pre-build errors that never reach the runtime container, so appcrane_get_logs has nothing to show). The container output a failed deploy captured is shown only to the app owner and platform admins. Pass a deployment_id from appcrane_deploy / appcrane_get_app.recent_deployments, OR omit it and pass slug+env to get the latest deployment\'s log.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2353,7 +2347,8 @@ const TOOLS = [
         row.app_slug = app.slug;
       }
 
-      const fullLog = row.log || '';
+      row.log = deployLogFor(user, { id: row.app_id }, row.log);
+      const fullLog = row.log;
       const tail = Math.min(parseInt(args.tail, 10) || 500, 5000);
       const lines = fullLog.split('\n');
       const trimmed = lines.length > tail ? lines.slice(-tail) : lines;
@@ -4530,7 +4525,7 @@ const TOOLS = [
       'With store="secrets_manager" (needs a secrets provider on this AppCrane) the value goes to AWS Secrets Manager under this app and env\'s own path, and AppCrane keeps only the reference secretsmanager:<KEY>; do not call it more than once every 10 minutes per key. ' +
       'You can also set a reference directly as the value: secretsmanager:<NAME> or secretsmanager:<NAME>#<jsonField>, where NAME holds only letters, digits, _ and - and always resolves under this app and env, never an ARN or a path. A reference is resolved at every deploy and restart, and one that cannot be read fails that deploy or restart. Removing the env var, or the app, does not delete the AWS secret. ' +
       'Defaults to sandbox; require explicit stage="production" only when the user asks. ' +
-      'App-admin or AppCrane admin only. Respects the caller\'s mcp_app_scope.',
+      'App owner or platform admin only, in both environments. Respects the caller\'s mcp_app_scope.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4547,7 +4542,7 @@ const TOOLS = [
     handler: async (user, args) => {
       const env = args.env === 'production' ? 'production' : 'sandbox';
       const app = getAppForUser(user, args.slug);
-      if (!isAppAdmin(user, app)) throw new Error('Forbidden: setting env vars requires admin or app-admin role');
+      if (!canAccessAppSecrets(user, app)) throw new Error(`Forbidden: ${SECRETS_REFUSAL}`);
       // The same configurable gate PUT /api/apps/:slug/env/production applies;
       // without it an operator who narrowed env.write.production in the matrix
       // narrowed only the dashboard.
@@ -4655,7 +4650,7 @@ const TOOLS = [
   {
     name: 'appcrane_list_cron',
     description:
-      'List the scheduled jobs of an app: those declared in its deployhub.json `cron` array (origin "manifest", kind "exec": a docker exec) and those AppCrane created from the `crons` of its vercel.json (origin "vercel", kind "http": GET http_path on the app\'s own container, with Authorization: Bearer CRON_SECRET when the app sets CRON_SECRET), as of the most recent deploy. Each entry includes the cron schedule (UTC), the command, when it last ran, the exit code (0 = success; for an http job, a 2xx answer), last_http_status for an http job, and the tail of the last run\'s output. Use to verify a job was registered, debug a missing run, or read the recent log. App-admin or owner.',
+      'List the scheduled jobs of an app: those declared in its deployhub.json `cron` array (origin "manifest", kind "exec": a docker exec) and those AppCrane created from the `crons` of its vercel.json (origin "vercel", kind "http": GET http_path on the app\'s own container, with Authorization: Bearer CRON_SECRET when the app sets CRON_SECRET), as of the most recent deploy. Each entry includes the cron schedule (UTC), the command, when it last ran, the exit code (0 = success; for an http job, a 2xx answer), last_http_status for an http job, and the tail of the last run\'s output. Use to verify a job was registered, debug a missing run, or read the recent log. App-admin or owner; the output tail is shown only to the app owner and platform admins.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4680,6 +4675,8 @@ const TOOLS = [
         WHERE app_id = ? ${filters}
         ORDER BY env, name
       `).all(...params);
+      // A job's output is container output, read like the runtime logs.
+      if (!isAppOwnerOrPlatformAdmin(user, app)) for (const r of rows) if (r.last_log) r.last_log = CONTAINER_OUTPUT_HIDDEN;
       return { app: app.slug, jobs: rows };
     },
   },
@@ -4687,7 +4684,7 @@ const TOOLS = [
   {
     name: 'appcrane_run_cron_now',
     description:
-      'Trigger a scheduled cron job RIGHT NOW, regardless of its schedule. Useful for "I want to test my daily rebuild without waiting until midnight" or "rerun yesterday\'s failed job." Runs the same `docker exec` the tick loop would against the app\'s container, or for a job from vercel.json the same GET of its path; updates last_run_at / last_exit_code / last_log just like a scheduled run. Returns the exit code and last-log tail. App-admin or owner. Idempotent: if the job is already running (mutex held), reports it and skips rather than overlapping.',
+      'Trigger a scheduled cron job RIGHT NOW, regardless of its schedule. Useful for "I want to test my daily rebuild without waiting until midnight" or "rerun yesterday\'s failed job." Runs the same `docker exec` the tick loop would against the app\'s container, or for a job from vercel.json the same GET of its path; updates last_run_at / last_exit_code / last_log just like a scheduled run. Returns the exit code and last-log tail (the tail only for the app owner or a platform admin). App-admin or owner. Idempotent: if the job is already running (mutex held), reports it and skips rather than overlapping.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4713,6 +4710,7 @@ const TOOLS = [
       await (await import('./envWake.js')).ensureAwake(app, env, { reason: 'appcrane_run_cron_now', userId: user.id });
       const { runCronJob } = await import('./cronScheduler.js');
       const result = await runCronJob(job);
+      if (!isAppOwnerOrPlatformAdmin(user, app) && 'log' in result) result.log = CONTAINER_OUTPUT_HIDDEN;
       return { app: app.slug, env, name: job.name, ...result };
     },
   },
