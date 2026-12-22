@@ -386,7 +386,11 @@ export async function getContainerImage(slug, env) {
   return ref || image;
 }
 
-export async function buildImage({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile = false, tag: tagOverride = null }) {
+// One hold from the first look at the base image to the last build step: a prune
+// in between can take the image, or the lease a pull holds (services/buildGate.js).
+export function buildImage(opts) { return withBuild(() => buildImageHeld(opts)); }
+
+async function buildImageHeld({ slug, env, contextDir, commitHash, appBasePath, onLog, appDockerfile = false, tag: tagOverride = null }) {
   const tag = tagOverride || imageTag(slug, env, commitHash);
   const prep = await prepareBuildBase({ contextDir, appDockerfile, db: safeDb(), run: dockerExec, onLog });
   if (appDockerfile) await assertBaseImages(contextDir);
