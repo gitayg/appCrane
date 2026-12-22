@@ -54,7 +54,9 @@ iptables -A FORWARD -j ACCEPT
 iptables -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 iptables -A DOCKER-USER -o docker0 -m conntrack --ctstate DNAT -j APPCRANE-DB
 ip6tables -N APPCRANE-DB
-ip netns exec db setsid socat TCP-LISTEN:5432,fork,reuseaddr SYSTEM:'echo ok' >/dev/null 2>&1 < /dev/null &
+# It reads the line first: closing with it unread resets the connection, and the
+# reply can be lost with it.
+ip netns exec db setsid socat TCP-LISTEN:5432,fork,reuseaddr SYSTEM:'read l; echo ok' >/dev/null 2>&1 < /dev/null &
 sleep 1
 echo READY
 `;
