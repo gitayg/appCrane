@@ -612,3 +612,41 @@ test('deleting the app removes its pull settings and token', async () => {
   await (await import('../server/services/appDelete.js')).deleteApp(appRow(a.id));
   assert.equal(stored(a.id), undefined);
 });
+
+test('a pull that adds or changes a .env is refused, says what to do, and passes once GitHub deletes the file', async () => {
+  const src = ghRepo('env', [SRC, { '.env.example': 'KEY=\n' }]);
+  const a = await movedApp('env', src);
+  remote.url = `file://${src}`;
+  await call('PUT', 'env/github-pull', { repo_url: WIDGET, branch: 'main' });
+  assert.equal((await call('POST', 'env/github-pull/run')).body.status, 'replaced_import', 'a template is no reason to refuse');
+  const before = tip('env');
+  const objects = objectFiles('env');
+  deploys.length = 0;
+  commit(src, { 'web/.env.local': 'KEY=PULLENVMARK\n' });
+  const r = await call('POST', 'env/github-pull/run');
+  assert.equal(r.body.status, 'refused', r.text);
+  assert.equal(r.body.code, 'env_file');
+  assert.match(r.body.message, /"web\/\.env\.local"/);
+  assert.match(r.body.message, /Manage > Env vars/);
+  assert.equal(tip('env'), before);
+  assert.deepEqual(objectFiles('env'), objects, 'nothing it fetched was kept');
+  assert.equal(deploys.length, 0);
+  await call('POST', 'env/github-pull/run');
+  assert.equal(mails(a.id).length, 1);
+  assert.ok(!JSON.stringify([r.text, mails(a.id), logLines]).includes('PULLENVMARK'));
+  rmSync(join(src, 'web', '.env.local'));
+  commit(src, { 'c.js': 'c\n' });
+  assert.equal((await call('POST', 'env/github-pull/run')).body.status, 'fast_forwarded');
+});
+
+test('a .env AppCrane\'s copy already has does not stop a pull while it is unchanged', async () => {
+  const src = ghRepo('envold', [SRC, { '.env': 'OLD=1\n' }]);
+  await movedApp('envold', src);
+  g(lg.repoPath('envold'), ['-c', 'protocol.file.allow=always', 'fetch', '-q', `file://${src}`, '+main:main']);
+  remote.url = `file://${src}`;
+  await call('PUT', 'envold/github-pull', { repo_url: WIDGET, branch: 'main' });
+  commit(src, { 'd.js': 'd\n' });
+  assert.equal((await call('POST', 'envold/github-pull/run')).body.status, 'fast_forwarded');
+  commit(src, { '.env': 'OLD=2\n' });
+  assert.equal((await call('POST', 'envold/github-pull/run')).body.code, 'env_file');
+});

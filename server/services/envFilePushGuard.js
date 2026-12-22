@@ -18,6 +18,15 @@
  * The coder's release on a GitHub-connected app refuses them too (`github`),
  * with a message about that app's GitHub repository rather than AppCrane's.
  *
+ * `git push` to a Crane-hosted app and a pull from GitHub are held to
+ * isSecretEnvFilePath: the same names minus templates (.env.example, .sample,
+ * .template, .dist), which most repositories carry and which hold no values.
+ *   - A push is checked commit by commit, because a file added in one commit
+ *     and deleted in the next is still in the history.
+ *   - A pull is checked by its result against AppCrane's copy: what an old
+ *     GitHub commit held can only be undone by rewriting GitHub's history.
+ * Neither blocks a deletion, or a .env that was there before and is unchanged.
+ *
  * Errors carry paths only, never content.
  */
 
@@ -27,6 +36,47 @@ export function isEnvFilePath(path) {
   if (typeof path !== 'string') return false;
   const base = path.split('/').pop();
   return base.toLowerCase().startsWith('.env');
+}
+
+const TEMPLATE_RE = /^\.env(?:[._-].*)?[._-](?:example|sample|template|dist)$/i;
+
+export function isSecretEnvFilePath(path) {
+  return isEnvFilePath(path) && !TEMPLATE_RE.test(path.split('/').pop());
+}
+
+// The server's git runs with literal pathspecs; this one is a pattern.
+const ENV_PATHSPEC = ':(top,glob,icase)**/.env*';
+const RAW = ['--no-renames', '--no-abbrev', '--raw', '-z'];
+
+/** git arguments listing .env* changes in the commits of `sha` no ref of the repository reaches yet. */
+export function envChangesInNewCommitsArgs(sha) {
+  return ['--no-literal-pathspecs', '-c', 'log.showRoot=true', '-c', 'log.showSignature=false', 'log', '--no-color', '--full-history', '--format=', '-c', ...RAW,
+    sha, '--not', '--all', '--', ENV_PATHSPEC];
+}
+
+/** git arguments listing .env* differences from commit `from` to commit `to`. */
+export function envChangesBetweenArgs(from, to) {
+  return ['--no-literal-pathspecs', 'diff-tree', '-r', ...RAW, from, to, '--', ENV_PATHSPEC];
+}
+
+/** The secret .env files that raw `-z` output adds or changes; deletions are left out. */
+export function secretEnvPathsIn(raw) {
+  const out = new Set();
+  const parts = String(raw).split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    // `:<mode> <mode> <sha> <sha> <status>`; a merge has one more colon, mode and sha per extra parent.
+    const m = /^\s*(:+)((?:[0-7]{6} )+)/.exec(parts[i]);
+    if (!m) continue;
+    const modes = m[2].trim().split(' ');
+    const path = parts[++i];
+    if (modes[m[1].length] !== '000000' && isSecretEnvFilePath(path)) out.add(path);
+  }
+  return [...out];
+}
+
+export function namedPaths(paths, max = 5) {
+  const shown = paths.slice(0, max).map((p) => JSON.stringify(p)).join(', ');
+  return paths.length > max ? `${shown} and ${paths.length - max} more` : shown;
 }
 
 /** Throw ENV_FILE_IN_PUSH (status 422) when any of `paths` is a .env* file. */

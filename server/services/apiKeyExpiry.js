@@ -10,9 +10,9 @@
 // 3 hours) and OAuth tokens (1 hour access, 30 day refresh, already expiring).
 //
 // The sweep moves an expired user key's hash out of api_key_hash, so every
-// route that looks a user up by api_key_hash directly (not only requireAuth)
-// stops accepting it. requireAuth checks expiry inline, so through it an
-// expired key is refused the moment it expires; elsewhere within one sweep.
+// lookup by api_key_hash stops matching it. No route waits for the sweep: an
+// expired key is refused the moment it expires, by requireAuth inline and by the
+// routes with a lookup of their own through assertUserKeyIngress (utils/ingress.js).
 
 import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
