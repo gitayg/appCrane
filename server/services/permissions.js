@@ -46,7 +46,7 @@ export const PERMISSIONS = [
   {
     key: 'env.write.production',
     label: 'Write production env vars',
-    description: 'Set or delete environment variables on the production environment of this app.',
+    description: 'Set or delete environment variables on the production environment of this app. Only the app owner and platform admins can hold this: secrets are closed to every other role.',
   },
   {
     key: 'code.modify_repo_settings',
@@ -182,6 +182,9 @@ export function getMatrix() {
   return matrix;
 }
 
+// Never granted to the user or admin app role, whatever a matrix save says.
+const OWNER_ONLY_PERMISSIONS = new Set(['env.write.production']);
+
 /**
  * Bulk-set grants. Body shape: { permission: { user, admin, owner } }.
  * Skips unknown permissions. Used by the Settings UI on save.
@@ -196,7 +199,7 @@ export function setMatrix(matrix) {
     for (const [permission, byRole] of Object.entries(matrix)) {
       if (!PERMISSION_KEYS.has(permission)) continue;
       for (const role of VALID_ROLES) {
-        const v = byRole[role] ? 1 : 0;
+        const v = byRole[role] && !(OWNER_ONLY_PERMISSIONS.has(permission) && (role === 'user' || role === 'admin')) ? 1 : 0;
         upsert.run(permission, role, v);
       }
     }
@@ -209,7 +212,7 @@ export function resetToDefaults(permissionKeys = null) {
     'platform.create_app':       { user: 0, admin: 1, owner: 1, platform_admin: 1 },
     'deploy.production':         { user: 0, admin: 1, owner: 1, platform_admin: 1 },
     'request.ship':              { user: 0, admin: 0, owner: 1, platform_admin: 1 },
-    'env.write.production':      { user: 0, admin: 1, owner: 1, platform_admin: 1 },
+    'env.write.production':      { user: 0, admin: 0, owner: 1, platform_admin: 1 },
     'code.modify_repo_settings': { user: 0, admin: 0, owner: 1, platform_admin: 1 },
     'app.delete':                { user: 0, admin: 0, owner: 1, platform_admin: 1 },
     'request.view_app':          { user: 0, admin: 0, owner: 1, platform_admin: 1 },
@@ -222,6 +225,16 @@ export function resetToDefaults(permissionKeys = null) {
     if (DEFAULTS[k]) subset[k] = DEFAULTS[k];
   }
   setMatrix(subset);
+}
+
+/**
+ * An app's secrets, both environments, their names included: the owner's and
+ * platform admins' alone. Sandbox is no exception, since it often holds the
+ * same keys as production. Not configurable from the role matrix.
+ */
+export const SECRETS_REFUSAL = "This app's secrets are open only to the app owner and platform admins.";
+export function canAccessAppSecrets(user, app) {
+  return isAppOwnerOrPlatformAdmin(user, app);
 }
 
 /**

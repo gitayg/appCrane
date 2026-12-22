@@ -25,7 +25,7 @@ const js = ts.transpileModule(btn, { compilerOptions: { module: ts.ModuleKind.ES
 const helpers = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 
 test('the button posts to the route the server serves, with the body it reads, through the step-up fetch', () => {
-  assert.match(route, /router\.post\('\/:slug\/webhook\/rotate-secret', requireAuth, requireAppAccess, requireWebhookAdmin, requireDashboardSession, requireStepUp\('rotate_webhook_secret'\)/);
+  assert.match(route, /router\.post\('\/:slug\/webhook\/rotate-secret', requireAuth, requireAppAccess, requireWebhookOwner, requireDashboardSession, requireStepUp\('rotate_webhook_secret'\)/);
   assert.match(btn, /adminApi\.post<RotateRes>\(`\/api\/apps\/\$\{slug\}\/webhook\/rotate-secret`, manual \? \{ manual: true \} : \{\}\)/);
   assert.match(route, /const manual = req\.body\?\.manual === true;/);
 });
@@ -47,12 +47,12 @@ test('a GitHub refusal offers the manual rotation by the code the service throws
   assert.match(btn, /value=\{res\.secret\}/);
 });
 
-test('rendered next to "Register on GitHub" for owners and admins in both webhook modals, which show the payload URL the GET returns', () => {
+test('rendered next to "Register on GitHub" for owners and platform admins in both webhook modals, which show the payload URL the GET returns', () => {
   assert.match(modal, /import \{ WebhookSecretRotate \} from '\.\/WebhookSecretRotate'/);
-  assert.match(modal, />Register on GitHub<\/button>\{ctx\.canAdmin && <WebhookSecretRotate slug=\{slug\} \/>\}/);
+  assert.match(modal, />Register on GitHub<\/button>\{\(isPlatformAdmin \|\| isOwner\) && <WebhookSecretRotate slug=\{slug\} \/>\}/);
   assert.match(modal, /value=\{hook\.webhook_url \|\|/);
   assert.match(apps, /import \{ WebhookSecretRotate \} from '\.\.\/components\/appManage\/WebhookSecretRotate'/);
-  assert.match(apps, /\(isPlatformAdmin \|\| hookApp\.app_role === 'owner' \|\| hookApp\.app_role === 'admin'\) && <WebhookSecretRotate slug=\{hookApp\.slug\} \/>/);
+  assert.match(apps, /\(isPlatformAdmin \|\| hookApp\.app_role === 'owner'\) && <WebhookSecretRotate slug=\{hookApp\.slug\} \/>/);
   assert.match(apps, /value=\{hookCfg\?\.webhook_url \|\|/);
   assert.match(route, /webhook_url: `\$\{getBaseUrl\(\)\}\/api\/webhooks\/\$\{config\.token\}`/);
 });

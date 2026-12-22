@@ -848,8 +848,8 @@ Settings → Backup than passed through an agent.
 
 | Tool | What it does |
 |---|---|
-| `appcrane_get_secret` | List env vars with MASKED values (preview + fingerprint) — safe for chat. A Secrets Manager reference shows its reference text |
-| `appcrane_reveal_secret` | Reveal ONE env var's plaintext by key (lands in transcript; audited). A Secrets Manager reference returns the reference text, never the AWS value |
+| `appcrane_get_secret` | App owner or platform admin. List env vars with MASKED values (preview + fingerprint) — safe for chat. A Secrets Manager reference shows its reference text |
+| `appcrane_reveal_secret` | App owner or platform admin. Reveal ONE env var's plaintext by key (lands in transcript; audited). A Secrets Manager reference returns the reference text, never the AWS value |
 | `appcrane_set_env` | Set or update an environment variable on an app |
 | `appcrane_set_data_blob` | Write a blob directly to the app's persistent /data volume on the host — single hop, no container round-trip, no GitHub round-trip, no inline size ... |
 | `appcrane_ls` | List files inside a running app container at a specific path |

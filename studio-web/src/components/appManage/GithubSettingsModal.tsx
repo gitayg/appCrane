@@ -112,7 +112,7 @@ export function GithubSettingsModal({ ctx, onClose }: { ctx: ManageCtx; onClose:
       {localRepo && (isPlatformAdmin || isOwner || ctx.canAdmin) && (
         <section>
           <div className="am2-section" style={{ marginTop: 0 }}>Pull from GitHub</div>
-          <GithubPullSettings slug={slug} />
+          <GithubPullSettings slug={slug} maySetToken={isPlatformAdmin || isOwner} />
         </section>
       )}
 
@@ -132,7 +132,7 @@ export function GithubSettingsModal({ ctx, onClose }: { ctx: ManageCtx; onClose:
                 <input className="am2-input" readOnly style={{ width: '100%', fontFamily: 'monospace', fontSize: '.75rem' }}
                   value={hook.webhook_url || (hook.token ? `${window.location.origin}/api/webhooks/${hook.token}` : 'register to generate…')} onFocus={e => e.currentTarget.select()} />
               </div>
-              <div className="am2-row" style={{ alignItems: 'flex-start' }}><button className="btn btn-xs" onClick={register}>Register on GitHub</button>{ctx.canAdmin && <WebhookSecretRotate slug={slug} />}</div>
+              <div className="am2-row" style={{ alignItems: 'flex-start' }}><button className="btn btn-xs" onClick={register}>Register on GitHub</button>{(isPlatformAdmin || isOwner) && <WebhookSecretRotate slug={slug} />}</div>
             </div>
           )}
         </section>

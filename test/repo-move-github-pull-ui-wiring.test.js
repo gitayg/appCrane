@@ -58,7 +58,8 @@ test('the pull settings use the routes the server serves and never display a tok
   assert.match(pull, /setToken\(''\)/);
   assert.doesNotMatch(pull, /v\.token\b|\.token\}/);
   assert.match(modal, /\{localRepo && \(isPlatformAdmin \|\| isOwner \|\| ctx\.canAdmin\) && \(/);
-  assert.match(modal, /<GithubPullSettings slug=\{slug\} \/>/);
+  assert.match(modal, /<GithubPullSettings slug=\{slug\} maySetToken=\{isPlatformAdmin \|\| isOwner\} \/>/);
+  assert.match(pull, /\{maySetToken \? <label className="am2-row">Token/);
   assert.match(pullJs.syncText({ state: 'ahead', ahead: 1, behind: 0, reason: null }), /a pull is refused until GitHub has them/);
 });
 

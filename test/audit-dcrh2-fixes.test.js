@@ -216,20 +216,23 @@ test('ask: the Ask Claude audit row names the asker', async () => {
   assert.equal(row?.user_id, MEMBER.id);
 });
 
-test('secret: appcrane_set_secret honours env.write.production like the REST route', async () => {
-  // An operator narrows production env writes to owners only.
-  db.prepare("UPDATE role_permissions SET granted = 0 WHERE permission = 'env.write.production' AND role = 'admin'").run();
+test('secret: appcrane_set_secret honours env.write.production like the REST route, and refuses app admins in both envs', async () => {
+  for (const env of ['sandbox', 'production']) {
+    await assert.rejects(callTool(APPADMIN.row, 'appcrane_set_secret', { slug: 'dfix', env, key: 'K', value: 'v' }), /only to the app owner and platform admins/);
+  }
+  // An operator narrows production env writes to platform admins only.
+  db.prepare("UPDATE role_permissions SET granted = 0 WHERE permission = 'env.write.production' AND role = 'owner'").run();
   try {
     await assert.rejects(
-      callTool(APPADMIN.row, 'appcrane_set_secret', { slug: 'dfix', env: 'production', key: 'K', value: 'v' }),
+      callTool(OWNER.row, 'appcrane_set_secret', { slug: 'dfix', env: 'production', key: 'K', value: 'v' }),
       /env\.write\.production/,
     );
     assert.equal(db.prepare("SELECT 1 FROM env_vars WHERE app_id = ? AND env = 'production' AND key = 'K'").get(APP), undefined);
-    await callTool(APPADMIN.row, 'appcrane_set_secret', { slug: 'dfix', env: 'sandbox', key: 'K', value: 'v' });
-    await callTool(OWNER.row, 'appcrane_set_secret', { slug: 'dfix', env: 'production', key: 'K', value: 'v' });
+    await callTool(OWNER.row, 'appcrane_set_secret', { slug: 'dfix', env: 'sandbox', key: 'K', value: 'v' });
   } finally {
-    db.prepare("UPDATE role_permissions SET granted = 1 WHERE permission = 'env.write.production' AND role = 'admin'").run();
+    db.prepare("UPDATE role_permissions SET granted = 1 WHERE permission = 'env.write.production' AND role = 'owner'").run();
   }
+  await callTool(OWNER.row, 'appcrane_set_secret', { slug: 'dfix', env: 'production', key: 'K', value: 'v' });
 });
 
 test('volumes: whether a nested path is skipped does not depend on declaration order', async () => {

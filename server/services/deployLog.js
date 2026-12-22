@@ -1,4 +1,5 @@
 import log from '../utils/logger.js';
+import { isAppOwnerOrPlatformAdmin } from './permissions.js';
 
 // One deploy's log: every line goes to the deployments row (what the dashboard
 // and appcrane_get_deploy_log show), and only the deploy's own steps go to the
@@ -36,4 +37,43 @@ export function createDeployLog(deployId, db, logger = log) {
     if (!finished) db.prepare("UPDATE deployments SET log = ?, status = 'building' WHERE id = ?").run(text(), deployId);
   };
   return { lines, append, text, finish: () => { finished = true; } };
+}
+
+// A failed deploy keeps what the container printed at startup, and apps print
+// connection strings and tokens there. That is runtime output, so it is read
+// like GET /api/:slug/logs/:env: by the app owner or a platform admin. Everyone
+// else with access gets the deploy's own steps and the build output.
+const TS = String.raw`\[\d\d:\d\d:\d\d\] `;
+const OUTPUT_START_RE = new RegExp(`^${TS}── container stdout/stderr \\(`);
+const OUTPUT_END_RE = new RegExp(`^${TS}── end container output ──$`);
+const OMITTED_RE = /^\.\.\. \[\d+ characters of deploy log omitted\] \.\.\.$/;
+export const CONTAINER_OUTPUT_HIDDEN = '[container output hidden: only the app owner and platform admins can read it]';
+
+export function withoutContainerOutput(text) {
+  const src = String(text || '').split('\n');
+  const out = [];
+  let inside = false;
+  for (const [i, line] of src.entries()) {
+    if (inside) {
+      if (OUTPUT_END_RE.test(line)) inside = false;
+      continue;
+    }
+    if (OUTPUT_START_RE.test(line)) {
+      out.push(CONTAINER_OUTPUT_HIDDEN);
+      inside = true;
+      continue;
+    }
+    out.push(line);
+    // The cap may have cut the block's start away: what follows is still inside it.
+    if (OMITTED_RE.test(line)) {
+      const next = src.slice(i + 1).find((l) => OUTPUT_START_RE.test(l) || OUTPUT_END_RE.test(l));
+      if (next && OUTPUT_END_RE.test(next)) { out.push(CONTAINER_OUTPUT_HIDDEN); inside = true; }
+    }
+  }
+  return out.join('\n');
+}
+
+/** The deploy log as `user` may read it. */
+export function deployLogFor(user, app, text) {
+  return isAppOwnerOrPlatformAdmin(user, app) ? (text || '') : withoutContainerOutput(text);
 }

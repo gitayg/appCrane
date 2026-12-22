@@ -198,11 +198,12 @@ test('the production write gate runs before AWS is called, on REST and MCP', asy
   reset();
   const r = await call(MEMBER, 'PUT', '/api/apps/aaa/env/production', { vars: { GATED: 'x' }, store: 'secrets_manager' });
   assert.equal(r.status, 403, r.text);
-  db.prepare("UPDATE role_permissions SET granted = 0 WHERE permission = 'env.write.production' AND role = 'admin'").run();
+  db.prepare("UPDATE role_permissions SET granted = 0 WHERE permission = 'env.write.production' AND role = 'owner'").run();
   try {
-    await assert.rejects(callTool(APPADMIN.row, 'appcrane_set_secret', { slug: 'aaa', env: 'production', key: 'GATED', value: 'x', store: 'secrets_manager' }), /env\.write\.production/);
+    await assert.rejects(callTool(APPADMIN.row, 'appcrane_set_secret', { slug: 'aaa', env: 'production', key: 'GATED', value: 'x', store: 'secrets_manager' }), /only to the app owner/);
+    await assert.rejects(callTool(OWNER.row, 'appcrane_set_secret', { slug: 'aaa', env: 'production', key: 'GATED', value: 'x', store: 'secrets_manager' }), /env\.write\.production/);
   } finally {
-    db.prepare("UPDATE role_permissions SET granted = 1 WHERE permission = 'env.write.production' AND role = 'admin'").run();
+    db.prepare("UPDATE role_permissions SET granted = 1 WHERE permission = 'env.write.production' AND role = 'owner'").run();
   }
   assert.deepEqual(aws.calls, [], 'AWS was called before the gate refused');
   assert.equal(rowPlain(APP, 'production', 'GATED'), null);

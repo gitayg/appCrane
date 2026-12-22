@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { userHasAppPermission, isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
+import { userHasAppPermission, isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import crypto from 'crypto';
 import { getDb } from '../db.js';
 import { decrypt } from '../services/encryption.js';
@@ -201,13 +201,13 @@ router.put('/:slug/webhook', requireAuth, requireAppUser, auditMiddleware('webho
 /**
  * POST /api/apps/:slug/webhook/rotate-secret - Replace the webhook secret
  *
- * The app's owner, an app admin or a platform admin, from a dashboard session
+ * The app's owner or a platform admin, from a dashboard session
  * with a recent sign-in. GitHub's copy is updated first when AppCrane manages
  * the hook; otherwise the new secret is returned once to set there by hand.
  */
-function requireWebhookAdmin(req, res, next) {
-  if (!isAppOwnerAdminOrPlatformAdmin(req.user, req.appRow)) {
-    return next(new AppError('Rotating the webhook secret needs the owner or an admin of this app', 403, 'FORBIDDEN'));
+function requireWebhookOwner(req, res, next) {
+  if (!isAppOwnerOrPlatformAdmin(req.user, req.appRow)) {
+    return next(new AppError('Rotating the webhook secret needs the app owner or a platform admin', 403, 'FORBIDDEN'));
   }
   next();
 }
@@ -219,7 +219,7 @@ function requireDashboardSession(req, res, next) {
   next();
 }
 
-router.post('/:slug/webhook/rotate-secret', requireAuth, requireAppAccess, requireWebhookAdmin, requireDashboardSession, requireStepUp('rotate_webhook_secret'), async (req, res, next) => {
+router.post('/:slug/webhook/rotate-secret', requireAuth, requireAppAccess, requireWebhookOwner, requireDashboardSession, requireStepUp('rotate_webhook_secret'), async (req, res, next) => {
   const manual = req.body?.manual === true;
   let result;
   try {

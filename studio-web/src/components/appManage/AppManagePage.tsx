@@ -17,6 +17,8 @@ import { UsageTab } from './UsageTab'
 import { LogsTab } from './LogsTab'
 
 const ADMIN_TABS: TabId[] = ['releases', 'usage']
+// Secrets are the owner's and platform admins' alone; the server refuses everyone else.
+const OWNER_TABS: TabId[] = ['env']
 
 /** /app?slug=<slug>&tab=<tab>: one page for everything about one app. */
 export function AppManagePage({ slug }: { slug: string }) {
@@ -59,7 +61,7 @@ export function AppManagePage({ slug }: { slug: string }) {
   const isOwner = role === 'owner'
 
   const requested = (params.get('tab') || 'overview') as TabId
-  const visibleTabs = TABS.filter(t => canAdmin || !ADMIN_TABS.includes(t.id))
+  const visibleTabs = TABS.filter(t => (canAdmin || !ADMIN_TABS.includes(t.id)) && (isOwner || isPlatformAdmin || !OWNER_TABS.includes(t.id)))
   const tab: TabId = visibleTabs.some(t => t.id === requested) ? requested : 'overview'
 
   const setTab = useCallback((t: TabId, extra?: Record<string, string>) => {

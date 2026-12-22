@@ -5,10 +5,9 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import express from 'express';
 
-// Operator decision (v2.107.5): revealing a PRODUCTION secret's value is the
-// app owner's or a platform admin's call, over REST (?reveal=true) and MCP
-// (appcrane_reveal_secret). App admins and members keep the masked list;
-// sandbox reveals are unchanged.
+// Revealing a PRODUCTION secret needs the app owner or a platform admin and a
+// step-up, over REST (?reveal=true) and MCP (appcrane_reveal_secret). Who may
+// open secrets at all, in both envs: test/secrets-owner-only.test.js.
 
 process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-prodreveal-'));
 process.env.ENCRYPTION_KEY = '9'.repeat(64);
@@ -51,27 +50,12 @@ test('REST: production reveal is refused to app admins and members, allowed to t
   for (const who of [APPADMIN, MEMBER, OWNER, PLATFORM]) createGrant(db, who.id, 'reveal_production_secret', APP);
   for (const who of [APPADMIN, MEMBER]) assert.equal((await get(who, 'production', true)).status, 403, `${who.row.name} revealed a production secret`);
   for (const who of [OWNER, PLATFORM]) assert.equal((await get(who, 'production', true)).status, 200, `${who.row.name} was refused`);
-  assert.equal((await get(MEMBER, 'production', false)).status, 200, 'the masked list must stay available');
-  assert.equal((await get(MEMBER, 'sandbox', true)).status, 200, 'sandbox reveals are unchanged');
 });
 
 test('MCP: appcrane_reveal_secret on production needs the owner or a platform admin', async () => {
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'production', key: 'API_TOKEN' }), /owner or a platform admin/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'production', key: 'API_TOKEN' }), /only to the app owner and platform admins/);
   const r = await callTool(OWNER.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'production', key: 'API_TOKEN' });
   assert.match(JSON.stringify(r), /secret-production/);
-  const s = await callTool(APPADMIN.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'sandbox', key: 'API_TOKEN' });
-  assert.match(JSON.stringify(s), /secret-sandbox/);
-});
-
-test('MCP: appcrane_get_secret hides a production value\'s length and tail from an app admin who cannot reveal it', async () => {
-  const unwrap = (r) => (r?.content?.[0]?.text ? JSON.parse(r.content[0].text) : r);
-  const admin = unwrap(await callTool(APPADMIN.row, 'appcrane_get_secret', { slug: 'reveal', env: 'production' }));
-  const v = admin.vars.find((x) => x.key === 'API_TOKEN');
-  assert.equal(v.length, undefined, 'an app admin saw a production value\'s length');
-  assert.match(v.preview, /^•+$/, 'an app admin saw a production value\'s tail');
-  assert.equal(v.fingerprint, undefined, 'an app admin got a production fingerprint to match against sandbox');
-  const owner = unwrap(await callTool(OWNER.row, 'appcrane_get_secret', { slug: 'reveal', env: 'production' }));
-  assert.equal(owner.vars.find((x) => x.key === 'API_TOKEN').length, 'secret-production'.length);
 });
 
 test('MCP: a platform admin not assigned to the app reads neither its secrets nor its container files', async () => {

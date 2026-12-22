@@ -539,17 +539,13 @@ function agentContextPath(slug) {
  * GET /api/appstudio/context/:slug - Read agent context for an app
  */
 router.get('/context/:slug', (req, res) => {
-  // SECURITY (v1.27.34 C3): agent-context.md may contain secrets / notes
-  // operators wrote for their own apps. Restrict to admin or assigned
-  // app users; previously any authenticated portal user could read any
-  // app's context.
+  // agent-context.md is free text operators and agents write, and it can hold
+  // a secret: the app's owner or a platform admin only.
   if (req.user?.role !== 'platform_admin') {
     const db = getDb();
     const app = db.prepare('SELECT id FROM apps WHERE slug = ?').get(req.params.slug);
     if (!app) throw new AppError('App not found', 404, 'NOT_FOUND');
-    const ok = db.prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?').get(app.id, req.user.id)
-            || db.prepare('SELECT 1 FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(app.id, req.user.id);
-    if (!ok) throw new AppError('Forbidden', 403, 'FORBIDDEN');
+    if (!isAppOwnerOrPlatformAdmin(req.user, app)) throw new AppError('Forbidden', 403, 'FORBIDDEN');
   }
   const path = agentContextPath(req.params.slug);
   const content = existsSync(path) ? readFileSync(path, 'utf8') : '';

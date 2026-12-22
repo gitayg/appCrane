@@ -1973,7 +1973,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                       </td>
                     </tr>
                   )}
-                  {isExpanded && activeEnv && (
+                  {isExpanded && activeEnv && (isPlatformAdmin || app.app_role === 'owner') && (
                     <tr key={`${app.slug}-evars`}>
                       <td colSpan={13} className="evars-panel">
                         <div style={{ fontWeight: 600, fontSize: '.78rem', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '.5px', color: 'var(--dim)' }}>
@@ -2408,7 +2408,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                   const c = await adminApi.get<HookCfg>(`/api/apps/${hookApp.slug}/webhook`).catch(() => null)
                   if (c) setHookCfg(c)
                 }}>Register on GitHub</button>
-                {(isPlatformAdmin || hookApp.app_role === 'owner' || hookApp.app_role === 'admin') && <WebhookSecretRotate slug={hookApp.slug} />}
+                {(isPlatformAdmin || hookApp.app_role === 'owner') && <WebhookSecretRotate slug={hookApp.slug} />}
                 <button className="btn btn-xs" onClick={() => setHookApp(null)}>Close</button>
               </div>
             </div>

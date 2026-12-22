@@ -6,6 +6,7 @@ import { getDb } from '../db.js';
 import { requireAuth, requireAppAccess } from '../middleware/auth.js';
 import { auditMiddleware } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
+import { deployLogFor } from '../services/deployLog.js';
 import { getPortsForSlot } from '../services/portAllocator.js';
 import { userHasAppPermission, roleForUserOnApp } from '../services/permissions.js';
 import { isAdmin } from '../utils/roles.js';
@@ -266,7 +267,7 @@ router.get('/:slug/deployments/:env', requireAppAccess, (req, res) => {
     LIMIT 20
   `).all(req.appRow.id, env);
 
-  res.json({ deployments });
+  res.json({ deployments: deployments.map((d) => ({ ...d, log: d.log == null ? d.log : deployLogFor(req.user, req.appRow, d.log) })) });
 });
 
 /**
@@ -279,7 +280,7 @@ router.get('/:slug/deployments/:env/:id/log', requireAppAccess, (req, res) => {
   );
   if (!deploy) throw new AppError('Deployment not found', 404, 'NOT_FOUND');
 
-  res.json({ log: deploy.log || '', status: deploy.status, failure_reason: deploy.failure_reason ?? null });
+  res.json({ log: deployLogFor(req.user, req.appRow, deploy.log), status: deploy.status, failure_reason: deploy.failure_reason ?? null });
 });
 
 /**
