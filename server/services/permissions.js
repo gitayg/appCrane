@@ -182,8 +182,8 @@ export function getMatrix() {
   return matrix;
 }
 
-// Never granted to the user or admin app role, whatever a matrix save says.
-const OWNER_ONLY_PERMISSIONS = new Set(['env.write.production']);
+// Granted to these roles at most, whatever a matrix save says.
+const MAX_ROLES = { 'env.write.production': ['owner', 'platform_admin'] };
 
 /**
  * Bulk-set grants. Body shape: { permission: { user, admin, owner } }.
@@ -199,7 +199,7 @@ export function setMatrix(matrix) {
     for (const [permission, byRole] of Object.entries(matrix)) {
       if (!PERMISSION_KEYS.has(permission)) continue;
       for (const role of VALID_ROLES) {
-        const v = byRole[role] && !(OWNER_ONLY_PERMISSIONS.has(permission) && (role === 'user' || role === 'admin')) ? 1 : 0;
+        const v = byRole[role] && (MAX_ROLES[permission]?.includes(role) ?? true) ? 1 : 0;
         upsert.run(permission, role, v);
       }
     }
