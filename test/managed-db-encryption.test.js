@@ -219,7 +219,16 @@ test('key file wrapping round-trips and the wrapped bytes do not contain the key
   assert.equal(buf.subarray(0, 8).toString(), 'Salted__');
   assert.ok(!buf.toString('latin1').includes('ab'.repeat(32)));
   assert.equal(tde.unwrapKeyFile(buf, 'secret-1'), plain);
-  assert.throws(() => tde.unwrapKeyFile(buf, 'wrong'));
+  // MariaDB's format is AES-CBC with no authentication: about one wrong secret in
+  // 256 leaves valid-looking padding, so it returns garbage instead of throwing.
+  // What must hold is that a wrong secret never yields the key.
+  let refused = 0;
+  for (let i = 0; i < 2000; i++) {
+    let out = null;
+    try { out = tde.unwrapKeyFile(buf, `wrong-${i}`); } catch (_) { refused++; }
+    assert.notEqual(out, plain);
+  }
+  assert.ok(refused > 1900, `nearly every wrong secret is refused: ${refused} of 2000`);
 });
 
 test('status parsing: real 11.4 output, and malformed output is an error rather than zeros', () => {
