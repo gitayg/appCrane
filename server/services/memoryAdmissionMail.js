@@ -21,6 +21,7 @@
 import { enqueueEmail } from './emailQueue.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
 import { BRAND, esc, bulletList, renderBrandedEmail } from './mail/brandedLayout.js';
+import { admissionMailContext, adviceHtml, linksText } from './admissionMailContext.js';
 import { readUsage, toMb, needText } from './memoryAdmission.js';
 import { logAudit } from '../middleware/audit.js';
 import { filterRecipients } from './alertPrefs.js';
@@ -28,6 +29,7 @@ import log from '../utils/logger.js';
 
 export const MEMORY_MAIL_SOURCE = 'memory-admission';
 const TOP_N = 5;
+const ADVICE = "Lower a container's memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.";
 
 export { serverName } from './mailServerName.js';
 import { serverName } from './mailServerName.js';
@@ -112,7 +114,7 @@ export function evictedLines(evicted) {
 }
 
 export async function notifyMemoryAdmission({
-  db, outcome, message, verdict, measurement, subject, what, slug, env, appId = null, userId = null, automatic = false, evicted = [],
+  db, outcome, message, verdict, measurement, subject, what, slug, env, appId = null, userId = null, automatic = false, evicted = [], deployId = null,
 }) {
   const hour = hourBucket();
   const base = dashboardBaseUrl();
@@ -148,8 +150,10 @@ export async function notifyMemoryAdmission({
 
   const top = await topContainers(measurement);
   const beforeBytes = verdict.beforeBytes ?? verdict.committedBytes;
+  const about = admissionMailContext(db, { appId: alertAppId, env, userId, automatic, deployId, what });
   const numbers = [
     `Server: ${server}`,
+    ...about.lines,
     `Needed: ${needText(verdict)}${verdict.replacedBytes ? ` (replacing ${toMb(verdict.replacedBytes)} MB)` : ''}`,
     `Free: ${toMb(verdict.freeBytes)} MB`,
     `Committed after this ${what}${evicted.length ? ' and the stops below' : ''} (guaranteed amounts, or the cap where a container has none): ${toMb(verdict.afterBytes)} MB of ${toMb(verdict.capacityBytes)} MB capacity`,
@@ -165,7 +169,7 @@ export async function notifyMemoryAdmission({
     : '';
   const adminText = `${message}\n\n${stoppedText}${numbers.join('\n')}\n\nContainers holding the most memory:\n`
     + `${top.map((c) => `- ${containerLine(c)}`).join('\n') || '- (none running)'}\n\n`
-    + 'Lower a container\'s memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.\n';
+    + `${ADVICE}\n\n${linksText(about)}`;
   const stoppedHtml = evicted.length
     ? `<p style="margin:14px 0 0;font-size:14px;font-weight:600;color:${BRAND.text};">Idle environments stopped to free memory</p>`
       + bulletList(stopped)
@@ -187,8 +191,8 @@ export async function notifyMemoryAdmission({
         bodyHtml: stoppedHtml + bulletList(numbers)
           + `<p style="margin:14px 0 0;font-size:14px;font-weight:600;color:${BRAND.text};">Containers holding the most memory</p>`
           + bulletList(top.length ? top.map(containerLine) : ['(none running)'])
-          + `<p style="margin:12px 0 0;font-size:13px;line-height:20px;color:${BRAND.dim};">${esc('Lower a container\'s memory limit, stop an unused sandbox, or raise the reserve in Settings > Job Health.')}</p>`,
-        cta: { label: 'Open Job Health', url: `${base}/settings#jobs` },
+          + adviceHtml(ADVICE, about.jobHealthUrl),
+        cta: about.cta,
         footer: `You get this because you are a platform admin of the AppCrane at ${server}.`,
       }),
       idempotencyKey: `memory-admission:admin:${slug || subject}${evictKey}:${hour}:${a.email.trim().toLowerCase()}`,

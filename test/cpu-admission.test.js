@@ -224,3 +224,42 @@ test('Settings > Server capacity: shows the allowance, saves the ratio, refuses 
     s.closeAllConnections?.(); s.close();
   }
 });
+
+test('the admin mail names the app owner and who started it, and links to that deploy', async () => {
+  const user = (name, role) => db.prepare("INSERT INTO users (name, email, role, api_key_hash) VALUES (?, ?, ?, ?)")
+    .run(name, `${name.toLowerCase()}@example.com`, role, `h-${name}`).lastInsertRowid;
+  user('Root', 'platform_admin');
+  const owner = user('Olga', 'user');
+  const dev = user('Dev<b>', 'user');
+  const appId = db.prepare("INSERT INTO apps (name, slug, slot, source_type) VALUES ('War Room', 'war-room', 901, 'upload')").run().lastInsertRowid;
+  db.prepare("INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, 'owner')").run(appId, owner);
+  host({ ncpu: 2, containers: [{ name: 'a', cpus: 3 }] });
+  const mailFor = async (ctx) => {
+    db.prepare("DELETE FROM email_queue WHERE source = 'host-resources'").run();
+    cpu._resetCpuAdmissionForTests();
+    await cpu.admitCpu({ cpus: 0.5, ...ctx });
+    const rows = db.prepare("SELECT to_email, body_text, body_html FROM email_queue WHERE source = 'host-resources'").all();
+    assert.ok(!rows.some((r) => ['olga@example.com', 'dev<b>@example.com'].includes(r.to_email)), 'platform admins only');
+    return rows.find((r) => r.to_email === 'root@example.com');
+  };
+  const app = { name: 'appcrane-war-room-sandbox', slug: 'war-room', env: 'sandbox', appId };
+
+  const m = await mailFor({ ...app, userId: dev, deployId: 4242 });
+  assert.match(m.body_text, /App owner: Olga \(olga@example\.com\)\nStarted by: Dev<b> \(/);
+  assert.match(m.body_text, /Open this deploy: \S+\/app\?slug=war-room&tab=logs&env=sandbox&deploy=4242\n/);
+  assert.match(m.body_html, /App owner: Olga \(olga@example\.com\)/);
+  assert.match(m.body_html, /href="[^"]+\/app\?slug=war-room&amp;tab=logs&amp;env=sandbox&amp;deploy=4242"/);
+  assert.match(m.body_html, /href="[^"]+\/settings#jobs"[^>]*>Settings &gt; Job Health</, 'Job Health stays one click away');
+  assert.ok(!m.body_html.includes('Dev<b>'), 'names are escaped');
+
+  const auto = await mailFor({ ...app, automatic: true });
+  assert.match(auto.body_text, /Started by: AppCrane, automatically/);
+  assert.match(auto.body_text, /Open the app: \S+\/app\?slug=war-room&tab=resources\n/);
+
+  db.prepare('DELETE FROM app_user_roles WHERE app_id = ?').run(appId);
+  assert.match((await mailFor(app)).body_text, /App owner: none set/);
+
+  const server = await mailFor({ name: 'appcrane-db-postgres', subject: 'the managed postgres server', what: 'database start' });
+  assert.doesNotMatch(server.body_text, /App owner|Started by/);
+  assert.match(server.body_text, /Open Job Health: /);
+});

@@ -26,8 +26,8 @@
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
-import { BRAND, esc, renderBrandedEmail } from './mail/brandedLayout.js';
-import { dashboardBaseUrl } from './vulnRequests.js';
+import { bulletList, renderBrandedEmail } from './mail/brandedLayout.js';
+import { admissionMailContext, adviceHtml, linksText } from './admissionMailContext.js';
 import { recordEvent } from './eventStore.js';
 import { hostCores, CPU_SHARES } from './cpuPriority.js';
 import { dockerInfo, runningContainers, _resetDockerSnapshotForTests } from './dockerSnapshot.js';
@@ -40,6 +40,7 @@ export const CPU_MODES = ['refuse', 'warn', 'off'];
 export const DEFAULT_CPU_MODE = 'warn';
 export const CPU_REFUSED_CODE = 'INSUFFICIENT_CPU';
 
+const ADVICE = "Lower a container's CPU limit, stop an unused sandbox, or change CPU admission in Settings > Job Health.";
 const NANO = 1e9;
 let cached = null;
 
@@ -152,7 +153,7 @@ export function cpuMessage({ outcome, subject, what, verdict }) {
     : `CPU warning: this ${what} takes the server past its CPU capacity. ${nums} Started anyway (CPU admission is set to warn only).`;
 }
 
-async function defaultNotify({ db, outcome, message, subject, appId = null, slug = null }) {
+async function defaultNotify({ db, outcome, message, subject, what, appId = null, slug = null, env = null, userId = null, automatic = false, deployId = null }) {
   const { enqueueEmail } = await import('./emailQueue.js');
   const { filterRecipients } = await import('./alertPrefs.js');
   const hour = new Date().toISOString().slice(0, 13);
@@ -160,17 +161,18 @@ async function defaultNotify({ db, outcome, message, subject, appId = null, slug
                              AND email IS NOT NULL AND trim(email) != ''`).all();
   const sent = [];
   const alertAppId = appId ?? (slug ? db.prepare('SELECT id FROM apps WHERE slug = ?').get(slug)?.id ?? null : null);
+  const about = admissionMailContext(db, { appId: alertAppId, env, userId, automatic, deployId, what });
   for (const { email } of filterRecipients(db, admins, alertAppId, 'capacity')) {
     try {
       enqueueEmail({
         to: email, appId: null, source: 'host-resources',
         subject: `[AppCrane] CPU admission ${outcome === 'refused' ? 'refused' : 'warning'}: ${subject}`,
-        text: `${message}\n\nLower a container's CPU limit, stop an unused sandbox, or change CPU admission in Settings > Job Health.\n`,
+        text: `${message}\n\n${about.lines.length ? `${about.lines.join('\n')}\n\n` : ''}${ADVICE}\n\n${linksText(about)}`,
         html: renderBrandedEmail({
           preheader: `CPU admission ${outcome === 'refused' ? 'refused' : 'warning'}: ${subject}`,
           intro: message,
-          bodyHtml: `<p style="margin:12px 0 0;font-size:13px;line-height:20px;color:${BRAND.dim};">${esc('Lower a container\'s CPU limit, stop an unused sandbox, or change CPU admission in Settings > Job Health.')}</p>`,
-          cta: { label: 'Open Job Health', url: `${dashboardBaseUrl()}/settings#jobs` },
+          bodyHtml: (about.lines.length ? bulletList(about.lines) : '') + adviceHtml(ADVICE, about.jobHealthUrl),
+          cta: about.cta,
           footer: 'You get this because you are a platform admin of this AppCrane.',
         }),
         idempotencyKey: `cpu-admission:${subject}:${hour}:${email.trim().toLowerCase()}`,
@@ -205,7 +207,7 @@ export async function admitCpu({ name, cpus, ...ctx }) {
   const message = cpuMessage({ outcome, subject, what, verdict });
   const notify = ctx.notifyCpu || defaultNotify;
   if (outcome === 'refused' || ctx.onWarn !== 'silent') {
-    try { await notify({ db, outcome, message, verdict, subject, what, appId: ctx.appId ?? null, slug: ctx.slug ?? null }); } catch (e) { log.warn(`[cpu-admission] notify failed: ${e.message}`); }
+    try { await notify({ db, outcome, message, verdict, subject, what, appId: ctx.appId ?? null, slug: ctx.slug ?? null, env: ctx.env ?? null, userId: ctx.userId ?? null, automatic: !!ctx.automatic, deployId: ctx.deployId ?? null }); } catch (e) { log.warn(`[cpu-admission] notify failed: ${e.message}`); }
   }
   try {
     recordEvent({

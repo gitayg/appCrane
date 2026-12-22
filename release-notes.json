@@ -1,4 +1,7 @@
 {
+  "2.197.1": [
+    "The CPU and memory warning e-mails to platform admins now name the app's owner and who started the deploy, and their button opens that deploy's log. Job Health is still linked in the text."
+  ],
   "2.197.0": [
     "A security update found by a full review of AppCrane: apps are better separated from each other, and AppCrane checks and limits more of what it receives. Please update soon.",
     "App owners and platform admins only: the notes given to the AI coder, starting and approving AppStudio runs, health check details and the list of people on an app. Members still see whether an app is up, and the requests they filed themselves.",
