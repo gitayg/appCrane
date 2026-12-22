@@ -48,7 +48,10 @@ test('pbkdf2-sha256 wrap is openssl-enc compatible and deterministic for a given
   assert.equal(buf.subarray(0, 8).toString('latin1'), 'Salted__');
   assert.equal(opensslPbkdf2Decrypt(buf, 'secret', 600000), '1;abc\n');
   assert.equal(tde.unwrapKeyFile(buf, 'secret', PBKDF2), '1;abc\n');
-  assert.throws(() => tde.unwrapKeyFile(buf, 'secret'), 'a PBKDF2 file does not read as legacy');
+  // CBC has no authentication: the wrong key returns garbage about once in 256 tries instead of throwing.
+  let asLegacy = null;
+  try { asLegacy = tde.unwrapKeyFile(buf, 'secret'); } catch (_) { /* the usual outcome */ }
+  assert.notEqual(asLegacy, '1;abc\n', 'a PBKDF2 file does not read as legacy');
   const fixed = Buffer.alloc(8, 7);
   t.mock.method(crypto, 'randomBytes', () => fixed);
   assert.deepEqual(tde.wrapKeyFile('1;abc\n', 'secret', PBKDF2), tde.wrapKeyFile('1;abc\n', 'secret', PBKDF2));

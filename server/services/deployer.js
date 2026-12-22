@@ -904,11 +904,11 @@ export function appMemoryMb(app) {
 }
 
 /** Memory admission for starting app+env's container (memoryAdmission.js). */
-export function admitAppStart({ app, env, userId = null, automatic = false, what = 'deploy', onWarn = 'notify', reservationMb = null, notify, evict }) {
+export function admitAppStart({ app, env, userId = null, automatic = false, what = 'deploy', onWarn = 'notify', reservationMb = null, deployId = null, notify, evict }) {
   return admitContainer({
     name: `appcrane-${app.slug}-${env}`, memoryMb: appMemoryMb(app),
     cpus: parseResourceLimits(app?.resource_limits).max_cpu_percent / 100,
-    kind: 'app', slug: app.slug, env, appId: app.id, userId, automatic, what, onWarn,
+    kind: 'app', slug: app.slug, env, appId: app.id, userId, automatic, what, onWarn, deployId,
     ...(reservationMb != null ? { reservationMb } : {}), ...(notify ? { notify } : {}), ...(evict ? { evict } : {}),
   });
 }
@@ -1523,7 +1523,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // webhook, poller, auto-heal), in which case the app's owners hear about a
   // memory refusal.
   const deployedBy = db.prepare('SELECT deployed_by FROM deployments WHERE id = ?').get(deployId)?.deployed_by ?? null;
-  const admissionCtx = { appId: app.id, userId: deployedBy, automatic: deployedBy == null };
+  const admissionCtx = { appId: app.id, userId: deployedBy, automatic: deployedBy == null, deployId };
   const gitRef = opts.ref == null ? null : String(opts.ref);
   try {
     if (gitRef !== null) {

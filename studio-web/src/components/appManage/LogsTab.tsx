@@ -8,22 +8,23 @@ import type { Deployment } from './useEnvStatus'
 
 type Kind = 'runtime' | 'build'
 
-/** Runtime and build logs for one environment at a time (?env=). Same endpoints and filters as the old log drawer. */
+/** Runtime and build logs for one environment at a time (?env=); ?deploy=<id> opens that deploy's build log. Same endpoints and filters as the old log drawer. */
 export function LogsTab({ ctx }: { ctx: ManageCtx }) {
   const { slug } = ctx
   const [params, setParams] = useSearchParams()
   const env: EnvName = params.get('env') === 'sandbox' ? 'sandbox' : 'production'
-  const [kind, setKind] = useState<Kind>('runtime')
+  const linked = Number(params.get('deploy')) || null
+  const [kind, setKind] = useState<Kind>(linked ? 'build' : 'runtime')
   const [lines, setLines] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [count, setCount] = useState('100')
   const [filter, setFilter] = useState('')
   const [levels, setLevels] = useState<Set<string>>(new Set())
   const [deps, setDeps] = useState<Deployment[]>([])
-  const [depId, setDepId] = useState<number | null>(null)
+  const [depId, setDepId] = useState<number | null>(linked)
   const box = useRef<HTMLDivElement | null>(null)
 
-  const setEnv = (e: EnvName) => { const n = new URLSearchParams(params); n.set('env', e); setParams(n) }
+  const setEnv = (e: EnvName) => { const n = new URLSearchParams(params); n.set('env', e); n.delete('deploy'); setParams(n) }
 
   const runtime = useCallback(async () => {
     try {
@@ -34,9 +35,9 @@ export function LogsTab({ ctx }: { ctx: ManageCtx }) {
 
   useEffect(() => {
     adminApi.get<{ deployments?: Deployment[] }>(`/api/apps/${slug}/deployments/${env}`)
-      .then(d => { setDeps(d.deployments || []); setDepId(d.deployments?.[0]?.id ?? null) })
+      .then(d => { setDeps(d.deployments || []); setDepId(linked ?? d.deployments?.[0]?.id ?? null) })
       .catch(() => setDeps([]))
-  }, [slug, env, ctx.reload])
+  }, [slug, env, linked, ctx.reload])
 
   useEffect(() => {
     setLines([])
@@ -68,6 +69,7 @@ export function LogsTab({ ctx }: { ctx: ManageCtx }) {
           </select>
         ) : (
           <select className="am2-input" value={depId ?? ''} onChange={e => setDepId(Number(e.target.value) || null)} aria-label="Deployment">
+            {depId && !deps.some(d => d.id === depId) && <option value={depId}>#{depId}</option>}
             {deps.map(d => <option key={d.id} value={d.id}>#{d.id} v{d.version || '-'} · {d.status} · {relTime(d.finished_at || d.started_at)}</option>)}
           </select>
         )}

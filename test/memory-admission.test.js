@@ -441,3 +441,20 @@ test('the default mode is warn: an unset or unknown setting never blocks a start
   const { DEFAULT_MODE } = await import('../server/services/memoryAdmission.js');
   assert.equal(DEFAULT_MODE, 'warn');
 });
+
+test('the admin mail names the app owner and who started it, and a deploy hands its id on so the mail links to it', async () => {
+  const a = makeApp('linked', 1024);
+  const owner = makeUser();
+  const dev = makeUser();
+  db.prepare("INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, 'owner')").run(a.id, owner.id);
+  setSetting('memory_admission_mode', 'warn');
+  setSetting('cpu_admission_mode', 'off');
+  host({ containers: [{ ...app('big', 'production'), mb: 4090 }] });
+  db.prepare("DELETE FROM email_queue WHERE source = 'memory-admission'").run();
+  const r = await deployer.admitAppStart({ app: a, env: 'sandbox', userId: dev.id, deployId: 77 });
+  assert.equal(r.warned, true);
+  const m = mailRows().find((x) => x.to_email === ADMIN.email);
+  assert.ok(m.body_text.includes(`App owner: ${owner.name} (${owner.email})\nStarted by: ${dev.name} (${dev.email})\n`), m.body_text);
+  assert.match(m.body_text, /Open this deploy: \S+\/app\?slug=linked&tab=logs&env=sandbox&deploy=77\n/);
+  assert.match(m.body_html, /Open this deploy/);
+});
