@@ -47,6 +47,7 @@ import { GIT_HTTP_LIMITS } from './gitHttp.js';
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES } from './uploadConversion.js';
 import { dirBytes } from './fetchSizeWatch.js';
 import { classifyRemoteFailure, pullTokenAdvice, getGithubSyncStatus, invalidateGithubSyncStatus } from './githubSyncStatus.js';
+import { envChangesBetweenArgs, namedPaths, secretEnvPathsIn } from './envFilePushGuard.js';
 
 export const INTERVAL_BOUNDS = Object.freeze({ min: 5, max: 1440 });
 export const DEFAULT_INTERVAL_MINUTES = 60;
@@ -385,6 +386,12 @@ export async function pullFromGithub(app, { trigger = 'manual', actorId = null, 
     } catch (e) {
       if (e.code !== 'GIT_TOO_LARGE') throw e;
       return done('refused', 'too_large', `${repo.fullName} '${ghBranch}' is too large to pull: ${e.message}. Nothing was kept.`);
+    }
+
+    const envPaths = secretEnvPathsIn(await g(envChangesBetweenArgs(out.local_sha, out.github_sha), { maxOutputBytes: MAX_LISTING_BYTES }));
+    if (envPaths.length) {
+      return done('refused', 'env_file', `${repo.fullName} '${ghBranch}' adds or changes .env file(s): ${namedPaths(envPaths)}. AppCrane keeps secrets out of an app's repository. `
+        + 'Delete the file on GitHub, add it to .gitignore, and set its values under Manage > Env vars, then pull again. A key that was committed should be replaced: it stays in GitHub\'s history. Templates such as .env.example are accepted.');
     }
 
     const changed = `AppCrane's '${branch}' changed while pulling; nothing was moved. Pull again.`;

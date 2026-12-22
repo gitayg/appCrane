@@ -1,4 +1,8 @@
 {
+  "2.196.0": [
+    "Secret files can no longer slip into an app's code. A git push to AppCrane, or a pull from GitHub, that adds or changes a .env file is refused with the file's name and what to do: take it out and set the values under Manage > Env vars. Templates such as .env.example still go through, and so does deleting a .env that is already there.",
+    "For a git push, every commit in it is checked, so a .env added and then deleted again is caught too. If a pull from GitHub is refused for this, replace the keys that were in the file: they stay in GitHub's history."
+  ],
   "2.195.0": [
     "An app's Manage page is now open only to the app's owner and to platform admins, with everything behind it, in the dashboard, over the API and through the agent tools: settings, secrets, deploy logs, the health check, members, databases, backups, webhooks, metrics and logs. If an app admin or an agent running as one needs these, make them an owner of that app.",
     "Secret names are private too, not only values. Deploy logs and the text saying why a deploy failed list them, so both are for the owner and platform admins; everyone else still sees that a deploy ran, who ran it and whether it worked. In the audit log, others see that a secret was set, deleted or revealed, by whom and when, but not which one.",

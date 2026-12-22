@@ -343,6 +343,14 @@ check passes there. A failed check or missing helper image falls back to 0444 wi
 never fail the deploy for it. The directory stays AppCrane's, so renewal (rename) and removal (unlink) still work.
 Never call `certs.writeClientFiles` from a deploy path (`test/managed-db-client-key-owner.test.js` checks managedDb.js).
 
+## .env files stay out of a Crane-hosted repository (server/services/envFilePushGuard.js)
+Every way code reaches a Crane-hosted repository refuses `.env*` files: MCP and coder pushes by
+`refuseEnvFilePaths` (all names), `git push` and Pull from GitHub by `isSecretEnvFilePath` (templates such as
+`.env.example` pass). A push is searched commit by commit in the quarantine, before any ref moves
+(`checkQuarantined` in gitHttp.js), so a file added and then deleted is still refused; a pull compares only its
+result with AppCrane's copy, since GitHub's old history cannot be fixed without rewriting it. Deletions and an
+unchanged older `.env` pass. The server's git sets GIT_LITERAL_PATHSPECS, so a pattern needs `--no-literal-pathspecs`.
+
 ## MCP OAuth redirect URIs (server/services/oauthPolicy.js redirectUriMatches)
 `/oauth/authorize` matches a `redirect_uri` against the client's registered ones exactly, except
 that a registered http loopback URI (127.0.0.1, [::1], localhost) matches on any port (RFC 8252

@@ -437,3 +437,85 @@ test('the deploy branch is the app\'s own branch, not main', async () => {
   const v = await verifyDeploy('gp-c', id, 'prod');
   assert.equal(v.ok, true, v.error);
 });
+
+// ---------------------------------------------------------------------------
+// .env files
+// ---------------------------------------------------------------------------
+
+const MARK = 'ENVVALUEMARK0123456789';
+async function refusedForEnv(dir, refspec, file) {
+  const before = bareGit('for-each-ref');
+  const n = pushRows().length;
+  const p = await git(['push', 'origin', ...[].concat(refspec)], dir);
+  assert.notEqual(p.code, 0, p.out);
+  assert.match(p.out, /contains \.env file\(s\)/);
+  assert.ok(p.out.includes(JSON.stringify(file)), p.out);
+  assert.match(p.out, /Manage > Env vars/);
+  assert.equal(bareGit('for-each-ref'), before, 'no ref moved');
+  const row = lastPushRow(n);
+  assert.equal(row.action, 'git-push-refused');
+  assert.equal(row.detail.reason, 'env file');
+  assert.ok(!JSON.stringify(row).includes(MARK) && !p.out.includes(MARK), 'the content leaked');
+}
+
+test('a push that adds a .env is refused: at the root, nested, in capitals, on a new branch, in a tag, beside a clean branch', async () => {
+  for (const file of ['.env', 'web/.env.local', '.ENV.Production']) {
+    const dir = await cloneAs(OWNER.key);
+    mkdirSync(join(dir, 'web'), { recursive: true });
+    const sha = await commit(dir, file, `KEY=${MARK}\n`);
+    await refusedForEnv(dir, 'HEAD:main', file);
+    await refusedForEnv(dir, 'HEAD:refs/heads/env-branch', file);
+    await refusedForEnv(dir, ['HEAD~1:refs/heads/clean-branch', 'HEAD:main'], file);
+    await git(['tag', '-a', '-m', 'x', 'env-tag'], dir);
+    await refusedForEnv(dir, 'env-tag', file);
+    assert.throws(() => bareGit('cat-file', '-e', sha), 'the commit reached the repository');
+  }
+});
+
+test('a .env added in one commit and deleted in the next is refused; amended away, the push goes through', async () => {
+  const dir = await cloneAs(OWNER.key);
+  await commit(dir, '.env', `KEY=${MARK}\n`);
+  await git(['rm', '-q', '.env'], dir);
+  assert.equal((await git(['commit', '-qm', 'remove'], dir)).code, 0);
+  await refusedForEnv(dir, 'HEAD:main', '.env');
+  await git(['reset', '-q', '--hard', 'origin/main'], dir);
+  const sha = await commit(dir, 'after-env.txt');
+  const p = await git(['push', 'origin', 'HEAD:main'], dir);
+  assert.equal(p.code, 0, p.out);
+  assert.equal(tip('refs/heads/main'), sha);
+});
+
+test('templates are accepted; a .env brought in only by a merge commit is not', async () => {
+  const dir = await cloneAs(OWNER.key);
+  for (const f of ['.env.example', '.env.local.sample', '.env-template', '.env.dist', 'env.js']) await commit(dir, f, 'KEY=\n');
+  const p = await git(['push', 'origin', 'HEAD:main'], dir);
+  assert.equal(p.code, 0, p.out);
+  await git(['checkout', '-q', '-b', 'side'], dir);
+  await commit(dir, 'side.txt');
+  await git(['checkout', '-q', '-'], dir);
+  await commit(dir, 'trunk.txt');
+  await git(['merge', '-q', '--no-ff', '--no-commit', 'side'], dir);
+  await commit(dir, '.env', `KEY=${MARK}\n`);
+  await refusedForEnv(dir, 'HEAD:main', '.env');
+});
+
+test('a repository that already has a .env: unrelated pushes, merges and its deletion pass, a change to it does not', async () => {
+  const legacy = await cloneAs(OWNER.key);
+  await commit(legacy, '.env', 'OLD=1\n');
+  bareGit('fetch', '-q', legacy, '+HEAD:refs/heads/main');
+  const dir = await cloneAs(OWNER.key);
+  await git(['checkout', '-q', '-b', 'topic', 'HEAD~1'], dir);
+  await commit(dir, 'topic.txt');
+  const m = await git(['merge', '-q', '--no-ff', '-m', 'm', 'origin/main'], dir);
+  assert.equal(m.code, 0, m.out);
+  let p = await git(['push', 'origin', 'HEAD:main'], dir);
+  assert.equal(p.code, 0, p.out);
+  await commit(dir, '.env', `KEY=${MARK}\n`);
+  await refusedForEnv(dir, 'HEAD:main', '.env');
+  await git(['reset', '-q', '--hard', 'HEAD~1'], dir);
+  await git(['rm', '-q', '.env'], dir);
+  await git(['commit', '-qm', 'drop .env'], dir);
+  p = await git(['push', 'origin', 'HEAD:main'], dir);
+  assert.equal(p.code, 0, p.out);
+  assert.equal(bareGit('ls-tree', '--name-only', 'main', '.env'), '');
+});

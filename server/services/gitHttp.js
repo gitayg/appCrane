@@ -28,6 +28,7 @@ import { createReadStream, createWriteStream, mkdirSync, mkdtempSync, rmSync, st
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { hardenedGitInvocation, repoPath } from './localGit.js';
+import { envChangesInNewCommitsArgs, namedPaths, secretEnvPathsIn } from './envFilePushGuard.js';
 import log from '../utils/logger.js';
 
 export const GIT_HTTP_LIMITS = Object.freeze({
@@ -154,6 +155,7 @@ export function serveUploadPack(req, res, { slug, userId, advertise, limits = GI
  *      objects as an alternate, so nothing lands in the repo) and
  *      `merge-base --is-ancestor old new` must hold. Any refusal refuses the
  *      whole push before receive-pack ever runs.
+ *      The same quarantine is searched for .env files (envFilePushGuard.js).
  *   2. receive-pack itself runs with denyNonFastForwards / denyDeletes /
  *      fsckObjects / maxInputSize pinned on the command line, where repo config
  *      cannot undo them. git applies denyNonFastForwards to refs/heads only, so
@@ -247,9 +249,15 @@ export function pushCommandRefusal(cmd, userId) {
 }
 
 const NON_FF = 'non-fast-forward: AppCrane refuses force pushes and history rewrites';
+const envRefusal = (slug, paths) => [
+  `push refused: its new commits contain .env file(s): ${namedPaths(paths)}.`,
+  'Secrets stay out of the repository, its history and its backups. Nothing was changed.',
+  `Take the file out of every commit you are pushing (git rm --cached <file>, then git commit --amend, or git rebase -i for an older commit) and add it to .gitignore.`,
+  `The app owner sets the values in AppCrane instead: '${slug}' > Manage > Env vars. Templates such as .env.example are accepted.`,
+].map((l) => `AppCrane: ${l}`).join('\n');
 const NOT_APPLIED = 'not applied: another ref in this push was refused';
 
-function pushStatus(caps, results, { unpack = 'ok', message = '' } = {}) {
+function pushStatus(caps, results, { unpack = 'ok', message = '', always = false } = {}) {
   const inner = Buffer.from(pktLine(`unpack ${unpack}\n`)
     + results.map((r) => pktLine(r.error ? `ng ${r.ref} ${r.error}\n` : `ok ${r.ref}\n`)).join('')
     + '0000');
@@ -260,7 +268,8 @@ function pushStatus(caps, results, { unpack = 'ok', message = '' } = {}) {
     const head = Buffer.from((data.length + 5).toString(16).padStart(4, '0'));
     parts.push(head, Buffer.from([ch]), data);
   };
-  if (message && !caps.has('quiet')) frame(2, Buffer.from(`${message}\n`));
+  // git asks for quiet whenever it has no terminal, which is every agent's push.
+  if (message && (always || !caps.has('quiet'))) frame(2, Buffer.from(`${message}\n`));
   for (let i = 0; i < inner.length; i += band) frame(1, inner.subarray(i, i + band));
   parts.push(Buffer.from('0000'));
   return Buffer.concat(parts);
@@ -320,11 +329,14 @@ async function refTips(slug, refs, children) {
   return tips;
 }
 
+const ENV_LISTING_MAX = 4 * 1024 * 1024;
+
 /**
- * The fast-forward check, against a quarantine copy of the pushed objects.
- * Returns { error } for a pack AppCrane cannot index, else { refused: Map }.
+ * The fast-forward and .env checks, against a quarantine copy of the pushed
+ * objects. Returns { error } for a pack AppCrane cannot index, else
+ * { refused: Map, envPaths }.
  */
-async function quarantineAncestry(slug, file, packOffset, candidates, { maxPushBytes, children, dir }) {
+async function checkQuarantined(slug, file, packOffset, commands, { maxPushBytes, children, dir }) {
   const repo = repoPath(slug);
   const objects = join(dir, 'objects');
   mkdirSync(join(objects, 'pack'), { recursive: true });
@@ -336,13 +348,24 @@ async function quarantineAncestry(slug, file, packOffset, candidates, { maxPushB
     if (r.code !== 0) return { error: `pack rejected: ${r.err.trim().split('\n').pop() || `index-pack exited ${r.code}`}` };
   }
   const refused = new Map();
-  for (const cmd of candidates) {
+  const envPaths = new Set();
+  for (const cmd of commands) {
+    if (cmd.old === ZERO_SHA || !cmd.ref.startsWith('refs/heads/')) continue;
     const mb = hardenedGitInvocation([`--git-dir=${repo}`, 'merge-base', '--is-ancestor', cmd.old, cmd.new]);
     const r = await runGit(mb.args, env, { children });
     if (r.code === 1) refused.set(cmd.ref, NON_FF);
     else if (r.code !== 0) refused.set(cmd.ref, 'AppCrane could not verify this update is a fast-forward');
   }
-  return { refused };
+  for (const cmd of commands) {
+    if (refused.has(cmd.ref)) continue;
+    const ls = hardenedGitInvocation([`--git-dir=${repo}`, ...envChangesInNewCommitsArgs(cmd.new)]);
+    const r = await runGit(ls.args, env, { children, capture: ENV_LISTING_MAX });
+    if (r.code !== 0 || r.out.length >= ENV_LISTING_MAX) { refused.set(cmd.ref, 'AppCrane could not check this push for .env files'); continue; }
+    const paths = secretEnvPathsIn(r.out);
+    if (paths.length) refused.set(cmd.ref, `contains .env file(s): ${namedPaths(paths)}`);
+    paths.forEach((p) => envPaths.add(p));
+  }
+  return { refused, envPaths: [...envPaths] };
 }
 
 /**
@@ -453,14 +476,14 @@ export function serveReceivePack(req, res, { slug, userId, advertise, limits = G
     if (results.some((r) => r.error)) {
       return refuseAll(results.map((r) => ({ ...r, error: r.error || NOT_APPLIED })), { message });
     }
-    const candidates = commands.filter((c) => c.old !== ZERO_SHA && c.ref.startsWith('refs/heads/'));
-    if (candidates.length) {
-      const q = await quarantineAncestry(slug, file, parsed.packOffset, candidates, { maxPushBytes, children, dir: join(dir, 'q') });
+    if (commands.length) {
+      const q = await checkQuarantined(slug, file, parsed.packOffset, commands, { maxPushBytes, children, dir: join(dir, 'q') });
       if (finished) return;
       if (q.error) return refuseAll(results.map((r) => ({ ...r, error: 'unpacker error' })), { unpack: q.error.replace(/\n/g, ' '), message: `AppCrane: ${q.error}`, reason: q.error });
       results = results.map((r) => ({ ...r, error: q.refused.get(r.ref) || null }));
       if (results.some((r) => r.error)) {
-        return refuseAll(results.map((r) => ({ ...r, error: r.error || NOT_APPLIED })), { message });
+        return refuseAll(results.map((r) => ({ ...r, error: r.error || NOT_APPLIED })),
+          q.envPaths.length ? { message: envRefusal(slug, q.envPaths), always: true, reason: 'env file' } : { message });
       }
     }
 
