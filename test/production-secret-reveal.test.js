@@ -58,14 +58,12 @@ test('MCP: appcrane_reveal_secret on production needs the owner or a platform ad
   assert.match(JSON.stringify(r), /secret-production/);
 });
 
-test('MCP: a platform admin not assigned to the app reads neither its secrets nor its container files', async () => {
+test('MCP: a platform admin not on the app is added to it, audited, when opening its secrets', async () => {
   createGrant(db, OUTSIDER.id, 'reveal_production_secret', APP);
-  for (const env of ['sandbox', 'production']) {
-    await assert.rejects(callTool(OUTSIDER.row, 'appcrane_reveal_secret', { slug: 'reveal', env, key: 'API_TOKEN' }), /needs you assigned to the app/);
-    await assert.rejects(callTool(OUTSIDER.row, 'appcrane_cat', { slug: 'reveal', env, path: '/app/.env' }), /needs you assigned to the app/);
-  }
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND action = 'secret-reveal'").get(OUTSIDER.id).n, 0);
-  db.prepare('INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,?)').run(APP, OUTSIDER.id, 'user');
+  const role = () => db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(APP, OUTSIDER.id)?.app_role;
+  assert.equal(role(), undefined);
   const r = await callTool(OUTSIDER.row, 'appcrane_reveal_secret', { slug: 'reveal', env: 'production', key: 'API_TOKEN' });
   assert.match(JSON.stringify(r), /secret-production/);
+  assert.equal(role(), 'user');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND app_id = ? AND detail LIKE '%platform-admin-auto%'").get(OUTSIDER.id, APP).n, 1);
 });

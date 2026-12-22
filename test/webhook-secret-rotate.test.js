@@ -111,7 +111,7 @@ test('authz: unknown app 404, outsider and plain member 403, an API key or a sta
   assert.equal(out.status, 403, JSON.stringify(out.body));
   const mem = await rotate(a, fresh(MEMBER));
   assert.equal(mem.status, 403, JSON.stringify(mem.body));
-  assert.match(mem.body.error.message, /app owner or a platform admin/);
+  assert.match(mem.body.error.message, /app owner and platform admins/);
   assert.equal((await rotate(a, fresh(ADMIN), { manual: true })).status, 403, 'an app admin got the webhook secret');
   const k = await rotate(a, key(OWNER));
   assert.equal(k.status, 403);

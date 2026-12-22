@@ -199,9 +199,10 @@ test('a flagged tool is withheld from tools/list and refused on tools/call with 
 
 test('GET /mcp-tool-reviews and the tools card show the review; who may decide', async () => {
   const id = reviews(SHOP, 'production', 'add_note')[0].id;
-  const view = await api('GET', '/shop/mcp-tool-reviews', { 'X-API-Key': member.key });
+  assert.equal((await api('GET', '/shop/mcp-tool-reviews', { 'X-API-Key': member.key })).status, 403);
+  const view = await api('GET', '/shop/mcp-tool-reviews', { 'X-API-Key': owner.key });
   assert.equal(view.status, 200);
-  assert.equal(view.body.can_decide, false);
+  assert.equal(view.body.can_decide, true);
   const r = view.body.reviews.find((x) => x.id === id);
   assert.equal(r.tool, 'add_note');
   assert.ok(r.findings.some((f) => f.rule === 'sensitive_file'));
