@@ -1,4 +1,8 @@
 {
+  "2.197.5": [
+    "Maintenance: the mail and AWS Secrets Manager libraries and the GitHub Actions that build, scan and sign AppCrane releases are updated to their latest patch versions.",
+    "Work Review 1.4.0: its prompt checks (vague, done-criteria, correction, go-ahead) are now scored against prompts a person labelled, and the measured error rates are in its known-limitations page. They also catch more, such as \"make the tests pass\" as a done-criterion and \"revert that\" as a correction."
+  ],
   "2.197.4": [
     "AI agents that update an app with a large page now use the fast ways first: sending only the changed lines, or uploading the file straight from disk. One agent spent over 30 minutes typing a 244 KB page out in parts because AppCrane's own instructions pointed there.",
     "Typing a file out in parts is now refused above about 128 KB or 8 parts, with the faster ways named. An agent that can use none of them can still go on. Uploads already under way are not cut off."
