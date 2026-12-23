@@ -10,9 +10,12 @@ import { Icon } from '../components/icons'
 import { EnvActionMenu, type EnvMenuState } from '../components/EnvActionMenu'
 import { WhatsNewModal, type WhatsNewChange } from '../components/WhatsNewModal'
 import { appOpenUrl } from '../lib/appLinks'
+import { setVisibleInterval } from '../utils/visibleInterval'
 import { useEnvHealth } from '../components/appViewer/useEnvHealth'
 import { EnvStatusPanel, EnvUnstableBanner } from '../components/appViewer/EnvStatusPanel'
 import { frameShowsUnavailable } from '../components/appViewer/envStatus'
+import { NoAccessNotice, NotDeployedNotice } from '../components/appViewer/AppNotice'
+import { envDeploying, envLive } from '../components/appViewer/envLive'
 
 /**
  * One app rendered inline, hosted by the <crane-app-topbar> element (env switch,
@@ -34,8 +37,11 @@ interface AppRow {
   repo_backend?: string | null
   /** This caller's role on this app: 'admin' | 'owner' | 'user' | 'viewer' | 'none'. */
   app_role?:     string
-  production?: { health?: { status: string }; deploy?: { version?: string; status?: string } }
-  sandbox?:    { health?: { status: string }; deploy?: { version?: string; status?: string } }
+  owners?:       { name?: string }[]
+  /** Only on app_role 'none': this person already asked for access. */
+  access_requested?: boolean
+  production?: { health?: { status: string }; deploy?: { version?: string; status?: string }; live?: boolean }
+  sandbox?:    { health?: { status: string }; deploy?: { version?: string; status?: string }; live?: boolean }
   /** The app's "Show Sandbox to users" setting. */
   show_sandbox?: boolean
   /** Server-computed: whether THIS caller is offered Sandbox. Absent = yes. */
@@ -64,7 +70,15 @@ interface Stage {
   sandUndeployed: boolean
   /** The same for Production. */
   prodUndeployed: boolean
+  /** Whether anything runs behind each URL; without it the frame would be blank. */
+  live: Record<'production' | 'sandbox', boolean>
+  deploying: Record<'production' | 'sandbox', boolean>
+  owners: string[]
 }
+
+interface NoAccess { slug: string; name: string; owners: string[]; requested: boolean }
+
+const ownerNames = (app: AppRow) => (app.owners ?? []).map(o => o.name || '').filter(Boolean)
 
 function buildStage(app: AppRow): Stage {
   const prodUrl = appOpenUrl(app, 'production')
@@ -82,8 +96,8 @@ function buildStage(app: AppRow): Stage {
   // with nothing behind it. Prefer production, but fall back to sandbox when
   // production has no live deployment at all, or when production is failing
   // while sandbox is passing.
-  const prodLive = app.production?.deploy?.status === 'live'
-  const sandLive = sandboxOffered && app.sandbox?.deploy?.status === 'live'
+  const prodLive = envLive(app.production)
+  const sandLive = sandboxOffered && envLive(app.sandbox)
   const useSand = sandLive && (!prodLive || (!prodOk && sandOk))
   return {
     slug: app.slug, name: app.name, hasIcon: !!app.has_icon,
@@ -100,6 +114,9 @@ function buildStage(app: AppRow): Stage {
     sandHidden: sandboxOffered && app.show_sandbox === false,
     sandUndeployed: !app.sandbox?.deploy,
     prodUndeployed: !app.production?.deploy,
+    live: { production: prodLive, sandbox: sandLive },
+    deploying: { production: envDeploying(app.production), sandbox: sandboxOffered && envDeploying(app.sandbox) },
+    owners: ownerNames(app),
   }
 }
 
@@ -113,7 +130,8 @@ interface Props {
 
 export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   const [stage, setStage] = useState<Stage | null>(null)
-  const [status, setStatus] = useState<'loading' | 'ready' | 'notfound'>('loading')
+  const [status, setStatus] = useState<'loading' | 'ready' | 'notfound' | 'noaccess'>('loading')
+  const [noAccess, setNoAccess] = useState<NoAccess | null>(null)
   const [folded, setFolded] = useState(false)
   const [envMenu, setEnvMenu] = useState<EnvMenuState | null>(null)
   // Mirrors deploy.js's isAdmin() half. Without it a platform admin — who the
@@ -235,12 +253,44 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
         if (cancelled) return
         const app = (r?.apps || []).find(a => a.slug === slug)
         if (!app) { setStage(null); setStatus('notfound'); return }
+        // Listed only so they can ask for access: it carries no URL state, and
+        // its URL answers with a sign-in redirect the frame shows as blank.
+        if (app.app_role === 'none') {
+          setStage(null)
+          setNoAccess({ slug: app.slug, name: app.name, owners: ownerNames(app), requested: !!app.access_requested })
+          setStatus('noaccess')
+          return
+        }
         setStage(buildStage(app))
         setStatus('ready')
       })
       .catch(() => { if (!cancelled) { setStage(null); setStatus('notfound') } })
     return () => { cancelled = true }
   }, [slug])
+
+  // While a notice stands in for the app, look again every 20 s: access may be
+  // granted, or the deploy may finish. A failed look keeps what is on screen.
+  const notDeployed = status === 'ready' && !!stage && !stage.live[stage.env]
+  const [lookNonce, setLookNonce] = useState(0)
+  const waiting = active && (status === 'noaccess' || notDeployed)
+  useEffect(() => {
+    if (!waiting) return
+    let cancelled = false
+    const look = () => adminApi.get<{ apps: AppRow[] }>('/api/apps').then(r => {
+      const app = (r?.apps || []).find(a => a.slug === slug)
+      if (cancelled || !app || app.app_role === 'none') return
+      const next = buildStage(app)
+      setStage(s => {
+        // The environment on screen stays: the notice offers the other one.
+        if (!s || (s.env === 'sandbox' && !next.sandUrl)) return next
+        return { ...next, env: s.env, url: s.env === 'sandbox' ? next.sandUrl : next.prodUrl }
+      })
+      setStatus('ready')
+    }).catch(() => {})
+    if (lookNonce) void look()
+    const stop = setVisibleInterval(look, 20_000)
+    return () => { cancelled = true; stop() }
+  }, [waiting, slug, lookNonce])
 
   useEffect(() => {
     const el = topbarRef.current
@@ -431,7 +481,19 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
               )}
             </span>
           </crane-app-topbar>
-          {stage.url && showPanel && (
+          {notDeployed && (
+            <NotDeployedNotice
+              name={stage.name}
+              env={stage.env}
+              deploying={stage.deploying[stage.env]}
+              owners={stage.owners}
+              manageUrl={stage.isOwner || platformAdmin ? `/app?slug=${encodeURIComponent(stage.slug)}&tab=releases` : undefined}
+              onOpenSandbox={stage.env === 'production' && stage.live.sandbox
+                ? () => setStage(s => (s ? { ...s, env: 'sandbox', url: s.sandUrl } : s)) : undefined}
+              onCheck={() => setLookNonce(n => n + 1)}
+            />
+          )}
+          {!notDeployed && stage.url && showPanel && (
             <EnvStatusPanel
               env={stage.env}
               status={health}
@@ -441,8 +503,8 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
               onOpenAnyway={() => { setFrameFailed(false); setOpenAnyway(true) }}
             />
           )}
-          {stage.url && !showPanel && health.phase === 'unstable' && <EnvUnstableBanner env={stage.env} status={health} />}
-          {stage.url && !showPanel && !waitingForHealth && (
+          {!notDeployed && stage.url && !showPanel && health.phase === 'unstable' && <EnvUnstableBanner env={stage.env} status={health} />}
+          {!notDeployed && stage.url && !showPanel && !waitingForHealth && (
             <iframe
               key={stage.url}
               ref={iframeRef}
@@ -505,6 +567,8 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
             />
           )}
         </>
+      ) : status === 'noaccess' && noAccess ? (
+        <NoAccessNotice {...noAccess} />
       ) : (
         <div className="lstage-empty">
           <div className="lstage-empty-inner">
