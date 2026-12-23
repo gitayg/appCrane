@@ -1,4 +1,8 @@
 {
+  "2.197.4": [
+    "AI agents that update an app with a large page now use the fast ways first: sending only the changed lines, or uploading the file straight from disk. One agent spent over 30 minutes typing a 244 KB page out in parts because AppCrane's own instructions pointed there.",
+    "Typing a file out in parts is now refused above about 128 KB or 8 parts, with the faster ways named. An agent that can use none of them can still go on. Uploads already under way are not cut off."
+  ],
   "2.197.3": [
     "Opening a link to an app you have no access to showed a blank page. It now says so, with a Request access button and the owner's name.",
     "An app that is not deployed yet also showed a blank page. It now says which environment is missing and who to ask; the owner and platform admins get a link to Releases. The app opens by itself once it is ready."
