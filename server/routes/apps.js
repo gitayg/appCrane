@@ -525,6 +525,10 @@ router.get('/', async (req, res) => {
   `).all()) {
     lastDeployByKey.set(`${d.app_id}:${d.env}`, { version: d.version, status: d.status, finished_at: d.finished_at });
   }
+  // What Caddy routes by: any live row, not the newest one, which is 'failed'
+  // after a bad deploy while the release before it keeps running.
+  const liveKeys = new Set(db.prepare("SELECT DISTINCT app_id, env FROM deployments WHERE status = 'live'").all()
+    .map(r => `${r.app_id}:${r.env}`));
   // app_users is a view over app_user_roles; its row order within an app is
   // the order the per-app lookup returned members in.
   const usersByApp = groupByApp(db.prepare(`
@@ -612,10 +616,12 @@ router.get('/', async (req, res) => {
       production: {
         health: sleepingHealth(db, app.id, 'production') ?? healthOf(healthProd),
         deploy: lastDeployProd || null,
+        live: liveKeys.has(`${app.id}:production`),
       },
       sandbox: {
         health: sleepingHealth(db, app.id, 'sandbox') ?? healthOf(healthSand),
         deploy: lastDeploySand || null,
+        live: liveKeys.has(`${app.id}:sandbox`),
       },
       // The Manage page's (services/manageAccess.js), as in the detail route.
       ...(manages && { users }),

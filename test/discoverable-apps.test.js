@@ -209,3 +209,24 @@ test('the three-dots menu offers Manage app to the owner and platform admins onl
   assert.match(guarded, /^\{\(isAdmin\(me\) \|\| isOwned\(a\)\) && \(/);
   assert.match(guarded, /to=\{`\/app\?slug=\$\{encodeURIComponent\(a\.slug\)\}`\}/);
 });
+
+test('the list says which environments run: any live deployment counts, not only the newest', async () => {
+  const m = (await list(MEMBER)).mine;
+  assert.equal(m.production.live, true);
+  assert.equal(m.sandbox.live, false);
+  assert.equal(m.sandbox.deploy, null);
+  const failed = db.prepare("INSERT INTO deployments (app_id,env,version,status,started_at) VALUES (?, 'production', '10.0.0', 'failed', datetime('now', '+1 minute'))").run(MINE).lastInsertRowid;
+  const after = (await list(MEMBER)).mine;
+  assert.equal(after.production.deploy.status, 'failed');
+  assert.equal(after.production.live, true, 'the release before the failed deploy still runs');
+  db.prepare('DELETE FROM deployments WHERE id = ?').run(failed);
+});
+
+test('the app viewer explains an app without access or without a release instead of framing a blank page', () => {
+  const frame = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'studio-web/src/pages/AppFrame.tsx'), 'utf8');
+  assert.match(frame, /if \(app\.app_role === 'none'\) \{\s+setStage\(null\)/, 'no stage, so no frame, without access');
+  assert.match(frame, /const notDeployed = status === 'ready' && !!stage && !stage\.live\[stage\.env\]/);
+  const iframe = frame.slice(0, frame.indexOf('<iframe'));
+  assert.match(iframe.slice(iframe.lastIndexOf('{!notDeployed')), /^\{!notDeployed && stage\.url && !showPanel && !waitingForHealth && \(\s+$/);
+  assert.match(frame, /manageUrl=\{stage\.isOwner \|\| platformAdmin \?/);
+});

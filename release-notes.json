@@ -1,4 +1,8 @@
 {
+  "2.197.3": [
+    "Opening a link to an app you have no access to showed a blank page. It now says so, with a Request access button and the owner's name.",
+    "An app that is not deployed yet also showed a blank page. It now says which environment is missing and who to ask; the owner and platform admins get a link to Releases. The app opens by itself once it is ready."
+  ],
   "2.197.2": [
     "On the Launch page, an app's three-dots menu now has Manage app for the app's owner and platform admins. It opens the app's Manage page."
   ],
