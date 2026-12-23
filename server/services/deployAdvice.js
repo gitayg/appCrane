@@ -60,8 +60,8 @@ export function toMs(t) {
 const minutes = (ms) => Math.round(ms / 60000);
 
 const BATCH_FIX = 'Push every file of a change in ONE appcrane_push_to_managed_app call: it takes up to 200 files (writes plus '
-  + 'deletions) as a single commit and starts a single deploy. No API key is needed for that; for a file too large to '
-  + 'inline, use appcrane_managed_push_chunk + appcrane_managed_assemble, also over MCP alone.';
+  + 'deletions) as a single commit and starts a single deploy. No API key is needed for that; stage a file too large to '
+  + 'inline with appcrane_stage_upload_url (one curl, no API key) and push it as { path, staged_token }.';
 
 /** R1: >= 3 small (<= 2 file) pushes to one app inside the window ending now. */
 export function singleFilePushAdvice(slug, { now = Date.now(), pushes = null } = {}) {
@@ -156,8 +156,9 @@ export function largeInlineAdvice(files = []) {
       severity: 'info',
       message: `${big.length} file(s) in this push were sent inline at over ${LARGE_INLINE_BYTES / 1024} KB. `
         + 'Large inline content is where truncation comes from: a file cut short still commits, and the build fails later.',
-      fix: 'For a file this size use appcrane_managed_push_chunk (parts of about 48 KB) + appcrane_managed_assemble with '
-        + 'sha256, over MCP alone; or upload it to POST /api/files/staged and push it as { path, staged_token }.',
+      fix: 'To change part of a file this size, use appcrane_managed_patch: it sends only the changed lines. To send all of '
+        + 'it, call appcrane_stage_upload_url, run the curl it returns (no API key in it) and push the file as '
+        + '{ path, staged_token }. Typing it out in parts (appcrane_managed_push_chunk) is the last resort.',
       evidence: { files: big.map((f) => ({ path: f.path, bytes: f.bytes })), threshold_bytes: LARGE_INLINE_BYTES },
     };
   } catch (_) { return null; }

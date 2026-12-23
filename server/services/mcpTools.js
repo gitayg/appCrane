@@ -302,6 +302,10 @@ function getAppForUser(user, slug) {
  * somewhere else on the host.
  */
 const AGENT_CONTEXT_MAX_BYTES = 256 * 1024;
+// Above either, appcrane_managed_push_chunk refuses a first part and names the
+// faster ways. 8 parts is what appcrane_stage_chunk allows.
+const CHUNK_MAX_PARTS = 8;
+const CHUNK_MAX_BYTES = 128 * 1024;
 
 function agentContextPathFor(slug) {
   const root = resolve(join(process.env.DATA_DIR || './data', 'apps'));
@@ -1988,9 +1992,9 @@ const TOOLS = [
       'Deploy a release from an uploaded BUNDLE instead of from git. For an app with no GitHub repo, and the '
       + 'fallback when the repo path is unavailable — an expired service-account PAT blocks every managed-repo '
       + 'write, and this route does not touch GitHub at all. '
-      + 'Two steps: (1) upload the bundle with '
-      + '`' + 'curl -F file=@dist.zip -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged' + '`' + ' '
-      + '— your MCP key IS allowed on that endpoint; it returns { token, sha256, size_bytes }. (2) Call this tool '
+      + 'Two steps: (1) stage the bundle: with a shell, appcrane_stage_upload_url returns one curl with no API key '
+      + 'in it; from a URL, appcrane_stage_from_url. (`curl -F file=@dist.zip -H "X-API-Key: <your dhk_mcp_ key>" '
+      + 'https://<host>/api/files/staged` works too and returns { token, sha256, size_bytes }.) (2) Call this tool '
       + 'with that token. Accepts .zip, .tar.gz, .tgz, up to the staged-file limit. '
       + 'The release is identified by a SHA-256 AppCrane computes over the bytes, recorded as commit_hash '
       + '"sha256:<digest>"; the tool re-hashes the staged bytes and refuses if they no longer match what was '
@@ -2092,7 +2096,7 @@ const TOOLS = [
     name: 'appcrane_push_staged_file',
     description:
       'Move a previously-staged file into a running container at a path under /app or /data. THE WAY TO GET LARGE BINARIES (DMGs, datasets, bundles) into a container when they\'re too big to inline through appcrane_cp. ' +
-      'Two steps: (1) upload the bytes with a plain multipart POST to ' + '`' + 'curl -F file=@local.dmg -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged' + '`' + ' — your MCP key IS allowed on this endpoint (v2.10.6+); it returns { token, sha256, size_bytes }. (2) Call this tool with that token and a dest path. ' +
+      'Two steps: (1) stage the bytes: with a shell, appcrane_stage_upload_url returns one curl with no API key in it (its staged_token is the token here); or a plain multipart POST, ' + '`' + 'curl -F file=@local.dmg -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged' + '`' + ' — your MCP key IS allowed on this endpoint (v2.10.6+); it returns { token, sha256, size_bytes }. (2) Call this tool with that token and a dest path. ' +
       'The container must be running. Path is validated (no "..", must start with /app or /data). The staged blob is deleted on success. ' +
       'For files too big for one request: POST /api/files/staged/chunked {slug, filename} returns a handle; then PUT the bytes with Content-Type: application/octet-stream to /api/files/staged/<handle>?offset=N (N = bytes sent so far; a 409 says where to resume); then POST /api/files/staged/<handle>/finalize {sha256}. The token it returns works here.',
     inputSchema: {
@@ -4132,7 +4136,7 @@ const TOOLS = [
           urls,
           intake,
           ...(template ? { template } : {}),
-          next: `${templateNext}Push scaffolding via appcrane_push_to_managed_app slug="${slug}" files=[…], then appcrane_deploy slug="${slug}" stage="sandbox". This app's repository is hosted on this AppCrane server, not GitHub — read and change it only through appcrane_push_to_managed_app / appcrane_managed_push_chunk / appcrane_managed_assemble / appcrane_managed_patch. github_* tools cannot reach it.`,
+          next: `${templateNext}Push scaffolding via appcrane_push_to_managed_app slug="${slug}" files=[…], then appcrane_deploy slug="${slug}" stage="sandbox". This app's repository is hosted on this AppCrane server, not GitHub — read and change it only through appcrane_push_to_managed_app and appcrane_managed_patch (large files: appcrane_stage_upload_url, then push the staged_token). github_* tools cannot reach it.`,
         };
       }
       return {
@@ -4151,7 +4155,7 @@ const TOOLS = [
     name: 'appcrane_push_to_managed_app',
     description:
       'Push a batch of files to a managed app\'s AMC_<slug> repo, authenticated server-side via AppCrane\'s service-account credential. Use this — NOT github_push_files — for managed apps, because github_* tools authenticate with the caller\'s personal PAT, which has zero access to the service account\'s repos. Multiple files become a single commit. files: [{ path, content, encoding? }] where encoding defaults to "utf-8" (use "base64" for binaries like icons). Requires the app to already exist via appcrane_create_managed_app. v2.7.22: response now includes per-file `sha256` (hex) and decoded `bytes` length so you can verify integrity — compute the SHA-256 of the bytes you sent, compare to the server\'s echo, and fail loudly if they differ. Essential for binary files where inline-string truncation or trailing-byte issues would otherwise produce a silently-broken commit. ' +
-      'v2.10.7: for a large CODE file, do NOT inline it — upload the bytes over HTTP and commit by token. (1) ' + '`' + 'curl -F file=@big.js -H "X-API-Key: <your dhk_mcp_ key>" https://<host>/api/files/staged' + '`' + ' returns { token, sha256, size_bytes }. (2) Pass that file as { path, staged_token } instead of { path, content }. The server reads the staged bytes and commits them verbatim, so 100+ KB sources push reliably without the model having to emit the content (which is where inline truncation comes from). Per file, provide exactly one of content or staged_token. Staged tokens are owner-scoped and expiring. ' +
+      'LARGE FILES (over about 64 KB): do NOT inline them, every byte would be typed out by you. Editing a file that is already in the repo: appcrane_managed_patch sends only the changed lines. A new or fully rewritten file, when you have a shell: call appcrane_stage_upload_url, run the curl it returns (no API key in it; the bytes go straight from disk), then pass the file here as { path, staged_token } instead of { path, content }. A file at a URL: appcrane_stage_from_url gives a token the same way. The server commits the staged bytes verbatim. Per file, provide exactly one of content or staged_token. Staged tokens are owner-scoped and expiring. ' +
       'DELETIONS: pass `deletions: ["old/path.js", ...]` to remove files in the SAME commit as the writes. Crane-hosted apps only (a GitHub-backed managed app is refused — GitHub\'s contents API cannot express a deletion). For a pure deletion send files: []. Every deleted path must already exist on the branch (a typo is refused by name, never a silent no-op), no path may appear in both files and deletions, and a push that would leave the repository with no files at all is refused. The response echoes what was removed as `deleted`.',
     inputSchema: {
       type: 'object',
@@ -4167,7 +4171,7 @@ const TOOLS = [
               path:         { type: 'string', description: 'Repo-relative path (no leading slash, no ..)' },
               content:      { type: 'string', description: 'Inline file content. For binary, base64-encode and set encoding="base64". Omit when using staged_token.' },
               encoding:     { type: 'string', enum: ['utf-8', 'base64'], description: 'Defaults to utf-8. Ignored when staged_token is used (staged bytes are committed as-is).' },
-              staged_token: { type: 'string', description: 'Token from POST /api/files/staged. Commits the uploaded bytes verbatim — use instead of content for large code files. Exactly one of content / staged_token per file.' },
+              staged_token: { type: 'string', description: 'staged_token from appcrane_stage_upload_url, or the token from appcrane_stage_from_url or POST /api/files/staged. Commits the uploaded bytes verbatim — use instead of content for large code files. Exactly one of content / staged_token per file.' },
             },
             required: ['path'],
             additionalProperties: false,
@@ -4278,11 +4282,14 @@ const TOOLS = [
   // each with push_chunk, then assemble. Each part is small enough to emit
   // reliably, and an optional per-part + final SHA-256 makes corruption fail
   // loudly instead of committing a broken file.
+  // It is also the slowest way in: an agent typed a 244 KB page out in 11 parts
+  // over half an hour because nothing here named the faster ones.
   {
     name: 'appcrane_managed_push_chunk',
     description:
-      'Stage ONE part of a large file for a managed app, entirely over MCP (no HTTP upload). ' +
-      'Use this + appcrane_managed_assemble when a file is too large to emit reliably inline via appcrane_push_to_managed_app (roughly >64 KB of code). ' +
+      'LAST RESORT, SLOW: send a large file to a managed app in parts that you type out character by character (a 240 KB page takes about 20 minutes). ' +
+      'Use a faster way first. Editing a file already in the repo: appcrane_managed_patch sends only the changed lines. You have a shell: appcrane_stage_upload_url returns one curl with no API key in it, then pass its staged_token to appcrane_push_to_managed_app. No shell, but you have an appcrane_upload_file tool: it stages the file for you. The file is at a URL: appcrane_stage_from_url. ' +
+      'A file of more than about 128 KB, or more than 8 parts, is refused here unless you set no_faster_way=true, which means none of those three can work for you. ' +
       'Workflow: pick an opaque `session` id (any unique string, e.g. "app.tsx-1"), split the file into N parts, and call this once per part with part=1..N and of=N. The parts are held server-side keyed by (session, part); appcrane_managed_assemble then concatenates them in order, verifies the whole, and commits. ' +
       'Split on any boundary you like (byte or line) — assemble concatenates the decoded bytes verbatim, so the split points do not need to be newlines. Keep each part small (≤ ~48 KB of content) so inline emission stays reliable. ' +
       'encoding defaults to "utf-8"; use "base64" for binary. If you provide `sha256` (hex SHA-256 of THIS part\'s decoded bytes), the server verifies it on arrival and rejects a corrupted part immediately. Re-sending the same (session, part) overwrites it, so a failed part is safe to retry.',
@@ -4297,6 +4304,7 @@ const TOOLS = [
         content:  { type: 'string', description: 'This part\'s bytes, encoded per `encoding`.' },
         encoding: { type: 'string', enum: ['utf-8', 'base64'], description: 'Defaults to utf-8. Use base64 for binary files.' },
         sha256:   { type: 'string', description: 'Optional hex SHA-256 of this part\'s decoded bytes. If given, the server verifies it and rejects a mismatch.' },
+        no_faster_way: { type: 'boolean', description: 'Set true only when appcrane_managed_patch, appcrane_stage_upload_url and appcrane_stage_from_url all cannot work for you (no shell or its network is blocked, no URL, not an edit). Needed for a file of more than about 128 KB or 8 parts.' },
       },
       required: ['slug', 'path', 'session', 'part', 'of', 'content'],
       additionalProperties: false,
@@ -4339,6 +4347,16 @@ const TOOLS = [
         if (existing.slug !== app.slug)   throw new Error(`session '${session}' is already in use for a different app ('${existing.slug}')`);
         if (existing.path !== path)        throw new Error(`session '${session}' is already staging a different path ('${existing.path}') — use a distinct session per file`);
         if (existing.of_total !== of)      throw new Error(`session '${session}' was started with of=${existing.of_total}, not ${of}`);
+      } else if (args.no_faster_way !== true && (of > CHUNK_MAX_PARTS || decoded.length * of > CHUNK_MAX_BYTES)) {
+        // On the first part only, before anything is typed twice; a session
+        // that is already under way is never cut off.
+        throw new Error(
+          `'${path}' is too large to type out in parts (${of} parts, about ${Math.round(decoded.length * of / 1024)} KB): that takes many minutes and one wrong character fails it. Nothing was stored. Use the first of these that fits: `
+          + '(1) the file is already in the repo and you are changing part of it: appcrane_managed_patch with a unified diff (`diff -u old new`); '
+          + '(2) you have a shell: appcrane_stage_upload_url { slug, filename, size, sha256 }, run the curl it returns (no API key in it), then appcrane_push_to_managed_app with files: [{ path, staged_token }] (no shell, but an appcrane_upload_file tool in your list: that one stages the file for you); '
+          + '(3) the file is at a URL: appcrane_stage_from_url, then the same push with its token. '
+          + 'Only if none of them can work, send this part again with no_faster_way=true.',
+        );
       }
 
       db.prepare(

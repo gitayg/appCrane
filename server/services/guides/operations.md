@@ -64,8 +64,8 @@ container never started. Two log surfaces, two tools:
 | Deploy went live but app behaves wrong | `appcrane_get_logs(slug, env, lines, search)` | Runtime stdout/stderr from the running container. |
 | Health endpoint returns 5xx | `appcrane_get_health(slug, env)` | Server-side fetch of the app's `/api/health` from the internal port — bypasses Caddy auth, gives you the real status code + body. |
 | Need to inspect a file inside the running container | `appcrane_ls(slug, env, path)` + `appcrane_cat(slug, env, path)` | Validates what actually shipped (e.g. `/app/dist/assets/`). Paths must start with `/app` or `/data`. |
-| Need to push a file >256KB into a container | `appcrane_push_staged_file(slug, env, token, dest)` after uploading via `POST /api/files/staged` | Large files can't go through JSON-RPC tool args. |
-| Need to deploy but the repo path is unavailable | `appcrane_deploy_artifact(slug, env, token)` after uploading the bundle via `POST /api/files/staged` | Deploys from bytes, touching GitHub not at all. This is the fallback when the service-account PAT returns 401 and every managed-repo write fails — and the only deploy path a `dhk_mcp_*` key can take, since dhk_app_* keys were removed in v2.2.12. |
+| Need to push a file >256KB into a container | `appcrane_push_staged_file(slug, env, token, dest)` after staging it with `appcrane_stage_upload_url` (or `POST /api/files/staged`) | Large files can't go through JSON-RPC tool args. |
+| Need to deploy but the repo path is unavailable | `appcrane_deploy_artifact(slug, env, token)` after staging the bundle with `appcrane_stage_upload_url` (or `POST /api/files/staged`) | Deploys from bytes, touching GitHub not at all. This is the fallback when the service-account PAT returns 401 and every managed-repo write fails — and the only deploy path a `dhk_mcp_*` key can take, since dhk_app_* keys were removed in v2.2.12. |
 
 ### Renaming an app
 
@@ -107,6 +107,22 @@ not — `DELETE /api/apps/<slug>` clears the rows and stops the containers but
 leaves `data/apps/<slug>` on disk, and a rename onto a slug whose directory
 still exists is refused (a directory rename only succeeds onto an empty target).
 Renaming the squatter is non-destructive and reversible; deleting is neither.
+
+### Large files in a managed app
+
+Never type a large file out in a tool call. Use the first of these that fits:
+
+1. **You are changing part of a file in the repo**: `appcrane_managed_patch`
+   with a unified diff (`diff -u old new`). Only the changed lines are sent.
+2. **You have a shell**: `appcrane_stage_upload_url { slug, filename, size, sha256 }`,
+   run the curl it returns, then `appcrane_push_to_managed_app` with
+   `files: [{ path, staged_token }]`. No API key is in the command.
+3. **The file is at a URL**: `appcrane_stage_from_url`, then the same push with
+   its token.
+4. **None of these can work**: `appcrane_managed_push_chunk` +
+   `appcrane_managed_assemble`. You emit every character, so a 240 KB page takes
+   about 20 minutes. Above about 128 KB or 8 parts it is refused unless you send
+   `no_faster_way: true`.
 
 ### Deploying without a repo, entirely over MCP
 

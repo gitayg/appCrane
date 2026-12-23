@@ -109,13 +109,12 @@ test('R2 window edge: a push 10 minutes from the start counts, 10 minutes + 1 ms
 
 // --- R3 large-inline-file --------------------------------------------------
 
-test('R3: an inline file over 64 KB is info advice naming chunk + assemble; 64 KB exactly is not', () => {
+test('R3: an inline file over 64 KB is info advice naming patch and the staged upload first; 64 KB exactly is not', () => {
   assert.equal(A.largeInlineAdvice([{ path: 'a.js', bytes: 64 * 1024 }]), null);
   const it = A.largeInlineAdvice([{ path: 'a.js', bytes: 10 }, { path: 'big.js', bytes: 64 * 1024 + 1 }]);
   assert.equal(it.rule, 'large-inline-file');
   assert.equal(it.severity, 'info');
-  assert.match(it.fix, /appcrane_managed_push_chunk/);
-  assert.match(it.fix, /appcrane_managed_assemble/);
+  assert.match(it.fix, /appcrane_managed_patch.*appcrane_stage_upload_url.*staged_token.*appcrane_managed_push_chunk\) is the last resort/);
   assert.deepEqual(it.evidence.files, [{ path: 'big.js', bytes: 64 * 1024 + 1 }]);
 });
 

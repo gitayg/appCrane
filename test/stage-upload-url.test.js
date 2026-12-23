@@ -247,6 +247,31 @@ test('other users: a staged file from this route is not usable by anyone else', 
     /owned by a different user/);
 });
 
+test('a large file typed out in parts is refused at its first part and pointed at the faster ways', async () => {
+  const chunk = (over) => callTool(owner, 'appcrane_managed_push_chunk', { slug: 'upl', path: 'page.html', session: 'big', part: 1, of: 11, content: 'x'.repeat(22 * 1024), ...over });
+  const kept = (s) => db.prepare('SELECT COUNT(*) c FROM managed_push_chunks WHERE session = ?').get(s).c;
+  for (const over of [{}, { of: 9, content: 'x' }, { of: 3, content: 'x'.repeat(48 * 1024) }]) {
+    const err = await chunk(over).then(() => null, (e) => e);
+    assert.ok(err, 'refused');
+    for (const name of ['appcrane_managed_patch', 'appcrane_upload_file', 'appcrane_stage_upload_url', 'appcrane_stage_from_url', 'no_faster_way']) assert.ok(err.message.includes(name), name);
+    assert.equal(kept('big'), 0);
+  }
+  await chunk({ session: 'small', of: 2, content: 'x'.repeat(48 * 1024) });
+  assert.equal(kept('small'), 1);
+  await chunk({ no_faster_way: true });
+  assert.equal(kept('big'), 1, 'an agent with no other way can go on');
+  await chunk({ part: 2 });
+  assert.equal(kept('big'), 2, 'a session under way is not cut off');
+});
+
+test('the way it points at works for a 244 KB page: one upload, one push, the same bytes in the repository', async () => {
+  const bytes = Buffer.from('<p>caf\u00e9</p>\n'.repeat(16_000)).subarray(0, 244_000);
+  const out = await issue(bytes, { filename: 'page.html' });
+  assert.equal((await upload(out.token, bytes)).status, 201);
+  const pushed = unwrap(await callTool(owner, 'appcrane_push_to_managed_app', { slug: 'upl', files: [{ path: 'page.html', staged_token: out.staged_token }] }));
+  assert.equal(pushed.files[0].sha256, sha(bytes));
+});
+
 test('no header, a cookie, or an API key is not a credential here', async () => {
   const bytes = Buffer.from('nocred');
   const out = await issue(bytes);
