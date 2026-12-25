@@ -276,7 +276,7 @@ test('container recovery records a recovery incident for both outcomes', async (
   const liveId = Number(db.prepare(`INSERT INTO deployments (app_id, env, version, status, commit_hash, release_path, started_at, finished_at)
       VALUES (?, 'sandbox', '1.0.0', 'live', 'abc1234', '/x/r1', datetime('now', '-1 hour'), datetime('now', '-1 hour'))`).run(app.id).lastInsertRowid);
   const t = { app_id: app.id, env: 'sandbox', slug: app.slug, live_id: liveId, version: '1.0.0', commit_hash: 'abc1234', release_path: '/x/r1', source_type: 'managed', name: `appcrane-${app.slug}-sandbox`, state: 'exited' };
-  const deps = (deployApp) => ({ db, assertNoInflightDeploy, deployApp, getPortsForSlot: () => ({}), imageCached: async () => true, fileExists: () => true, logAudit, notify: async () => {}, now: () => Date.now() });
+  const deps = (deployApp) => ({ db, assertNoInflightDeploy, deployApp, getPortsForSlot: () => ({}), imageCached: async () => true, fileExists: () => true, stoppedFacts: async () => null, logAudit, notify: async () => {}, now: () => Date.now() });
   await cr.recoverOne(t, deps(async (id) => { db.prepare("UPDATE deployments SET status = 'live', finished_at = datetime('now') WHERE id = ?").run(id); }));
   await cr.recoverOne(t, deps(async () => { throw new Error('disk full'); }));
   const rows = db.prepare("SELECT trigger, action, summary FROM restart_incidents WHERE app_id = ? ORDER BY id").all(app.id);

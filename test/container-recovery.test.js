@@ -31,7 +31,7 @@ function makeApp(slug, { sourceType = 'github', liveAgo = 3600, live = {} } = {}
 }
 
 function makeDeps(over = {}) {
-  const calls = { deployApp: [] };
+  const calls = { deployApp: [], started: [] };
   let now = 1_000_000_000_000;
   const deps = {
     db,
@@ -46,6 +46,9 @@ function makeDeps(over = {}) {
     getPortsForSlot: () => ({ prod_be: 1, sand_be: 2 }),
     imageCached: async () => true,
     fileExists: () => true,
+    stoppedFacts: async () => null,
+    startStopped: async (app, env) => { calls.started.push(`${app.slug}-${env}`); },
+    bootMs: () => Date.now() - 3600_000,
     logAudit,
     notify: cr.notifyRecovery,
     now: () => now,
@@ -228,4 +231,104 @@ test('one recovery at a time: a sweep requested during a sweep queues one more, 
   release();
   await first;
   assert.equal(peak, 1);
+});
+
+const exited = (...slugs) => async () => new Map(slugs.map(s => [`appcrane-${s}-production`, 'exited']));
+const factsAt = (o = {}) => async () => ({ exitCode: 0, createdAt: Date.now() - 86_400_000, finishedAt: Date.now() - 60_000, ...o });
+const deployments = (appId) => db.prepare('SELECT COUNT(*) AS n FROM deployments WHERE app_id = ?').get(appId).n;
+
+test('a stopped container of the live release is started as it is: no new deployment, audited, mailed once per stop', async () => {
+  const a = makeApp('rec-start');
+  const finishedAt = Date.now() - 60_000;
+  const { deps, calls } = makeDeps({ listContainers: exited('rec-start'), stoppedFacts: factsAt({ finishedAt }) });
+  const out = await cr.sweep(deps);
+  assert.equal(out.results[0].outcome, 'recovered');
+  assert.deepEqual(calls.started, ['rec-start-production']);
+  assert.equal(calls.deployApp.length, 0);
+  assert.equal(deployments(a.appId), 1);
+  const d = JSON.parse(audits(a.appId)[0].detail);
+  assert.equal(d.mode, 'start');
+  assert.equal(d.exit_code, 0);
+  assert.equal(mails(a.appId).length, 2);
+  await cr.sweep(deps);
+  assert.equal(mails(a.appId).length, 2, 'the same stop is not mailed twice');
+  await cr.sweep({ ...deps, stoppedFacts: factsAt({ finishedAt: finishedAt + 30_000 }) });
+  assert.equal(mails(a.appId).length, 4, 'a later stop of the same release is mailed');
+});
+
+test('stopped by a server restart: started and audited, no mail', async () => {
+  const a = makeApp('rec-reboot');
+  const { deps, calls } = makeDeps({ listContainers: exited('rec-reboot'), stoppedFacts: factsAt(), bootMs: () => Date.now() - 30_000 });
+  await cr.sweep(deps);
+  assert.deepEqual(calls.started, ['rec-reboot-production']);
+  assert.equal(JSON.parse(audits(a.appId)[0].detail).host_restart, true);
+  assert.equal(mails(a.appId).length, 0);
+});
+
+test('a container that does not come back healthy: the live release is run again', async () => {
+  const a = makeApp('rec-startfail');
+  const { deps, calls } = makeDeps({
+    listContainers: exited('rec-startfail'), stoppedFacts: factsAt(), startStopped: async () => { throw new Error('it stopped again (exit code 1)'); },
+  });
+  await cr.sweep(deps);
+  assert.equal(calls.deployApp.length, 1);
+  assert.match(JSON.parse(audits(a.appId)[0].detail).start_error, /exit code 1/);
+});
+
+test('a deploy that began while the container was given its chance is not run over', async () => {
+  const a = makeApp('rec-startrace');
+  const { deps, calls } = makeDeps({
+    listContainers: exited('rec-startrace'), stoppedFacts: factsAt(),
+    startStopped: async () => {
+      db.prepare("INSERT INTO deployments (app_id, env, status) VALUES (?, 'production', 'building')").run(a.appId);
+      throw new Error('no such container');
+    },
+  });
+  const out = await cr.sweep(deps);
+  assert.equal(out.results[0].why, 'deploy in flight');
+  assert.equal(calls.deployApp.length, 0);
+});
+
+test('the container a later failed deploy left behind is not started as the live release', async () => {
+  const a = makeApp('rec-notlive');
+  db.prepare("INSERT INTO deployments (app_id, env, status, started_at) VALUES (?, 'production', 'failed', datetime('now', '-1800 seconds'))").run(a.appId);
+  const later = makeDeps({ listContainers: exited('rec-notlive'), stoppedFacts: factsAt({ createdAt: Date.now() - 1_700_000 }) });
+  await cr.sweep(later.deps);
+  assert.deepEqual(later.calls.started, []);
+  assert.equal(later.calls.deployApp.length, 1);
+  db.prepare('DELETE FROM deployments WHERE id > ?').run(a.liveId);
+  db.prepare("INSERT INTO deployments (app_id, env, status, started_at) VALUES (?, 'production', 'failed', datetime('now', '-1800 seconds'))").run(a.appId);
+  const before = makeDeps({ listContainers: exited('rec-notlive'), stoppedFacts: factsAt({ createdAt: Date.now() - 3_000_000 }) });
+  await cr.sweep(before.deps);
+  assert.deepEqual(before.calls.started, ['rec-notlive-production'], 'a deploy that failed before replacing the container leaves the live one');
+});
+
+test('database servers are started before the containers are read', async () => {
+  const order = [];
+  const { deps } = makeDeps({ startDatabases: async () => { order.push('db'); }, listContainers: async () => { order.push('apps'); return new Map(); } });
+  await cr.sweep(deps);
+  assert.deepEqual(order, ['db', 'apps']);
+});
+
+test('stopped database servers: AppCrane\'s own are started, running, removed, foreign and restoring ones are left alone', async () => {
+  const { startStoppedDatabases } = await import('../server/services/managedDbRecovery.js');
+  const a = makeApp('rec-redis');
+  const b = makeApp('rec-redis-restoring');
+  const srv = db.prepare('INSERT INTO managed_db_servers (engine, container_name, image, host_port, admin_password_enc) VALUES (?,?,?,?,?)');
+  srv.run('postgres', 'db-pg', 'x', 1, 'x'); srv.run('mariadb', 'db-maria', 'x', 2, 'x'); srv.run('mongo', 'db-mongo', 'x', 3, 'x');
+  const red = db.prepare('INSERT INTO managed_databases (app_id, tenant, engine, db_name, db_user, password_enc, host_port, container_name) VALUES (?,?,?,?,?,?,?,?)');
+  red.run(a.appId, '', 'redis', 'r1', 'r1', 'x', 11, 'db-r1'); red.run(b.appId, '', 'redis', 'r2', 'r2', 'x', 12, 'db-r2');
+  const started = [];
+  const out = await startStoppedDatabases({
+    db, logAudit,
+    listDbContainers: async () => new Map([
+      ['db-pg', { state: 'exited', engine: 'postgres' }], ['db-maria', { state: 'running', engine: 'mariadb' }],
+      ['db-mongo', { state: 'exited', engine: '' }], ['db-r1', { state: 'exited', engine: 'redis' }], ['db-r2', { state: 'exited', engine: 'redis' }],
+    ]),
+    ensureServer: async (e) => { started.push(e); throw new Error('no port'); },
+    provision: async (scope, e) => { started.push(`${e}:${scope.appId}`); },
+    restoring: (slug) => slug === 'rec-redis-restoring',
+  });
+  assert.deepEqual(started, ['postgres', `redis:${a.appId}`]);
+  assert.deepEqual(out.map(o => [o.container, o.ok]), [['db-pg', false], ['db-r1', true]], 'one that fails does not stop the others');
 });
