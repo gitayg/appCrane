@@ -23,6 +23,13 @@
 //      run again, as rollbackApp does, so deployApp reuses the cached image when
 //      it is still there and a missing git source does not matter.
 //
+// A container that is stopped but still there is started as it is (startPlan,
+// envWake.startStopped): Docker leaves a container that exited 0 down under
+// on-failure, also when Docker itself starts, and a host shutdown makes every
+// app that handles SIGTERM exit 0. The live release is run again only when that
+// container is not the live release's, or does not come up healthy. Stopped
+// database servers are started before any app (managedDbRecovery.js).
+//
 // What is never touched: an env under a managed-database restore (stopped on
 // purpose), an env with a deploy in flight, and a container Docker is still
 // handling or someone paused. Memory admission is deployApp's own, so a refusal
@@ -31,6 +38,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
+import os from 'node:os';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { brandedFromText } from './mail/brandedLayout.js';
@@ -157,6 +165,35 @@ export async function containerMissing(slug, env) {
   }
 }
 
+/** { exitCode, finishedAt, createdAt } of a stopped container (ms), or null when Docker cannot say. */
+async function stoppedFacts(name) {
+  try {
+    const { stdout } = await execFileAsync('docker',
+      ['inspect', '-f', '{{.State.ExitCode}}|{{.State.FinishedAt}}|{{.Created}}', name], { timeout: 10000 });
+    const [code, finished, created] = stdout.trim().split('|');
+    return { exitCode: Number(code), finishedAt: Date.parse(finished), createdAt: Date.parse(created) };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Whether the stopped container is the live release's, so starting it brings the
+ * live release back. Every deploy attempt replaces the container, so it is, as
+ * long as it was created before the first attempt that came after the live row.
+ */
+export function isLiveContainer(db, t, facts) {
+  if (t.state !== 'exited' || !facts || !Number.isFinite(facts.createdAt)) return false;
+  const next = db.prepare(`SELECT MIN(strftime('%s', started_at)) AS s, COUNT(*) AS n FROM deployments
+                           WHERE app_id = ? AND env = ? AND id > ?`).get(t.app_id, t.env, t.live_id);
+  return !next.n || (next.s != null && facts.createdAt < Number(next.s) * 1000);
+}
+
+/** The host started after the container stopped: the restart stopped it, not the app. */
+export function stoppedByHostRestart(facts, bootMs) {
+  return Number.isFinite(facts?.finishedAt) && facts.finishedAt < bootMs;
+}
+
 async function defaultDeps() {
   const deployer = await import('./deployer.js');
   const { getPortsForSlot } = await import('./portAllocator.js');
@@ -175,6 +212,10 @@ async function defaultDeps() {
     imageCached: async (slug, env, commitHash) =>
       builtImageTag(slug, env, commitHash).then(Boolean),
     fileExists: existsSync,
+    startDatabases: async () => (await import('./managedDbRecovery.js')).startStoppedDatabases(),
+    stoppedFacts,
+    startStopped: async (app, env) => (await import('./envWake.js')).startStopped(app, env),
+    bootMs: () => Date.now() - os.uptime() * 1000,
     logAudit,
     notify: notifyRecovery,
     now: () => Date.now(),
@@ -191,10 +232,32 @@ export async function recoverOne(t, deps) {
     throw e;
   }
 
+  const facts = t.state === 'exited' ? await deps.stoppedFacts(t.name) : null;
+  let startError = null;
+  if (isLiveContainer(db, t, facts)) {
+    try {
+      await deps.startStopped(db.prepare('SELECT * FROM apps WHERE id = ?').get(t.app_id), t.env);
+      return await finish(t, deps, {
+        env: t.env, container_state: t.state, live_deployment_id: t.live_id, version: t.version || null, mode: 'start',
+        exit_code: facts.exitCode, stopped_at: Number.isFinite(facts.finishedAt) ? new Date(facts.finishedAt).toISOString() : null,
+        host_restart: stoppedByHostRestart(facts, deps.bootMs()),
+      }, null);
+    } catch (e) {
+      startError = String(e.message);
+      log.warn(`[container-recovery] ${t.name}: its stopped container was not brought back (${startError}); running the live release again`);
+      // The wait above can last a minute and a half; a deploy may have begun.
+      try { deps.assertNoInflightDeploy(db, t.app_id, t.env, t.slug); } catch (busy) {
+        if (busy.code === 'DEPLOY_IN_PROGRESS') return { outcome: 'skipped', why: 'deploy in flight' };
+        throw busy;
+      }
+    }
+  }
+
   const plan = restorePlan(t, { fileExists: deps.fileExists });
   const detail = {
     env: t.env, container_state: t.state, live_deployment_id: t.live_id, version: t.version || null,
     mode: plan.mode || null,
+    ...(startError ? { start_error: startError.slice(0, 500) } : {}),
   };
   if (plan.mode === 'release') {
     detail.image_cached = await deps.imageCached(t.slug, t.env, t.commit_hash);
@@ -232,6 +295,12 @@ export async function recoverOne(t, deps) {
     }
   }
 
+  return finish(t, deps, detail, error);
+}
+
+/** Backoff, audit, incident and mail for one attempt. */
+async function finish(t, deps, detail, error) {
+  const { db } = deps;
   const key = keyOf(t.app_id, t.env);
   if (error) {
     const failures = (attempts.get(key)?.failures || 0) + 1;
@@ -243,18 +312,20 @@ export async function recoverOne(t, deps) {
     log.error(`[container-recovery] ${t.name} not recovered (attempt ${failures}, next ${detail.next_attempt_at}): ${error}`);
   } else {
     attempts.delete(key);
-    log.info(`[container-recovery] ${t.name} recovered from live deployment #${t.live_id} as #${deploymentId}`);
+    log.info(`[container-recovery] ${t.name} recovered from live deployment #${t.live_id}${detail.deployment_id ? ` as #${detail.deployment_id}` : ' (container started again)'}`);
   }
   const outcome = error ? 'failed' : 'recovered';
   deps.logAudit(null, t.app_id, error ? 'container-recovery-failed' : 'container-recovered', detail, 'system');
   await (await import('./restartIncidents.js')).recordIncident({ appId: t.app_id, env: t.env, trigger: 'recovery', action: outcome, detail, db });
-  try { await deps.notify(db, t, outcome, detail); } catch (e) { log.warn(`[container-recovery] mail for ${t.name} skipped: ${e.message}`); }
+  // A server restart stops every app; one that simply starts again needs no mail.
+  if (!detail.host_restart) try { await deps.notify(db, t, outcome, detail); } catch (e) { log.warn(`[container-recovery] mail for ${t.name} skipped: ${e.message}`); }
   return { outcome, detail };
 }
 
 /** One sweep, one recovery at a time. */
 export async function sweep(deps) {
   const d = deps || await defaultDeps();
+  try { await d.startDatabases?.(); } catch (e) { log.warn(`[container-recovery] database servers not checked: ${e.message}`); }
   let containers;
   try {
     containers = await d.listContainers();
@@ -329,7 +400,10 @@ export function stopContainerRecovery() {
   timer = null;
 }
 
-/** One mail per outage: keyed on the live deployment the outage started from. */
+/**
+ * One mail per outage: keyed on the live deployment the outage started from, and
+ * on when the container stopped where that deployment stays the live one.
+ */
 export async function notifyRecovery(db, t, outcome, detail) {
   const { enqueueEmail } = await import('./emailQueue.js');
   const { appOwners, platformAdmins } = await import('./memoryAdmissionMail.js');
@@ -341,7 +415,9 @@ export async function notifyRecovery(db, t, outcome, detail) {
     seen.add(k);
     return true;
   }), t.app_id, 'outage');
-  const what = outcome === 'recovered'
+  const what = detail.mode === 'start'
+    ? `${t.slug} (${t.env}) had stopped (exit code ${detail.exit_code}), so AppCrane started its container again. It is answering, on the same release (deployment #${t.live_id}).`
+    : outcome === 'recovered'
     ? `AppCrane found no running container for ${t.slug} (${t.env}, container ${t.state}) and started live deployment #${t.live_id} again as deployment #${detail.deployment_id}.`
     : `AppCrane found no running container for ${t.slug} (${t.env}, container ${t.state}) and could not start live deployment #${t.live_id} again: ${detail.error}. It will try again after ${detail.next_attempt_at}, backing off up to every ${BACKOFF_CAP_MS / 3600000} hours.`;
   for (const u of people) {
@@ -356,7 +432,7 @@ export async function notifyRecovery(db, t, outcome, detail) {
           cta: { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(t.slug)}` },
           footer: `You get this because you own ${t.slug} or administer this AppCrane.`,
         }),
-        idempotencyKey: `${MAIL_SOURCE}:${t.env}:${t.live_id}:${u.email.trim().toLowerCase()}`,
+        idempotencyKey: `${MAIL_SOURCE}:${t.env}:${t.live_id}${detail.mode === 'start' ? `:${detail.stopped_at}` : ''}:${u.email.trim().toLowerCase()}`,
       });
     } catch (e) {
       if (e.code !== 'SQLITE_CONSTRAINT_UNIQUE') log.warn(`[container-recovery] mail to ${u.email} skipped: ${e.message}`);

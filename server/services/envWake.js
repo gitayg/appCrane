@@ -70,9 +70,9 @@ export async function probeServing(db, app, env) {
   }
 }
 
-async function defaultAdmit(app, env, reservationMb = null) {
+async function defaultAdmit(app, env, reservationMb = null, what = 'wake') {
   const { admitAppStart } = await import('./deployer.js');
-  await admitAppStart({ app, env, automatic: true, what: 'wake', onWarn: 'silent', reservationMb });
+  await admitAppStart({ app, env, automatic: true, what, onWarn: 'silent', reservationMb });
 }
 
 // The guarantee a woken container gets (memoryGuarantee.js), the same figure
@@ -237,6 +237,34 @@ export async function wakeEnv(app, env, { reason = 'request', userId = null } = 
   const entry = { kind: 'wake', promise };
   ops.set(key, entry);
   try { return await promise; } finally { if (ops.get(key) === entry) ops.delete(key); }
+}
+
+/**
+ * `docker start` of a container that stopped on its own (container recovery),
+ * with a wake's checks before it, then wait until it serves. Throws when it was
+ * refused, did not start, stopped again or does not serve in time.
+ */
+export async function startStopped(app, env) {
+  const d = deps();
+  const name = containerNameOf(app.slug, env);
+  const reservationMb = await d.guarantee(d.db, app, env);
+  await d.admit(app, env, reservationMb, 'restart');
+  await d.verifyTrust(app, env);
+  await d.assertDisk(app, env);
+  if (reservationMb > 0) {
+    await d.docker(['update', `--memory-reservation=${reservationMb}m`, name], 30_000)
+      .catch((e) => log.warn(`[container-recovery] ${name}: guarantee not updated (${e.message}); it keeps its previous one`));
+  }
+  const started = d.now();
+  await withDbAccessDuringStart(name, () => d.docker(['start', name], 60_000));
+  await d.invalidate().catch(() => {});
+  while (d.now() - started < d.healthWaitMs) {
+    if (await d.probe(d.db, app, env)) return { ms: d.now() - started };
+    const state = String(await d.docker(['inspect', '-f', '{{.State.Status}}|{{.State.ExitCode}}', name], 10_000)).trim();
+    if (/^(exited|dead)\|/.test(state)) throw new Error(`it stopped again (exit code ${state.split('|')[1]})`);
+    await d.sleep(POLL_MS);
+  }
+  throw new Error(`it did not answer its health check within ${d.healthWaitMs / 1000} s`);
 }
 
 /** For tools that need the container running (docker exec): wake it, or say why not. */

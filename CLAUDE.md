@@ -453,3 +453,12 @@ it cannot read. Files of a release are never trusted by a program on the host: a
 (`dropGitMetadata`), and host git on a release runs only through `repoGit` in contextBuilder.js (explicit git dir,
 isolated environment, no transport). Never copy or walk an app's `/data` on the host while its container runs: use a
 helper container that mounts only those directories (`copyAppData.js`, `volumeHelper.js`).
+
+## Containers that exit 0 stay down (services/containerRecovery.js, managedDbRecovery.js)
+App and database containers run with `--restart=on-failure:2`. Docker does not restart one that exited 0, its own
+start included, and Postgres, MariaDB, MongoDB, Redis and any app that handles SIGTERM exit 0 on a host shutdown
+(measured on Docker 29.9, 2026-12-25; 137 and 143 do come back). The recovery sweep brings them back: databases first,
+through `ensureServer` / `provision` (Redis needs its ACL user again), then each app by `envWake.startStopped`
+(`docker start` with a wake's checks), then the full re-run of the live release as the fallback. `isLiveContainer`
+decides whether the stopped container is the live release's: created before the first deployment row after the live one.
+`test/container-recovery-live.test.js` runs it against real Docker.

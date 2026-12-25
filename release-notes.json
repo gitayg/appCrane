@@ -1,4 +1,9 @@
 {
+  "2.197.6": [
+    "After a server restart, apps that had shut down cleanly stayed off until AppCrane redeployed each one. AppCrane now simply starts the stopped container again, which takes seconds and adds no new deployment. It redeploys only if the app does not come back healthy.",
+    "Managed databases (Postgres, MariaDB, MongoDB, Redis) could also stay off after a server restart. They are now started first, before the apps that use them.",
+    "No more e-mail per app when a server restart was the only reason it stopped. You still get one when an app stops on its own, now with its exit code."
+  ],
   "2.197.5": [
     "Maintenance: the mail and AWS Secrets Manager libraries and the GitHub Actions that build, scan and sign AppCrane releases are updated to their latest patch versions.",
     "Work Review 1.4.0: its prompt checks (vague, done-criteria, correction, go-ahead) are now scored against prompts a person labelled, and the measured error rates are in its known-limitations page. They also catch more, such as \"make the tests pass\" as a done-criterion and \"revert that\" as a correction."
