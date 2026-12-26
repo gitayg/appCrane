@@ -78,24 +78,23 @@ export function useAuthState(): AuthCtx {
     // Without this, the bearer token survives 24h on the server even if
     // the user clears localStorage — anyone who recovers the token wins.
     // Fire-and-forget; redirect doesn't wait for response.
-    const bearer = localStorage.getItem(TOKEN_STORE)
-    if (bearer) {
-      try {
-        // navigator.sendBeacon survives the page navigation that follows;
-        // a regular fetch can be aborted by the redirect.
-        const ok = navigator.sendBeacon
-          && navigator.sendBeacon('/api/identity/logout-beacon',
-              new Blob([JSON.stringify({ token: bearer })], { type: 'application/json' }))
-        if (!ok) {
-          // Fallback for browsers without sendBeacon
-          fetch('/api/identity/logout', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${bearer}` },
-            keepalive: true,
-          }).catch(() => {})
-        }
-      } catch (_) {}
-    }
+    // Sent without a token too: the session cookie alone names a session to end.
+    const bearer = localStorage.getItem(TOKEN_STORE) || ''
+    try {
+      // navigator.sendBeacon survives the page navigation that follows;
+      // a regular fetch can be aborted by the redirect.
+      const ok = navigator.sendBeacon
+        && navigator.sendBeacon('/api/identity/logout-beacon',
+            new Blob([JSON.stringify({ token: bearer })], { type: 'application/json' }))
+      if (!ok) {
+        // Fallback for browsers without sendBeacon
+        fetch('/api/identity/logout', {
+          method: 'POST',
+          ...(bearer && { headers: { 'Authorization': `Bearer ${bearer}` } }),
+          keepalive: true,
+        }).catch(() => {})
+      }
+    } catch (_) {}
     // NOTE: API keys (dhk_admin_*, dhk_user_*, dhk_app_*, dhk_mcp_*) are
     // long-lived and have no server-side "logout" — the only way to
     // invalidate them is via the regenerate-key flow. Clearing localStorage

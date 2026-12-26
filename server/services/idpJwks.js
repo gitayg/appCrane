@@ -1,5 +1,5 @@
 // The configured IdP's signing keys, for verifying ID-JAG assertions
-// (services/oauthIdJag.js). Cached for JWKS_TTL_MS. An assertion naming a kid
+// (services/oauthIdJag.js) and id_tokens (services/idTokenVerify.js). Cached for JWKS_TTL_MS. An assertion naming a kid
 // the cache does not hold triggers ONE fresh fetch, so a key the IdP has just
 // rotated in is accepted without waiting out the cache; that forced fetch is
 // allowed at most once per FORCED_REFRESH_MIN_MS per JWKS URL, so a stream of
@@ -53,6 +53,15 @@ export async function findSigningKey(jwksUri, kid, now = Date.now(), trusted = n
     }
   }
   return key || null;
+}
+
+/** Every published key, from the same cache. */
+export async function publishedKeys(jwksUri, now = Date.now(), trusted = null) {
+  let entry = cache.get(jwksUri);
+  if (!entry || now - entry.fetchedAt >= JWKS_TTL_MS) {
+    entry = await refresh(jwksUri, trusted, { fetchedAt: now, forcedAt: entry?.forcedAt ?? 0 });
+  }
+  return entry.keys;
 }
 
 export function clearJwksCache() {

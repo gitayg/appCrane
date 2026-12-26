@@ -2,6 +2,7 @@ import { parkPopupDeviceCheck } from '../services/signinRisk/popupDeviceCheck.js
 import { Router } from 'express';
 import { auditLogin, logAudit } from '../middleware/audit.js';
 import { findOrLinkSsoUser } from '../services/ssoLink.js';
+import { clearAdminHold } from '../services/ssoAdminHold.js';
 import { SAML } from '@node-saml/node-saml';
 import crypto from 'crypto';
 import { getDb } from '../db.js';
@@ -150,6 +151,9 @@ router.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requ
   const { enabled, idp_sso_url, idp_cert, provider_name, auto_provision } = req.body || {};
   const db = getDb();
   const save = (k, v) => upsertSetting(db, k, v, req.user.id);
+
+  // Another provider, chosen by a platform admin: nothing from an IT setup link is left to confirm.
+  if (idp_cert) clearAdminHold(db, 'saml');
 
   save('saml_enabled',        enabled ? '1' : '0');
   save('saml_idp_sso_url',    idp_sso_url || '');

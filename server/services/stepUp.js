@@ -56,6 +56,8 @@ export const ACTIONS = Object.freeze({
   grant_platform_admin: Object.freeze({ label: 'grant platform admin', keys: 'grant', apiKey: 'allow', perApp: false }),
   // routes/capabilities.js: approve, deny, confirm and revoke.
   approve_capability_request: Object.freeze({ label: 'approve a capability request', keys: 'grant', apiKey: 'allow', perApp: false }),
+  // routes/identity.js /set-password when the account has none yet.
+  set_own_password: Object.freeze({ label: 'set a password on your account', keys: 'allow', perApp: false }),
   // routes/mfa.js /setup. TOTP replaces the person's current step-up factor, so
   // adding it needs that factor first; a key never adds one.
   enroll_mfa: Object.freeze({ label: 'turn on two-factor sign-in', keys: 'grant', apiKey: 'grant', perApp: false }),
@@ -231,6 +233,12 @@ export function ctxFromReq(req) {
 /** Throw unless the request may perform `action` (on `app`). */
 export function assertStepUp(req, action, app = null) {
   const err = stepUpRefusal(getDb(), ctxFromReq(req), action, app);
+  if (err) throw err;
+}
+
+/** The same for a route that reads its credential itself, before requireAuth. */
+export function assertStepUpFor(ctx, action) {
+  const err = stepUpRefusal(getDb(), ctx, action);
   if (err) throw err;
 }
 

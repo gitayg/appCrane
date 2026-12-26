@@ -13,7 +13,11 @@
 //    (OIDC_ALLOW_UNVERIFIED_EMAIL_LINK=1). SAML assertions are signed by the
 //    IdP as a whole, so their e-mail counts as verified.
 
+import { heldForAdmins } from './ssoAdminHold.js';
+
 const COLUMNS = new Set(['sso_sub', 'saml_name_id']);
+
+const refuseHeld = (user) => refuse(`The identity provider was set through an IT setup link and no platform admin has confirmed it, so it may not sign in the platform admin account ${user.email}.`, 'admin_hold');
 
 function refuse(message, popupCode) {
   const err = new Error(message);
@@ -30,11 +34,15 @@ export function findOrLinkSsoUser(db, { column, subject, email, emailVerified, a
   if (!COLUMNS.has(column)) throw new Error(`findOrLinkSsoUser: unknown column ${column}`);
   if (!subject) throw new Error('findOrLinkSsoUser: no subject');
   const bySubject = db.prepare(`SELECT * FROM users WHERE ${column} = ?`).get(subject);
-  if (bySubject) return bySubject;
+  if (bySubject) {
+    if (heldForAdmins(db, column, bySubject)) throw refuseHeld(bySubject);
+    return bySubject;
+  }
   if (!email) return null;
 
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!byEmail) return null;
+  if (heldForAdmins(db, column, byEmail)) throw refuseHeld(byEmail);
   if (byEmail[column] && byEmail[column] !== subject) {
     throw refuse(`The account for ${email} is already linked to a different SSO identity; it is not moved. Ask an administrator.`, 'sso_identity_conflict');
   }

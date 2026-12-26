@@ -169,9 +169,12 @@ test('a session from set-password by API key or stale session is not a step-up',
   db.prepare("INSERT INTO identity_sessions (user_id, token_hash, expires_at) VALUES (?, ?, datetime('now', '+1 day'))").run(bySession.id, enc.hashApiKey(stale));
   db.prepare("UPDATE identity_sessions SET created_at = datetime('now', '-30 minutes') WHERE token_hash = ?").run(enc.hashApiKey(stale));
   const r2 = await call(stale, 'POST', '/api/identity/set-password', { password: 'another long password' });
-  assert.equal(r2.status, 200);
+  assert.equal(r2.body?.error?.code, 'STEP_UP_REQUIRED', 'a stale session may not add a first password');
+  assert.equal(db.prepare('SELECT password_hash FROM users WHERE id = ?').get(bySession.id).password_hash, null);
+  const keyed = await fetch(`${base}/api/identity/set-password`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': bySession.key }, body: JSON.stringify({ password: 'another long password' }) });
+  r2.body = await keyed.json();
   const out2 = await reveal(r2.body.token);
-  assert.equal(out2.body?.error?.code, 'STEP_UP_REQUIRED', `stale session -> set-password -> reveal: ${out2.status}`);
+  assert.equal(out2.body?.error?.code, 'STEP_UP_REQUIRED', `key -> set-password -> reveal: ${out2.status}`);
 
   // With the current password typed, the new session is a real sign-in.
   const r3 = await call(r2.body.token, 'POST', '/api/identity/set-password', { current_password: 'another long password', password: 'a third long password' });

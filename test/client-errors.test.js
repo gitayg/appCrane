@@ -153,9 +153,18 @@ test('retention drops entries not seen for 30 days; the table is capped', async 
   db.prepare('DELETE FROM client_errors').run();
   const insert = db.prepare("INSERT INTO client_errors (fingerprint, message, last_seen) VALUES (?, ?, datetime('now', ?))");
   for (let i = 0; i < svc.LIMITS.maxRows; i++) insert.run(`fp${i}`, `old ${i}`, `-${i + 1} minutes`);
-  svc.recordClientError(svc.normalizeReport({ message: 'newest' }));
+  svc.recordClientError(svc.normalizeReport({ message: 'newest' }), member.id);
   const n = db.prepare('SELECT COUNT(*) AS n FROM client_errors').get().n;
   assert.equal(n, svc.LIMITS.maxRows);
   assert.ok(db.prepare("SELECT 1 FROM client_errors WHERE message = 'newest'").get());
   assert.ok(!db.prepare(`SELECT 1 FROM client_errors WHERE message = 'old ${svc.LIMITS.maxRows - 1}'`).get());
+});
+
+test('reports sent without signing in push out only each other', () => {
+  const insert = db.prepare("INSERT INTO client_errors (fingerprint, message, last_user_id, last_seen) VALUES (?, ?, ?, datetime('now', '-1 day'))");
+  for (let i = 0; i < 300; i++) insert.run(`s${i}`, `signed ${i}`, member.id);
+  for (let i = 0; i < svc.LIMITS.maxRows; i++) svc.recordClientError(svc.normalizeReport({ message: `flood ${'x'.repeat(i)}` }));
+  const count = (where) => db.prepare(`SELECT COUNT(*) AS n FROM client_errors WHERE ${where}`).get().n;
+  assert.equal(count('last_user_id IS NOT NULL'), 300, 'a real report was pushed out');
+  assert.equal(count('last_user_id IS NULL'), svc.LIMITS.maxAnonymousRows);
 });

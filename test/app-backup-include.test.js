@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { execFileSync } from 'child_process';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { fileURLToPath } from 'url';
 import express from 'express';
 
 // "Include in backups" per app (v2.187.0, migration 350): on by default for
@@ -66,11 +67,16 @@ for (const a of [inApp, outApp]) {
   db.prepare('INSERT INTO managed_databases (app_id, tenant, engine, db_name, db_user, password_enc) VALUES (?, ?, ?, ?, ?, ?)')
     .run(a.id, '', 'postgres', database, username, encrypt('pw-' + 'z'.repeat(30)));
 }
+const EXTRACT_SHIM = fileURLToPath(new URL('./fixtures/extractShim.cjs', import.meta.url));
 // Dumps without a database server: the engine command goes through a docker shim.
 const ops = { ...mdb.backupAccess, ensureServer: async () => {}, runAdminSql: async () => '', containerFor: (e) => `x-${e}` };
 const SHIM = join(ROOT, 'bin');
 mkdirSync(SHIM, { recursive: true });
-writeFileSync(join(SHIM, 'docker'), '#!/bin/sh\necho FAKE-DUMP\n', { mode: 0o755 });
+writeFileSync(join(SHIM, 'docker'), `#!/usr/bin/env node
+const st = require(${JSON.stringify(EXTRACT_SHIM)})(process.argv.slice(2));
+if (st !== null) process.exit(st);
+console.log('FAKE-DUMP');
+`, { mode: 0o755 });
 process.env.PATH = `${SHIM}:${process.env.PATH}`;
 
 async function call(user, method, path, body) {

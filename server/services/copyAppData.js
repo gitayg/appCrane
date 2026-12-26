@@ -19,7 +19,11 @@ const COPY_TIMEOUT_MS = 10 * 60 * 1000;
 
 export const COPY_SCRIPT = 'find /to -mindepth 1 -maxdepth 1 -exec rm -rf {} + && cp -a /from/. /to/';
 
-export function copyHelperArgs({ from, to, name, image = HELPER_IMAGE }) {
+// Restoring an archive into data a running app is still writing (a restore with
+// keep_running): the same helper, so a link the app plants leads nowhere.
+export const EXTRACT_SCRIPT = 'tar -xzf /from -C /to';
+
+export function copyHelperArgs({ from, to, name, image = HELPER_IMAGE, script = COPY_SCRIPT }) {
   for (const p of [from, to]) {
     if (typeof p !== 'string' || !p.startsWith('/') || /[,\n"]/.test(p)) throw new Error(`cannot mount ${JSON.stringify(p)} for the copy`);
   }
@@ -40,13 +44,16 @@ export function copyHelperArgs({ from, to, name, image = HELPER_IMAGE }) {
     '--mount', `type=bind,source=${to},target=/to`,
     '--entrypoint', 'sh',
     image,
-    '-c', COPY_SCRIPT,
+    '-c', script,
   ];
 }
 
-export async function copyAppData({ from, to }, { exec = execFileAsync } = {}) {
+export const extractIntoLiveData = ({ archive, to }, opts) => runCopyHelper({ from: archive, to, script: EXTRACT_SCRIPT }, opts);
+export const copyAppData = ({ from, to }, opts) => runCopyHelper({ from, to, script: COPY_SCRIPT }, opts);
+
+async function runCopyHelper({ from, to, script }, { exec = execFileAsync } = {}) {
   const name = `appcrane-copy-${randomBytes(6).toString('hex')}`;
-  const args = copyHelperArgs({ from: resolve(from), to: resolve(to), name });
+  const args = copyHelperArgs({ from: resolve(from), to: resolve(to), name, script });
   try {
     await exec('docker', ['image', 'inspect', '--format', '{{.Id}}', HELPER_IMAGE], { timeout: 30000 });
   } catch (_) {

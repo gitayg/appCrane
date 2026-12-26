@@ -15,6 +15,8 @@ export const LIMITS = Object.freeze({
   listedPages: 10,
   listedVersions: 10,
   maxRows: 500,
+  // Anyone can report without signing in, so those rows only ever push out each other.
+  maxAnonymousRows: 200,
   retentionDays: 30,
 });
 
@@ -100,6 +102,11 @@ function maybePrune() {
   if (Date.now() - lastPrune > 3_600_000) pruneClientErrors();
 }
 
+function trim(db, where, max) {
+  const over = db.prepare(`SELECT COUNT(*) AS n FROM client_errors ${where}`).get().n - max;
+  if (over > 0) db.prepare(`DELETE FROM client_errors WHERE id IN (SELECT id FROM client_errors ${where} ORDER BY last_seen ASC, id ASC LIMIT ?)`).run(over);
+}
+
 export function recordClientError(report, userId = null) {
   const db = getDb();
   maybePrune();
@@ -131,10 +138,7 @@ export function recordClientError(report, userId = null) {
     pushCapped('[]', report.version, LIMITS.listedVersions),
     report.userAgent, userId, report.appSlug,
   );
-  const over = db.prepare('SELECT COUNT(*) AS n FROM client_errors').get().n - LIMITS.maxRows;
-  if (over > 0) {
-    db.prepare('DELETE FROM client_errors WHERE id IN (SELECT id FROM client_errors ORDER BY last_seen ASC, id ASC LIMIT ?)').run(over);
-  }
+  trim(db, userId ? '' : 'WHERE last_user_id IS NULL', userId ? LIMITS.maxRows : LIMITS.maxAnonymousRows);
   recordClientErrorEvent(inserted.lastInsertRowid, report, 1, userId);
   return { fingerprint, created: true };
 }

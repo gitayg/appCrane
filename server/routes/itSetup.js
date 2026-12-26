@@ -16,7 +16,7 @@ import {
   openSession, resolveSession, csrfFor, csrfOk, endSessions,
 } from '../services/itSetup/links.js';
 import {
-  stageChange, getChange, testChange, applyChange, discardChange, rollbackChange, lastApplied,
+  stageChange, getChange, testChange, applyChange, discardChange, rollbackChange, lastApplied, confirmProvider,
   changeView, listChanges, currentSection,
 } from '../services/itSetup/changes.js';
 import { addDomain, getDomain, listDomains, checkDomain, domainView } from '../services/domainVerification.js';
@@ -92,6 +92,17 @@ adminRouter.post('/it-setup-links/:id/rollback', requireStepUp('security_setting
   const done = rollbackChange(change, req.user.id, { force });
   logAudit(req.user.id, null, 'it-setup.rollback', { link_id: link.id, change_id: change.id, scope: change.scope, force });
   res.json({ change: changeView(done) });
+}));
+
+// The provider a link set does not sign in platform admins until this
+// (services/ssoAdminHold.js).
+adminRouter.post('/it-setup-links/:id/confirm-idp', requireStepUp('security_settings'), wrap((req, res) => {
+  const link = linkOr404(req.params.id);
+  const change = getChange(link.id, req.body?.change_id);
+  if (!change) throw new AppError('Change not found', 404, 'NOT_FOUND');
+  confirmProvider(change);
+  logAudit(req.user.id, null, 'it-setup.confirm-idp', { link_id: link.id, change_id: change.id, scope: change.scope });
+  res.json({ change: changeView(change) });
 }));
 
 adminRouter.get('/sso-domains', (req, res) => {
@@ -227,7 +238,9 @@ itRouter.post('/changes/:id/confirm', requireItSession, wrap((req, res) => {
   const r = applyChange(change);
   itAudit(req.itSetup.link.id, 'apply', { scope: change.scope, change_id: change.id, sso_only_turned_off: r.sso_only_turned_off, scim_token_rotated: !!r.token });
   if (r.sso_only_turned_off) logAudit(null, null, 'sso-enforce-set', { value: 'false', reason: 'it-setup', link_id: req.itSetup.link.id }, 'it-setup');
-  res.json({ change: changeView(r.change), ...(r.token && { scim_token: r.token, message: 'Copy this SCIM token now; it is not shown again.' }) });
+  const view = changeView(r.change);
+  if (view.admins_held) notifyHeld(req.itSetup.link, view);
+  res.json({ change: view, ...(r.token && { scim_token: r.token, message: 'Copy this SCIM token now; it is not shown again.' }) });
 }));
 
 itRouter.post('/changes/:id/discard', requireItSession, wrap((req, res) => {
@@ -280,25 +293,42 @@ itRouter.post('/logout', requireItSession, (req, res) => {
   res.json({ ok: true });
 });
 
+function notifyHeld(link, change) {
+  const v = change.values;
+  mailAdmins({
+    subject: `[AppCrane] Confirm the sign-in provider set by "${link.label}"`,
+    body: `The IT setup link "${link.label}" (id ${link.id}) changed ${change.scope.toUpperCase()} sign-in. People can sign in with it now, but not platform admins: whoever runs a sign-in provider decides who is who, so an administrator has to confirm this one first.\n\n`
+      + `Provider:\n- Name: ${v.provider_name}\n- Address: ${v.discovery_url || v.idp_sso_url}\n\n`
+      + 'If you know this provider, open Settings > IT setup links > Review changes and choose "Allow platform admins". If you do not, roll the change back there.',
+    preheader: 'Platform admins cannot sign in with it until one of you confirms it.',
+  });
+}
+
 function notifyAdmins(link, applied) {
+  const lines = applied.length
+    ? applied.map((c) => `- ${c.scope.toUpperCase()} (change ${c.id}, applied ${c.applied_at})${c.sso_only_turned_off ? ': "Require SSO sign-in" was left off; turn it on in Settings once SSO sign-in works.' : ''}`)
+    : ['- No change was applied.'];
+  mailAdmins({
+    subject: `[AppCrane] IT setup completed: ${link.label}`,
+    body: `The IT setup link "${link.label}" (id ${link.id}) was marked complete.\n\nApplied changes:\n${lines.join('\n')}\n\n`
+      + 'Review them, or roll the last one back, in Settings > IT setup links. The link no longer works.',
+    preheader: `IT setup link "${link.label}" was completed: ${applied.length} change(s) applied.`,
+  });
+}
+
+function mailAdmins({ subject, body: text, preheader }) {
   import('../services/emailQueue.js').then(({ enqueueEmail }) => {
-    const db = getDb();
-    const lines = applied.length
-      ? applied.map((c) => `- ${c.scope.toUpperCase()} (change ${c.id}, applied ${c.applied_at})${c.sso_only_turned_off ? ': "Require SSO sign-in" was left off; turn it on in Settings once SSO sign-in works.' : ''}`)
-      : ['- No change was applied.'];
-    const text = `The IT setup link "${link.label}" (id ${link.id}) was marked complete.\n\nApplied changes:\n${lines.join('\n')}\n\n`
-      + 'Review them, or roll the last one back, in Settings > IT setup links. The link no longer works.';
     const html = brandedFromText({
       text,
-      preheader: `IT setup link "${link.label}" was completed: ${applied.length} change(s) applied.`,
+      preheader,
       cta: { label: 'Open Settings', url: `${dashboardBaseUrl()}/settings` },
       footer: 'You get this because you are a platform admin of this AppCrane.',
     });
-    for (const { email } of db.prepare("SELECT email FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL").all()) {
-      try { enqueueEmail({ to: email, subject: `[AppCrane] IT setup completed: ${link.label}`, text, html, appId: null, source: 'it-setup' }); }
-      catch (e) { log.warn(`[it-setup] completion mail to an admin skipped: ${e.message}`); }
+    for (const { email } of getDb().prepare("SELECT email FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL").all()) {
+      try { enqueueEmail({ to: email, subject, text, html, appId: null, source: 'it-setup' }); }
+      catch (e) { log.warn(`[it-setup] mail to an admin skipped: ${e.message}`); }
     }
-  }).catch((e) => log.warn(`[it-setup] completion mail failed: ${e.message}`));
+  }).catch((e) => log.warn(`[it-setup] mail failed: ${e.message}`));
 }
 
 // ---------------------------------------------------------------------------

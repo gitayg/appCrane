@@ -140,6 +140,20 @@ test('a valid assertion is exchanged for an access token (no refresh token) held
   assert.deepEqual({ ...grant }, { via: 'id-jag', user_id: uid });
 });
 
+test('an IdP from an IT setup link that no platform admin confirmed cannot act for a platform admin', async () => {
+  db.prepare("INSERT INTO settings (key, value) VALUES ('oidc_admin_hold', '1')").run();
+  try {
+    assert.equal((await redeem(sign())).status, 200, 'other accounts are not held');
+    db.prepare("UPDATE users SET role = 'platform_admin' WHERE id = ?").run(uid);
+    const r = await redeem(sign());
+    assert.equal(r.status, 400);
+    assert.match(r.body.error_description, /confirm this identity provider/);
+  } finally {
+    db.prepare("UPDATE users SET role = 'user' WHERE id = ?").run(uid);
+    db.prepare("DELETE FROM settings WHERE key = 'oidc_admin_hold'").run();
+  }
+});
+
 test('an ES256 assertion verifies too', async () => {
   const r = await redeem(sign({ alg: 'ES256', key: ec.privateKey }));
   assert.equal(r.status, 200, JSON.stringify(r.body));

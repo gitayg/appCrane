@@ -313,7 +313,17 @@ function reloadRoutes() {
 let _pump = null;
 let _building = null;
 const _closing = new Set();
-const nextQueued = () => getDb().prepare("SELECT * FROM app_previews WHERE status = 'queued' ORDER BY last_push_at, app_id LIMIT 1").get();
+// Builds run one at a time for the whole platform, so apps take turns: the
+// next build is the one of the app whose last build started longest ago, and
+// within an app the oldest push. One app with many branches then delays another
+// by one build, not by all of them.
+const _lastBuild = new Map();
+let _turn = 0;
+function nextQueued() {
+  const rows = getDb().prepare("SELECT * FROM app_previews WHERE status = 'queued' ORDER BY last_push_at, app_id").all();
+  const turn = (row) => _lastBuild.get(row.parent_id) ?? 0;
+  return rows.reduce((best, row) => (!best || turn(row) < turn(best) ? row : best), null);
+}
 
 export function startPump() {
   if (deps.noPump || _pump) return _pump;
@@ -387,6 +397,7 @@ async function buildPreview(row) {
   const child = getApp(row.app_id);
   const sha = row.wanted_sha;
   _building = row.app_id;
+  _lastBuild.set(row.parent_id, ++_turn);
   setPreview(row.app_id, { status: 'building', error: null, deployed_sha: row.deployed_sha === 'stale' ? null : row.deployed_sha });
   let error = null;
   try {

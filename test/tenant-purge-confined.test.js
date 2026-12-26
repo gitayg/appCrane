@@ -27,6 +27,7 @@ process.exit(0);
 `, { mode: 0o755 });
 process.env.PATH = `${SHIM}:${process.env.PATH}`;
 
+const { HELPER_IMAGE } = await import('../server/services/volumeHelper.js');
 const { purgeTenant } = await import('../server/services/tenants.js');
 
 test('with a container, the purge runs inside a confined helper, never on the host path', async () => {
@@ -41,6 +42,9 @@ test('with a container, the purge runs inside a confined helper, never on the ho
   assert.ok(run, 'no helper container was run');
   assert.ok(run.includes('--network') && run[run.indexOf('--network') + 1] === 'none', 'the helper has network access');
   assert.ok(run.includes(`${base}:/target`) || run.some(a => a === `${base}:/target`), `the helper does not mount exactly the app's data: ${run.join(' ')}`);
+  assert.ok(run.includes(HELPER_IMAGE) && !run.includes('example/app:1'), 'the helper runs the app\'s own image');
+  assert.equal(run[run.indexOf('--cap-drop') + 1], 'ALL');
+  assert.ok(run.includes('--read-only'));
   assert.deepEqual(run.slice(-3), ['-rf', '--', '/target/tenants/acme.test/u5']);
   assert.ok(existsSync(join(tenant, 'db.sqlite')), 'the host deleted the tree itself instead of leaving it to the helper');
 });

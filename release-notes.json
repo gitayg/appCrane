@@ -1,4 +1,10 @@
 {
+  "2.202.0": [
+    "Signing out now ends the session on the server in every case, so a copy of the session cookie stops working too. Security fixes: please update.",
+    "A sign-in provider set through an IT setup link signs in your people right away, but not platform admins until one of them allows it: Settings > IT setup links > Review changes, or \"crane sso confirm-idp\" on the server. Admins get an e-mail. Providers already in use are not affected.",
+    "You get an e-mail when two-factor sign-in is turned on or off for your account, or when it gets its first password. Setting that first password asks you to confirm it's you.",
+    "Preview builds take turns between apps, so many branches of one app no longer hold up the others. Browser errors reported without signing in no longer push out those from signed-in people."
+  ],
   "2.201.0": [
     "Backups no longer need a licence. The nightly archive, the off-site upload and Back up now work on every server; if yours stopped, they start again tonight with the settings you saved.",
     "Security fixes: please update. They cover the old sign-in page (gone; its address opens the current one), builds, uploads and downloads, custom domains, request comments and turning on two-factor sign-in. An app's address now belongs to one app only, aliases included.",

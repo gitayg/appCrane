@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { heldForAdmins } from './ssoAdminHold.js';
 import { getDb } from '../db.js';
 import { getDiscovery, getOidcConfig } from '../routes/oidc.js';
 import { findSigningKey } from './idpJwks.js';
@@ -126,8 +127,9 @@ export async function redeemIdJag({ req, client, assertion, resource, scope }) {
   }
   const target = resolveRequestedResource(req, jagResource ?? resource, (slug) => !!db.prepare('SELECT 1 FROM apps WHERE slug = ?').get(slug));
   if (!target) throw new OAuthError('invalid_target', 'The assertion names a resource AppCrane does not protect');
-  const user = db.prepare('SELECT id, active FROM users WHERE sso_sub = ?').get(claims.sub);
+  const user = db.prepare('SELECT id, active, role FROM users WHERE sso_sub = ?').get(claims.sub);
   if (!user) throw grantError('no AppCrane account is linked to this IdP subject; the person signs in with SSO once first');
+  if (heldForAdmins(db, 'sso_sub', user)) throw grantError('a platform admin has to confirm this identity provider before it may act for platform admins');
   if (!user.active) throw grantError('the account is deactivated');
   if (isEnrolled(db, user.id) && !idpDidMfa(claims.amr)) throw grantError('the account uses AppCrane MFA and the assertion does not say the IdP did MFA (amr)');
   spendJti(db, claims.iss, claims.jti, claims.exp);

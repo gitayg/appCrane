@@ -9,6 +9,7 @@ import { BOUNDS, DEFAULTS, issueSession, policyFor, readPolicy, writePolicy } fr
 import { refuseUnlessSsoOptional } from '../services/authPolicy.js';
 import { assertStepUp, markSessionMfa, methodsFor, requireStepUp } from '../services/stepUp.js';
 import { guardPasswordAttempt, onPasswordFailure, onPasswordSuccess, onSignInSuccess } from '../services/signinRisk/index.js';
+import { sendSecurityChangeMail } from '../services/signinRisk/mail.js';
 import { REMEMBER_MAX_DAYS, listDevices, rememberDays, revokeAllDevices, revokeDevice, setRememberDays, trustDevice } from '../services/trustedDevices.js';
 
 // Mounted at /api/identity/mfa. Two halves:
@@ -133,6 +134,7 @@ router.post('/enroll/confirm', (req, res) => {
   const result = mfa.activateEnrollment(db, user, code, { ip });
   if (!result.ok) throw secondStepCodeError('enroll', user.id, 'password+totp-enroll', result, ip);
   mfa.consumeChallenge(db, challenge.id);
+  sendSecurityChangeMail(db, user, 'mfa_on', { ip });
   const session = issueSession(db, req, res, user, challenge.app_id);
   markSessionMfa(db, session.token, 'totp');
   auditLogin(user.id, 'ok', { method: 'password+totp-enroll', ip });
@@ -207,6 +209,7 @@ router.post('/activate', requireAuth, (req, res) => {
   const { code } = req.body || {};
   const result = mfa.activateEnrollment(db, user, String(code || ''), { ip: ipOf(req) });
   if (!result.ok) throw codeError(result);
+  sendSecurityChangeMail(db, user, 'mfa_on', { ip: ipOf(req) });
   res.json({ ok: true, recovery_codes: result.recovery_codes });
 });
 
@@ -221,6 +224,7 @@ router.post('/disable', requireAuth, (req, res) => {
   const r = mfa.verifyCode(db, user, String(code || ''), { ip: ipOf(req) });
   if (!r.ok) throw codeError(r);
   mfa.disable(db, user, { ip: ipOf(req) });
+  sendSecurityChangeMail(db, user, 'mfa_off', { ip: ipOf(req) });
   res.json({ ok: true });
 });
 
