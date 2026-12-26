@@ -1,5 +1,5 @@
 {
-  "count": 81,
+  "count": 83,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -202,6 +202,11 @@
       "readOnly": true
     },
     {
+      "name": "appcrane_list_comments",
+      "requiredRole": "any",
+      "readOnly": true
+    },
+    {
       "name": "appcrane_list_cron",
       "requiredRole": "app_admin",
       "readOnly": true
@@ -279,6 +284,11 @@
     {
       "name": "appcrane_rename_app",
       "requiredRole": "app_admin",
+      "readOnly": false
+    },
+    {
+      "name": "appcrane_reply_comment",
+      "requiredRole": "any",
       "readOnly": false
     },
     {

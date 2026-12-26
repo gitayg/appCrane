@@ -1,4 +1,9 @@
 {
+  "2.199.0": [
+    "Comments on the page: open an app's Sandbox or one of its previews, press Comments, click the part you mean and write. A numbered pin stays on that spot, and everyone who can open the app can answer or resolve it.",
+    "The app's owner and the people in a thread get one e-mail for a round of comments, with a link that opens the page on that comment. Comments made on a preview are kept after the preview is removed.",
+    "Agents can read the open comments, with the page and element each is about, and answer them. Their answers are marked as written through an agent."
+  ],
   "2.198.0": [
     "Previews: every pull request can now run at its own link, so people can try a change before it is merged. Turn it on in the app's new Previews tab. For apps whose code AppCrane hosts, each pushed branch gets a link instead. Sandbox and production are not touched.",
     "A preview updates on every push and is removed when the pull request is merged or closed, or after 14 days without a push. The people who can open the app can open its previews, nobody else. Pull requests from forks are never run.",

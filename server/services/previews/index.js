@@ -22,6 +22,7 @@ import { parseGithubRepo, resolveGitHubCredential } from '../githubCredential.js
 import { getNextSlot, getPortsForSlot } from '../portAllocator.js';
 import { appUrl } from '../appOrigin.js';
 import { slugRefusal, slugTakenRefusal } from '../../utils/slugPolicy.js';
+import { dashboardBaseUrl } from '../vulnRequests.js';
 import { markKeptUpload } from '../uploadConversion.js';
 import { DEFAULT_IMAGE_RETENTION } from '../imageRetention.js';
 import { getPreviewSettings, previewOf, previewsOfParent, savePreviewSettings, validBranch, validSha } from './store.js';
@@ -431,7 +432,7 @@ async function commentLink(parent, appId) {
   if (!row?.pr_number || !getPreviewSettings(parent.id).comment_on_pr) return;
   const url = previewUrl(getApp(appId).slug);
   const body = row.status === 'live'
-    ? `**Preview:** ${url}\n\nRuns commit \`${row.deployed_sha.slice(0, 8)}\`. It opens for people who have access to the app in AppCrane.`
+    ? `**Preview:** ${url}\n\nRuns commit \`${row.deployed_sha.slice(0, 8)}\`. It opens for people who have access to the app in AppCrane. To comment on the page, open it in [AppCrane](${dashboardBaseUrl()}/launch/${getApp(appId).slug}).`
     : `**Preview:** commit \`${row.wanted_sha.slice(0, 8)}\` did not start. The app owner can see why in AppCrane.${row.deployed_sha ? `\n\n${url} still runs \`${row.deployed_sha.slice(0, 8)}\`.` : ''}`;
   try {
     const id = await (deps.upsertPrComment || upsertPrComment)(parent, { prNumber: row.pr_number, commentId: row.comment_id, body });

@@ -1,5 +1,5 @@
-import { notPreview } from './previews/store.js';
 // Per-person control of operational alert mail (migration 332).
+import { notPreview } from './previews/store.js';
 
 export const APP_FAMILIES = ['outage', 'disk', 'capacity'];
 export const SERVER_FAMILIES = ['server', 'jobs'];

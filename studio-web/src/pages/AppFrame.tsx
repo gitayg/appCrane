@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { adminApi } from '../adminApi'
 import { usePeek, type PeekCtx } from '../hooks/usePeek'
@@ -6,6 +6,7 @@ import { RequestModal } from '../components/runtime-topbar/RequestModal'
 import { SurveyCard } from '../components/runtime-topbar/SurveyCard'
 import { CoderPanel } from '../components/coder/CoderPanel'
 import { coderApi, type CoderAvailability } from '../components/coder/api'
+import { CommentsLayer, COMMENTS_DOCK_WIDTH } from '../components/comments/CommentsLayer'
 import { Icon } from '../components/icons'
 import { EnvActionMenu, type EnvMenuState } from '../components/EnvActionMenu'
 import { WhatsNewModal, type WhatsNewChange } from '../components/WhatsNewModal'
@@ -206,13 +207,18 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   // the pick has to be recorded — otherwise a pick meant for the coder prompt
   // also pops the Request modal.
   const peek = usePeek(iframeRef)
-  const [peekFor, setPeekFor] = useState<'request' | 'coder'>('request')
+  const [peekFor, setPeekFor] = useState<'request' | 'coder' | 'comment'>('request')
   const [requestCtx, setRequestCtx] = useState<PeekCtx | null>(null)
   const [coderCtx, setCoderCtx] = useState<PeekCtx | null>(null)
   const [coderOpen, setCoderOpen] = useState(false)
+  const [commentCtx, setCommentCtx] = useState<PeekCtx | null>(null)
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [commentCount, setCommentCount] = useState(0)
+  const [commentId, setCommentId] = useState<number | null>(null)
   useEffect(() => {
     if (!peek.ctx) return
     if (peekFor === 'coder') setCoderCtx(peek.ctx)
+    else if (peekFor === 'comment') setCommentCtx(peek.ctx)
     else setRequestCtx(peek.ctx)
     peek.clear()
   }, [peek.ctx]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -224,7 +230,8 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   // pixels (--frame-dock-width) so the app stays visible and usable while the
   // conversation is about it.
   const CODER_DOCK_WIDTH = 460
-  const dockWidth = coderOpen ? CODER_DOCK_WIDTH : 0
+  const dockWidth = coderOpen ? CODER_DOCK_WIDTH : commentsOpen ? COMMENTS_DOCK_WIDTH : 0
+  const closeComments = () => { setCommentsOpen(false); setCommentCtx(null); if (peekFor === 'comment') peek.stop() }
 
   // ?coder=1 is how the Requests page hands over after sending requests to the
   // coder: land on Sandbox with the panel open on the session they went to.
@@ -241,14 +248,35 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
     setStage(s => (s && s.sandUrl ? { ...s, env: 'sandbox', url: s.sandUrl } : s))
     setCoderSession(searchParams.get('session'))
     setCoderKey(k => k + 1)
+    setCommentsOpen(false)
     setCoderOpen(true)
     setSearchParams(p => { p.delete('coder'); p.delete('session'); return p }, { replace: true })
   }, [openCoder]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ?comment=<id>, from the comment e-mail: Sandbox with that thread open.
+  const askedComment = active && stage?.slug === slug ? Number(searchParams.get('comment')) || null : null
+  useEffect(() => {
+    if (!askedComment) return
+    setStage(s => (s && s.sandUrl ? { ...s, env: 'sandbox', url: s.sandUrl } : s))
+    setCommentId(askedComment)
+    setCoderOpen(false)
+    setCommentsOpen(true)
+    setSearchParams(p => { p.delete('comment'); return p }, { replace: true })
+  }, [askedComment]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Open one page of the app in the frame. `page` is a path inside the app. */
+  const goToPage = useCallback((page: string) => setStage(s => {
+    if (!s) return s
+    const u = new URL(s.env === 'sandbox' ? s.sandUrl : s.prodUrl, location.href)
+    u.pathname = u.pathname.replace(/\/+$/, '') + page
+    u.searchParams.set('_ts', String(Date.now()))
+    return { ...s, url: u.origin === location.origin ? u.pathname + u.search : u.href }
+  }), [])
+
   useEffect(() => {
     let cancelled = false
     setStatus('loading')
-    adminApi.get<{ apps: AppRow[] }>('/api/apps')
+    adminApi.get<{ apps: AppRow[] }>('/api/apps?previews=1')
       .then(r => {
         if (cancelled) return
         const app = (r?.apps || []).find(a => a.slug === slug)
@@ -276,7 +304,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
   useEffect(() => {
     if (!waiting) return
     let cancelled = false
-    const look = () => adminApi.get<{ apps: AppRow[] }>('/api/apps').then(r => {
+    const look = () => adminApi.get<{ apps: AppRow[] }>('/api/apps?previews=1').then(r => {
       const app = (r?.apps || []).find(a => a.slug === slug)
       if (cancelled || !app || app.app_role === 'none') return
       const next = buildStage(app)
@@ -312,6 +340,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
       // The coder lives on the Sandbox tab. Leaving it closes the panel; a turn
       // in progress keeps running on the server and is there when you return.
       if (env !== 'sandbox') setCoderOpen(false)
+      if (env !== 'sandbox') { setCommentsOpen(false); setCommentCtx(null) }
     }
     const onFold = (e: Event) => {
       const next = (e as CustomEvent<{ folded: boolean }>).detail.folded
@@ -462,6 +491,14 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
                   ? 'Click an element in the app, then describe the change. Esc to cancel.'
                   : 'Point at an element to request an enhancement'}
               ><Icon.Lightbulb size={14} /> {peek.active && peekFor === 'request' ? 'Pick…' : 'Request'}</button>
+              {stage.env === 'sandbox' && (
+              <button
+                type="button"
+                className={'crane-topbar-btn' + (commentsOpen ? ' active' : '')}
+                onClick={() => { if (commentsOpen) closeComments(); else { setCoderOpen(false); setCommentsOpen(true) } }}
+                title="Comment on this page, and see what others wrote"
+              ><Icon.Message size={14} /> Comments{commentCount ? ` ${commentCount}` : ''}</button>
+              )}
               {/* Shown on the Sandbox tab only: the coder's work is reviewed and
                   released there, never on production. On every app, not only
                   Crane-hosted ones, so users learn it exists and what it would
@@ -473,7 +510,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
                 className={'crane-topbar-btn'
                   + (coderOpen ? ' active' : '')
                   + (coderAvail && !coderAvail.available ? ' crane-topbar-btn--muted' : '')}
-                onClick={() => setCoderOpen(o => !o)}
+                onClick={() => { closeComments(); setCoderOpen(o => !o) }}
                 title={coderAvail && !coderAvail.available
                   ? `Coder unavailable: ${coderAvail.gaps[0]?.title ?? 'see why'} — click for details`
                   : 'Open the coder — change this app by describing what you want'}
@@ -543,6 +580,26 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
           {active && !whatsNew && stage.env === 'production' && <SurveyCard slug={stage.slug} appName={stage.name} />}
           {active && requestCtx && (
             <RequestModal slug={stage.slug} appName={stage.name} peekCtx={requestCtx} onClose={() => setRequestCtx(null)} iframeRef={iframeRef} />
+          )}
+          {stage.env === 'sandbox' && !notDeployed && (
+            <CommentsLayer
+              slug={stage.slug}
+              open={commentsOpen}
+              active={active}
+              top={folded ? 22 : 44}
+              iframeRef={iframeRef}
+              frameKey={stage.url}
+              appUrl={stage.sandUrl}
+              picking={peek.active && peekFor === 'comment'}
+              picked={commentCtx}
+              onPick={() => { setCommentCtx(null); setPeekFor('comment'); peek.start() }}
+              onPickStop={peek.stop}
+              onPickedDone={() => setCommentCtx(null)}
+              onClose={closeComments}
+              onGoTo={goToPage}
+              onCount={setCommentCount}
+              focusId={commentId}
+            />
           )}
           {(
             <CoderPanel
