@@ -58,6 +58,7 @@ import { listCommentsTool, replyCommentTool } from './appComments/mcpTools.js';
 import { notPreview } from './previews/store.js';
 import { deleteAppTool } from './mcpGaps/deleteAppTool.js';
 import { getAuditTool } from './mcpGaps/getAuditTool.js';
+import { appAnalyticsTool } from './appAnalytics/mcpTool.js';
 import { submitFeedbackTool } from './feedback/mcpTool.js';
 import { requestCapabilityTool, listCapabilityRequestsTool } from './capabilities/mcpTools.js';
 import { checkCapability, recordImplicit, neededBypassPaths, neededHeadless, neededPublic, neededEngine, portScopeOf, neededUnprotectedDomain, refuseDomainAtCreate } from './capabilities/enforce.js';
@@ -3936,6 +3937,7 @@ const TOOLS = [
   listCommentsTool,
   replyCommentTool,
   getAuditTool,
+  appAnalyticsTool,
   submitFeedbackTool,
 
   {

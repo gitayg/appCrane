@@ -482,3 +482,13 @@ through a preview's slug, only that preview's comments exist. The page is stored
 string, which can carry a token. Pins are drawn by the dashboard over the frame (`components/comments/`); it never puts anything in
 the app's page. For an app on its own host the positions come from `server/assets/app-picker.js` (`appcrane-locate`), which must
 keep answering positions and the path only, never page text, and only to the platform origin.
+
+## App analytics (services/appAnalytics/, routes/appAnalyticsIngest.js, migration 359)
+An app that loads `/__appcrane/analytics.js` posts page views and Core Web Vitals to `/__appcrane/analytics` on its own
+host. A report is not a visit: it never calls `noteRequest`, never reaches the container, and its Caddy route on a custom
+domain without sign-in (two exact paths, the only ones AppCrane answers there) carries `visitSkip`. Keep that, or an open
+tab keeps an idle app awake. Only daily counters and histogram buckets are stored, never a row per hit or anything about
+the visitor; the browser keeps today's date in localStorage, so public text must not say nothing is stored on the device.
+On `/<slug>` mounts all apps share one origin, so another app's script can forge numbers: never use them for a decision
+(sleep, billing, access). Read by the app's owner and platform admins only. New tables are never `WITHOUT ROWID`: key
+rotation and the restore drill read `rowid`.

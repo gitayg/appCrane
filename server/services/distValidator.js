@@ -55,6 +55,7 @@ export function validateDistConsistency(releaseDir, { frontendDirs = ['client', 
     for (const m of html.matchAll(matcher)) {
       const ref = m[1];
       if (/^(https?:|data:|\/\/|mailto:|tel:|#)/i.test(ref)) continue;
+      if (ref.startsWith('/__appcrane/')) continue; // served by AppCrane on the app's host (analytics.js, widgets.js), never in dist
       refs.push(ref);
     }
 

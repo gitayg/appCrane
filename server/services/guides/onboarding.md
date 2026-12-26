@@ -1439,6 +1439,22 @@ Rules and guarantees:
   contentType? }]`, max 10 and 3 MB total decoded. Invalid/oversized → `400`,
   nothing queued.
 
+## Page views and page speed (Analytics tab)
+
+Add this line to the `<head>` of every page of an app with a web UI (once, in the
+layout or `index.html`), written exactly like this, without the app's base path:
+
+```html
+<script defer src="/__appcrane/analytics.js"></script>
+```
+
+It works on every address AppCrane serves the app at. It reports page views,
+including client-side navigations, referring host, device type and Core Web Vitals
+to AppCrane only: no cookie, no user, no query string. The owner reads the numbers
+under Manage → Analytics; `appcrane_app_analytics` returns them. With a
+Content-Security-Policy, `script-src` and `connect-src` need `'self'`. On your own
+machine the file is a harmless 404. Keep secrets out of URL paths.
+
 ## Per-app origins — when each app gets its own host
 
 A platform admin can turn on **per-app origins** (operations guide: "Per-app
@@ -1471,7 +1487,7 @@ What does change for browser code:
   `fetch('/api/me')` from the app's page. They are the only AppCrane API paths
   on the app's host. Any other `/api/...` request there reaches **your own
   container**, so call other AppCrane endpoints from your server, with a key.
-- **`/__appcrane/` is reserved** on the app's host (sign-in, sign-out and the Request picker); your
+- **`/__appcrane/` is reserved** on the app's host (sign-in, sign-out, the Request picker, analytics); your
   app never sees requests under it.
 - **AppCrane's cookies never reach your container.** `cc_token`,
   `__Host-cc_token`, `__Host-cc_app` and `__Host-cc_handoff` are removed from the `Cookie` header
