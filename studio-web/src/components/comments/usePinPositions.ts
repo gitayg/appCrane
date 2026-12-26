@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { setVisibleInterval } from '../../utils/visibleInterval'
 
 type Rect = { left: number; top: number; width: number; height: number } | null
 /** `path`: the page the frame shows, null while unknown. `rects`: by selector, in the frame's own coordinates. */
@@ -57,7 +58,7 @@ export function usePinPositions(iframeRef: React.RefObject<HTMLIFrameElement | n
 
     const tick = () => {
       const iframe = iframeRef.current
-      if (!iframe || document.hidden) return
+      if (!iframe) return
       let doc: Document | null = null
       try { doc = iframe.contentDocument } catch { doc = null }
       if (doc?.body) { readDirect(doc); return }
@@ -78,8 +79,8 @@ export function usePinPositions(iframeRef: React.RefObject<HTMLIFrameElement | n
       helper.contentWindow?.postMessage({ type: 'appcrane-locate', frame, selectors: wanted.current }, origin)
     }
     tick()
-    const t = setInterval(tick, EVERY_MS)
-    return () => { clearInterval(t); window.removeEventListener('message', onMessage); helper?.remove() }
+    const stop = setVisibleInterval(tick, EVERY_MS)
+    return () => { stop(); window.removeEventListener('message', onMessage); helper?.remove() }
   }, [on, frameKey, iframeRef])
 
   return look
