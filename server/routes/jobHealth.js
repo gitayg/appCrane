@@ -10,7 +10,6 @@ import { getHostCpuPriority, readBuildCapStatus } from '../services/cpuPriority.
 import { logAudit } from '../middleware/audit.js';
 import { USAGE_GUARANTEE_KEY } from '../services/memoryGuarantee.js';
 import log from '../utils/logger.js';
-import { assertBackupsLicensed } from '../services/backupLicence.js';
 
 enableJobHealthAlerts();
 
@@ -22,12 +21,6 @@ const RUN_NOW = {
   'credential-check': async () => (await import('../services/credentialChecker.js')).runCredentialCheckOnce(),
   'local-backup': async () => (await import('../services/localBackup.js')).runLocalBackup(),
   'mongo-kernel': async () => (await import('../services/mongoKernelCheck.js')).runMongoKernelCheck(),
-};
-
-// Run-now jobs that need a licence: refused with 402 PRO_REQUIRED before a
-// run is recorded, so a missing licence never shows as a failing run.
-const LICENSED_RUNS = {
-  'local-backup': () => assertBackupsLicensed(),
 };
 
 // GET /api/settings/* is public at the global gate (settings reads classify
@@ -42,9 +35,6 @@ router.post('/job-health/:id/run', requireAuth, requirePlatformAdmin, (req, res,
   if (!JOBS[id]) return next(new AppError('Unknown job', 404, 'NOT_FOUND'));
   const run = RUN_NOW[id];
   if (!run) return next(new AppError('This job cannot be run on demand', 400, 'NOT_RUNNABLE'));
-  if (LICENSED_RUNS[id]) {
-    try { LICENSED_RUNS[id](); } catch (e) { return next(e); }
-  }
   if (isJobRunning(id)) return next(new AppError('This job is already running', 409, 'ALREADY_RUNNING'));
   trackJob(id, run).catch(e => log.warn(`[job-health] run-now ${id} failed: ${e.message}`));
   res.status(202).json({ started: true, id });

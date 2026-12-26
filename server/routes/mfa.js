@@ -7,7 +7,7 @@ import { verifyPassword } from '../services/encryption.js';
 import * as mfa from '../services/mfa.js';
 import { BOUNDS, DEFAULTS, issueSession, policyFor, readPolicy, writePolicy } from '../services/sessionPolicy.js';
 import { refuseUnlessSsoOptional } from '../services/authPolicy.js';
-import { markSessionMfa, requireStepUp } from '../services/stepUp.js';
+import { assertStepUp, markSessionMfa, methodsFor, requireStepUp } from '../services/stepUp.js';
 import { guardPasswordAttempt, onPasswordFailure, onPasswordSuccess, onSignInSuccess } from '../services/signinRisk/index.js';
 import { REMEMBER_MAX_DAYS, listDevices, rememberDays, revokeAllDevices, revokeDevice, setRememberDays, trustDevice } from '../services/trustedDevices.js';
 
@@ -184,6 +184,10 @@ router.post('/setup', requireAuth, (req, res) => {
   const db = getDb();
   const user = fullUser(db, req);
   const { password, algorithm, current_code } = req.body || {};
+  // An account with no password proves nothing below, and one that confirms
+  // through its identity provider must not swap that for a password someone
+  // holding its session could have set: both confirm it's them first.
+  if (!user.password_hash || ['oidc', 'saml'].includes(methodsFor(db, user.id)[0])) assertStepUp(req, 'enroll_mfa');
   requirePasswordIfSet(db, req, res, user, password);
   if (mfa.isEnrolled(db, user.id)) {
     const r = mfa.verifyCode(db, user, String(current_code || ''), { ip: ipOf(req) });

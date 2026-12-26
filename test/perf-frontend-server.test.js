@@ -53,8 +53,6 @@ test('hashed admin-app assets are immutable for a year; the shell is revalidated
   const shell = await fetch(`${base}/docs/admin-app/index.html`);
   assert.equal(shell.status, 200);
   assert.equal(shell.headers.get('cache-control'), 'no-cache');
-  const login = await fetch(`${base}/docs/login.html`);
-  assert.notEqual(login.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 });
 
 test('setup guard: "no admin" is re-read every time, "admin exists" is remembered', async () => {

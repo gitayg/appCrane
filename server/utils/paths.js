@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync, openSync, writeSync, closeSync, constants as fsConstants } from 'fs';
-import { resolve, sep, dirname } from 'path';
+import { lstatSync, readdirSync, realpathSync, openSync, writeSync, closeSync, constants as fsConstants } from 'fs';
+import { join, relative, resolve, sep, dirname } from 'path';
 
 /**
  * Resolve a path and assert it stays within base.
@@ -37,6 +37,28 @@ export function regularFileInside(root, path) {
   } catch (_) {
     return false;
   }
+}
+
+/**
+ * Throws when `root` holds a link, at any depth, that leads out of it or
+ * nowhere. For tools that run on the host over an app's own files and follow
+ * links.
+ */
+export function assertNoOutsideLinks(root) {
+  const realRoot = realpathSync(root);
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) { walk(path); continue; }
+      if (!e.isSymbolicLink()) continue;
+      let target = null;
+      try { target = realpathSync(path); } catch (_) {}
+      if (!target || !isInside(realRoot, target)) {
+        throw new Error(`${relative(realRoot, path)} is a link that leads outside the app's files. Replace it with the file itself, or remove it.`);
+      }
+    }
+  };
+  walk(realRoot);
 }
 
 /**

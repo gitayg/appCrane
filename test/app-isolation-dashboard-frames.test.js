@@ -78,7 +78,7 @@ after(() => {
 
 test('off: the dashboard frames only itself, as before', async () => {
   setDomain('');
-  for (const path of ['/launch', '/applications', '/login-legacy']) {
+  for (const path of ['/launch', '/applications']) {
     const r = await get(path);
     assert.equal(frameSrc(r), "'self'", `${path} ${r.statusCode} ${r.headers.location || ''}`);
   }
@@ -86,7 +86,7 @@ test('off: the dashboard frames only itself, as before', async () => {
 
 test('on: the dashboard may frame every app host under the isolation domain, and nothing else', async () => {
   setDomain(HOST);
-  for (const path of ['/launch', '/applications', '/login-legacy']) {
+  for (const path of ['/launch', '/applications']) {
     assert.equal(frameSrc(await get(path)), `'self' https://*.${HOST}`, path);
   }
   setDomain('');

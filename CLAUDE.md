@@ -183,9 +183,10 @@ item id needs control references in `controlRefs.js` (identifiers only, never co
 gVisor and egress services are read only through `attestation/isolationSource.js`, so the open-core
 merge changes that one file to `getSync('gvisor' | 'egress')`.
 
-## Licence: the 5-app limit, backups, outside sign-in and embedding (server/services/appLimit.js, server/pro/, services/backupLicence.js, services/ssoLicence.js, services/embeddingLicence.js)
-Every feature is free EXCEPT backups, sign-in through an outside identity provider and embedding; a
-licence lifts the app count and turns all three on. Without a valid
+## Licence: the 5-app limit, outside sign-in and embedding (server/services/appLimit.js, server/pro/, services/ssoLicence.js, services/embeddingLicence.js)
+Every feature is free EXCEPT sign-in through an outside identity provider and embedding; a
+licence lifts the app count and turns both on. Backups needed one from v2.187.0 to v2.200.0 and are
+free again (v2.201.0, the owner's decision of 2026-12-26): never gate a backup path. Without a valid
 licence a server may hold `FREE_APP_LIMIT` (5) rows in `apps`; `assertMayCreateApp(db)` refuses
 the next with 402 `APP_LIMIT`. Call it right before every `INSERT INTO apps`, synchronously
 (no `await` between check and insert), and also early, before side effects such as repo
@@ -194,16 +195,9 @@ creation. `test/app-limit-gate.test.js` fails on an insert without it; `reconcil
 servers above the limit keep every existing app. Tests that create more than 5 apps call
 `_setAppLimitForTests({ source: 'licence', limit: null })`; never add an env-var bypass.
 `server/pro/index.js` keeps `has()` / `requirePro()` true for every feature except the
-`LICENSED_FEATURES` (`'backups'`, v2.187.0; `'sso'`, v2.189.0; `'embedding'`, v2.190.0): those need a valid licence, any valid one (trial and
+`LICENSED_FEATURES` (`'sso'`, v2.189.0; `'embedding'`, v2.190.0): those need a valid licence, any valid one (trial and
 grace included; the licence's `features` list is not read), checked fresh by `licenceValidNow()`.
-Without one no backup is taken: the local and off-site schedulers skip and leave a
-`needs-licence` Job Health detail (rows read disabled, no failure mail, no `last_error`), and
-per-app/local/off-site/Job Health/MCP "back up now" answer 402 `PRO_REQUIRED` before anything is
-recorded. Every backup payload carries `backups_licence` and the SPA shows `BackupsLicenceNotice`.
-Restoring, listing and downloading existing backups stay free. Never gate internal safety copies
-(pre-update/pre-import snapshots, auto-patch dumps, key rotation, app rename, `runWithAppStopped`,
-deploy/rollback) or the manual data export; `test/backups-licence.test.js` lists the files allowed
-to call the gate. Tests that take backups call `_setLicensedForTests(true)`; never an env-var bypass.
+Tests of licensed features call `_setLicensedForTests(true)`; never an env-var bypass.
 `'sso'` is OIDC (Google/Microsoft/Okta presets), SAML and SCIM; `services/ssoLicence.js` explains it.
 Without a licence: OIDC/SAML `/start` and `/callback` redirect to `/login?sso_error|saml_error=unlicensed`
 (popup: the failure page) before any IdP call; the public `/config` routes answer `enabled:false,
@@ -492,3 +486,14 @@ the visitor; the browser keeps today's date in localStorage, so public text must
 On `/<slug>` mounts all apps share one origin, so another app's script can forge numbers: never use them for a decision
 (sleep, billing, access). Read by the app's owner and platform admins only. New tables are never `WITHOUT ROWID`: key
 rotation and the restore drill read `rowid`.
+
+## Audit chain amendments (services/auditChain.js recordAmendment, migration 360)
+Nothing may change a sealed `audit_log` row without recording it: the verifier reports the row as
+`modified` for good. AppCrane's own change (today only `auditLegacyScrub.js`, which masks old secrets)
+calls `recordAmendment` in the same transaction, for rows that matched their seal just before: a signed
+checkpoint of kind `amendment` naming each row, its sealed hash and its hash now. `verifyChain` accepts
+exactly that content and counts it in `amended`. Never use it to clear a report whose cause is unknown.
+
+## Host-side builds never follow an app's links (utils/paths.js assertNoOutsideLinks)
+Any tool that runs on the host over a release directory (nixpacks) gets `assertNoOutsideLinks(releaseDir)`
+first; single files are read through `regularFileInside`.

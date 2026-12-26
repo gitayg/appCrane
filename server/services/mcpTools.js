@@ -4802,7 +4802,7 @@ const TOOLS = [
   {
     name: 'appcrane_get_backup_status',
     description:
-      'Is backup actually working? Reports BOTH schedules — the off-site S3/R2 upload and the local nightly archive — with a verdict for each, so "are we backed up" is one call rather than an inference from raw settings. READ `off_site.has_off_site_copy` BEFORE ANY OTHER FIELD. It is true only when a destination is configured AND an upload has actually completed; a stored bucket with the schedule off, and a schedule that is on and has never finished, both produce NO copy off this host and both report false. When it is false, `off_site.notice` says so in words ("No off-site copy — everything AppCrane knows lives on this host.") and that sentence must be relayed, not summarised away: a local archive is not a substitute, because losing the host loses both copies. The LOCAL schedule (`local`) is ON BY DEFAULT and writes deployhub.db + .env ONLY, to DATA_DIR/backups/local, keeping `local.keep` copies — it covers a corrupted, deleted or badly-restored database, and nothing else: NOT app icons, NOT per-app /data, NOT declared volumes, NOT managed databases, NOT managed-app repositories, NOT images. The off-site upload covers the database, .env, icons, appdata and a logical dump of every managed database (managed_databases says which backups carry them; there is no point-in-time recovery). NEVER returns the secret access key; `has_secret` reports only whether one is stored. A config can be fully populated and still not be running (enabled=false), and it can be enabled and failing every night (see last_error). `excluded_apps` lists apps whose owner switched off "Include in backups": their /data, volumes, database dumps and repository are in neither schedule. LICENCE: backups need an AppCrane Pro licence (trial included). When `backups_licence.licensed` is false this server takes NO backups at all, scheduled or on demand, whatever `enabled` says; relay `backups_licence.notice`. Restoring, listing and downloading existing backups stay free. PLATFORM ADMIN ONLY.',
+      'Is backup actually working? Reports BOTH schedules — the off-site S3/R2 upload and the local nightly archive — with a verdict for each, so "are we backed up" is one call rather than an inference from raw settings. READ `off_site.has_off_site_copy` BEFORE ANY OTHER FIELD. It is true only when a destination is configured AND an upload has actually completed; a stored bucket with the schedule off, and a schedule that is on and has never finished, both produce NO copy off this host and both report false. When it is false, `off_site.notice` says so in words ("No off-site copy — everything AppCrane knows lives on this host.") and that sentence must be relayed, not summarised away: a local archive is not a substitute, because losing the host loses both copies. The LOCAL schedule (`local`) is ON BY DEFAULT and writes deployhub.db + .env ONLY, to DATA_DIR/backups/local, keeping `local.keep` copies — it covers a corrupted, deleted or badly-restored database, and nothing else: NOT app icons, NOT per-app /data, NOT declared volumes, NOT managed databases, NOT managed-app repositories, NOT images. The off-site upload covers the database, .env, icons, appdata and a logical dump of every managed database (managed_databases says which backups carry them; there is no point-in-time recovery). NEVER returns the secret access key; `has_secret` reports only whether one is stored. A config can be fully populated and still not be running (enabled=false), and it can be enabled and failing every night (see last_error). `excluded_apps` lists apps whose owner switched off "Include in backups": their /data, volumes, database dumps and repository are in neither schedule. PLATFORM ADMIN ONLY.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     requiredRole: 'admin',
     readOnly: true,
@@ -4826,7 +4826,7 @@ const TOOLS = [
         ? Math.floor((Date.now() - lastRunMs) / 3600000)
         : null;
       const overdue = hoursSince !== null && hoursSince > 36;
-      const healthy = configured && cfg.enabled && !cfg.last_error && hoursSince !== null && !overdue && cfg.backups_licence?.licensed !== false;
+      const healthy = configured && cfg.enabled && !cfg.last_error && hoursSince !== null && !overdue;
 
       const missing = [];
       if (!cfg.bucket) missing.push('bucket');
@@ -4862,9 +4862,7 @@ const TOOLS = [
           : `Local nightly archive: ON but nothing written yet${local.last_error ? ` — last attempt failed: ${local.last_error}` : ''} (runs at ${String(local.hour).padStart(2, '0')}:00).`)
         : 'Local nightly archive: OFF — this host keeps no scheduled copy of its own database either.';
       const localScope = 'A local archive holds deployhub.db and .env only, on this same host: it covers a corrupted or deleted database, never the loss of the host.';
-      // No licence: nothing below runs, and that goes first (v2.187.0).
-      const licence = cfg.backups_licence;
-      summary = [licence && !licence.licensed ? licence.notice : null, offSite.notice, summary, localLine, localScope].filter(Boolean).join(' ');
+      summary = [offSite.notice, summary, localLine, localScope].filter(Boolean).join(' ');
 
       return {
         ...cfg,
@@ -4886,7 +4884,7 @@ const TOOLS = [
   {
     name: 'appcrane_set_backup_config',
     description:
-      'Configure the scheduled off-site (S3 / S3-compatible, e.g. Cloudflare R2) backup. Every field is optional — only what you pass is changed. Enabling is REFUSED unless bucket, access_key_id and a stored secret are all present, because an enabled-but-unconfigured backup fails silently every night while every status surface reads "enabled", which is worse than being plainly off. SECURITY: `secret_access_key` is write-only — AppCrane encrypts it and never returns it — but passing it here means the plaintext value travels through this conversation and whatever logs it. Prefer Settings → Backup in the dashboard for the secret itself, and use this tool for the rest. PLATFORM ADMIN ONLY: this names the destination a copy of every secret on the platform is written to, so pointing it at the wrong bucket is an exfiltration path, not a misconfiguration. Saving works without a licence, but nothing is uploaded until the server has an AppCrane Pro licence (see `backups_licence` in the answer).',
+      'Configure the scheduled off-site (S3 / S3-compatible, e.g. Cloudflare R2) backup. Every field is optional — only what you pass is changed. Enabling is REFUSED unless bucket, access_key_id and a stored secret are all present, because an enabled-but-unconfigured backup fails silently every night while every status surface reads "enabled", which is worse than being plainly off. SECURITY: `secret_access_key` is write-only — AppCrane encrypts it and never returns it — but passing it here means the plaintext value travels through this conversation and whatever logs it. Prefer Settings → Backup in the dashboard for the secret itself, and use this tool for the rest. PLATFORM ADMIN ONLY: this names the destination a copy of every secret on the platform is written to, so pointing it at the wrong bucket is an exfiltration path, not a misconfiguration.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -4946,9 +4944,7 @@ const TOOLS = [
       return {
         ...after,
         changed_fields: Object.keys(changed),
-        next: after.backups_licence?.licensed === false
-          ? `Saved, but NOTHING will be uploaded: ${after.backups_licence.notice} A platform admin adds the licence in Settings > Security.`
-          : after.enabled
+        next: after.enabled
           ? 'Enabled. Run appcrane_run_backup_now to prove the credentials work rather than finding out at 03:00.'
           : 'Saved but NOT enabled — nothing is being uploaded yet. Set enabled=true when ready.',
       };
@@ -4957,7 +4953,7 @@ const TOOLS = [
   {
     name: 'appcrane_run_backup_now',
     description:
-      'Run the off-site backup immediately and report what was uploaded. Use this to PROVE a new configuration works instead of waiting for the nightly run to fail quietly — it exercises the real credentials, the real bucket and the real upload path, and records the result in last_run / last_error exactly as the scheduled job does. Works whether or not the schedule is enabled, so a configuration can be verified before turning it on. Uploads a verified backup set: the database, .env, icons, per-app /data and volumes, managed-database dumps and every managed-app git repository, plus a SHA-256 manifest (`key` is the manifest key, `size` the total bytes of the set). Needs an AppCrane Pro licence (trial included): without one it uploads nothing and answers ok=false with code PRO_REQUIRED; restoring existing backups stays free. PLATFORM ADMIN ONLY.',
+      'Run the off-site backup immediately and report what was uploaded. Use this to PROVE a new configuration works instead of waiting for the nightly run to fail quietly — it exercises the real credentials, the real bucket and the real upload path, and records the result in last_run / last_error exactly as the scheduled job does. Works whether or not the schedule is enabled, so a configuration can be verified before turning it on. Uploads a verified backup set: the database, .env, icons, per-app /data and volumes, managed-database dumps and every managed-app git repository, plus a SHA-256 manifest (`key` is the manifest key, `size` the total bytes of the set). PLATFORM ADMIN ONLY.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     requiredRole: 'admin',
     handler: async (user) => {
@@ -4967,11 +4963,6 @@ const TOOLS = [
       const { runS3Backup, getBackupConfig } = await import('./backupScheduler.js');
       const { logAudit } = await import('../middleware/audit.js');
       const cfg = getBackupConfig();
-      // No licence: refused before anything runs, and not recorded as a
-      // failed backup (v2.187.0).
-      if (cfg.backups_licence?.licensed === false) {
-        return { ok: false, code: 'PRO_REQUIRED', error: cfg.backups_licence.notice, contact_url: cfg.backups_licence.contact_url, licence_page: cfg.backups_licence.licence_page };
-      }
       try {
         const r = await runS3Backup();
         logAudit(user.id, null, 'backup-run', { ok: true, bucket: cfg.bucket, key: r.key, size: r.size });

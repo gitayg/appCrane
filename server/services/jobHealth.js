@@ -173,11 +173,6 @@ export function setJobDetail(id, detail) {
   try { details.set(id, detail); } catch (_) {}
 }
 
-/** Drops a job's detail (e.g. a "needs a licence" note once a licence exists). */
-export function clearJobDetail(id) {
-  try { details.delete(id); } catch (_) {}
-}
-
 /** The job's current detail, or null. */
 export function getJobDetail(id) {
   return details.get(id) ?? null;

@@ -4,7 +4,6 @@ import { confirmInstanceName } from './configArchiveFetch'
 import { PasswordInput } from '../secret/PasswordInput'
 import { serverDate } from '../../utils/serverDate'
 import { TableScroll } from '../TableScroll'
-import { backupsBlocked, type BackupsLicence } from '../pro/BackupsLicenceNotice'
 import { sessionFetch } from '../../sessionExpiry'
 
 export type S3OffSite = { configured?: boolean; has_off_site_copy?: boolean; notice?: string | null; missing?: string[] }
@@ -18,7 +17,6 @@ export type S3Config = {
   last_retention?: { applied: boolean; refused: string | null; kept: number; removed_sets: number; deleted_objects: number } | null
   covers?: string[]; excludes?: string[]; encryption_warning?: string
   off_site?: S3OffSite
-  backups_licence?: BackupsLicence
 }
 type Step = { step: string; ok: boolean; error?: string }
 type BucketBackup = { id: string; host: string; own: boolean; created_at: string; legacy: boolean; complete: boolean; objects: number; bytes: number; verified: boolean; verify_error: string | null; restorable: boolean; downloadable: boolean }
@@ -212,8 +210,7 @@ export function S3BackupCard({ onConfig }: { onConfig?: (cfg: S3Config) => void 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className="btn" onClick={save} disabled={busy}>Save S3 settings</button>
         <button className="btn" onClick={testConnection} disabled={busy}>Test connection</button>
-        <button className="btn" onClick={runNow} disabled={busy || backupsBlocked(s3.backups_licence)}
-          title={backupsBlocked(s3.backups_licence) ? 'Backups need an AppCrane Pro licence' : undefined}>{busy ? '…' : 'Back up to S3 now'}</button>
+        <button className="btn" onClick={runNow} disabled={busy}>{busy ? '…' : 'Back up to S3 now'}</button>
       </div>
       {steps && (
         <ul style={{ margin: '8px 0', paddingLeft: 18, fontSize: '.85rem' }}>

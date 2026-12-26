@@ -210,6 +210,37 @@ export function fingerprintOf(c) {
   return { id: c.id, src: c.src, upto_row_id: c.upto_row_id, chain_fp: String(c.chain_hash).slice(0, FINGERPRINT_LEN), created_at: c.created_at };
 }
 
+// ── amendments ─────────────────────────────────────────────────────────────
+
+/**
+ * Record that AppCrane itself changed sealed audit_log rows: a signed
+ * checkpoint naming each row, the hash it was sealed with and its hash now.
+ * The chain is not touched. The verifier accepts exactly that content for that
+ * row, so any later change to it is still reported. Call it in the transaction
+ * that changed the rows. `ids`: rows whose sealed content was known good.
+ */
+export function recordAmendment(db, ids, reason) {
+  const rows = [];
+  for (const id of ids) {
+    const entry = db.prepare("SELECT row_hash FROM audit_chain WHERE src = 'audit_log' AND row_id = ?").get(id);
+    const row = entry && db.prepare('SELECT * FROM audit_log WHERE id = ?').get(id);
+    if (row) rows.push({ id, was: entry.row_hash, now: rowHash('audit_log', row), alt: altHashes(row) });
+  }
+  if (rows.length) writeCheckpoint(db, { kind: 'amendment', src: 'audit_log', data: { reason, rows } });
+  return rows.length;
+}
+
+function amendmentsOf(valid) {
+  const out = new Map();
+  for (const c of valid) {
+    if (c.kind !== 'amendment' || c.src !== 'audit_log') continue;
+    let rows = [];
+    try { rows = JSON.parse(c.data).rows; } catch (_) {}
+    for (const r of rows || []) out.set(r.id, r);
+  }
+  return out;
+}
+
 // ── compaction ─────────────────────────────────────────────────────────────
 
 /** Drop the chain prefix of `src` whose rows retention has already removed, below a signed compaction checkpoint. */
@@ -277,7 +308,7 @@ function problemKey(p) {
  */
 export async function verifyChain({ db = getDb(), now = Date.now(), batch = BATCH } = {}) {
   const problems = [];
-  const stats = { checked: 0, pruned: 0, pseudonymised: 0 };
+  const stats = { checked: 0, pruned: 0, pseudonymised: 0, amended: 0 };
   const all = db.prepare('SELECT * FROM audit_chain_checkpoints ORDER BY id').all();
   const valid = [];
   let prevSig = null;
@@ -297,6 +328,7 @@ export async function verifyChain({ db = getDb(), now = Date.now(), batch = BATC
     problems.push({ type: 'checkpoints_truncated', checkpoint_id: lastSeenCheckpointId, detail: `Checkpoints after #${maxId} were removed` });
   }
   const windows = retentionWindows(db, now);
+  const amendments = amendmentsOf(valid);
 
   for (const src of SOURCES) {
     const floor = [...valid].reverse().find(c => c.kind === 'compaction' && c.src === src);
@@ -327,7 +359,12 @@ export async function verifyChain({ db = getDb(), now = Date.now(), batch = BATC
           else problems.push({ type: 'deleted', src, row_id: e.row_id, detail: 'Row was sealed and is now missing' });
           continue;
         }
-        const cmp = compareRow(src, row, e);
+        let cmp = compareRow(src, row, e);
+        const am = cmp === 'modified' && src === 'audit_log' ? amendments.get(e.row_id) : null;
+        if (am && am.was === e.row_hash) {
+          cmp = compareRow(src, row, { row_hash: am.now, alt_hash: am.alt });
+          if (cmp !== 'modified') stats.amended++;
+        }
         if (cmp === 'pseudonymised') stats.pseudonymised++;
         else if (cmp === 'modified') problems.push({ type: 'modified', src, row_id: e.row_id, detail: 'Row content differs from what was sealed' });
       }
@@ -355,7 +392,7 @@ export async function verifyChain({ db = getDb(), now = Date.now(), batch = BATC
     if (p.row_id == null || !p.src) continue;
     if (first_broken[p.src] == null || p.row_id < first_broken[p.src]) first_broken[p.src] = p.row_id;
   }
-  return { ok: problems.length === 0, checked: stats.checked, pruned: stats.pruned, pseudonymised: stats.pseudonymised, problems, first_broken };
+  return { ok: problems.length === 0, checked: stats.checked, pruned: stats.pruned, pseudonymised: stats.pseudonymised, amended: stats.amended, problems, first_broken };
 }
 
 function platformAdmins(db) {
@@ -367,7 +404,7 @@ export async function verifyAndRecord({ db = getDb(), now = Date.now(), trigger 
   const report = await verifyChain({ db, now });
   const shown = report.problems.slice(0, 200);
   db.prepare('INSERT INTO audit_chain_verifications (ok, checked, problems, trigger_by) VALUES (?, ?, ?, ?)')
-    .run(report.ok ? 1 : 0, report.checked, JSON.stringify({ problems: shown, first_broken: report.first_broken, total: report.problems.length }), trigger);
+    .run(report.ok ? 1 : 0, report.checked, JSON.stringify({ problems: shown, first_broken: report.first_broken, total: report.problems.length, amended: report.amended }), trigger);
   db.prepare('DELETE FROM audit_chain_verifications WHERE id NOT IN (SELECT id FROM audit_chain_verifications ORDER BY id DESC LIMIT 200)').run();
   if (!report.ok) await alertFailure(db, report);
   return report;

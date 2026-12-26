@@ -1,4 +1,10 @@
 {
+  "2.201.0": [
+    "Backups no longer need a licence. The nightly archive, the off-site upload and Back up now work on every server; if yours stopped, they start again tonight with the settings you saved.",
+    "Security fixes: please update. The old sign-in page is gone (its address now opens the current one), and builds, stored production .env files, request comments and turning on two-factor sign-in check more strictly who and what they accept.",
+    "Reading a stored production .env file now asks you to confirm it's you, like revealing a production secret does.",
+    "The audit integrity check no longer fails on old entries where AppCrane itself masked a secret. It counts them separately, and still reports any other change."
+  ],
   "2.200.0": [
     "Analytics: see how many people use an app and how fast its pages load for them. Add one line to the app's pages, and the new Analytics tab in Manage app shows page views, visitors, top pages, referrers, devices and page speed, for production and sandbox.",
     "The numbers stay on your AppCrane server as daily counts, kept for 90 days. No cookie is set, and no user, address or query string is stored. To count a browser once a day, today's date is kept in that browser.",

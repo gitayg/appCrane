@@ -838,9 +838,9 @@ schedule that has never finished, are both `has_off_site_copy: false`.
 
 | Tool | What it does |
 |---|---|
-| `appcrane_get_backup_status` | Is off-site backup configured, enabled, licensed (`backups_licence`), and when did it last actually run? Never returns the secret |
+| `appcrane_get_backup_status` | Is off-site backup configured, enabled, and when did it last actually run? Never returns the secret |
 | `appcrane_set_backup_config` | Set bucket / region / prefix / endpoint / key / schedule. Refuses to enable an incomplete config |
-| `appcrane_run_backup_now` | Run it immediately to prove the credentials work, rather than finding out at 03:00. Needs a licence (`code: PRO_REQUIRED` without one) |
+| `appcrane_run_backup_now` | Run it immediately to prove the credentials work, rather than finding out at 03:00. |
 
 The off-site upload covers `deployhub.db`, `.env`, icons and appdata; the local
 nightly archive covers `deployhub.db` and `.env` only. Either one is a copy of

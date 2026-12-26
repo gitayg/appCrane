@@ -56,6 +56,9 @@ export const ACTIONS = Object.freeze({
   grant_platform_admin: Object.freeze({ label: 'grant platform admin', keys: 'grant', apiKey: 'allow', perApp: false }),
   // routes/capabilities.js: approve, deny, confirm and revoke.
   approve_capability_request: Object.freeze({ label: 'approve a capability request', keys: 'grant', apiKey: 'allow', perApp: false }),
+  // routes/mfa.js /setup. TOTP replaces the person's current step-up factor, so
+  // adding it needs that factor first; a key never adds one.
+  enroll_mfa: Object.freeze({ label: 'turn on two-factor sign-in', keys: 'grant', apiKey: 'grant', perApp: false }),
   disable_mfa: Object.freeze({ label: "turn off a user's two-factor sign-in", keys: 'grant', apiKey: 'allow', perApp: false }),
   // Whole-platform archives and restores (v2.147.0). The archive routes also
   // refuse every credential but a session (configArchiveGuard.js); the image

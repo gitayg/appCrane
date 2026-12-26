@@ -10,10 +10,8 @@ import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence
 // The AppCrane Pro registry. Every feature is free on every install, so has()
 // is true for all of them, except the LICENSED_FEATURES: those need a valid
 // licence (any valid licence, trial and the 14-day grace included; the
-// licence's own `features` list is not consulted). Since v2.187.0 that is
-// backups: scheduled and on-demand backups stop without a licence, while
-// restoring, downloading and listing existing backups stay free
-// (services/backupLicence.js). Since v2.189.0 also 'sso': sign-in through an
+// licence's own `features` list is not consulted). Backups needed one from
+// v2.187.0 to v2.200.0 and are free again since v2.201.0. Since v2.189.0 'sso': sign-in through an
 // outside identity provider (OIDC, the Google/Microsoft/Okta presets, SAML)
 // and SCIM provisioning; AppCrane's own sign-in (password + two-factor, API
 // keys, forward_auth in front of apps) stays free (services/ssoLicence.js).
@@ -27,7 +25,7 @@ import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence
 // and reports it.
 
 export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding']);
-export const LICENSED_FEATURES = Object.freeze(['backups', 'sso', 'embedding']);
+export const LICENSED_FEATURES = Object.freeze(['sso', 'embedding']);
 export const LICENCE_SETTING = 'pro_licence';
 export const CONTACT_URL = 'https://appcrane.dev/contact.html';
 export const LICENCE_REQUEST_URL = `${CONTACT_URL}#pro-licence`;
@@ -145,7 +143,6 @@ export function has(feature) {
 }
 
 export const REQUIRED_MESSAGES = Object.freeze({
-  backups: 'Backups need an AppCrane Pro licence. This server has no valid licence, so it takes no scheduled or on-demand backups. Restoring, downloading and listing existing backups stay free.',
   sso: 'Single sign-on needs an AppCrane Pro licence. This server has no valid licence, so sign-in through an outside identity provider (OIDC, Google, Microsoft, Okta, SAML) and SCIM provisioning are off. Saved settings are kept and work again once a licence is added. AppCrane\'s own sign-in (password and two-factor, API keys, and the sign-in in front of every app) stays free.',
   embedding: 'Embedding needs an AppCrane Pro licence. This server has no valid licence, so other websites cannot show its apps in a frame (each app\'s "Allowed embedders" is not applied), the Launcher API (GET /api/launcher) is off, and the sign-in page does not open inside another site\'s frame. Saved settings are kept and work again once a licence is added. Apps still open directly; the platform\'s same-site embedding default and AppCrane\'s own app launcher stay free.',
 });
