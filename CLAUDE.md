@@ -475,3 +475,10 @@ in `copyGuards`, or a preview is less confined than its app. `parent_id` has no 
 previews first. Forks are never run (`syncPullRequests` compares head.repo to the app's repository); sandbox variables are
 copied only when `share_sandbox_env` is on, and never secret-store references. Status 'closing' is set before a removal and
 finished by the build loop or the sweep, so a removal never races a build.
+
+## Comments on the page (services/appComments/, migration 358)
+`app_comments.app_id` is always the app, never a preview (`commentPlace`): preview rows go on merge, the discussion stays. Asked
+through a preview's slug, only that preview's comments exist. The page is stored as a path inside the app without its query
+string, which can carry a token. Pins are drawn by the dashboard over the frame (`components/comments/`); it never puts anything in
+the app's page. For an app on its own host the positions come from `server/assets/app-picker.js` (`appcrane-locate`), which must
+keep answering positions and the path only, never page text, and only to the platform origin.

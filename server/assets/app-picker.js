@@ -108,10 +108,31 @@
     return cleanup;
   }
 
+  // Where the pinned elements are now, for the comment pins the dashboard draws
+  // over the frame. Answers positions and the page's path, nothing of its text.
+  function locate(m) {
+    var w = appWindow(m.frame);
+    var list = Array.isArray(m.selectors) ? m.selectors.slice(0, 500) : [];
+    if (!w) { send({ type: 'appcrane-located', path: null, rects: [] }); return; }
+    send({
+      type: 'appcrane-located',
+      path: w.location.pathname,
+      selectors: list,
+      rects: list.map(function (sel) {
+        try {
+          var el = w.document.querySelector(String(sel));
+          var r = el && el.getBoundingClientRect();
+          return r && (r.width || r.height) ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
+        } catch (_) { return null; }
+      }),
+    });
+  }
+
   window.addEventListener('message', function (e) {
     if (e.origin !== PLATFORM || e.source !== window.parent) return;
     var m = e.data || {};
     if (m.type === 'appcrane-pick-stop') { if (stopPick) stopPick(); return; }
+    if (m.type === 'appcrane-locate') { locate(m); return; }
     if (m.type !== 'appcrane-pick-start') return;
     if (stopPick) stopPick();
     var w = appWindow(m.frame);

@@ -97,7 +97,7 @@ export function PreviewsTab({ ctx }: { ctx: ManageCtx }) {
                     <td>{relTime(p.last_push_at)}<div className="am2-dim am2-small">removed {p.expires_at.slice(0, 10)} if no new push</div></td>
                     <td>
                       <div className="am2-row" style={{ justifyContent: 'flex-end' }}>
-                        {p.url && <a className="btn btn-xs btn-accent" href={p.url} target="_blank" rel="noreferrer">Open</a>}
+                        {p.url && <a className="btn btn-xs btn-accent" href={`/launch/${p.slug}`} target="_blank" rel="noreferrer" title="Opens in AppCrane, where people can comment on the page">Open</a>}
                         {p.url && <button className="btn btn-xs" onClick={() => { void navigator.clipboard?.writeText(p.url!).then(() => { setCopied(p.id); setTimeout(() => setCopied(0), 1500) }) }}>{copied === p.id ? 'Copied' : 'Copy link'}</button>}
                         <a className="btn btn-xs" href={`/app?slug=${encodeURIComponent(p.slug)}&tab=logs`}>Logs</a>
                         {(p.status === 'failed' || p.status === 'live') && <button className="btn btn-xs" disabled={busy} onClick={() => run(() => adminApi.post(`${base}/${p.id}/redeploy`), 'Building it again.')}>Rebuild</button>}

@@ -54,6 +54,7 @@ import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
 import { adoptAppTool } from './adopt/mcpTool.js';
 import { listPreviewsTool, createPreviewTool, deletePreviewTool } from './previews/mcpTools.js';
+import { listCommentsTool, replyCommentTool } from './appComments/mcpTools.js';
 import { notPreview } from './previews/store.js';
 import { deleteAppTool } from './mcpGaps/deleteAppTool.js';
 import { getAuditTool } from './mcpGaps/getAuditTool.js';
@@ -3932,6 +3933,8 @@ const TOOLS = [
   listPreviewsTool,
   createPreviewTool,
   deletePreviewTool,
+  listCommentsTool,
+  replyCommentTool,
   getAuditTool,
   submitFeedbackTool,
 
