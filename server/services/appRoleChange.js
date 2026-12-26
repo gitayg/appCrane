@@ -15,6 +15,7 @@ import { clearUserRoleGrants } from './appDefinedRoles.js';
 import { purgeRevokedTenants } from './tenants.js';
 import { assertNotLastActiveOwner, afterOwnershipWrite } from './appOwnership.js';
 import { previewOf } from './previews/store.js';
+import { accessEnd, isGuest, parseEnd, writeAccessEnd } from './accessEnds.js';
 
 export const SETTABLE_APP_ROLES = ['owner', 'admin', 'user', 'none'];
 
@@ -22,22 +23,32 @@ export function canManageAppRoles(actor, app) {
   return isAdmin(actor) || roleForUserOnApp(actor, app) === 'owner';
 }
 
-export async function setAppRole(db, actor, app, userId, appRole) {
+export async function setAppRole(db, actor, app, userId, appRole, { endsAt } = {}) {
   if (!canManageAppRoles(actor, app)) {
     throw new AppError('Only the app owner can manage users on this app.', 403, 'FORBIDDEN');
   }
   if (!userId || !appRole) throw new AppError('user_id and app_role required', 400, 'VALIDATION');
-  return applyAppRole(db, actor.id, app, userId, appRole);
+  return applyAppRole(db, actor.id, app, userId, appRole, { endsAt });
 }
 
 /**
  * Write one person's tier after the caller has decided they may. Returns
  * { removed, appRolesRemoved } (both 0 unless appRole is 'none').
+ * endsAt: when the access ends (services/accessEnds.js). Left out, a date
+ * already set stays; becoming an owner drops it.
  */
-export async function applyAppRole(db, actorId, app, userId, appRole, { cause = 'role-change' } = {}) {
+export async function applyAppRole(db, actorId, app, userId, appRole, { cause = 'role-change', endsAt } = {}) {
   const preview = previewOf(app.id, db);
   if (preview) throw new AppError(`A preview has the same people as its app. Change access on ${preview.parent_slug} instead.`, 409, 'PREVIEW_ACCESS');
   if (!SETTABLE_APP_ROLES.includes(appRole)) throw new AppError('app_role must be owner, admin, user, or none', 400, 'VALIDATION');
+
+  const guest = isGuest(db, userId);
+  if (guest && !['user', 'none'].includes(appRole)) throw new AppError('A guest can only be a user of an app.', 400, 'GUEST_USER_ONLY');
+  if (endsAt && ['owner', 'none'].includes(appRole)) throw new AppError('Only a user or an admin of an app can have an end date.', 400, 'NO_END_DATE');
+  const ends = endsAt ? parseEnd(endsAt, { kind: guest ? 'guest' : 'human' }) : null;
+  if (guest && appRole === 'user' && !ends && !accessEnd(db, app.id, userId)) {
+    throw new AppError('A guest needs an end date. Invite them from the Access tab of the app.', 400, 'GUEST_NEEDS_END');
+  }
 
   // Last-owner guard: don't let the final active owner be demoted/removed.
   if (appRole !== 'owner') assertNotLastActiveOwner(db, app.id, userId);
@@ -75,6 +86,7 @@ export async function applyAppRole(db, actorId, app, userId, appRole, { cause = 
         INSERT INTO app_user_roles (app_id, user_id, app_role) VALUES (?, ?, ?)
         ON CONFLICT(app_id, user_id) DO UPDATE SET app_role = excluded.app_role
       `).run(app.id, userId, appRole);
+      if (ends) writeAccessEnd(db, actorId, app.id, userId, ends);
     })();
   }
   afterOwnershipWrite(db, cause, actorId);

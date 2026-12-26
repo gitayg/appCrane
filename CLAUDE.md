@@ -530,3 +530,14 @@ later state would be hidden (down, back up, down). A new event goes in `PLATFORM
 is open to anyone (sign-in page), so nothing private goes in it. The logo is PNG or JPEG checked by its bytes; never allow SVG
 (served from the dashboard's origin). Text sits on the accent and the accent on the page: take colours from `accentFor()`, never
 the saved colour. `utils/errors.js` gets it through `setErrorPageBrand`, not an import (branding.js imports errors.js).
+
+## Guests and access end dates (services/guests.js, guestSignin.js, accessEnds.js; migration 362)
+A guest is a `users` row with `kind = 'guest'`, so every `kind = 'human'` filter leaves guests out. Their session has
+`identity_sessions.scope = 'guest'`, and every authenticator asks for scope 'platform': guests are refused everywhere by
+default. Only `/api/identity/verify`, the app handoff, sign-out and `/guest` accept 'guest'. Never add 'guest' to another
+scope check; `test/guest-access-routes.test.js` tries a guest session on every route of the real server. Triggers keep a
+guest from an app role above user, a platform role, a password, an API key or an IdP identity: new credential columns or
+tables need one too. An end date lives in `app_access_ends` and is enforced by `resolveAppRole` at that second; the
+one-minute 'access-ends' job then removes the role. So any new check of "may this person open the app" goes through
+`resolveAppRole`, never through `app_user_roles` alone. Owners have no end date, and a role that came from a SCIM group
+cannot get one (the next sync would bring it back). `guest_access_policy` is off | platform_admins | app_owners.

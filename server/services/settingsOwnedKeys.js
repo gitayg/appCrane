@@ -29,6 +29,7 @@ const OWNED = [
   { key: 'graph_client_secret_encrypted', route: 'PUT /api/settings/mail/config' },
   { key: 'pro_licence', route: 'PUT /api/pro/licence' },
   { key: 'platform_branding', route: 'PUT /api/branding' },
+  { key: 'guest_access_policy', route: 'PUT /api/guest-access/policy' },
   { key: 'crew_auto_register', route: 'PUT /api/crew/settings' },
 ];
 

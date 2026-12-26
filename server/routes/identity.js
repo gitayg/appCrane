@@ -275,10 +275,18 @@ function refuseByRule(req, res, verdict, appLabel) {
 // and any in-app role gate (e.g. Settings) wrongly denied them.
 // `session` is { user_id, crane_role }.
 export const resolveAppRole = (db, session, appRecord) => {
-  const roleRecord = db.prepare(
-    'SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?'
-  ).get(appRecord.id, session.user_id);
-  if (roleRecord?.app_role) return roleRecord.app_role;          // explicit wins
+  const roleRecord = db.prepare(`
+    SELECT r.app_role, u.kind, e.ends_at, datetime(e.ends_at) > datetime('now') AS running
+    FROM (SELECT ? AS app_id, ? AS user_id) q
+    LEFT JOIN users u ON u.id = q.user_id
+    LEFT JOIN app_user_roles r ON r.app_id = q.app_id AND r.user_id = q.user_id
+    LEFT JOIN app_access_ends e ON e.app_id = q.app_id AND e.user_id = q.user_id
+  `).get(appRecord.id, session.user_id);
+  // A guest (services/guests.js) has the apps they were invited to until their
+  // date, and nothing by any other route: a public app is public to members.
+  if (roleRecord.kind === 'guest') return roleRecord.app_role === 'user' && roleRecord.running ? 'user' : 'none';
+  // Past its end date a role no longer counts, before the sweep removes it (services/accessEnds.js).
+  if (roleRecord.app_role && !(roleRecord.ends_at && !roleRecord.running)) return roleRecord.app_role; // explicit wins
   if (session.crane_role === 'platform_admin') return 'admin';
   if (appRecord.visibility === 'public') return 'viewer';        // public fallback
   return 'none';
@@ -541,14 +549,14 @@ router.get('/verify', (req, res) => {
     // (security review v1.27.34 H6). Lookup remains a single query so the
     // existing redirect-when-cookie-only flow stays intact.
     const select = `
-      SELECT s.*, u.id as user_id, u.name, u.email, u.username, u.avatar_url, u.phone, u.year_of_birth, u.role as crane_role, u.active as user_active
+      SELECT s.*, u.id as user_id, u.name, u.email, u.username, u.avatar_url, u.phone, u.year_of_birth, u.role as crane_role, u.active as user_active, u.kind as user_kind
       FROM identity_sessions s
       JOIN users u ON s.user_id = u.id
       WHERE s.token_hash = ?`;
     session = isolated
       ? db.prepare(`${select} AND s.scope = 'app' AND s.app_env = ?
           AND s.app_id = (SELECT id FROM apps WHERE slug = ?)`).get(tokenHash, isolatedEnv, String(req.query.app || ''))
-      : db.prepare(`${select} AND s.scope = 'platform'`).get(tokenHash);
+      : db.prepare(`${select} AND s.scope IN ('platform', 'guest')`).get(tokenHash);
 
     if (session && session.expires_at && new Date(session.expires_at) < new Date()) {
       db.prepare('DELETE FROM identity_sessions WHERE token_hash = ?').run(tokenHash);
@@ -600,6 +608,7 @@ router.get('/verify', (req, res) => {
 
   // Deny access if user has no role for the requested app
   if (appRole === 'none') {
+    if (!isApiClient && session.user_kind === 'guest') return res.redirect(302, `${craneUrl}/guest?denied=1`);
     if (!isApiClient && isolated) return refuseNoAccess(req, res, appName || appSlug, appSlug);
     if (!isApiClient) return loginRedirect({ denied: '1', app: appSlug || '', name: appName || '' });
     throw new AppError('You do not have access to this app', 403, 'FORBIDDEN');
@@ -788,15 +797,15 @@ router.get('/verify', (req, res) => {
 
 // Signing out of AppCrane ends the session and every app session the sign-in
 // handoff issued from it (scope 'app', parent_token_hash).
-function endPlatformSession(db, tokenHash) {
-  db.prepare("DELETE FROM identity_sessions WHERE token_hash = ? AND scope = 'platform'").run(tokenHash);
+export function endPlatformSession(db, tokenHash) {
+  db.prepare("DELETE FROM identity_sessions WHERE token_hash = ? AND scope IN ('platform', 'guest')").run(tokenHash);
   db.prepare("DELETE FROM identity_sessions WHERE parent_token_hash = ? AND scope = 'app'").run(tokenHash);
 }
 
 // Sign-out ends every session this request holds: the token it sent and the one
 // in its cookie. A copy of the cookie would otherwise go on working until it
 // expired. Another site cannot send the cookie (SameSite, cookieWriteAllowed).
-function signOut(req, res, token) {
+export function signOut(req, res, token) {
   const tokens = new Set([token, cookieWriteAllowed(req) ? readSessionCookie(req) : null].filter(Boolean));
   for (const t of tokens) endPlatformSession(getDb(), hashApiKey(t));
   clearSessionCookie(res);

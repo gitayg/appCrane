@@ -10,6 +10,7 @@ import { ForgetDevicesButton } from '../components/mfa/ForgetDevicesButton'
 import { UserSessionsButton } from '../components/sessions/UserSessionsButton'
 import { OrphanedAppsCard } from '../components/ownership/OrphanedAppsCard'
 import { LeastUsedAppsCard } from '../components/LeastUsedAppsCard'
+import { GuestsCard } from '../components/GuestsCard'
 import { IdleReclaimSettingsCard } from '../components/IdleReclaimSettingsCard'
 import { TableScroll } from '../components/TableScroll'
 
@@ -490,6 +491,8 @@ export function Users() {
         </tbody>
       </table>
       </div>
+
+      <GuestsCard />
 
       {/* v2.5.21: the wide N×M App Roles matrix moved out of Users in two
           directions:

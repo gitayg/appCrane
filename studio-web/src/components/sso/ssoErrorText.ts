@@ -14,6 +14,7 @@ export const SSO_ERROR_TEXT: Readonly<Record<string, string>> = Object.freeze({
   domain_not_allowed: 'This email domain cannot sign up here. Ask an administrator for access.',
   email_unverified: 'The identity provider has not verified this email address.',
   link_refused: 'This Google account cannot sign in to the existing account with this email. Ask an administrator.',
+  guest_account: 'You are a guest here. Use "Guest? Sign in with a code" on the sign-in page.',
   admin_hold: 'This sign-in provider was set up through an IT setup link and does not sign in platform admins until one of them confirms it in Settings. Sign in another way, or run "crane sso confirm-idp" on the server.',
   pending_approval: 'Your request to join was sent. An administrator has to approve it before you can sign in.',
   signup_denied: 'An administrator declined your request to join.',

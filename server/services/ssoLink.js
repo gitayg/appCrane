@@ -40,6 +40,10 @@ export function findOrLinkSsoUser(db, { column, subject, email, emailVerified, a
   }
   if (!email) return null;
 
+  // Guests first and in any spelling: neither linked nor given a second account by auto-provision.
+  if (db.prepare("SELECT 1 FROM users WHERE lower(email) = lower(?) AND kind = 'guest'").get(email)) {
+    throw refuse(`${email} is a guest here and signs in with an e-mailed code. A platform admin can make them a member.`, 'guest_account');
+  }
   const byEmail = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
   if (!byEmail) return null;
   if (heldForAdmins(db, column, byEmail)) throw refuseHeld(byEmail);

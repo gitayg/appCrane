@@ -268,7 +268,7 @@ function pathId(req) {
 
 function scimVisibleUser(db, id) {
   if (!Number.isInteger(id)) return null;
-  return db.prepare("SELECT id, email, name, username FROM users WHERE id = ? AND role = 'user'").get(id);
+  return db.prepare("SELECT id, email, name, username FROM users WHERE id = ? AND role = 'user' AND kind != 'guest'").get(id);
 }
 
 function groupMembers(db, groupId) {
@@ -526,7 +526,7 @@ router.get('/Users', requireScimToken, (req, res) => {
   const count      = Math.min(200, Math.max(1, parseInt(req.query.count) || 100));
   const filter     = parseFilter(req.query.filter);
 
-  let query  = "SELECT * FROM users WHERE role = 'user'";
+  let query  = "SELECT * FROM users WHERE role = 'user' AND kind != 'guest'";
   const args = [];
 
   // An unparseable or unrecognised filter is REFUSED, not ignored.
@@ -586,6 +586,7 @@ router.post('/Users', requireScimToken, (req, res) => {
   // Check for existing user by email or externalId
   const existing = db.prepare('SELECT * FROM users WHERE email = ? OR scim_external_id = ?').get(email, body.externalId || '');
   if (existing) {
+    if (existing.kind === 'guest') return res.status(409).json(scimError(409, 'A guest has this e-mail. A platform admin must make them a member first (Users).'));
     // Idempotent — return existing user (Okta may retry)
     return res.status(409).json(scimError(409, 'User already exists'));
   }
@@ -610,7 +611,7 @@ router.post('/Users', requireScimToken, (req, res) => {
 // ---------------------------------------------------------------------------
 router.get('/Users/:id', requireScimToken, (req, res) => {
   const db   = getDb();
-  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user'").get(pathId(req));
+  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user' AND kind != 'guest'").get(pathId(req));
   if (!user) return res.status(404).json(scimError(404, 'User not found'));
   res.json(toScimUser(user, req));
 });
@@ -621,7 +622,7 @@ router.get('/Users/:id', requireScimToken, (req, res) => {
 router.put('/Users/:id', requireScimToken, (req, res) => {
   const db   = getDb();
   const id   = pathId(req);
-  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user'").get(id);
+  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user' AND kind != 'guest'").get(id);
   if (!user) return res.status(404).json(scimError(404, 'User not found'));
 
   applyUpdateToUser(db, id, req.body);
@@ -641,7 +642,7 @@ router.put('/Users/:id', requireScimToken, (req, res) => {
 router.patch('/Users/:id', requireScimToken, (req, res) => {
   const db   = getDb();
   const id   = pathId(req);
-  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user'").get(id);
+  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user' AND kind != 'guest'").get(id);
   if (!user) return res.status(404).json(scimError(404, 'User not found'));
 
   const ops = req.body?.Operations || [];
@@ -680,7 +681,7 @@ router.patch('/Users/:id', requireScimToken, (req, res) => {
 router.delete('/Users/:id', requireScimToken, (req, res) => {
   const db   = getDb();
   const id   = pathId(req);
-  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user'").get(id);
+  const user = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'user' AND kind != 'guest'").get(id);
   if (!user) return res.status(404).json(scimError(404, 'User not found'));
 
   db.prepare('DELETE FROM identity_sessions WHERE user_id = ?').run(id);

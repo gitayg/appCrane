@@ -469,7 +469,7 @@ app.use(RESERVED_APP_PATH, appHostRouter);
 app.use(RESERVED_APP_PATH, appPickerRouter);
 app.use(RESERVED_APP_PATH, widgetsRouter); // drop-in widgets on an app host: /__appcrane/widgets.js, /widgets/token, /widgets/api/*
 
-const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
+const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/guest', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
 const APPCRANE_PAGE_SLUGS = new Set(['login', 'portal', 'dashboard', 'applications', 'users-page', 'audit-page', 'settings', 'docs', 'app', 'studio', 'appstudio']);
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
@@ -1361,6 +1361,11 @@ app.use('/api/evidence-packs', (await import('./routes/evidencePack.js')).defaul
 app.use('/api/settings', (await import('./routes/siem.js')).default); // /api/settings/siem: SIEM and log streaming (platform admin)
 const itSetupRoutes = await import('./routes/itSetup.js');
 app.use('/api/it-setup', itSetupRoutes.itRouter); // IT setup page API: cc_itsetup cookie (path /api/it-setup) + CSRF header, per-link scopes
+{
+  const guests = await import('./routes/guests.js');
+  app.use('/api/apps', guests.appRouter); // /api/apps/:slug/guests (invite), /api/apps/:slug/access-end (owner or platform admin)
+  app.use('/api/guest-access', guests.adminRouter); // who may invite guests, and all of them (platform admin)
+}
 app.use('/api', itSetupRoutes.adminRouter); // /api/it-setup-links, /api/sso-domains (platform admin)
 app.use('/api/settings', settingsRoutes); // General settings (branding, etc.)
 
@@ -1485,6 +1490,7 @@ app.get('/login-legacy', forwardToLaunch);
 // Admin SPA — all admin routes served by the React admin-app bundle
 // Static marketing page for RAISEME (the managed AI-security app hosted on this platform).
 app.get('/raiseme', (req, res) => sendHtml(res, join(__dirname, '..', 'public', 'raiseme.html')));
+app.use((await import('./routes/guests.js')).pageRouter); // /guest: people from outside sign in with an e-mailed code (plain forms, own CSP)
 app.use(itSetupRoutes.pageRouter); // /it-setup: the IT contact's setup page (own CSP, no dashboard)
 
 const adminSpa = join(__dirname, '..', 'docs', 'admin-app', 'index.html');
@@ -1933,6 +1939,14 @@ app.listen(PORT, HOST, async () => {
     startAppAccessMailWorker();
   } catch (e) {
     log.error('App access mail worker failed to start: ' + e.message);
+  }
+
+  // Guests and other access with an end date (migration 362).
+  try {
+    const { startAccessEndWorker } = await import('./services/accessEnds.js');
+    startAccessEndWorker();
+  } catch (e) {
+    log.error('Access end-date worker failed to start: ' + e.message);
   }
 
   // Required owner: flag apps whose last active owner left (migration 176).
