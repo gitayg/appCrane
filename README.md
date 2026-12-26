@@ -441,7 +441,8 @@ The server gets an address made from its own IP, such as `https://203-0-113-7.ss
 ([sslip.io](https://sslip.io) is a public DNS service that answers with the IP in the name).
 On a public IP it gets a normal certificate; ports 80 and 443 must be open. On a private
 network, or in a Linux VM on your laptop (`multipass launch 24.04 --cpus 2 --memory 4G --disk 30G`,
-then `multipass shell`), Caddy signs the certificate itself and the browser warns once. A cloud
+then `multipass shell`), Caddy signs the certificate itself and the browser warns once. (Some routers block names that
+point to private addresses: add the name and IP to your computer's hosts file.) A cloud
 server's public IP is read from its own metadata service; `CRANE_TRIAL_IP` overrides it. When
 you have a domain, point it at the server and run `crane domain crane.example.com`: it checks
 the DNS, updates `.env` (the old one is kept as `.env.before-domain`) and restarts AppCrane.
