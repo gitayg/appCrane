@@ -55,7 +55,7 @@ const db = getDb();
 const root = process.getuid?.() === 0;
 const asPg = (cmd, args, o = {}) => {
   const ids = root ? { uid: Number(execFileSync('id', ['-u', 'postgres'])), gid: Number(execFileSync('id', ['-g', 'postgres'])) } : {};
-  const r = spawnSync(join(PG, cmd), args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: '/tmp', ...ids, ...o });
+  const r = spawnSync(`${PG}/${cmd}`, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: '/tmp', ...ids, ...o });
   if (r.status !== 0) throw new Error(`${cmd}: ${r.stderr}`);
   return r.stdout;
 };
@@ -159,6 +159,14 @@ test('the reader splits on real statement ends only, whatever the chunk size', a
   await assert.rejects(items("SELECT 'never ends"), /never ends/);
   await assert.rejects(items('COPY t FROM stdin;\n1\n'), /middle of a table/);
   await assert.rejects(items('SELECT 1'), /middle of a statement/);
+});
+
+test('white space and escapes are normalised without changing a string', async () => {
+  assert.deepEqual(await items("SELECT   'a  b'  \t \n  'c'--x\nFROM/**/t; SELECT E'it''s \\'; x' , \"a  b\";"), ["SELECT 'a  b'\n'c'\nFROM t", "SELECT E'it''s \\'; x' , \"a  b\""]);
+  // A megabyte of padding must not stall the server: this was quadratic.
+  const t = Date.now();
+  for (const head of ['ALTER', 'COPY a', 'CREATE TABLE a', 'COMMENT ON']) for (const s of await items(`${head}${' '.repeat(1024 * 1024)}x;`, 65536)) classify(s);
+  assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
 });
 
 test('what is kept, and what is not', () => {

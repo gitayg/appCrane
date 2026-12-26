@@ -10,7 +10,7 @@ import type { DataImport, ImportPeople, ManageCtx } from './importTypes'
 // Bring an app's database, people and files from another platform
 // (server/services/dataImport). App owner and platform admins only.
 
-const SOURCES: Record<string, string> = { supabase: 'Lovable or Supabase', anything: 'Anything', postgres: 'a Postgres database', files: 'files' }
+const SOURCES: Record<string, string> = { supabase: 'Lovable or Supabase', anything: 'Anything', postgres: 'a Postgres database' }
 const n = (x: number | null) => (x == null ? '-' : x.toLocaleString())
 const list = (a: string[]) => a.join(' and ')
 
@@ -109,7 +109,7 @@ function Ready({ ctx, imp, base, act }: Part) {
   const run = async () => { setBusy(true); await act(() => adminApi.post(`${base}/${imp.id}/run`, { confirm: typed || undefined, keep_passwords: keep, files })); setBusy(false) }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: '.85rem' }}>
-      <div><strong>{imp.filename}</strong> ({fmtBytes(imp.size_bytes)}) holds {SOURCES[r.source]}{r.database_file ? `: ${r.database_file}` : ''}.</div>
+      <div><strong>{imp.filename}</strong> ({fmtBytes(imp.size_bytes)}) {r.source === 'files' ? 'holds files' : `is an export from ${SOURCES[r.source]}`}{r.database_file ? `. Database: ${r.database_file}` : ''}.</div>
       {r.tables.length > 0 && <Tables rows={r.tables.map(t => ({ name: t.name, rows: t.rows }))} />}
       <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {r.users && <li>{r.users.count == null ? 'People' : `${n(r.users.count)} people`} in {r.users.table}. Nobody gets access or an e-mail until you decide.</li>}

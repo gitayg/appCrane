@@ -74,7 +74,12 @@ export async function* readSql(stream, { maxStatement = MAX_STATEMENT } = {}) {
   let prev = '';
   let atomic = false;
   let caseDepth = 0;
-  const take = (n) => { const s = buf.slice(pos, pos + n); pos += n; out += s; prev = s[s.length - 1]; };
+  // White space outside quotes shrinks to one character. classify.js matches
+  // with \s+ next to open-ended parts, and a megabyte of spaces would make
+  // that quadratic. A newline stays one: 'a'\n'b' is a single string in SQL.
+  let gap = '';
+  const space = (c) => { if (c === '\n' || !gap) gap = c === '\n' ? c : ' '; prev = ' '; };
+  const take = (n) => { const s = buf.slice(pos, pos + n); pos += n; if (gap) { out += gap; gap = ''; } out += s; prev = s[s.length - 1]; };
 
   for (;;) {
     // Enough lookahead for two-character tokens and a dollar tag.
@@ -87,7 +92,8 @@ export async function* readSql(stream, { maxStatement = MAX_STATEMENT } = {}) {
     const c = buf[pos];
     const n = buf[pos + 1];
 
-    if (c === '-' && n === '-') { await skipLine(); prev = ' '; continue; }
+    if (/\s/.test(c)) { pos++; space(c); continue; }
+    if (c === '-' && n === '-') { await skipLine(); space(' '); continue; }
     if (c === '/' && n === '*') {
       let depth = 1;
       pos += 2;
@@ -95,7 +101,7 @@ export async function* readSql(stream, { maxStatement = MAX_STATEMENT } = {}) {
         if (buf.length - pos < 2 && !await more() && buf.length - pos < 2) throw new SqlReadError('The dump has a comment that never ends.');
         if (buf[pos] === '/' && buf[pos + 1] === '*') { depth++; pos += 2; } else if (buf[pos] === '*' && buf[pos + 1] === '/') { depth--; pos += 2; } else pos++;
       }
-      out += ' '; prev = ' ';
+      space(' ');
       continue;
     }
     if (c === "'" || c === '"') {
@@ -114,7 +120,9 @@ export async function* readSql(stream, { maxStatement = MAX_STATEMENT } = {}) {
         const m = re.exec(buf);
         if (!m) { take(buf.length - pos); if (out.length > maxStatement) throw new SqlReadError('A statement in the dump is too large to read.'); continue; }
         if (m.index > pos) { take(m.index - pos); continue; }
-        // A doubled quote reads as end then start, which comes to the same text.
+        // A doubled quote stays inside, so that E'..''..\'..' keeps its escapes.
+        if (buf.length - pos < 2) await more();
+        if (buf[pos + 1] === c) { take(2); continue; }
         take(1);
         break;
       }
@@ -136,12 +144,12 @@ export async function* readSql(stream, { maxStatement = MAX_STATEMENT } = {}) {
         continue;
       }
     }
-    if (c === '\\') { await skipLine(); prev = ' '; continue; }
+    if (c === '\\') { await skipLine(); space(' '); continue; }
     if (c === ';') {
       pos++;
-      if (atomic) { out += ';'; prev = ';'; continue; }
+      if (atomic) { gap = ''; out += ';'; prev = ';'; continue; }
       const text = out.trim();
-      out = ''; prev = '';
+      out = ''; prev = ''; gap = '';
       if (!text) continue;
       if (COPY_RE.test(text)) {
         const rows = copyRows();

@@ -79,7 +79,7 @@ export async function inspectUpload(path, { prefer = 'production' } = {}) {
   }
   const isCode = entries.some((e) => base(e.name) === 'package.json');
   const dumps = entries.filter((e) => SQL_NAME.test(e.name) && !/(?:^|\/)(?:migrations|node_modules|supabase|seeds?|drizzle|prisma|src)\//i.test(e.name));
-  const named = (n) => dumps.find((e) => new RegExp(`^${n}\\.`, 'i').test(base(e.name)));
+  const named = (n) => dumps.find((e) => base(e.name).toLowerCase().startsWith(`${n}.`));
 
   let sql = [];
   if (named('schema') && named('data')) sql = [named('schema'), named('data')];
