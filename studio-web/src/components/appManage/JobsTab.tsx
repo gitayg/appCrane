@@ -84,7 +84,7 @@ function JobCard({ job, ctx, reload }: { job: Job; ctx: ManageCtx; reload: () =>
         <>
           <div className="am2-runs" aria-hidden="true">{strip.map(r => <span key={r.id} className={'r-' + r.status} title={`${local(r.started_at)}: ${WORD[r.status]}${r.reason ? `, ${r.reason}` : ''}`} />)}</div>
           <details>
-            <summary className="am2-small">Last {job.runs.length} {job.runs.length === 1 ? 'run' : 'runs'}</summary>
+            <summary className="am2-small" style={{ marginBottom: 8 }}>Last {job.runs.length} {job.runs.length === 1 ? 'run' : 'runs'}</summary>
             <TableScroll>
               <table className="am2-table am2-runtable" aria-label={`Runs of ${job.name}`}>
                 <thead><tr><th>Started</th><th>Result</th><th>Took</th><th>Started by</th><th>What happened</th><th /></tr></thead>
@@ -124,7 +124,7 @@ export function JobsTab({ ctx }: { ctx: ManageCtx }) {
   }
   return (
     <>
-      <p className="am2-dim am2-small" style={{ marginTop: 0 }}>Jobs come from the app's code and change when you deploy. The owner gets an e-mail when a job starts failing and another when it works again.</p>
+      <p className="am2-dim am2-small" style={{ margin: '0 0 12px' }}>Jobs come from the app's code and change when you deploy. The owner gets an e-mail when a job starts failing and another when it works again.</p>
       {jobs.map(j => <JobCard key={j.id} job={j} ctx={ctx} reload={load} />)}
     </>
   )

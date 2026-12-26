@@ -139,7 +139,11 @@ test('a deployment row for anyone else has no log at all, capped or not, and no 
   for (const log of [capped, LOG, 'a\nb', null]) {
     const row = { id: 1, status: 'failed', log, release_path: '/r/canary', failure_reason: 'canary-reason' };
     for (const who of REFUSED) assert.deepEqual(deploymentFor(who.row, app, row), { id: 1, status: 'failed', failure_reason: DEPLOY_LOG_HIDDEN }, who.name);
-    for (const who of ALLOWED) assert.deepEqual(deploymentFor(who.row, app, row), row, who.name);
+    for (const who of ALLOWED) {
+      const { failure, ...rest } = deploymentFor(who.row, app, row);
+      assert.deepEqual(rest, row, who.name);
+      assert.ok(failure.title, who.name);
+    }
   }
   assert.equal(deploymentFor(MEMBER.row, app, { id: 2, status: 'live', log: 'x', failure_reason: null }).failure_reason, null);
 });
