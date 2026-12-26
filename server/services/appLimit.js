@@ -1,6 +1,7 @@
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { checkLicence, LICENCE_SETTING } from '../pro/index.js';
+import { notPreview } from './previews/store.js';
 
 // The one limit of an install without a licence: at most FREE_APP_LIMIT apps.
 // It is checked only when an app is created; apps already over it keep running
@@ -35,7 +36,7 @@ function licenceLimit(db) {
 }
 
 export function appLimitStatus(db = getDb()) {
-  const count = db.prepare('SELECT COUNT(*) AS n FROM apps').get().n;
+  const count = db.prepare(`SELECT COUNT(*) AS n FROM apps WHERE ${notPreview()}`).get().n;
   const lic = testOverride || licenceLimit(db);
   const source = lic ? lic.source : 'free';
   const limit = lic ? lic.limit : FREE_APP_LIMIT;
@@ -65,8 +66,8 @@ export function userAppLimit(db = getDb()) {
 export function userAppCount(db, userId) {
   return db.prepare(`
     SELECT COUNT(*) AS n FROM apps a
-    WHERE a.created_by = ?
-       OR EXISTS (SELECT 1 FROM app_user_roles r WHERE r.app_id = a.id AND r.user_id = ? AND r.app_role = 'owner')
+    WHERE ${notPreview('a')} AND (a.created_by = ?
+       OR EXISTS (SELECT 1 FROM app_user_roles r WHERE r.app_id = a.id AND r.user_id = ? AND r.app_role = 'owner'))
   `).get(userId, userId).n;
 }
 

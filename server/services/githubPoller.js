@@ -25,6 +25,7 @@ import { getDb } from '../db.js';
 import { applyBucket, bucketize } from './requestStatus.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
+import { syncPullRequests } from './previews/index.js';
 
 const POLL_MS = parseInt(process.env.APPCRANE_PR_POLL_MS || '300000', 10);
 const PER_PAGE = 30;
@@ -47,7 +48,7 @@ function ghHeaders(token, scheme = 'token') {
   return h;
 }
 
-async function fetchRecentPRs(app) {
+export async function fetchRecentPRs(app) {
   const repo = parseRepo(app.github_url);
   if (!repo) return [];
   // v2.75.0: a GitHub App installation token when the app has one attached,
@@ -90,6 +91,7 @@ function extractRequestIds(body) {
 async function processApp(app) {
   const db = getDb();
   const prs = await fetchRecentPRs(app);
+  try { await syncPullRequests(app, prs); } catch (e) { log.warn(`PR poller: ${app.slug} previews: ${e.message}`); }
   for (const pr of prs) {
     const ids = extractRequestIds(pr.body);
     if (!ids.length) continue;
@@ -124,7 +126,7 @@ async function processApp(app) {
 
 async function tick() {
   const db = getDb();
-  const apps = db.prepare("SELECT id, slug, source_type, github_url, github_token_encrypted FROM apps WHERE github_url IS NOT NULL AND github_url != ''").all();
+  const apps = db.prepare("SELECT * FROM apps WHERE github_url IS NOT NULL AND github_url != ''").all();
   for (const app of apps) {
     try { await processApp(app); }
     catch (e) { log.warn(`PR poller: ${app.slug} processing error: ${e.message}`); }

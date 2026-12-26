@@ -9,6 +9,7 @@ import { isAppOwnerOrPlatformAdmin, roleForUserOnApp } from '../services/permiss
 import { viewAsRefusalMessage } from '../services/viewAs.js';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { onLocalBranchPush } from '../services/previews/index.js';
 
 // git clone/fetch/push over HTTPS for Crane-hosted apps (managed + repo_backend
 // 'local'). Clone and fetch read the code, so they are the app owner's and
@@ -174,6 +175,11 @@ export function createGitHttpRouter({ limits = GIT_HTTP_LIMITS } = {}) {
           try {
             getDb().prepare('UPDATE apps SET last_managed_push_sha = ? WHERE id = ?').run(landed.sha, req.gitRepo.app.id);
           } catch (e) { log.warn(`git push to ${slug}: recording the pushed commit failed: ${e.message}`); }
+        }
+        for (const u of updated) {
+          if (u.ref.startsWith('refs/heads/') && u.ref !== deployRef && /^[0-9a-f]{40}$/.test(u.sha)) {
+            onLocalBranchPush(req.gitRepo.app, { branch: u.ref.slice('refs/heads/'.length), sha: u.sha, userId: req.user.id });
+          }
         }
         pushAudit(req, status === 'updated' ? 'git-push' : 'git-push-refused', {
           outcome: status, ...(reason ? { reason } : {}), refs, bytes, ...(landed ? { recorded_push_sha: landed.sha.slice(0, 12) } : {}),

@@ -8,6 +8,7 @@ import { TABS, type AppDetail, type ManageCtx, type ManagedApp, type Msg, type T
 import { ManageHeader } from './ManageHeader'
 import { OverviewTab } from './OverviewTab'
 import { ReleasesTab } from './ReleasesTab'
+import { PreviewsTab } from './PreviewsTab'
 import { EnvVarsTab } from './EnvVarsTab'
 import { AccessTab } from './AccessTab'
 import { NetworkTab } from './NetworkTab'
@@ -41,7 +42,7 @@ export function AppManagePage({ slug }: { slug: string }) {
   useEffect(() => {
     let cancelled = false
     setMissing(false)
-    adminApi.get<{ apps: ManagedApp[] }>('/api/apps')
+    adminApi.get<{ apps: ManagedApp[] }>('/api/apps?previews=1')
       .then(r => {
         if (cancelled) return
         const a = (r.apps || []).find(x => x.slug === slug) || null
@@ -99,6 +100,11 @@ export function AppManagePage({ slug }: { slug: string }) {
       <div className="am2-wrap">
         <nav className="am2-crumb" aria-label="Breadcrumb"><a href="/applications">Apps</a> / {app.name}</nav>
         <ManageHeader ctx={ctx} />
+        {app.preview_of && (
+          <p className="am2-dim am2-small" style={{ margin: '-8px 0 14px' }}>
+            Preview of the branch {app.preview_of.branch}. Its people and settings come from <a href={`/app?slug=${encodeURIComponent(app.preview_of.slug)}&tab=previews`}>{app.preview_of.name}</a>, and it is removed when the branch is merged.
+          </p>
+        )}
         <div className="am2-tabs" role="tablist" aria-label="App sections">
           {TABS.map(t => (
             <button
@@ -114,6 +120,7 @@ export function AppManagePage({ slug }: { slug: string }) {
         <div role="tabpanel">
           {tab === 'overview' && <OverviewTab ctx={ctx} />}
           {tab === 'releases' && <ReleasesTab ctx={ctx} />}
+          {tab === 'previews' && <PreviewsTab ctx={ctx} />}
           {tab === 'env' && <EnvVarsTab ctx={ctx} />}
           {tab === 'access' && <AccessTab ctx={ctx} />}
           {tab === 'network' && <NetworkTab ctx={ctx} />}

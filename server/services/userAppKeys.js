@@ -5,6 +5,7 @@
 import { generateApiKey, hashApiKey } from './encryption.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
+import { notPreview } from './previews/store.js';
 
 export const MAX_ACTIVE_KEYS = 20;
 export const DEFAULT_DAYS = 180;
@@ -17,13 +18,13 @@ export const MAX_DAYS = 365;
  */
 export function enterableApps(db, user) {
   if (user.role === 'platform_admin') {
-    return db.prepare('SELECT id, slug, name FROM apps ORDER BY name').all();
+    return db.prepare(`SELECT id, slug, name FROM apps WHERE ${notPreview()} ORDER BY name`).all();
   }
   return db.prepare(`
     SELECT a.id, a.slug, a.name FROM apps a
     LEFT JOIN app_user_roles r ON r.app_id = a.id AND r.user_id = ?
-    WHERE (r.app_role IS NOT NULL AND r.app_role != 'none')
-       OR (r.app_role IS NULL AND a.visibility = 'public')
+    WHERE ${notPreview('a')} AND ((r.app_role IS NOT NULL AND r.app_role != 'none')
+       OR (r.app_role IS NULL AND a.visibility = 'public'))
     ORDER BY a.name
   `).all(user.id);
 }

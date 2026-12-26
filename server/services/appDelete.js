@@ -4,17 +4,25 @@ import { AppError } from '../utils/errors.js';
 import { deleteAppCoderRows } from './crewAppCoderAgents.js';
 import { announce } from './crew.js';
 import { retainedAppSecrets } from './secretRefs.js';
-import { existsSync } from 'fs';
+import { existsSync, rmSync } from 'fs';
 import { join, sep } from 'path';
 import { logAudit } from '../middleware/audit.js';
-import { appDirsFor, dataRoot, moveToTrash } from './appTrash.js';
+import { appDirsFor, assertMovable, dataRoot, moveToTrash } from './appTrash.js';
+import { removeAllPreviews } from './previews/index.js';
+import { previewOf } from './previews/store.js';
 import { reconcilerLive, rescheduleHealthChecks } from './reconcileState.js';
 
 // The body of DELETE /api/apps/:slug, moved here unchanged so appcrane_delete_app
 // runs the same teardown. Caddy is reloaded by the caller.
-export async function deleteApp(app) {
+//
+// `purge` (previews only): the directories are removed instead of kept in the
+// trash for 30 days; a preview holds nothing that is not in its app's repository.
+export async function deleteApp(app, { purge = false } = {}) {
   const db = getDb();
   const slug = app.slug;
+
+  // Its previews first: each is a child app with a container and a database.
+  await removeAllPreviews(app.id);
 
   // Stop containers
   try {
@@ -101,6 +109,7 @@ export async function deleteApp(app) {
 
   // Delete related records first to avoid FK constraint failures
   const appId = app.id;
+  const previewSlug = !!previewOf(appId, db);
   let crewTaskIds = [];
   db.transaction(() => {
     // The app's Crew coder identity (crew_agents.app_id, no foreign key: see
@@ -142,6 +151,11 @@ export async function deleteApp(app) {
   }
   for (const [kind, path] of dirs) {
     if (!existsSync(path)) continue;
+    if (purge && previewSlug) {
+      // Files the app wrote belong to its container's user; when AppCrane is not
+      // root it cannot remove those, and the trash (a rename) takes them instead.
+      try { rmSync(assertMovable(path), { recursive: true, force: true }); continue; } catch (e) { log.warn(`Preview '${slug}': ${kind} not removed, moving it to the trash: ${e.message}`); }
+    }
     const detail = kind === 'backups'
       ? (to) => ({ backups: backupRows.map((b) => backupInTrash(b, path, to)), ...(offSite && { off_site: offSite }) })
       : (kind === 'app_dir' || kind === 'repo') && offSite ? { off_site: offSite } : null;

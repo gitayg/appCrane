@@ -11,6 +11,7 @@ import { effectiveRuntime } from '../containerRuntime.js';
 import { egressMode } from '../egress/policy.js';
 import { getTrustMode } from '../imageTrust/policy.js';
 import { listOrphanedApps } from '../appOwnership.js';
+import { notPreview } from '../previews/store.js';
 
 const RISKIEST_LIMIT = 10;
 const LIST_CAP = 200;
@@ -45,7 +46,7 @@ export const SIGNALS = Object.freeze({
 const idSet = (rows) => new Set(rows.map((r) => r.app_id));
 
 export function riskSection(db) {
-  const apps = db.prepare('SELECT id, slug, name, visibility, public_access, auth_mode FROM apps ORDER BY slug').all();
+  const apps = db.prepare(`SELECT id, slug, name, visibility, public_access, auth_mode FROM apps WHERE ${notPreview()} ORDER BY slug`).all();
   const ai = new Map(db.prepare('SELECT app_id, ai_use, annex_iii_category FROM app_ai_profile').all().map((r) => [r.app_id, r]));
   const cls = new Map(db.prepare('SELECT app_id, data_classification FROM app_intake').all().map((r) => [r.app_id, r.data_classification]));
   const dual = idSet(db.prepare('SELECT app_id FROM app_production_approval WHERE enabled = 1').all());

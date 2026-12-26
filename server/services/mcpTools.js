@@ -53,6 +53,8 @@ import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpK
 import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
 import { adoptAppTool } from './adopt/mcpTool.js';
+import { listPreviewsTool, createPreviewTool, deletePreviewTool } from './previews/mcpTools.js';
+import { notPreview } from './previews/store.js';
 import { deleteAppTool } from './mcpGaps/deleteAppTool.js';
 import { getAuditTool } from './mcpGaps/getAuditTool.js';
 import { submitFeedbackTool } from './feedback/mcpTool.js';
@@ -870,7 +872,7 @@ const TOOLS = [
       const placeholders = slugs.map(() => '?').join(',');
       const apps = db
         .prepare(
-          `SELECT id, slug, name, description, domain FROM apps WHERE slug IN (${placeholders}) ORDER BY name`
+          `SELECT id, slug, name, description, domain FROM apps WHERE slug IN (${placeholders}) AND ${notPreview()} ORDER BY name`
         )
         .all(...slugs)
         .map(a => enrichAppRow(db, a));
@@ -3927,6 +3929,9 @@ const TOOLS = [
   requestCapabilityTool,
   listCapabilityRequestsTool,
   deleteAppTool,
+  listPreviewsTool,
+  createPreviewTool,
+  deletePreviewTool,
   getAuditTool,
   submitFeedbackTool,
 

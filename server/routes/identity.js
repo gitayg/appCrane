@@ -25,6 +25,7 @@ import { assertUserKeyIngress } from '../utils/ingress.js';
 import { noteRequest } from '../services/envActivity.js';
 import { auditTrustedSkip, clearTrustedDeviceCookie, hasTrustedDeviceCookie, revokeAllDevices, trustedDeviceFor } from '../services/trustedDevices.js';
 import { guardPasswordAttempt, onPasswordFailure, onPasswordSuccess, onSignInSuccess } from '../services/signinRisk/index.js';
+import { notPreview } from '../services/previews/store.js';
 
 const ICON_DIR = resolve(process.env.DATA_DIR || './data', 'apps');
 const ICON_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'];
@@ -205,6 +206,7 @@ router.post('/login', (req, res) => {
     LEFT JOIN app_user_roles aur ON a.id = aur.app_id AND aur.user_id = ?
     LEFT JOIN health_state hp ON a.id = hp.app_id AND hp.env = 'production'
     LEFT JOIN health_state hs ON a.id = hs.app_id AND hs.env = 'sandbox'
+    WHERE ${notPreview('a')}
     ORDER BY a.name
   `).all(user.id).map(a => ({
     ...a,
@@ -898,6 +900,7 @@ router.get('/me', (req, res) => {
     LEFT JOIN app_user_roles aur ON a.id = aur.app_id AND aur.user_id = ?
     LEFT JOIN health_state hp ON a.id = hp.app_id AND hp.env = 'production'
     LEFT JOIN health_state hs ON a.id = hs.app_id AND hs.env = 'sandbox'
+    WHERE ${notPreview('a')}
     ORDER BY a.name
   `).all(session.id).map(a => ({
     ...a,
@@ -1105,6 +1108,7 @@ router.get('/preview-as/:userId', (req, res) => {
     LEFT JOIN app_user_roles aur ON a.id = aur.app_id AND aur.user_id = ?
     LEFT JOIN health_state hp ON a.id = hp.app_id AND hp.env = 'production'
     LEFT JOIN health_state hs ON a.id = hs.app_id AND hs.env = 'sandbox'
+    WHERE ${notPreview('a')}
     ORDER BY a.name
   `).all(targetId).map(a => ({
     ...a,

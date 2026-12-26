@@ -344,6 +344,8 @@ export async function probeGitHubApp() {
  * event by default. You cannot manually subscribe to this event."
  * Delivery is only switched on when CRANE_DOMAIN is set -- without it the
  * receiver URL is a localhost/BASE_URL address GitHub cannot reach.
+ * `pull_request` starts and removes previews (services/previews/); without it the
+ * PR poller does the same within 5 minutes.
  */
 export function buildManifest({ baseUrl, name, webhooksActive = false }) {
   const base = baseUrl.replace(/\/+$/, '');
@@ -355,7 +357,7 @@ export function buildManifest({ baseUrl, name, webhooksActive = false }) {
     setup_url: `${base}/settings`,
     public: false,
     default_permissions: { contents: 'read', metadata: 'read', pull_requests: 'read' },
-    default_events: ['push', 'repository'],
+    default_events: ['push', 'pull_request', 'repository'],
   };
 }
 

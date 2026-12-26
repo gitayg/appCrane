@@ -7,6 +7,7 @@
 import { toCsv } from '../evidencePack/util.js';
 import { AI_USING } from './classification.js';
 import { appRetention } from './retention.js';
+import { notPreview } from '../previews/store.js';
 
 export function aiInventory(db) {
   const traffic = db.prepare(`
@@ -28,6 +29,7 @@ export function aiInventory(db) {
     LEFT JOIN app_ai_profile p ON p.app_id = a.id
     LEFT JOIN app_intake i ON i.app_id = a.id
     LEFT JOIN llm_gateway_apps g ON g.app_id = a.id
+    WHERE ${notPreview('a')}
     ORDER BY a.slug`).all();
 
   const items = [];

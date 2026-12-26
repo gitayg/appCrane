@@ -14,6 +14,7 @@ import { roleForUserOnApp } from './permissions.js';
 import { clearUserRoleGrants } from './appDefinedRoles.js';
 import { purgeRevokedTenants } from './tenants.js';
 import { assertNotLastActiveOwner, afterOwnershipWrite } from './appOwnership.js';
+import { previewOf } from './previews/store.js';
 
 export const SETTABLE_APP_ROLES = ['owner', 'admin', 'user', 'none'];
 
@@ -34,6 +35,8 @@ export async function setAppRole(db, actor, app, userId, appRole) {
  * { removed, appRolesRemoved } (both 0 unless appRole is 'none').
  */
 export async function applyAppRole(db, actorId, app, userId, appRole, { cause = 'role-change' } = {}) {
+  const preview = previewOf(app.id, db);
+  if (preview) throw new AppError(`A preview has the same people as its app. Change access on ${preview.parent_slug} instead.`, 409, 'PREVIEW_ACCESS');
   if (!SETTABLE_APP_ROLES.includes(appRole)) throw new AppError('app_role must be owner, admin, user, or none', 400, 'VALIDATION');
 
   // Last-owner guard: don't let the final active owner be demoted/removed.

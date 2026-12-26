@@ -29,6 +29,7 @@ const CALLERS = {
   'server/services/appRename.js': { gate: ['dualApprovalOn', 'restorePlan'], why: 'production is redeployed from its live release, not the branch tip' },
   'server/services/containerRecovery.js': { gate: ["releaseCheck: 'skip'"], why: 'exempt: re-runs the live deployment (auto-heal)' },
   'server/index.js': { gate: ["releaseCheck: 'skip'"], why: 'exempt: boot-time bulk redeploy pinned to the live commit; without one deployApp refuses it' },
+  'server/services/previews/index.js': { gate: ["'sandbox'"], why: 'sandbox only; deployApp also refuses production for a preview' },
   'server/services/builder/githubRelease.js': { gate: ["'sandbox'"], why: 'sandbox only' },
 };
 

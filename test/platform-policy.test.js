@@ -374,6 +374,7 @@ test('policyViolations survives a database with no app_vuln_scans table', () => 
     CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT, updated_by INTEGER);
     CREATE TABLE apps (id INTEGER PRIMARY KEY, slug TEXT, name TEXT,
                        visibility TEXT NOT NULL DEFAULT 'private', public_access INTEGER DEFAULT 0);
+    CREATE TABLE app_previews (app_id INTEGER PRIMARY KEY, parent_id INTEGER);
     INSERT INTO apps (id, slug, name) VALUES (1, 'scratch-app', 'scratch app');
   `);
   assert.equal(

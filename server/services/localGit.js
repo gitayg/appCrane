@@ -796,7 +796,7 @@ export function newImportStageDir() {
 // ---------------------------------------------------------------------------
 
 // Plumbing that only reads. `grep` is git's own tree search, not the shell's.
-const READ_ONLY_SUBCOMMANDS = new Set(['ls-tree', 'cat-file', 'grep', 'rev-parse']);
+const READ_ONLY_SUBCOMMANDS = new Set(['ls-tree', 'cat-file', 'grep', 'rev-parse', 'rev-list']);
 
 /**
  * Run one read-only git command against <slug>.git with the same isolation as

@@ -3,6 +3,7 @@ import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { userHasPlatformPermission } from '../services/permissions.js';
 import { userAppLimitStatus } from '../services/appLimit.js';
+import { notPreview } from '../services/previews/store.js';
 
 const router = Router();
 
@@ -24,14 +25,14 @@ router.get('/me', requireAuth, (req, res) => {
   if (role === 'user') {
     apps = db.prepare(`
       SELECT a.slug, a.name, a.domain FROM apps a
-      WHERE a.id IN (
+      WHERE ${notPreview('a')} AND a.id IN (
         SELECT app_id FROM app_users WHERE user_id = ?
         UNION
         SELECT app_id FROM app_user_roles WHERE user_id = ?
       )
     `).all(id, id);
   } else {
-    apps = db.prepare('SELECT slug, name, domain FROM apps').all();
+    apps = db.prepare(`SELECT slug, name, domain FROM apps WHERE ${notPreview()}`).all();
   }
 
   const can_create_apps = userHasPlatformPermission(req.user, 'platform.create_app');
