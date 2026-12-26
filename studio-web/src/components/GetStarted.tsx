@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { adminApi } from '../adminApi'
+import { setVisibleInterval } from '../utils/visibleInterval'
 
 type StepId = 'app' | 'agent' | 'domain' | 'mail' | 'backup' | 'people'
 type Demo = { slug: string; status: 'created' | 'deploying' | 'live' | 'failed' } | null
@@ -18,8 +19,8 @@ export function GetStarted({ onOpen, onChange }: { onOpen: (slug: string) => voi
   const deploying = s?.demo?.status === 'deploying'
   useEffect(() => {
     if (!deploying) return
-    const t = setInterval(() => { void load() }, 3000)
-    return () => { clearInterval(t); onChange() }
+    const stop = setVisibleInterval(() => { void load() }, 3000)
+    return () => { stop(); onChange() }
   }, [deploying, load, onChange])
 
   async function run(fn: () => Promise<unknown>) {

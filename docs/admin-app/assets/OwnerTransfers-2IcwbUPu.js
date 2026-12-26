@@ -1,1 +1,0 @@
-import{t as e}from"./OwnerTransferInbox-DYol_c29.js";import{t}from"./jsx-runtime-BIUEfZIL.js";var n=t();function r(){return(0,n.jsxs)(`div`,{className:`container`,children:[(0,n.jsx)(`h2`,{style:{marginTop:0},children:`Owner requests`}),(0,n.jsx)(e,{})]})}export{r as OwnerTransfers};
