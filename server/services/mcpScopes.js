@@ -84,7 +84,7 @@ const GROUPS = {
     'appcrane_set_request_status', 'appcrane_rename_app', 'appcrane_append_app_context', 'appcrane_set_app_context',
     'appcrane_set_app_meta', 'appcrane_set_app_icon', 'appcrane_push_to_managed_app', 'appcrane_managed_push_chunk',
     'appcrane_managed_assemble', 'appcrane_managed_patch', 'appcrane_set_secret', 'appcrane_cp', 'appcrane_run_cron_now',
-    'appcrane_provision_database', 'appcrane_push_staged_file', 'appcrane_request_capability',
+    'appcrane_provision_database', 'appcrane_push_staged_file', 'appcrane_request_capability', 'appcrane_import_data',
   ],
   [SCOPE.APP_ACCESS]: [
     'appcrane_grant_app_access', 'appcrane_revoke_app_access', 'appcrane_create_app_role', 'appcrane_set_user_app_roles',

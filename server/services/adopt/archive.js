@@ -60,6 +60,9 @@ function isSymlink(entry) {
   return mode === 0o120000;
 }
 
+/** A platform's database export inside a project zip (Anything puts its two under database/). */
+export const isDataDump = (path) => /\.(?:backup|dump)$/i.test(path) || /(?:^|\/)(?:production|development)\.sql$/i.test(path);
+
 function inflateEntry(entry, cap) {
   const { method, flags } = entry.header;
   if (flags & 0x1) throw new ArchiveRefused('ARCHIVE_ENCRYPTED', 'The archive has an encrypted entry; export it without a password.');
@@ -122,6 +125,8 @@ export function readProjectZip(buffer, limits = adoptLimits()) {
     const segs = path.split('/');
     if (segs.slice(0, -1).some((s) => EXCLUDED_DIRS.has(s))) continue;
     if (EXCLUDED_FILES.has(segs[segs.length - 1])) continue;
+    // A data dump holds people's records; it is imported, never committed.
+    if (isDataDump(path)) { skipped.push({ path, reason: 'database dump, not committed (import it on the app\'s Resources tab)' }); continue; }
     if (isSymlink(entry)) { skipped.push({ path, reason: 'symlink (not followed)' }); continue; }
     if (entry.header.size > limits.maxFileBytes) { skipped.push({ path, reason: `over ${limits.maxFileBytes} bytes` }); continue; }
     const data = inflateEntry(entry, limits.maxFileBytes);

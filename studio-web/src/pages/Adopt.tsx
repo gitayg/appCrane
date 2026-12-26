@@ -34,7 +34,7 @@ export function Adopt() {
     <div className="container" style={{ maxWidth: 960 }}>
       <h2 style={{ margin: '0 0 4px' }}>Adopt an app</h2>
       <p style={{ color: 'var(--dim)', marginTop: 0, fontSize: '.85rem' }}>
-        Bring an app built with Lovable, Bolt, v0, Replit or Figma Make onto this server: behind your sign-in, scanned for exposed keys, deployed to a sandbox.
+        Bring an app built with Lovable, Anything, Bolt, v0, Replit or Figma Make onto this server: behind your sign-in, scanned for exposed keys, deployed to a sandbox.
       </p>
       {denied && <div className="card" style={{ padding: 16, color: '#fca5a5' }}>{denied}</div>}
       {!denied && !result && <div style={{ marginBottom: 12 }}><AppLimitNotice limit={limit} /></div>}

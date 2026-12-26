@@ -209,6 +209,23 @@ export function restoreArgs(engine, { container, database, username, port: p, sc
   throw new Error(`managedDbDumpCmd: no streamed restore for engine '${engine}' (redis restores by file swap)`);
 }
 
+/**
+ * argv for a data import (services/dataImport): psql into the staging database
+ * as the APP's login, over the unix socket like the Postgres restore above.
+ * psql has commands of its own (\!, \connect) that a foreign dump could carry
+ * and that would run as the server's own user, so psql never gets a foreign
+ * statement to read: dataImport/build.js wraps each one in a random dollar
+ * quote that the SERVER executes, and rebuilds the COPY lines itself.
+ */
+export function importSqlArgs({ container, database, username }) {
+  return ['exec', '-i', '-u', 'postgres', '-e', 'PGOPTIONS=-c statement_timeout=0', '-e', 'PGCLIENTENCODING=UTF8', container,
+    'psql', '-X', '-q', '-1', '-v', 'ON_ERROR_STOP=1', '-U', ident(username), '--no-password', '-d', pgStagingName(database), '-f', '-'];
+}
+
+/** Catalogue read only: no object of the app's is evaluated by this superuser session. */
+export const PG_TABLE_COUNT_SQL = "SELECT 'tables=' || count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+  + "WHERE c.relkind IN ('r','p') AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema';\n";
+
 // The server's own CA copy inside its container (managedDbTls.installSnippet
 // puts it there at start), used to verify the server from the inside.
 const SERVER_CA = '/tmp/appcrane-tls/ca.crt';

@@ -33,6 +33,7 @@ import { spawn } from 'child_process';
 import { createReadStream, createWriteStream } from 'fs';
 import { rm, stat } from 'fs/promises';
 import { randomBytes } from 'crypto';
+import { Readable } from 'stream';
 import { getDb } from '../db.js';
 import * as cmd from './managedDbDumpCmd.js';
 import * as tlsCfg from './managedDbTls.js';
@@ -122,6 +123,28 @@ export function execFromFile(args, file, { timeout = STREAM_TIMEOUT_MS, env = nu
     // EPIPE when the tool dies early: the close handler carries the reason.
     child.stdin.on('error', () => {});
     const src = createReadStream(file);
+    src.on('error', (e) => { child.kill('SIGKILL'); settle(reject, e); });
+    src.pipe(child.stdin);
+  });
+}
+
+/** `docker <args>` fed from an async iterable of chunks. Resolves with all of stdout, up to maxOutput. */
+function execFromChunks(args, chunks, { timeout = STREAM_TIMEOUT_MS, maxOutput = 4 * 1024 * 1024 } = {}) {
+  return new Promise((resolve_, reject) => {
+    const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    let settled = false;
+    const settle = (fn, v) => { if (!settled) { settled = true; clearTimeout(timer); fn(v); } };
+    const timer = setTimeout(() => { child.kill('SIGKILL'); settle(reject, new Error(`docker ${args[0]} timed out after ${timeout}ms`)); }, timeout);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => { if (out.length < maxOutput) out += d; });
+    child.stderr.on('data', (d) => { err = tail(err + d, 16000); });
+    child.on('error', (e) => settle(reject, e));
+    child.on('close', (c) => (c === 0 ? settle(resolve_, out) : settle(reject, new Error(tail(err.trim()) || `docker exited ${c}`))));
+    const src = Readable.from(chunks);
+    // EPIPE when psql stops at an error: the close handler carries the reason.
+    child.stdin.on('error', () => src.destroy());
     src.on('error', (e) => { child.kill('SIGKILL'); settle(reject, e); });
     src.pipe(child.stdin);
   });
@@ -366,9 +389,10 @@ async function reapplyAppLogin(row, ops, policy) {
   }
 }
 
-async function restorePostgres(row, file, o) {
+// The staging database a load goes into: empty, owned by the app's login. The
+// live database is not touched until swapPostgres.
+async function preparePostgresStaging(row, o) {
   await o.ensureServer('postgres');
-  const container = o.containerFor('postgres');
   // A dump taken while the `_app` login existed carries GRANTs naming it, and
   // pg_restore --exit-on-error fails on a role that does not exist (a host
   // rebuilt from an export, before its first deploy). Make sure it does.
@@ -385,14 +409,59 @@ async function restorePostgres(row, file, o) {
   }
   await o.runAdminSql('postgres', cmd.pgPrepareStagingSql(row.db_name, row.db_user));
   await o.runAdminSql('postgres', cmd.pgSchemaGrantsSql(row.db_user), { database: cmd.pgStagingName(row.db_name) });
+}
+
+const dropPostgresStaging = (row, o) => o.runAdminSql('postgres', cmd.pgDropStagingSql(row.db_name)).catch(() => {});
+
+async function restorePostgres(row, file, o) {
+  await preparePostgresStaging(row, o);
   try {
-    await execFromFile(cmd.restoreArgs('postgres', { container, database: row.db_name, username: row.db_user }), file);
+    await execFromFile(cmd.restoreArgs('postgres', { container: o.containerFor('postgres'), database: row.db_name, username: row.db_user }), file);
   } catch (e) {
     // The live database was never touched; only the staging copy goes.
-    await o.runAdminSql('postgres', cmd.pgDropStagingSql(row.db_name)).catch(() => {});
+    await dropPostgresStaging(row, o);
     throw e;
   }
   await o.runAdminSql('postgres', cmd.pgSwapSql(row.db_name, row.db_user));
+}
+
+/**
+ * Data import (services/dataImport): run SQL text that AppCrane built around a
+ * foreign dump into the staging database, as the app's own login and in one
+ * transaction. Returns what the script wrote to stdout. The live database is
+ * not touched; a failure drops the staging copy. Follow with swapImported or
+ * discardImported.
+ */
+export async function loadImported(row, chunks, { ops = null, maxOutput } = {}) {
+  const o = await engineOps(ops);
+  o.assertIdent(row.db_name);
+  o.assertIdent(row.db_user);
+  await preparePostgresStaging(row, o);
+  try {
+    return await execFromChunks(cmd.importSqlArgs({ container: o.containerFor('postgres'), database: row.db_name, username: row.db_user }), chunks, { maxOutput });
+  } catch (e) {
+    await dropPostgresStaging(row, o);
+    throw e;
+  }
+}
+
+/** Puts the loaded staging database in the live one's place. Ends the app's open sessions. */
+export async function swapImported(row, { ops = null } = {}) {
+  const o = await engineOps(ops);
+  await o.runAdminSql('postgres', cmd.pgSwapSql(o.assertIdent(row.db_name), row.db_user));
+  await reapplyLoginPolicy(row, o);
+}
+
+export async function discardImported(row, { ops = null } = {}) {
+  await dropPostgresStaging(row, await engineOps(ops));
+}
+
+/** Whether the app's Postgres database holds any table of its own. */
+export async function postgresHasTables(row, { ops = null } = {}) {
+  const o = await engineOps(ops);
+  await o.ensureServer('postgres');
+  const out = await o.runAdminSql('postgres', cmd.PG_TABLE_COUNT_SQL, { database: o.assertIdent(row.db_name) });
+  return Number(/tables=(\d+)/.exec(String(out))?.[1] || 0) > 0;
 }
 
 /**

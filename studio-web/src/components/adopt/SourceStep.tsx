@@ -76,7 +76,7 @@ export function SourceStep({ guides, maxBytes, onAnalyzed }: Props) {
 
       {guides.length > 0 && (
         <details style={{ fontSize: '.8rem', color: 'var(--dim)' }}>
-          <summary style={{ cursor: 'pointer' }}>Where do I get the code from Lovable, Bolt, v0, Replit or Figma Make?</summary>
+          <summary style={{ cursor: 'pointer' }}>Where do I get the code from Lovable, Anything, Bolt, v0, Replit or Figma Make?</summary>
           <ul style={{ margin: '8px 0 0', paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {guides.map(g => <li key={g.tool}><strong>{g.label}:</strong> {g.steps}</li>)}
           </ul>

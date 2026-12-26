@@ -1,4 +1,10 @@
 {
+  "2.206.0": [
+    "Bring your data from Lovable, Anything, Supabase or any Postgres. Upload the export on the app's Resources tab, see its tables, people and files, then import. If any row fails to load, nothing changes; the data it replaced is kept for 7 days, so you can undo.",
+    "Imported people get no access and no e-mail until you decide. One click lets in those who already have an account; invite the rest as guests.",
+    "Rules about who may see which rows are not copied. The import lists them and gives you instructions to paste into your coding tool, so the app's own code enforces them.",
+    "Adopt an app now accepts projects from Anything, whose hosting ends on 4 January 2027. A database dump inside a project zip is never committed to the repository."
+  ],
   "2.205.0": [
     "Try AppCrane without a domain. Run the installer and press Enter when it asks for one, or add --trial: the server gets an address made from its IP, with HTTPS. It also works on a private network or a Linux VM on your laptop, where the browser warns about the certificate once.",
     "No key to paste on a new server. The installer ends with a link where you choose your password; it works once, for an hour. Get another with crane signin-link.",

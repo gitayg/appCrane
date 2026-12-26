@@ -549,3 +549,14 @@ on the Public Suffix List, so anything that trusts "the same registrable domain"
 `generateCaddyfile` emit `tls internal`. `.github/workflows/install.yml` runs the real installer on a clean runner and then
 `scripts/ci/install-trial.sh`: sign-in link, demo app, `crane domain`. The demo app is `templates/demo` plus the static-site
 template's `identity.js` (`DEMO_SHARED` in scaffoldTemplates.js); it is not in `SCAFFOLD_TEMPLATE_IDS`, so no MCP schema lists it.
+
+## Importing a foreign database (server/services/dataImport/)
+A dump from Lovable, Anything or anyone's Postgres is hostile SQL. psql never parses it: `sqlReader.js` splits it, `classify.js`
+keeps or drops each statement, and `build.js` hands every kept one to the SERVER inside a random dollar quote (`DO ... EXECUTE`) and
+rebuilds each COPY line, so `\!`, `\connect` and `COPY FROM PROGRAM` in a dump do nothing. The load runs as the app's own login into
+the staging database and the superuser only prepares, counts from pg_catalog and swaps; never evaluate an imported view, function or
+default in a superuser session. `pg_restore` on an uploaded archive runs only in the throwaway container of `archiveReaderArgs`.
+What is required (tables, rows) aborts the whole load; the rest lands in `skipped`. Rows are loaded before keys, indexes and
+triggers. E-mails of imported people live only in `data_imports.result_json` (7 days), never in an audit row, a log or an MCP answer.
+`auth.users` keeps the columns in `USER_COLUMNS`; password hashes only with `keep_passwords`. `test/data-import.test.js` runs it on a
+real Postgres 16 when the machine has one (GitHub's runners do).

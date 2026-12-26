@@ -15,6 +15,10 @@ export function AdoptDone({ result, onAnother }: { result: AdoptResult; onAnothe
         Intake: {result.intake.submitted ? 'submitted' : `not recorded${result.intake.reason ? ` (${result.intake.reason})` : ''}`}.
         {result.requests.length ? ` ${result.requests.length} request(s) opened for the coder.` : ''}
       </div>
+      <div style={{ fontSize: '.85rem' }}>
+        The code is here; its data is not yet. If the app had a database, people or uploaded files on the old platform,{' '}
+        <Link to={`/app?slug=${encodeURIComponent(result.app.slug)}&tab=resources`}>import them</Link>.
+      </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
         <a className="btn btn-accent" href={result.sandbox_url} target="_blank" rel="noreferrer">Open the sandbox</a>
         <Link className="btn" to={`/app?slug=${encodeURIComponent(result.app.slug)}`}>Manage the app</Link>
