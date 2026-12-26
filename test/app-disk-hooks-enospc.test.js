@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'url';
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, rmSync, existsSync, statfsSync } from 'fs';
@@ -55,12 +56,15 @@ const ACTIVE = { enforced: true, reason: null, state: 'active', mounted: true, s
 // docker: `inspect` says running only while the flag file exists, otherwise
 // "no such object" (the host-path write); `cp` reads the archive and answers
 // the daemon's out-of-space error; anything else succeeds.
+const EXTRACT_SHIM = fileURLToPath(new URL('./fixtures/extractShim.cjs', import.meta.url));
 const SHIM_DIR = join(ROOT, 'bin');
 const RUNNING = join(ROOT, 'running');
 mkdirSync(SHIM_DIR, { recursive: true });
 writeFileSync(join(SHIM_DIR, 'docker'), `#!/usr/bin/env node
 const fs = require('fs');
 const a = process.argv.slice(2);
+const unpacked = require(${JSON.stringify(EXTRACT_SHIM)})(a);
+if (unpacked !== null) process.exit(unpacked);
 if (a[0] === 'inspect') {
   if (fs.existsSync(${JSON.stringify(RUNNING)})) { process.stdout.write('true\\n'); process.exit(0); }
   process.stderr.write('Error: No such object: ' + a[a.length - 1] + '\\n'); process.exit(1);

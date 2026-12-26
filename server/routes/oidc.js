@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { onSignInSuccess } from '../services/signinRisk/index.js';
 import { auditLogin, logAudit } from '../middleware/audit.js';
 import { findOrLinkSsoUser } from '../services/ssoLink.js';
+import { verifyIdToken } from '../services/idTokenVerify.js';
+import { clearJwksCache } from '../services/idpJwks.js';
+import { clearAdminHold } from '../services/ssoAdminHold.js';
 import { ssoProviderConfigured, SSO_SETTING_KEY } from '../services/authPolicy.js';
 import { ssoLicensed, ssoLicence, assertSsoLicensed, SSO_SIGNIN_HELP } from '../services/ssoLicence.js';
 import { isPublicProvider, parseAllowedDomains, signupRefusal, publicProviderVouches } from '../services/ssoSignupDomains.js';
@@ -23,10 +26,9 @@ const router = Router();
 const SESSION_DURATION_HOURS = parseInt(process.env.SESSION_DURATION_HOURS) || 24;
 
 // ---------------------------------------------------------------------------
-// Discovery + JWKS caches (5 min / 10 min TTL)
+// Discovery cache (5 min TTL)
 // ---------------------------------------------------------------------------
 const _discoveryCache = new Map();
-const _jwksCache = new Map();
 
 export async function getDiscovery(baseUrl) {
   const now = Date.now();
@@ -42,57 +44,6 @@ export async function getDiscovery(baseUrl) {
   const doc = await r.json();
   _discoveryCache.set(baseUrl, { doc, ts: now });
   return doc;
-}
-
-async function getJwks(jwksUri, trusted) {
-  const now = Date.now();
-  const cached = _jwksCache.get(jwksUri);
-  if (cached && now - cached.ts < 10 * 60 * 1000) return cached.keys;
-  const r = await idpFetch(jwksUri, { trusted });
-  if (!r.ok) throw new Error(`JWKS fetch failed (${r.status})`);
-  const { keys } = await r.json();
-  _jwksCache.set(jwksUri, { keys, ts: now });
-  return keys;
-}
-
-async function verifyIdToken(idToken, jwksUri, clientId, issuer, trusted) {
-  const parts = idToken.split('.');
-  if (parts.length !== 3) throw new Error('Malformed id_token');
-
-  const header  = JSON.parse(Buffer.from(parts[0], 'base64url').toString());
-  const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
-
-  // Validate standard claims
-  if (payload.iss !== issuer) throw new Error(`Token issuer mismatch: expected ${issuer}, got ${payload.iss}`);
-  const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (!aud.includes(clientId)) throw new Error('Token audience does not include client_id');
-  if (payload.exp < Math.floor(Date.now() / 1000)) throw new Error('id_token expired');
-
-  // Find matching JWK (by kid, then by alg, then first key)
-  const keys = await getJwks(jwksUri, trusted);
-  const jwk = keys.find(k => k.kid === header.kid)
-    || keys.find(k => k.alg === header.alg)
-    || keys[0];
-  if (!jwk) throw new Error('No matching JWK found for kid=' + header.kid);
-
-  // Verify RS256 / RS384 / RS512 / PS256 / PS384 / PS512
-  const alg = header.alg || 'RS256';
-  const hashAlg = alg.includes('256') ? 'SHA256' : alg.includes('384') ? 'SHA384' : 'SHA512';
-  const publicKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-  const sigInput = Buffer.from(parts[0] + '.' + parts[1]);
-  const sig = Buffer.from(parts[2], 'base64url');
-
-  const valid = alg.startsWith('PS')
-    ? crypto.verify(
-        { name: 'RSA-PSS', saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST },
-        sigInput,
-        { key: publicKey, padding: crypto.constants.RSA_PKCS1_PSS_PADDING, saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST },
-        sig
-      )
-    : crypto.verify(hashAlg, sigInput, publicKey, sig);
-
-  if (!valid) throw new Error('id_token signature verification failed');
-  return payload;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +296,9 @@ router.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requ
   const db = getDb();
   const save = (k, v) => upsertSetting(db, k, v, req.user.id);
   const hadProvider = ssoProviderConfigured(db);
+  const was = getOidcConfig();
+  // Another provider, chosen by a platform admin: nothing from an IT setup link is left to confirm.
+  if (was.discovery_url !== (discovery_url || '') || was.client_id !== (client_id || '')) clearAdminHold(db, 'oidc');
 
   save('oidc_enabled',        enabled ? '1' : '0');
   save('oidc_discovery_url',  discovery_url || '');
@@ -369,6 +323,7 @@ router.put('/config', requireAuth, requirePlatformAdmin, requireSsoLicence, requ
 
   // Invalidate discovery cache when config changes
   _discoveryCache.clear();
+  clearJwksCache();
 
   res.json({ message: 'OIDC settings saved', sso_only_turned_off: ssoOnlyTurnedOff });
 });
@@ -522,7 +477,7 @@ router.get('/callback', async (req, res) => {
     if (!tokens.id_token) throw new Error('No id_token in token response');
 
     // Verify and decode the ID token
-    const claims = await verifyIdToken(tokens.id_token, discovery.jwks_uri, cfg.client_id, discovery.issuer, cfg.discovery_url);
+    const claims = await verifyIdToken(tokens.id_token, { jwksUri: discovery.jwks_uri, clientId: cfg.client_id, issuer: discovery.issuer, trusted: cfg.discovery_url });
     if (!safeEqual(claims.nonce, stateData.n)) throw new Error('id_token nonce mismatch');
     const { sub, email, name, given_name, family_name } = claims;
     if (!sub) throw new Error('id_token missing sub claim');

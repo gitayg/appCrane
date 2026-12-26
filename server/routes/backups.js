@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { extractIntoLiveData } from '../services/copyAppData.js';
 import { isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import { getDb } from '../db.js';
 import { requireAuth, requireAppUser, requireAppAccess } from '../middleware/auth.js';
@@ -263,7 +264,10 @@ router.post('/:slug/restore/:id', requireAppUser, auditMiddleware('backup-restor
   try {
     run = await runWithAppStopped({ app: req.appRow, envs, keepRunning }, async () => {
       try {
-        await execFileAsync('tar', ['-xzf', backup.file_path, '-C', targetDir], { timeout: 120000 });
+        // A running app can swap a directory for a link while tar writes, so
+        // then the archive is unpacked in a container that sees only this data.
+        if (keepRunning) await extractIntoLiveData({ archive: backup.file_path, to: targetDir });
+        else await execFileAsync('tar', ['-xzf', backup.file_path, '-C', targetDir], { timeout: 120000 });
       } catch (e) {
         // Restored through the mounted shared/data, so a backup larger than
         // the env's hard limit stops here with ENOSPC.

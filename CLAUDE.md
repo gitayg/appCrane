@@ -498,6 +498,19 @@ exactly that content and counts it in `amended`. Never use it to clear a report 
 Any tool that runs on the host over a release directory (nixpacks) gets `assertNoOutsideLinks(releaseDir)`
 first; single files are read through `regularFileInside`.
 
+## Sign-in providers and helper containers (2.202.0)
+- An IdP set through an IT setup link is held for platform admins (`services/ssoAdminHold.js`, settings
+  `oidc_admin_hold` / `saml_admin_hold` = the change id). Every new way to map an SSO identity to an account goes
+  through `findOrLinkSsoUser`, which checks it for bound accounts too; a direct `sso_sub` / `saml_name_id` lookup that signs
+  someone in or issues a token calls `heldForAdmins` itself (`oauthIdJag.js`).
+- `services/idTokenVerify.js` is the only id_token check; its algorithm list is fixed. A token naming a `kid` the
+  IdP does not publish is refused; only a key set with no kids at all falls back to trying each key.
+- A root helper container never runs the app's own image (`HELPER_IMAGE` only for app data) and has all capabilities
+  dropped but `HELPER_CAPS`. Data a running app can write is never walked or unpacked from the host
+  (`extractIntoLiveData`, `copyAppData`, `removeInsideAppData`).
+- `test/bypass-paths-caddy.test.js` sends odd path spellings through a real Caddy; it needs `CADDY_BIN`, `caddy` on
+  PATH or the `caddy:2` image, else it skips.
+
 ## Limits on what one person can make the server hold (services/stagingQuota.js, utils/safeExtract.js)
 Every new `INSERT INTO staged_files` (or other way to park uploaded bytes) calls `assertStagingRoom` first,
 or `reserveStagingRoom` while a body is still arriving. Archives go through `safeExtract` only: it bounds the

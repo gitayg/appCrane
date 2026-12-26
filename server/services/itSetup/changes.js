@@ -6,6 +6,7 @@ import { validateSink, insertSink, deleteSink, getSinkRow, maskSink } from '../s
 import { unregisterJob } from '../siem/delivery.js';
 import { testOidc, testSaml } from './connectionTest.js';
 import { assertSsoLicensed } from '../ssoLicence.js';
+import { HOLD_KEYS, TRUST_KEYS, adminHold, clearAdminHold } from '../ssoAdminHold.js';
 
 // Changes made from an IT setup link. A section edit is staged; it takes effect
 // only when the IT contact confirms it, and an SSO change only after its
@@ -16,11 +17,13 @@ import { assertSsoLicensed } from '../ssoLicence.js';
 // on, or edit the join-without-approval list. If applying an SSO change would
 // switch "Require SSO sign-in" into force (a provider enabled where none was),
 // the setting is stored off instead, as the first-provider rule in oidc.js
-// does, so password and break-glass admin sign-in keep working.
+// does, so password and break-glass admin sign-in keep working. Nor does a
+// provider it sets or changes sign in platform admins until one of them
+// confirms it (services/ssoAdminHold.js).
 
 const KEYS = {
-  oidc: ['oidc_enabled', 'oidc_discovery_url', 'oidc_client_id', 'oidc_provider_name', 'oidc_client_secret_enc', SSO_SETTING_KEY],
-  saml: ['saml_enabled', 'saml_idp_sso_url', 'saml_provider_name', 'saml_idp_cert_enc', SSO_SETTING_KEY],
+  oidc: ['oidc_enabled', 'oidc_discovery_url', 'oidc_client_id', 'oidc_provider_name', 'oidc_client_secret_enc', SSO_SETTING_KEY, HOLD_KEYS.oidc],
+  saml: ['saml_enabled', 'saml_idp_sso_url', 'saml_provider_name', 'saml_idp_cert_enc', SSO_SETTING_KEY, HOLD_KEYS.saml],
   scim: ['scim_enabled', 'scim_token_hash', 'scim_token_created_at'],
 };
 export const NEEDS_TEST = new Set(['oidc', 'saml']);
@@ -129,6 +132,24 @@ function settingsFor(scope, after, db) {
   return { out, token };
 }
 
+// True unless this provider was already on with the same trust settings. The
+// SAML certificate is stored encrypted, so it is compared decrypted.
+function providerChanged(scope, before, out) {
+  if (before[`${scope}_enabled`] !== '1') return true;
+  return TRUST_KEYS[scope].some((k) => {
+    if (out[k] === undefined) return false;
+    return k.endsWith('_enc') ? decryptOr(before[k]) !== decryptOr(out[k]) : (before[k] || '') !== out[k];
+  });
+}
+
+/** A platform admin accepts the provider a link set: it may sign in platform admins too. */
+export function confirmProvider(change, db = getDb()) {
+  if (!HOLD_KEYS[change?.scope] || adminHold(db, change.scope) !== String(change.id)) {
+    throw bad('Nothing here is waiting to be confirmed.', 409, 'NOTHING_TO_CONFIRM');
+  }
+  clearAdminHold(db, change.scope);
+}
+
 /**
  * Apply a staged change. Returns { change, token?, sso_only_turned_off }.
  * token is the new SCIM bearer token, returned once and never stored.
@@ -153,6 +174,9 @@ export function applyChange(change, db = getDb()) {
       const r = settingsFor(change.scope, after, db);
       token = r.token;
       for (const [k, v] of Object.entries(r.out)) writeSetting(db, k, v);
+      if (HOLD_KEYS[change.scope] && after.enabled && providerChanged(change.scope, before, r.out)) {
+        writeSetting(db, HOLD_KEYS[change.scope], change.id);
+      }
       if (!requiredBefore && ssoRequired(db)) {
         writeSetting(db, SSO_SETTING_KEY, 'false');
         ssoOnlyTurnedOff = true;
@@ -188,7 +212,7 @@ export function rollbackChange(change, adminId, { force = false } = {}, db = get
       unregisterJob(record.sink_id);
     } else {
       const now = snapshot(db, Object.keys(record.after));
-      const drifted = Object.keys(record.after).filter((k) => now[k] !== record.after[k]);
+      const drifted = Object.keys(record.after).filter((k) => now[k] !== record.after[k] && !Object.values(HOLD_KEYS).includes(k));
       if (drifted.length && !force) throw Object.assign(bad(`Changed since this was applied: ${drifted.join(', ')}. Pass force to roll back anyway.`, 409, 'CHANGED_SINCE'), { drifted });
       for (const [k, v] of Object.entries(record.before)) writeSetting(db, k, v);
     }
@@ -224,7 +248,8 @@ export function changeView(change, db = getDb()) {
     id: change.id, link_id: change.link_id, scope: change.scope, status: change.status, values,
     needs_test: NEEDS_TEST.has(change.scope), test_ok: !!change.test_ok,
     sso_only_turned_off: !!record?.sso_only_turned_off,
-    changed_keys: record?.before ? Object.keys(record.before).filter((k) => record.before[k] !== record.after[k]) : undefined,
+    admins_held: !!HOLD_KEYS[change.scope] && adminHold(db, change.scope) === String(change.id),
+    changed_keys: record?.before ? Object.keys(record.before).filter((k) => !Object.values(HOLD_KEYS).includes(k) && record.before[k] !== record.after[k]) : undefined,
     created_at: change.created_at, applied_at: change.applied_at, rolled_back_at: change.rolled_back_at,
   };
 }

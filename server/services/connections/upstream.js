@@ -33,12 +33,14 @@ function lookupFor(host) {
   return makeGuardedLookup(seams.resolve ? { resolve: seams.resolve } : {});
 }
 
-function decode(buf, encoding) {
+// maxOutputLength stops the inflation itself: checked afterwards, a small
+// answer could already have unpacked to gigabytes.
+function decode(buf, encoding, maxOutputLength) {
   const e = String(encoding || 'identity').toLowerCase().trim();
   if (e === 'identity' || e === '') return buf;
-  if (e === 'gzip' || e === 'x-gzip') return zlib.gunzipSync(buf);
-  if (e === 'deflate') return zlib.inflateSync(buf);
-  if (e === 'br') return zlib.brotliDecompressSync(buf);
+  if (e === 'gzip' || e === 'x-gzip') return zlib.gunzipSync(buf, { maxOutputLength });
+  if (e === 'deflate') return zlib.inflateSync(buf, { maxOutputLength });
+  if (e === 'br') return zlib.brotliDecompressSync(buf, { maxOutputLength });
   throw new UpstreamError('UPSTREAM_ENCODING', `the upstream answered with content-encoding ${e}`);
 }
 
@@ -77,8 +79,10 @@ export function upstreamRequest(url, { method, headers, body, timeoutMs, maxResp
       res.on('end', () => {
         if (settled) return;
         let out;
-        try { out = decode(Buffer.concat(chunks), res.headers['content-encoding']); } catch (e) { return fail(e instanceof UpstreamError ? e : new UpstreamError('UPSTREAM_ENCODING', 'the upstream body could not be decoded')); }
-        if (out.length > maxResponseBytes) return fail(new UpstreamError('UPSTREAM_TOO_LARGE', 'the upstream response is over the connection\'s size limit'));
+        try { out = decode(Buffer.concat(chunks), res.headers['content-encoding'], maxResponseBytes); } catch (e) {
+          if (e.code === 'ERR_BUFFER_TOO_LARGE') return fail(new UpstreamError('UPSTREAM_TOO_LARGE', 'the upstream response is over the connection\'s size limit'));
+          return fail(e instanceof UpstreamError ? e : new UpstreamError('UPSTREAM_ENCODING', 'the upstream body could not be decoded'));
+        }
         settled = true;
         clearTimeout(deadline);
         resolve({ status: res.statusCode || 502, headers: res.headers, body: out });

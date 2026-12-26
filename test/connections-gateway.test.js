@@ -4,6 +4,7 @@ import { selfSignedCert } from './fixtures/selfSignedCert.js';
 import { join } from 'path';
 import https from 'https';
 import http from 'http';
+import { gzipSync, deflateSync, brotliCompressSync, constants as zlib } from 'zlib';
 import { createVerify, generateKeyPairSync } from 'crypto';
 import express from 'express';
 
@@ -47,6 +48,12 @@ const upstream = https.createServer({ cert: CERT, key: KEY }, (req, res) => {
       const ok = createVerify('RSA-SHA256').update(`${h}.${c}`).verify(google.publicKey, Buffer.from(s || '', 'base64url'));
       res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
       return res.end(JSON.stringify(ok ? { access_token: GOOGLE_TOKEN, expires_in: 3600 } : { error: 'invalid_grant' }));
+    }
+    if (req.url.startsWith('/api/repos/acme/zipped')) {
+      const [, name, mb] = /zipped-(gzip|deflate|br)-(\d+)/.exec(req.url);
+      const pack = { gzip: gzipSync, deflate: deflateSync, br: (b) => brotliCompressSync(b, { params: { [zlib.BROTLI_PARAM_QUALITY]: 1 } }) }[name];
+      res.writeHead(200, { 'content-type': 'text/plain', 'content-encoding': name });
+      return res.end(pack(Buffer.alloc(Number(mb) * 1024 * 1024, 97)));
     }
     if (req.url.startsWith('/api/redirect-away')) { res.writeHead(302, { location: 'https://elsewhere.t.test/steal' }); return res.end(); }
     if (req.url.startsWith('/api/redirect-home')) { res.writeHead(302, { location: '/api/repos/acme/moved?x=1' }); return res.end(); }
@@ -188,6 +195,17 @@ test('with a grant: only its methods and path prefixes; the credential is inject
     assert.equal(r.status, 400, path);
   }
   assert.equal(hits.length, n + 1, 'nothing outside the grant reached the upstream');
+});
+
+test('a compressed answer that unpacks past the size limit is refused while it unpacks', async () => {
+  for (const e of ['gzip', 'deflate', 'br']) {
+    const small = await gw(tokenA, 'GET', `/acme-api/repos/acme/zipped-${e}-1`);
+    assert.equal(small.status, 200, small.text.slice(0, 200));
+    assert.equal(small.text.length, 1024 * 1024);
+    const big = await gw(tokenA, 'GET', `/acme-api/repos/acme/zipped-${e}-64`);
+    assert.equal(big.status, 502, big.text.slice(0, 200));
+    assert.match(big.text, /TOO_LARGE/);
+  }
 });
 
 test("another app's token, a bad token and a proxied request are refused", async () => {

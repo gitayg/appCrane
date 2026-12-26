@@ -245,4 +245,5 @@ test('keep_running (skip stopping) is platform-admin only, and then nothing is s
   const log = docker();
   assert.ok(at(log, isRestore) >= 0);
   assert.equal(at(log, (a) => a[0] === 'stop' || a[0] === 'restart'), -1, 'no stop, no start');
+  assert.ok(at(log, (a) => a[0] === 'run' && a.at(-1).startsWith('tar -xzf')) >= 0, 'the files were unpacked on the host under a running app');
 });

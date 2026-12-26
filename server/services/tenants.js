@@ -83,7 +83,7 @@ export async function purgeTenant(slug, email, userId, app = null) {
       // host path is still walked with lstat and refused on any link (M3).
       const image = await containerImage(`appcrane-${slug}-${env}`);
       if (image) {
-        await removeInsideAppData({ image, dataRoot: base, relPath: rel.split(sep).join('/') });
+        await removeInsideAppData({ dataRoot: base, relPath: rel.split(sep).join('/') });
       } else {
         let safe;
         try {

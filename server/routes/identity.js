@@ -2,13 +2,14 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { auditLogin, logAudit } from '../middleware/audit.js';
 import { identitySecretFor, signIdentity, signIdentityV2, signIdentityV3 } from '../services/identitySignature.js';
-import { sessionAuth, WINDOW_BOUNDS } from '../services/stepUp.js';
+import { sessionAuth, assertStepUpFor, WINDOW_BOUNDS } from '../services/stepUp.js';
+import { sendSecurityChangeMail } from '../services/signinRisk/mail.js';
 import { existsSync } from 'fs';
 import { join, resolve } from 'path';
 import { getDb } from '../db.js';
 import { verifyPassword, generateSessionToken, hashApiKey, hashPassword } from '../services/encryption.js';
 import { AppError } from '../utils/errors.js';
-import { setSessionCookie, clearSessionCookie, readSessionCookie, readCookie } from '../utils/sessionCookie.js';
+import { setSessionCookie, clearSessionCookie, readSessionCookie, readCookie, cookieWriteAllowed } from '../utils/sessionCookie.js';
 import { APP_SESSION_COOKIE, HANDOFF_STATE_COOKIE, HANDOFF_STATE_MAX_AGE_SECONDS } from '../services/appOrigin.js';
 import { refuseUnlessSsoOptional } from '../services/authPolicy.js';
 import { roleKeysForUser } from '../services/appDefinedRoles.js';
@@ -792,28 +793,24 @@ function endPlatformSession(db, tokenHash) {
   db.prepare("DELETE FROM identity_sessions WHERE parent_token_hash = ? AND scope = 'app'").run(tokenHash);
 }
 
+// Sign-out ends every session this request holds: the token it sent and the one
+// in its cookie. A copy of the cookie would otherwise go on working until it
+// expired. Another site cannot send the cookie (SameSite, cookieWriteAllowed).
+function signOut(req, res, token) {
+  const tokens = new Set([token, cookieWriteAllowed(req) ? readSessionCookie(req) : null].filter(Boolean));
+  for (const t of tokens) endPlatformSession(getDb(), hashApiKey(t));
+  clearSessionCookie(res);
+  return tokens.size > 0;
+}
+
 /**
  * POST /api/identity/logout
- * Invalidate session token
- * Headers: Authorization: Bearer TOKEN
+ * End the session of the Bearer token and of the session cookie, whichever are sent.
  */
 router.post('/logout', (req, res) => {
-  const authHeader = req.headers.authorization || '';
-  const token = authHeader.replace('Bearer ', '').trim();
-
-  // v2.6.18: clear the server-set cc_token cookie regardless of whether
-  // a Bearer token was provided (e.g. user already cleared localStorage
-  // but the cookie was lingering).
-  clearSessionCookie(res);
-
-  if (!token) {
-    return res.json({ message: 'No token provided' });
-  }
-
-  const db = getDb();
-  endPlatformSession(db, hashApiKey(token));
-
-  res.json({ message: 'Logged out' });
+  const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const ended = signOut(req, res, bearer);
+  res.json({ message: ended ? 'Logged out' : 'No token provided' });
 });
 
 /**
@@ -854,10 +851,7 @@ router.post('/refresh-cookie', (req, res) => {
  */
 router.post('/logout-beacon', (req, res) => {
   const token = (req.body && typeof req.body.token === 'string' && req.body.token.trim()) || '';
-  if (!token) return res.status(204).end();
-  try {
-    endPlatformSession(getDb(), hashApiKey(token));
-  } catch (_) {}
+  try { signOut(req, res, token); } catch (_) {}
   res.status(204).end();
 });
 
@@ -962,7 +956,8 @@ function recordSetPasswordFailure(userId, now = Date.now()) {
  *
  * Body: { password, current_password }. current_password is required once the
  * user has a password, so a stolen session or API key cannot change it and
- * lock the owner out; a user with no password yet sets one without it.
+ * lock the owner out; a user with no password yet sets one without it, from a
+ * session signed in or confirmed within the step-up window.
  */
 router.post('/set-password', (req, res) => {
   const db = getDb();
@@ -971,6 +966,7 @@ router.post('/set-password', (req, res) => {
   // dhk_admin_* / dhk_user_* paste-key user migrate themselves).
   let user = null;
   let callerAuthMs = NaN;
+  let sessionHash = null;
   const bearer = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   if (bearer) {
     const tokenHash = hashApiKey(bearer);
@@ -979,7 +975,10 @@ router.post('/set-password', (req, res) => {
       JOIN users u ON s.user_id = u.id
       WHERE s.token_hash = ? AND s.scope = 'platform' AND s.expires_at > datetime('now') AND u.active = 1
     `).get(tokenHash);
-    if (user) callerAuthMs = sessionAuth(db, tokenHash)?.authTimeMs ?? NaN;
+    if (user) {
+      sessionHash = tokenHash;
+      callerAuthMs = sessionAuth(db, tokenHash)?.authTimeMs ?? NaN;
+    }
   }
   if (!user) {
     const apiKey = req.headers['x-api-key'];
@@ -991,6 +990,10 @@ router.post('/set-password', (req, res) => {
     }
   }
   if (!user) throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+  // A first password is a new way into the account and nothing below proves who
+  // is setting it, so a session has to be fresh. An API key already is the
+  // account's full credential.
+  if (!user.password_hash && sessionHash) assertStepUpFor({ kind: 'session', credentialHash: sessionHash, userId: user.id }, 'set_own_password');
   // A password is a sign-in path of its own, and this route also returns a
   // session: with SSO required, neither an API key nor a session may get one.
   refuseUnlessSsoOptional(db, req, { method: 'set-password', userId: user.id });
@@ -1057,6 +1060,7 @@ router.post('/set-password', (req, res) => {
   setSessionCookie(res, token, req);
 
   audit(hadPassword ? 'password-change' : 'password-set', {});
+  if (!hadPassword) sendSecurityChangeMail(db, user, 'password_set', { ip });
   log.info(`User ${user.id} (${user.email || user.username}) set their own password`);
   res.json({
     ok: true,

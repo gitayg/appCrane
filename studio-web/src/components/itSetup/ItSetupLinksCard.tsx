@@ -21,6 +21,7 @@ interface Change {
   rolled_back_at: string | null
   changed_keys?: string[]
   sso_only_turned_off: boolean
+  admins_held?: boolean
 }
 
 const SCOPE_LABEL: Record<string, string> = { oidc: 'OIDC', saml: 'SAML', scim: 'SCIM token and logs', domains: 'Domains', siem: 'SIEM destination' }
@@ -54,6 +55,12 @@ export function ItSetupLinksCard() {
   const review = (l: Link) => {
     adminApi.get<{ changes: Change[] }>(`/api/it-setup-links/${l.id}`).then(r => setOpen({ id: l.id, changes: r.changes })).catch(e => setMsg(errText(e)))
   }
+  const confirmIdp = (id: number, changeId: number) => {
+    if (!window.confirm('Let this provider sign in platform admins? Whoever runs it can then sign in as any of them.')) return
+    adminApi.post(`/api/it-setup-links/${id}/confirm-idp`, { change_id: changeId })
+      .then(() => { setMsg('Platform admins can now sign in with this provider.'); review({ id } as Link) })
+      .catch(e => setMsg(errText(e)))
+  }
   const rollback = (id: number, force = false) => {
     adminApi.post(`/api/it-setup-links/${id}/rollback`, { force })
       .then(() => { setMsg('Rolled back the last applied change.'); load(); review({ id } as Link) })
@@ -70,7 +77,8 @@ export function ItSetupLinksCard() {
       <p style={{ color: 'var(--dim)', fontSize: '.82rem', margin: '4px 0 10px' }}>
         A link for a customer's IT contact who has no AppCrane account. It opens a setup page with only the sections you choose,
         expires, and can be revoked. Changes take effect when they confirm them; you are e-mailed when they finish.
-        The page cannot turn off password sign-in or turn on "Require SSO sign-in".
+        The page cannot turn off password sign-in or turn on "Require SSO sign-in", and a sign-in provider it sets does not
+        sign in platform admins until one of them allows it here.
       </p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <input value={label} onChange={e => setLabel(e.target.value)} placeholder="Who it is for" />
@@ -106,6 +114,10 @@ export function ItSetupLinksCard() {
                   {c.applied_at ? ` ${c.applied_at}` : ''}
                   {c.changed_keys?.length ? ` (${c.changed_keys.join(', ')})` : ''}
                   {c.sso_only_turned_off ? ' · left "Require SSO sign-in" off' : ''}
+                  {c.admins_held && (
+                    <> · platform admins cannot sign in with it yet{' '}
+                      <button className="btn" onClick={() => confirmIdp(l.id, c.id)}>Allow platform admins</button></>
+                  )}
                 </div>
               ))}
               {open.changes.some(c => c.status === 'applied') && (

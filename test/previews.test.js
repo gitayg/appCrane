@@ -372,3 +372,21 @@ test('an uploaded or image app has no branches to preview', async () => {
   assert.equal(r.body.error.code, 'PREVIEWS_UNSUPPORTED');
   assert.equal(pv.listPreviews(up).supported, false);
 });
+
+test('apps take turns: many queued branches of one app do not hold up another', async () => {
+  const busy = makeApp('busy');
+  const calm = makeApp('calm');
+  on(busy, { max_active: 5 }); on(calm);
+  let open;
+  gate = new Promise((r) => { open = r; });
+  const start = seen.length;
+  try {
+    for (const [app, k] of [[busy, 1], [busy, 2], [busy, 3], [calm, 4]]) {
+      await pv.syncPullRequests(app, [pr(app, k, `turn-${k}`, commit(`turn-${k}`, `turn ${k}`))]);
+    }
+  } finally { open(); gate = null; }
+  await settle();
+  const order = seen.slice(start).map((s) => s.slug.split('-')[0]);
+  assert.equal(order.length, 4);
+  assert.ok(order.indexOf('calm') <= 1, `calm waited for ${order.join(', ')}`);
+});

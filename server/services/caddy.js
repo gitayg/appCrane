@@ -1196,11 +1196,12 @@ export function generateCaddyfile() {
   // request, and the absence is deliberate rather than a broken proxy.
   const emittedDomains = new Set([(craneDomain || '').toLowerCase()]);
   // An app host already has its site block; a custom domain naming one is a
-  // duplicate site address, which Caddy refuses.
+  // duplicate site address, which Caddy refuses. An app that is not running yet
+  // keeps its host too, or another app's domain could answer as it.
   if (isoDomain) {
     for (const app of apps) {
       for (const env of ['sandbox', 'production']) {
-        if (liveSet.has(`${app.id}:${env}`)) emittedDomains.add(appHost(db, app.slug, env));
+        emittedDomains.add(appHost(db, app.slug, env));
       }
     }
   }

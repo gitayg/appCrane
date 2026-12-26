@@ -10,7 +10,7 @@ import {
 } from './tcpIngress.js';
 import { assertRunnableCommand, assertNoSymlinkBelow } from './containerRuntimeSpec.js';
 import {
-  volumeHelperArgs, parseVolumeHelperOutput, sharedVolumesRoot, subpathOf,
+  volumeHelperArgs, parseVolumeHelperOutput, sharedVolumesRoot, subpathOf, HELPER_CAPS,
   volumesVolumeName, volumeSubpathMountArg, apiSupportsVolumeSubpath,
   HELPER_IMAGE, createTarGuard,
 } from './volumeHelper.js';
@@ -660,6 +660,10 @@ async function runRootHelper({ image, hostDir, mountAt = '/target', entrypoint, 
     '--network', 'none',
     '--label', ROOT_HELPER_LABEL,
     '--security-opt', 'no-new-privileges',
+    '--cap-drop', 'ALL',
+    ...HELPER_CAPS.flatMap((c) => ['--cap-add', c]),
+    '--read-only',
+    '--pids-limit', '64',
     '--entrypoint', entrypoint,
     '-v', `${hostDir}:${mountAt}`,
     image,
@@ -723,13 +727,17 @@ export async function removeTreeAsRoot({ hostPath, image }) {
  * path is resolved in the helper's own mount namespace: a link can only lead
  * to the helper's (throwaway) filesystem, never another app's files.
  * `relPath` is validated, and passed after "--" so it is never an option.
+ *
+ * The helper is the pinned utility image, not the app's own: that image is the
+ * app author's code, and its `rm` could keep the data and report success.
  */
-export async function removeInsideAppData({ image, dataRoot, relPath }) {
+export async function removeInsideAppData({ dataRoot, relPath }) {
   const segs = String(relPath).split('/');
   if (!relPath || segs.some(s => !s || s === '.' || s === '..' || s.startsWith('-'))) {
     throw new Error(`refusing to remove ${JSON.stringify(relPath)}: not a clean relative path`);
   }
-  await runRootHelper({ image, hostDir: dataRoot, entrypoint: 'rm', args: ['-rf', '--', `/target/${relPath}`] });
+  await ensureHelperImage();
+  await runRootHelper({ image: HELPER_IMAGE, hostDir: dataRoot, entrypoint: 'rm', args: ['-rf', '--', `/target/${relPath}`] });
 }
 
 // --------------------------------------------------------------------------

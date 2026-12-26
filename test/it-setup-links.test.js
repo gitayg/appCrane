@@ -228,6 +228,45 @@ test('OIDC: staged, needs a passing test, cannot switch SSO-only on, password si
   db.prepare("DELETE FROM settings WHERE key = 'auth_sso_only'").run();
 });
 
+test('a provider set through a link signs in people, but no platform admin until one of them confirms it', async () => {
+  const { findOrLinkSsoUser } = await import('../server/services/ssoLink.js');
+  const byMail = (email, subject) => findOrLinkSsoUser(db, { column: 'sso_sub', subject, email, emailVerified: true });
+  const boss = db.prepare("INSERT INTO users (name,email,role,active,kind,sso_sub) VALUES ('boss','boss@t.test','platform_admin',1,'human','boss-sub')").run().lastInsertRowid;
+  const chief = db.prepare("INSERT INTO users (name,email,role,active,kind) VALUES ('chief','chief@t.test','platform_admin',1,'human')").run().lastInsertRowid;
+  const dana = db.prepare("INSERT INTO users (name,email,role,active,kind) VALUES ('dana','dana@t.test','user',1,'human')").run().lastInsertRowid;
+  assert.equal(byMail('boss@t.test', 'boss-sub').id, boss, 'baseline');
+
+  conn._setConnectionTestDeps(goodIdp);
+  const { id, token } = await newLink(['oidc']);
+  const s = await open(token);
+  const apply = async (body) => {
+    const { change } = await (await s.c('POST', '/oidc', { enabled: true, discovery_url: 'https://idp.example.test', client_id: 'crane', client_secret: 'x', ...body })).json();
+    await s.c('POST', `/changes/${change.id}/test`);
+    return (await (await s.c('POST', `/changes/${change.id}/confirm`)).json()).change;
+  };
+  const change = await apply({});
+  assert.equal(change.admins_held, true);
+  for (const [email, sub] of [['boss@t.test', 'boss-sub'], ['chief@t.test', 'chief-sub']]) {
+    assert.throws(() => byMail(email, sub), (e) => e.popupCode === 'admin_hold');
+  }
+  assert.equal(db.prepare('SELECT sso_sub FROM users WHERE id = ?').get(chief).sso_sub, null, 'nothing was linked');
+  assert.equal(byMail('dana@t.test', 'dana-sub').id, dana, 'everyone else signs in');
+  for (let i = 0; i < 50 && !db.prepare("SELECT 1 FROM email_queue WHERE subject LIKE '%Confirm the sign-in provider%'").get(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(db.prepare("SELECT 1 FROM email_queue WHERE subject LIKE '%Confirm the sign-in provider%'").get(), 'the admins were not told');
+
+  assert.equal((await s.c('POST', `/it-setup-links/${id}/confirm-idp`, { change_id: change.id })).ok, false, 'the link cannot confirm itself');
+  assert.equal((await admin('POST', `/api/it-setup-links/${id}/confirm-idp`, { change_id: change.id })).status, 200);
+  assert.equal(byMail('boss@t.test', 'boss-sub').id, boss);
+  assert.equal((await admin('POST', `/api/it-setup-links/${id}/confirm-idp`, { change_id: change.id })).status, 409);
+
+  assert.equal((await apply({ provider_name: 'New name' })).admins_held, false, 'the same provider under a new name needs no confirmation');
+  assert.equal((await apply({ discovery_url: 'https://other.example.test' })).admins_held, true, 'another provider does');
+  assert.equal((await admin('POST', `/api/it-setup-links/${id}/rollback`)).status, 200);
+  assert.equal(byMail('boss@t.test', 'boss-sub').id, boss, 'rolled back to the confirmed provider');
+  db.prepare("DELETE FROM settings WHERE key LIKE 'oidc_%' OR key = 'auth_sso_only'").run();
+  db.prepare('DELETE FROM users WHERE id IN (?, ?, ?)').run(boss, chief, dana);
+});
+
 test('rollback refuses when the settings changed since, unless forced', async () => {
   const { id, token } = await newLink(['saml']);
   const s = await open(token);

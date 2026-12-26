@@ -286,6 +286,30 @@ sso
     }
   });
 
+sso
+  .command('confirm-idp')
+  .description('Let the sign-in provider an IT setup link set sign in platform admins too')
+  .action(async () => {
+    try {
+      const { dirname, join } = await import('path');
+      const { fileURLToPath } = await import('url');
+      const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'server');
+      const { openDb, getDb, pendingMigrationNames } = await import(join(root, 'db.js'));
+      const { HOLD_KEYS, clearAdminHold } = await import(join(root, 'services', 'ssoAdminHold.js'));
+      openDb();
+      refuseIfBehind(pendingMigrationNames());
+      const kinds = Object.keys(HOLD_KEYS).filter((k) => clearAdminHold(getDb(), k));
+      if (!kinds.length) return out.ok('No sign-in provider is waiting to be confirmed.');
+      const { logAudit } = await import(join(root, 'middleware', 'audit.js'));
+      try { logAudit(null, null, 'it-setup.confirm-idp', { scopes: kinds, via: 'crane sso confirm-idp' }, 'system'); } catch (_) {}
+      out.ok(`Platform admins can now sign in with ${kinds.map((k) => k.toUpperCase()).join(' and ')}.`);
+    } catch (e) {
+      out.err(`Failed: ${e.message}`);
+      out.dim('Make sure you run this from the appCrane directory.');
+      process.exit(1);
+    }
+  });
+
 // ── Update (git pull + systemctl restart) ──────────────────────────────
 program
   .command('update')
