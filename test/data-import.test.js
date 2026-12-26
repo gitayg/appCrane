@@ -55,7 +55,7 @@ const db = getDb();
 const root = process.getuid?.() === 0;
 const asPg = (cmd, args, o = {}) => {
   const ids = root ? { uid: Number(execFileSync('id', ['-u', 'postgres'])), gid: Number(execFileSync('id', ['-g', 'postgres'])) } : {};
-  const r = spawnSync(`${PG}/${cmd}`, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: '/tmp', ...ids, ...o });
+  const r = spawnSync('/usr/bin/env', [`${PG}/${cmd}`, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: '/tmp', ...ids, ...o });
   if (r.status !== 0) throw new Error(`${cmd}: ${r.stderr}`);
   return r.stdout;
 };
