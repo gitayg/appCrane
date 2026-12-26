@@ -339,7 +339,8 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
       setStage(s => (s ? { ...s, env, url: env === 'sandbox' ? s.sandUrl : s.prodUrl } : s))
       // The coder lives on the Sandbox tab. Leaving it closes the panel; a turn
       // in progress keeps running on the server and is there when you return.
-      if (env !== 'sandbox') { setCoderOpen(false); setCommentsOpen(false); setCommentCtx(null) }
+      if (env !== 'sandbox') setCoderOpen(false)
+      if (env !== 'sandbox') { setCommentsOpen(false); setCommentCtx(null) }
     }
     const onFold = (e: Event) => {
       const next = (e as CustomEvent<{ folded: boolean }>).detail.folded
