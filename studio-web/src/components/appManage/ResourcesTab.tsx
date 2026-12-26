@@ -7,6 +7,7 @@ import { BackupsCard } from '../BackupsCard'
 import { ManagedDatabaseCard } from '../ManagedDatabaseCard'
 import { LlmGatewayAppCard } from '../llm/LlmGatewayAppCard'
 import { DiskCard } from './DiskCard'
+import { ImportDataCard } from './ImportDataCard'
 import { EnvTable, type EnvRow } from './EnvTable'
 import { MetricsHistory } from './MetricsChart'
 import { healthOf } from './OverviewTab'
@@ -96,6 +97,7 @@ export function ResourcesTab({ ctx }: { ctx: ManageCtx }) {
         <MetricsHistory slug={slug} reload={ctx.reload} />
         <DiskCard slug={slug} isPlatformAdmin={isPlatformAdmin} reload={ctx.reload} onMsg={ctx.onMsg} />
         <ManagedDatabaseCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
+        <ImportDataCard ctx={ctx} />
         <LlmGatewayAppCard slug={slug} isPlatformAdmin={isPlatformAdmin} onMsg={ctx.onMsg} />
       </div>
     </>

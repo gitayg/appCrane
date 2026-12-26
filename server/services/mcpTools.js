@@ -54,6 +54,7 @@ import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpK
 import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
 import { adoptAppTool } from './adopt/mcpTool.js';
+import { importDataTool } from './dataImport/mcpTool.js';
 import { listPreviewsTool, createPreviewTool, deletePreviewTool } from './previews/mcpTools.js';
 import { listCommentsTool, replyCommentTool } from './appComments/mcpTools.js';
 import { notPreview } from './previews/store.js';
@@ -3928,6 +3929,7 @@ const TOOLS = [
   },
 
   adoptAppTool,
+  importDataTool({ getAppForUser, requireAppUserTier }),
   requestCapabilityTool,
   listCapabilityRequestsTool,
   deleteAppTool,

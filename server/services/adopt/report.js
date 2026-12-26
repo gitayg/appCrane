@@ -104,7 +104,7 @@ export function buildReport(files, { name = 'app', skipped = [] } = {}) {
     }
     if (sb.database || sb.migrations) {
       changes.push(item('decision', 'supabase-db', 'Uses Supabase Postgres',
-        `Tables seen: ${sb.tables.slice(0, 12).join(', ') || 'none named in code'}${sb.migrations ? '; schema in supabase/migrations' : ''}. Keep it as an external database (nothing to change, set the keys below) or move it to an AppCrane managed Postgres later and switch the data calls to a server route.`));
+        `Tables seen: ${sb.tables.slice(0, 12).join(', ') || 'none named in code'}${sb.migrations ? '; schema in supabase/migrations' : ''}. Keep it as an external database (nothing to change, set the keys below) or move it: import its export on the app's Resources tab after adoption and switch the data calls to a server route.`));
     }
     if (sb.storage) works.push(item('ok', 'supabase-storage', 'Supabase Storage', 'Keeps working from AppCrane with the same keys.'));
     if (sb.realtime) works.push(item('ok', 'supabase-realtime', 'Supabase Realtime', 'Keeps working from AppCrane with the same keys.'));
@@ -121,8 +121,12 @@ export function buildReport(files, { name = 'app', skipped = [] } = {}) {
       changes.push(item('change', `${key}-auth`, `Signs users in with ${label}`, SSO_NOTE, { request: true }));
     }
   }
+  if (backends.neon_http) {
+    changes.push(item('change', 'neon-driver', 'Uses the Neon serverless driver',
+      '@neondatabase/serverless only talks to a database hosted at Neon. If you import the data into AppCrane, replace it with the pg package.', { request: true }));
+  }
   if (backends.databases.length) {
-    works.push(item('ok', 'databases', `Database clients: ${backends.databases.join(', ')}`, 'Point them at an existing database with the env vars below, or provision an AppCrane managed database after adoption.'));
+    works.push(item('ok', 'databases', `Database clients: ${backends.databases.join(', ')}`, 'Point them at an existing database with the env vars below, or import the data into an AppCrane managed database on the app\'s Resources tab after adoption.'));
   }
 
   if (project.runtime === 'node' && !['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'].some((f) => has(files, f))) {

@@ -55,6 +55,8 @@ import envFilesRoutes from './routes/envFiles.js';
 import healthRoutes from './routes/health.js';
 import webhooksRoutes from './routes/webhooks.js';
 import backupsRoutes from './routes/backups.js';
+import dataImportRoutes from './routes/dataImport.js';
+import { sweepDataImports, failInterruptedImports } from './services/dataImport/index.js';
 import managedDbRoutes, { serversRouter as managedDbServersRouter } from './routes/managedDb.js';
 import logsRoutes from './routes/logs.js';
 import monitoringRoutes from './routes/monitoring.js';
@@ -200,7 +202,7 @@ const apiRateLimit = createApiRateLimit();
 // MCP-E (v2.2.18): reap expired staged_files rows + their scratch dirs every
 // 5 minutes. Idempotent; safe across server restarts (the row's expires_at
 // is the source of truth, not in-memory state).
-setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} try { sweepUploadTokens(); } catch (_) {} }, 5 * 60_000);
+setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} try { sweepUploadTokens(); } catch (_) {} try { sweepDataImports(); } catch (_) {} }, 5 * 60_000);
 
 /**
  * v2.36.0: `script-src` no longer allows 'unsafe-inline'.
@@ -1300,6 +1302,7 @@ app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); 
 app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits
 app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
+app.use('/api/apps', dataImportRoutes);  // /api/apps/:slug/data-imports
 app.use('/api/apps', managedDbRoutes);   // /api/apps/:slug/database — shared Postgres/MariaDB, one DB + one user per app
 app.use('/api/apps', notificationsRoutes); // /api/apps/:slug/notifications
 // /api/apps/:slug/app-roles — the roles an app defines for ITSELF. Distinct
@@ -1801,6 +1804,8 @@ app.listen(PORT, HOST, async () => {
   if (orphaned.changes > 0) {
     log.warn(`Marked ${orphaned.changes} orphaned deployment(s) as failed (interrupted by restart)`);
   }
+
+  try { failInterruptedImports(); } catch (e) { log.warn('Data import cleanup skipped: ' + e.message); }
 
   // Wipe any leftover per-app shared containers + workspaces from a prior
   // process. Must run BEFORE coder session orphan recovery so the latter

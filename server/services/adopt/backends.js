@@ -69,6 +69,7 @@ export function detectBackends(files) {
     },
     firebase, clerk, auth0, next_auth: nextAuth,
     databases: [...databases],
+    neon_http: Boolean(deps['@neondatabase/serverless']),
     ai_providers: [...ai],
   };
 }
