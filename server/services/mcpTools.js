@@ -1735,6 +1735,7 @@ const TOOLS = [
         );
       }
 
+      (await import('./stagingQuota.js')).assertStagingRoom(user.id, buf.length);
       const { mkdirSync, mkdtempSync, writeFileSync } = await import('fs');
       const { join } = await import('path');
       const stagedRoot = join(process.env.DATA_DIR || './data', 'staged');
@@ -1864,6 +1865,8 @@ const TOOLS = [
         if (existing.of_total !== of) throw new Error(`session '${session}' was started with of=${existing.of_total}, not ${of}`);
       }
 
+      (await import('./stagingQuota.js')).assertStagingRoom(user.id, bytes.length, db);
+
       // Stored as base64 whatever the part arrived as; assemble decodes every row as base64.
       db.prepare(
         `INSERT INTO stage_chunks (session, user_id, part, of_total, content, sha256)
@@ -1921,6 +1924,7 @@ const TOOLS = [
         );
       }
 
+      (await import('./stagingQuota.js')).assertStagingRoom(user.id, buf.length, db);
       // Same store the curl upload writes to, so appcrane_deploy_artifact and
       // appcrane_push_staged_file consume this with no special case.
       const dataDir = process.env.DATA_DIR || './data';
@@ -2515,12 +2519,13 @@ const TOOLS = [
       const tokenEncrypted = args.github_token ? encrypt(args.github_token) : null;
       const branch = args.branch || 'main';
       const domainCheck = refuseDomainAtCreate(db, user, args.domain);
+      const appDomain = (await import('./domainAliases.js')).claimDomain(db, args.domain);
 
       assertMayCreateApp(db, user); // no await between this and the insert
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, image_ref, container_port, health_path, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(name, slug, slot, args.domain || null, args.description || null, null, sourceType,
+      `).run(name, slug, slot, appDomain, args.description || null, null, sourceType,
         github_url || null, branch, tokenEncrypted, resourceLimits, user.id,
         image.image_ref ?? null, image.container_port ?? null, image.health_path ?? null,
         DEFAULT_IMAGE_RETENTION);
@@ -2649,12 +2654,8 @@ const TOOLS = [
       if (args.category    !== undefined) updates.category    = args.category    ? String(args.category)    : null;
       if (args.domain      !== undefined) {
         // v2.10.0: custom passthrough domain (served at root, no SSO/topbar).
-        const { validateCustomDomain } = await import('../utils/customDomain.js');
-        updates.domain = validateCustomDomain(args.domain, process.env.CRANE_DOMAIN);
-        if (updates.domain) {
-          const clash = db.prepare('SELECT slug FROM apps WHERE lower(domain) = ? AND id != ?').get(updates.domain, app.id);
-          if (clash) throw new Error(`Domain "${updates.domain}" is already used by app "${clash.slug}"`);
-        }
+        const { claimDomain } = await import('./domainAliases.js');
+        updates.domain = claimDomain(db, args.domain, app);
       }
       const domainCheck = updates.domain !== undefined
         ? checkCapability(db, { app, user, capability: 'custom_domain_unprotected', needed: neededUnprotectedDomain(app, { domain: updates.domain, auth: app.custom_domain_auth }) })
@@ -3012,12 +3013,8 @@ const TOOLS = [
       }
 
       if (args.domain !== undefined) {
-        const { validateCustomDomain } = await import('../utils/customDomain.js');
-        updates.domain = validateCustomDomain(args.domain, process.env.CRANE_DOMAIN);
-        if (updates.domain) {
-          const clash = db.prepare('SELECT slug FROM apps WHERE lower(domain) = ? AND id != ?').get(updates.domain, app.id);
-          if (clash) throw new Error(`Domain "${updates.domain}" is already used by app "${clash.slug}"`);
-        }
+        const { claimDomain } = await import('./domainAliases.js');
+        updates.domain = claimDomain(db, args.domain, app);
       }
 
       if (args.custom_domain_auth !== undefined) {
@@ -4071,6 +4068,7 @@ const TOOLS = [
       const backend = NEW_MANAGED_APP_REPO_BACKEND;
       if (backend === REPO_BACKEND_GITHUB) await requireServiceAccount();
       const domainCheck = refuseDomainAtCreate(db, user, args.domain);
+      const appDomain = (await import('./domainAliases.js')).claimDomain(db, args.domain);
       let repo;
       try {
         repo = await createManagedRepo(backend, slug, { description: args.description || '' });
@@ -4095,7 +4093,7 @@ const TOOLS = [
       const result = db.prepare(`
         INSERT INTO apps (name, slug, slot, domain, description, category, source_type, github_url, branch, github_token_encrypted, resource_limits, created_by, repo_backend, image_retention)
         VALUES (?, ?, ?, ?, ?, ?, 'managed', ?, ?, NULL, ?, ?, ?, ?)
-      `).run(name, slug, slot, args.domain || null, args.description || null, null, repo.html_url, branch, resourceLimits, user.id,
+      `).run(name, slug, slot, appDomain, args.description || null, null, repo.html_url, branch, resourceLimits, user.id,
         backend === REPO_BACKEND_GITHUB ? null : backend, DEFAULT_IMAGE_RETENTION);
       const appId = result.lastInsertRowid;
       if (domainCheck) recordImplicit(db, { app: { id: appId }, user, via: 'mcp' }, [domainCheck]);

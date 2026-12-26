@@ -17,19 +17,53 @@
 // See feedback memory: "Always validate archive entries against
 // path-traversal before extraction; never trust system unzip/tar."
 
-import { execFileSync } from 'child_process';
-import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'fs';
+import { spawn } from 'child_process';
+import { createReadStream, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, rmSync, statfsSync } from 'fs';
+import { createRequire } from 'module';
+import { Transform } from 'stream';
+import { pipeline } from 'stream/promises';
+import { Worker } from 'worker_threads';
+import { createGunzip } from 'zlib';
 import { join, resolve, sep } from 'path';
 
 const UNSAFE_ENTRY_RE = /(?:^|[/\\])\.\.(?:[/\\]|$)/;
 
-/** Extract a `.zip` into destDir. Throws on any unsafe entry. */
-export async function safeExtractZip(zipPath, destDir) {
+// An upload is at most 200 MB, but a compressed one can hold a thousand times
+// that. The limit is on what gets written, and never takes the last of the disk.
+export const MAX_UNPACKED_BYTES = 2 * 1024 ** 3;
+const MAX_ENTRIES = 200_000;
+const TAR_TIMEOUT_MS = 5 * 60_000;
+
+function unpackLimit(dest) {
+  let room = Infinity;
+  try { const s = statfsSync(dest); room = Math.floor(s.bavail * s.bsize * 0.8); } catch (_) {}
+  return Math.min(MAX_UNPACKED_BYTES, room);
+}
+
+const tooBig = (max) => new Error(`archive too large: it unpacks to more than the ${max} bytes allowed here`);
+
+/** Extract a `.zip` into destDir, off the main thread. Throws on any unsafe entry or over the size limit. */
+export function safeExtractZip(zipPath, destDir, { maxBytes = unpackLimit(destDir) } = {}) {
+  return new Promise((ok, ko) => {
+    const w = new Worker(new URL('./unzipWorker.js', import.meta.url), { workerData: { zipPath, destDir, maxBytes } });
+    w.once('message', (m) => (m.ok ? ok() : ko(new Error(m.message))));
+    w.once('error', ko);
+    w.once('exit', (code) => ko(new Error(`unpacking stopped unexpectedly (exit ${code})`)));
+  });
+}
+
+/** The extraction itself, synchronous: utils/unzipWorker.js runs it. */
+export function extractZipHere(zipPath, destDir, maxBytes) {
   const dest = resolve(destDir);
-  const AdmZip = (await import('adm-zip')).default;
+  const AdmZip = createRequire(import.meta.url)('adm-zip');
   const zip = new AdmZip(zipPath);
   const entries = zip.getEntries();
+  if (entries.length > MAX_ENTRIES) throw new Error(`archive too large: ${entries.length} entries, over the ${MAX_ENTRIES} limit`);
+  // The declared sizes are enough: adm-zip refuses an entry that inflates past its own.
+  let declared = 0;
   for (const e of entries) {
+    declared += Math.max(e.header.size, e.header.method === 0 ? e.header.compressedSize : 0);
+    if (declared > maxBytes) throw tooBig(maxBytes);
     const name = e.entryName;
     if (!name || name.startsWith('/') || UNSAFE_ENTRY_RE.test(name)) {
       throw new Error(`zip-slip: refusing entry "${name}"`);
@@ -99,22 +133,50 @@ function assertNoSymlinks(dir) {
  * it. Throws on traversal violation; the caller is responsible for
  * cleaning up the partial extraction.
  */
-export function safeExtractTarGz(tarPath, destDir) {
+export async function safeExtractTarGz(tarPath, destDir, { maxBytes = unpackLimit(destDir) } = {}) {
   const dest = resolve(destDir);
   // GNU tar 1.32+ refuses '..' members by default. Pass extra flags as
   // belt-and-suspenders for older distros / BusyBox tar.
-  execFileSync('tar', [
-    '-xzf', tarPath,
-    '-C', dest,
-    '--no-overwrite-dir',
-    '--no-same-owner',
-    '--no-same-permissions',
-  ], { timeout: 60000, stdio: 'pipe' });
+  // Decompressed here and piped in, so the bytes are counted before tar writes them.
+  const tar = spawn('tar', ['-xvf', '-', '-C', dest, '--no-overwrite-dir', '--no-same-owner', '--no-same-permissions'],
+    { stdio: ['pipe', 'pipe', 'pipe'], timeout: TAR_TIMEOUT_MS });
+  let stderr = '';
+  tar.stderr.on('data', (d) => { if (stderr.length < 2000) stderr += d; });
+  // -v names each entry as it is written (a newline in a name is escaped), so
+  // an archive of millions of empty files stops too.
+  let entries = 0;
+  tar.stdout.on('data', (d) => {
+    for (const b of d) if (b === 10) entries++;
+    if (entries > MAX_ENTRIES) tar.kill('SIGKILL');
+  });
+  const exited = new Promise((ok, ko) => {
+    tar.once('error', ko);
+    tar.once('close', (code) => (code === 0 && entries <= MAX_ENTRIES ? ok() : ko(entries > MAX_ENTRIES ? new Error(`archive too large: more than ${MAX_ENTRIES} entries`) : new Error(`tar failed: ${stderr.trim() || `exit ${code}`}`))));
+  });
+  exited.catch(() => {});
+  let total = 0;
+  const count = new Transform({
+    transform(chunk, _enc, cb) { total += chunk.length; cb(total > maxBytes ? tooBig(maxBytes) : null, chunk); },
+  });
+  try {
+    await pipeline(createReadStream(tarPath), createGunzip(), count, tar.stdin);
+  } catch (e) {
+    // tar stops reading at the end-of-archive mark, before gzip's own end, and
+    // also when it refuses the archive: its exit code tells which.
+    if (e.code !== 'EPIPE' && e.code !== 'ERR_STREAM_PREMATURE_CLOSE') {
+      tar.kill('SIGKILL');
+      await exited.catch(() => {});
+      throw e;
+    }
+  }
+  await exited;
 
   // Post-walk: every file's real path must be inside dest. This catches
   // symlink shenanigans where the tar entry itself looked safe but
-  // pointed at a previously-extracted symlink.
+  // pointed at a previously-extracted symlink. A sparse member can also be far
+  // larger than the bytes it took, so sizes are judged again.
   assertTreeContained(dest);
+  if (treeBytes(dest) > maxBytes) throw tooBig(maxBytes);
 }
 
 /**
@@ -153,6 +215,16 @@ function walkAndAssertContained(current, root) {
     }
     if (e.isDirectory()) walkAndAssertContained(full, root);
   }
+}
+
+function treeBytes(dir) {
+  let n = 0;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) n += treeBytes(full);
+    else if (e.isFile()) n += lstatSync(full).size;
+  }
+  return n;
 }
 
 const GIT_NAMES = new Set(['.git', 'git~1']);

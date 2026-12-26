@@ -1,4 +1,4 @@
-import { mkdirSync, unlinkSync } from 'fs';
+import { mkdirSync, rmSync, unlinkSync } from 'fs';
 import { resolve, join } from 'path';
 import { getDb } from '../db.js';
 import { getPortsForSlot } from './portAllocator.js';
@@ -101,6 +101,7 @@ export async function deployArtifact({
     dropGitMetadata(releaseDir);
   } catch (e) {
     drop();
+    rmSync(releaseDir, { recursive: true, force: true });
     throw new Error(`Extract failed: ${e.message}`);
   }
   drop();

@@ -23,6 +23,7 @@ import { getDb } from '../db.js';
 import { logAudit } from '../middleware/audit.js';
 import { stagedMaxBytes, stagedTtlMs, stagedRoot, sanitizeFilename } from '../routes/stagedFiles.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
+import { assertStagingRoom } from './stagingQuota.js';
 import log from '../utils/logger.js';
 
 export const UPLOAD_PATH = '/api/stage/upload';
@@ -40,6 +41,8 @@ export function issueUploadToken({ user, app, filename, size, sha256 }) {
   if (size > max) throw new Error(`size ${size} exceeds the ${max}-byte staging limit`);
   const want = String(sha256 || '').toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(want)) throw new Error('sha256 must be the 64-character hex SHA-256 of the file');
+
+  assertStagingRoom(user.id, size);
 
   const token = crypto.randomBytes(32).toString('base64url');
   const stagedToken = crypto.randomBytes(16).toString('base64url');

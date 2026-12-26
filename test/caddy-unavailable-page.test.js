@@ -204,3 +204,9 @@ test('unavailablePage escapes braces and markup in every value', () => {
   assert.match(p, /&#123;env\.HOME&#125;&lt;i&gt; is unavailable/);
   assert.match(p, /href="\/dashboard\?a=&quot;b&quot;"/);
 });
+
+test('an app named after the page\'s end marker cannot end the page early', () => {
+  const page = unavailablePage({ name: `x\n${HEREDOC_MARKER} 503\n}\nevil.example {`, env: 'production', link: null });
+  assert.ok(!page.includes(HEREDOC_MARKER));
+  assert.match(page, /APPCRANE&#95;UNAVAILABLE&#95;PAGE/);
+});

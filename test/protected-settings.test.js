@@ -191,7 +191,7 @@ test('db_allowlist_mode: off, observe or enforce; moving towards off needs a ste
 
   const read = await call('GET', K, bearer(FRESH));
   assert.equal(read.status, 200);
-  assert.deepEqual([read.body.effective, read.body.kind, read.body.values, read.body.default], ['observe', 'enum', ['off', 'observe', 'enforce'], 'observe']);
+  assert.deepEqual([read.body.effective, read.body.kind, read.body.values, read.body.default], ['enforce', 'enum', ['off', 'observe', 'enforce'], 'enforce']);
   const generic = await call('PUT', '/api/settings/db_allowlist_mode', bearer(FRESH), { value: 'off' });
   assert.equal(generic.status, 409);
   assert.equal(generic.body.error.route, `PUT ${K}`);

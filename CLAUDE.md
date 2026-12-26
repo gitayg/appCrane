@@ -497,3 +497,11 @@ exactly that content and counts it in `amended`. Never use it to clear a report 
 ## Host-side builds never follow an app's links (utils/paths.js assertNoOutsideLinks)
 Any tool that runs on the host over a release directory (nixpacks) gets `assertNoOutsideLinks(releaseDir)`
 first; single files are read through `regularFileInside`.
+
+## Limits on what one person can make the server hold (services/stagingQuota.js, utils/safeExtract.js)
+Every new `INSERT INTO staged_files` (or other way to park uploaded bytes) calls `assertStagingRoom` first,
+or `reserveStagingRoom` while a body is still arriving. Archives go through `safeExtract` only: it bounds the
+unpacked bytes and entries, runs adm-zip in a worker, and pipes tar.gz through a byte counter. Never read a
+response with `arrayBuffer()` when its size is not ours: fetch inflates, so count the chunks (`remoteFetch.js`).
+A domain someone names for an app goes through `domainAliases.claimDomain`, on create too, never
+`validateCustomDomain` alone.

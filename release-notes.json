@@ -1,8 +1,8 @@
 {
   "2.201.0": [
     "Backups no longer need a licence. The nightly archive, the off-site upload and Back up now work on every server; if yours stopped, they start again tonight with the settings you saved.",
-    "Security fixes: please update. The old sign-in page is gone (its address now opens the current one), and builds, stored production .env files, request comments and turning on two-factor sign-in check more strictly who and what they accept.",
-    "Reading a stored production .env file now asks you to confirm it's you, like revealing a production secret does.",
+    "Security fixes: please update. They cover the old sign-in page (gone; its address opens the current one), builds, uploads and downloads, custom domains, request comments and turning on two-factor sign-in. An app's address now belongs to one app only, aliases included.",
+    "Managed database ports now refuse connections from apps that were not given that database. If an app stops reaching one, set db_allowlist_mode to observe; Job Health > Host network policy then lists what would be refused. Reading a stored production .env file asks you to confirm it's you.",
     "The audit integrity check no longer fails on old entries where AppCrane itself masked a secret. It counts them separately, and still reports any other change."
   ],
   "2.200.0": [

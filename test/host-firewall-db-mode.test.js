@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import express from 'express';
 
 // APPCRANE-DB v2.147.0 fixes: db_allowlist_mode (off | observe | enforce,
-// default observe), would-drop counters, enforcement read from DOCKER-USER or
+// default enforce), would-drop counters, enforcement read from DOCKER-USER or
 // host hardening's state file, the scope label a container was started with,
 // the wake start, the docker events reconnect and an unusable ip6tables.
 // iptables and Docker go through the exec seam (the kernel's real output for
@@ -96,23 +96,24 @@ const listing = (port, ret, count, log) => [
   '',
 ].join('\n');
 
-test('mode: default observe, unknown values fall back to observe, and only a move towards off weakens', () => {
-  assert.equal(DM.dbAllowlistMode(db), 'observe', 'no setting row');
-  setMode('ENFORCE');
-  assert.equal(DM.dbAllowlistMode(db), 'enforce');
-  setMode('drop-everything');
+test('mode: default enforce, unknown values fall back to enforce, and only a move towards off weakens', () => {
+  assert.equal(DM.dbAllowlistMode(db), 'enforce', 'no setting row');
+  setMode('OBSERVE');
   assert.equal(DM.dbAllowlistMode(db), 'observe');
+  setMode('drop-everything');
+  assert.equal(DM.dbAllowlistMode(db), 'enforce');
   assert.equal(DM.dbModeWeakens('enforce', 'observe'), true);
   assert.equal(DM.dbModeWeakens('enforce', 'off'), true);
   assert.equal(DM.dbModeWeakens('observe', 'off'), true);
   assert.equal(DM.dbModeWeakens('observe', 'enforce'), false);
   assert.equal(DM.dbModeWeakens('off', 'observe'), false);
-  assert.equal(DM.dbModeWeakens(null, 'off'), true, 'an unset setting is observe');
+  assert.equal(DM.dbModeWeakens(null, 'observe'), true, 'an unset setting is enforce');
 });
 
-test('observe (the default): RETURN per source, a counting rule and a rate-limited LOG instead of the DROP; it reads back unchanged', async () => {
+test('observe: RETURN per source, a counting rule and a rate-limited LOG instead of the DROP; it reads back unchanged', async () => {
   server('postgres', 45432);
   row(mkApp('ob'), 'postgres');
+  setMode('observe');
   const h = fakeHost({ containers: { 'appcrane-ob-production': { ips: ['172.18.0.5'] } } });
   const r = await DC.syncDbChain({ deps: root(h) });
   assert.equal(r.status, 'ok', r.reason);
@@ -132,6 +133,7 @@ test('observe (the default): RETURN per source, a counting rule and a rate-limit
 test('observe counters: per-port would-drops add up across syncs and survive the zeroing a rewrite causes', async () => {
   server('postgres', 45432);
   row(mkApp('ct'), 'postgres');
+  setMode('observe');
   const containers = { 'appcrane-ct-production': { ips: ['172.18.0.5'] } };
   const counters = { v4: '', v6: '' };
   const h = fakeHost({ containers, counters });
@@ -175,6 +177,7 @@ test('enforce writes the DROP; off empties the chain, even one full of rules', a
 });
 
 test('helper: observe passes log:<port>, enforce close:<port>, off no port at all', async () => {
+  setMode('observe');
   server('postgres', 45432);
   row(mkApp('hl'), 'postgres');
   const h = fakeHost({ containers: { 'appcrane-hl-production': { ips: ['172.18.0.5'] } }, sudo: { code: 0 } });
@@ -361,6 +364,7 @@ function mkUser(role) {
 }
 
 test('route: GET /api/platform/host-network returns the allowlist with mode, enforcement and would-drops (platform admin only)', async () => {
+  setMode('observe');
   server('postgres', 45432);
   row(mkApp('rt'), 'postgres');
   const h = fakeHost({ containers: { 'appcrane-rt-production': { ips: ['172.18.0.5'] } }, counters: { v4: listing(45432, 1, 4, 4), v6: '' } });

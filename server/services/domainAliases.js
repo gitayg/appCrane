@@ -8,6 +8,7 @@
  * can't drift (same validation + auto-seed semantics).
  */
 import { validateCustomDomain, isValidDomainFormat } from '../utils/customDomain.js';
+import { isolationDomain } from './appOrigin.js';
 
 export function listAliases(db, appId) {
   return db.prepare(
@@ -33,6 +34,23 @@ function domainClaim(db, domain, exceptAppId) {
 }
 
 /**
+ * The one check for a domain someone wants to put on an app, as its own domain
+ * or an alias: valid, not AppCrane's, not a host AppCrane gives to apps, and
+ * not another app's domain or alias. Returns it normalized, or null for "none".
+ */
+export function claimDomain(db, input, app = null) {
+  const domain = validateCustomDomain(input, process.env.CRANE_DOMAIN);
+  if (!domain || domain === String(app?.domain || '').trim().toLowerCase()) return domain;
+  const base = isolationDomain(db);
+  if (base && (domain === base || domain.endsWith(`.${base}`))) {
+    throw new Error(`"${domain}" is under ${base}, where AppCrane gives every app its own address. Use a domain outside it.`);
+  }
+  const claim = domainClaim(db, domain, app?.id);
+  if (claim) throw Object.assign(new Error(`Domain "${domain}" is already used by app "${claim.slug}".`), { code: 'DOMAIN_TAKEN' });
+  return domain;
+}
+
+/**
  * Add a manual alias for `app`. Throws Error on invalid/clash. Idempotent for
  * the app's own aliases. Returns the row.
  */
@@ -44,8 +62,7 @@ export function addAlias(db, app, domainInput) {
   }
   const existing = db.prepare('SELECT id, domain, source, created_at FROM app_domain_aliases WHERE app_id = ? AND lower(domain) = ?').get(app.id, domain);
   if (existing) return existing;
-  const claim = domainClaim(db, domain, app.id);
-  if (claim) throw new Error(`Domain "${domain}" is already used by app "${claim.slug}".`);
+  claimDomain(db, domain, app);
   const info = db.prepare("INSERT INTO app_domain_aliases (app_id, domain, source) VALUES (?, ?, 'manual')").run(app.id, domain);
   return db.prepare('SELECT id, domain, source, created_at FROM app_domain_aliases WHERE id = ?').get(info.lastInsertRowid);
 }
