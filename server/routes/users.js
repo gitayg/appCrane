@@ -13,6 +13,7 @@ import { revokeAllDevices } from '../services/trustedDevices.js';
 import { refuseUnlessSsoOptional } from '../services/authPolicy.js';
 import { afterOwnershipWrite } from '../services/appOwnership.js';
 import { setAppRole } from '../services/appRoleChange.js';
+import { assertNotGuest, guestInviteRefusal } from '../services/guests.js';
 
 const router = Router();
 
@@ -178,6 +179,7 @@ router.put('/:id/role', requirePlatformAdmin, auditMiddleware('user-set-role'), 
 
   const user = db.prepare('SELECT id, role FROM users WHERE id = ?').get(userId);
   if (!user) throw new AppError('User not found', 404, 'NOT_FOUND');
+  if (role === 'platform_admin') assertNotGuest(db, userId);
   if (role === 'platform_admin' && user.role !== 'platform_admin') assertStepUp(req, 'grant_platform_admin');
 
   if (user.role === 'platform_admin' && role !== 'platform_admin') {
@@ -209,6 +211,8 @@ router.post('/:id/regenerate-key', requireAdmin, requireStepUp('manage_api_keys'
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) throw new AppError('User not found', 404, 'NOT_FOUND');
+
+  assertNotGuest(db, userId);
 
   // Block admin/platform_admin key regeneration via API -- use crane regenerate-key on server
   if (user.role === 'platform_admin') {
@@ -256,6 +260,7 @@ router.put('/:id/password', requirePlatformAdmin, requireStepUp('set_user_passwo
     throw new AppError('Change your own password on your account page, where the current one is checked.', 400, 'OWN_PASSWORD');
   }
 
+  assertNotGuest(db, user.id);
   const pwHash = hashPassword(password);
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(pwHash, user.id);
   db.prepare('DELETE FROM identity_sessions WHERE user_id = ?').run(user.id);
@@ -305,8 +310,8 @@ router.put('/:id/profile', requireAdmin, auditMiddleware('user-update-profile'),
  */
 router.put('/:slug/roles', requireAppAccess, auditMiddleware('app-set-role'), async (req, res) => {
   const app = req.appRow; // set by requireAppAccess
-  const { user_id, app_role } = req.body;
-  await setAppRole(getDb(), req.user, app, user_id, app_role);
+  const { user_id, app_role, ends_at } = req.body;
+  await setAppRole(getDb(), req.user, app, user_id, app_role, { endsAt: ends_at });
   res.json({ message: `Role '${app_role}' set for user ${user_id} on app ${app.slug}` });
 });
 
@@ -325,13 +330,14 @@ router.get('/:slug/identity/users', requireAppAccess, (req, res) => {
 
   const users = db.prepare(`
     SELECT u.id, u.name, u.email, u.username, u.avatar_url, u.phone, u.year_of_birth,
-      u.role, COALESCE(aur.app_role, 'none') as app_role
+      u.role, u.kind, COALESCE(aur.app_role, 'none') as app_role, e.ends_at AS access_ends_at
     FROM users u
     LEFT JOIN app_user_roles aur ON u.id = aur.user_id AND aur.app_id = ?
+    LEFT JOIN app_access_ends e ON e.user_id = u.id AND e.app_id = aur.app_id
     ORDER BY u.name
-  `).all(app.id);
+  `).all(app.id).filter((u) => u.kind !== 'guest' || u.app_role !== 'none' || isAdmin(req.user));
 
-  res.json({ app: app.slug, users });
+  res.json({ app: app.slug, users, guests: { may_invite: guestInviteRefusal(db, req.user, app) === null, why_not: guestInviteRefusal(db, req.user, app) } });
 });
 
 export default router;

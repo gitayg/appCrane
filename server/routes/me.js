@@ -36,6 +36,7 @@ import { auditMiddleware } from '../middleware/audit.js';
 import { readCookie, readSessionCookie, cookieWriteAllowed } from '../utils/sessionCookie.js';
 import { APP_SESSION_COOKIE } from '../services/appOrigin.js';
 import { resolveAppHost } from './appHandoff.js';
+import { resolveAppRole } from './identity.js';
 import { assertUserKeyIngress } from '../utils/ingress.js';
 import {
   userClaudeTokenMeta,
@@ -134,7 +135,9 @@ router.get('/me', (req, res) => {
     }
     if (app) {
       appSlugOut = app.slug;
-      if (user.role === 'platform_admin') {
+      if (user.kind === 'guest') {
+        appRole = resolveAppRole(db, { user_id: user.id, crane_role: user.role }, app);
+      } else if (user.role === 'platform_admin') {
         appRole = 'admin';
       } else {
         const r = db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(app.id, user.id);
@@ -184,8 +187,10 @@ router.get('/directory', (req, res) => {
   const db = getDb();
   const user = authedUser(db, req);
   if (!user) throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+  // Someone from outside (services/guests.js) does not get the staff list.
+  if (user.kind === 'guest') throw new AppError('Guests cannot read the directory', 403, 'FORBIDDEN');
   const users = db.prepare(
-    "SELECT name, email FROM users WHERE active = 1 AND email IS NOT NULL AND email != '' ORDER BY name"
+    "SELECT name, email FROM users WHERE active = 1 AND kind != 'guest' AND email IS NOT NULL AND email != '' ORDER BY name"
   ).all();
   res.json({ users, count: users.length });
 });

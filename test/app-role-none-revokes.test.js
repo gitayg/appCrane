@@ -127,7 +127,7 @@ test("the route deletes on 'none' rather than writing a row", () => {
   // and this fails, naming the line that granted the access.
   // The route's body lives in services/appRoleChange.js (shared with the
   // members widget); pin that and that the route still calls it.
-  assert.match(readFileSync('server/routes/users.js', 'utf8'), /await setAppRole\(getDb\(\), req\.user, app, user_id, app_role\)/);
+  assert.match(readFileSync('server/routes/users.js', 'utf8'), /await setAppRole\(getDb\(\), req\.user, app, user_id, app_role[,)]/);
   const users = readFileSync('server/services/appRoleChange.js', 'utf8');
   const at = users.indexOf("if (appRole === 'none')");
   assert.ok(at > 0, "the 'none' branch is gone from PUT /:slug/roles");

@@ -12,6 +12,7 @@ import { EnrollPanel, type EnrollmentStart } from './mfa/EnrollPanel'
 import { RecoveryCodes } from './mfa/RecoveryCodes'
 import { takeSignedOutMessage } from './mfa/idle'
 import { GoogleG } from './sso/GoogleG'
+import { useGuestSignInLink } from './useGuestSignInLink'
 import { ssoErrorText } from './sso/ssoErrorText'
 import { SSO_POPUP_PARAM, capturingMfaStep, tellOpenerFrame, type SsoMfaStep } from './sso/ssoMfaHandoff'
 
@@ -87,6 +88,7 @@ export function Login() {
   // password form before we know — otherwise an SSO-only instance briefly
   // flashes the username/password screen until the fetch resolves. While
   // null we render a tiny loading line instead.
+  const guestHref = useGuestSignInLink()
   const [ssoOnly, setSsoOnly] = useState<boolean | null>(null)
   const [popupState, setPopupState] = useState<PopupState>('idle')
   const [popupHref, setPopupHref] = useState('')
@@ -503,6 +505,11 @@ export function Login() {
             />
             <button className="btn" onClick={doKeyLogin} style={{ width: '100%', padding: 8 }}>Sign in with key</button>
           </div>
+        )}
+        {guestHref && (
+          <p style={{ marginTop: 14, marginBottom: 0, fontSize: '.85rem', textAlign: 'center' }}>
+            <a href={guestHref} style={{ color: 'var(--accent)' }}>Guest? Sign in with a code</a>
+          </p>
         )}
         </>
         )}

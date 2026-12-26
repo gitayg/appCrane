@@ -27,6 +27,11 @@ function namesTarget(row, target) {
 
 /** The actor's display name, 'you' when it was the person themselves, or null. */
 export function findAccessActor(db, { appId, target, firstAt, lastAt }) {
+  const ended = db.prepare(`
+    SELECT detail FROM audit_log WHERE app_id = ? AND user_id IS NULL AND action = 'access-ended'
+      AND created_at >= datetime(?, '-${BEFORE_S} seconds') AND created_at <= datetime(?, '+${AFTER_S} seconds')
+  `).all(appId, firstAt, lastAt).some((r) => { const d = parse(r.detail); return d?.target_user_id === target.id && !d.kept; });
+  if (ended) return 'AppCrane, on the end date set for your access';
   const rows = db.prepare(`
     SELECT user_id, action, detail FROM audit_log
     WHERE app_id = ? AND user_id IS NOT NULL

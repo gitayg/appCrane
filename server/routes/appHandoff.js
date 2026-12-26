@@ -99,13 +99,14 @@ router.get('/handoff', (req, res) => {
 
   const token = readSessionCookie(req);
   const session = token && db.prepare(`
-    SELECT s.token_hash, u.id AS user_id, u.role FROM identity_sessions s
+    SELECT s.token_hash, s.scope, u.id AS user_id, u.role FROM identity_sessions s
     JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.scope = 'platform' AND datetime(s.expires_at) > datetime('now') AND u.active = 1
+    WHERE s.token_hash = ? AND s.scope IN ('platform', 'guest') AND datetime(s.expires_at) > datetime('now') AND u.active = 1
   `).get(hashApiKey(token));
   if (!session) return res.redirect(302, `/login?redirect=${encodeURIComponent(req.originalUrl)}`);
 
   if (resolveAppRole(db, { user_id: session.user_id, crane_role: session.role }, app) === 'none') {
+    if (session.scope === 'guest') return res.redirect(302, '/guest?denied=1');
     return refuseNoAccess(req, res, app.name || app.slug, app.slug);
   }
 
@@ -169,7 +170,7 @@ appHostRouter.get('/session', (req, res) => {
   const parent = db.prepare(`
     SELECT s.expires_at, s.absolute_expires_at FROM identity_sessions s
     JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.user_id = ? AND s.scope = 'platform'
+    WHERE s.token_hash = ? AND s.user_id = ? AND s.scope IN ('platform', 'guest')
       AND datetime(s.expires_at) > datetime('now') AND u.active = 1
   `).get(row.parent_token_hash, row.user_id);
   if (!parent) return page(res, 403, 'Signed out', 'You signed out of AppCrane before this sign-in finished.', true);

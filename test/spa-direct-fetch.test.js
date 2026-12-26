@@ -38,6 +38,7 @@ const ALLOWED = {
   'adminApi.ts': [1, 'req() itself: runs step-up, then handleUnauthorized'],
   'sessionExpiry.ts': [2, 'the probe and sessionFetch: they are the 401 handler'],
   'components/Login.tsx': [4, 'the sign-in screen: public config and the login routes, whose 401 is a wrong password'],
+  'components/useGuestSignInLink.ts': [1, 'the sign-in screen: public /guest/in-use, no session involved'],
   'components/ChangePasswordCard.tsx': [1, 'public /api/auth/oidc|saml/config reads, no session involved'],
   'components/mfa/IdleSessionGuard.tsx': [1, 'sign-out: a refused logout is already signed out'],
   'hooks/useAuth.ts': [1, 'sign-out fallback: a refused logout is already signed out'],

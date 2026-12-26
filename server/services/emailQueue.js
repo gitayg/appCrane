@@ -81,11 +81,14 @@ export function normalizeAttachments(input) {
  * people who already have an account on this AppCrane — no arbitrary
  * recipients, no spam vector.
  */
-export function assertValidRecipient(db, to) {
+export function assertValidRecipient(db, to, { appId = null } = {}) {
   const addr = String(to || '').trim().toLowerCase();
   if (!addr || !addr.includes('@')) throw new Error(`Invalid recipient: ${to}`);
-  const user = db.prepare('SELECT email FROM users WHERE lower(email) = ? AND active = 1').get(addr);
-  if (!user) {
+  const user = db.prepare('SELECT id, email, kind FROM users WHERE lower(email) = ? AND active = 1').get(addr);
+  // A guest (services/guests.js) knows only the apps they were invited to, so no other app may write to them.
+  const strangerGuest = user?.kind === 'guest' && appId != null
+    && !db.prepare('SELECT 1 FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(appId, user.id);
+  if (!user || strangerGuest) {
     throw new Error(`Recipient ${addr} is not a platform user — email may only be sent to registered AppCrane users`);
   }
   return user.email;
@@ -140,7 +143,7 @@ function assertAppSendBudget(db, appId) {
  */
 export function enqueueEmail(m) {
   const db = getDb();
-  const to = assertValidRecipient(db, m.to);
+  const to = assertValidRecipient(db, m.to, { appId: (m.source || 'app') === 'app' ? m.appId ?? null : null });
   if (!m.subject || !String(m.subject).trim()) throw new Error('subject is required');
   if (!m.text && !m.html) throw new Error('text or html body is required');
   const attachments = normalizeAttachments(m.attachments);

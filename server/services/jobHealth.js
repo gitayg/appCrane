@@ -20,6 +20,7 @@ const ALERT_WATCH_MS = 15 * MIN;
 export const JOBS = {
   'email-queue':      { label: 'E-mail queue worker',              cadenceMs: 5_000 },
   'app-access-mail':  { label: 'App access change e-mails',        cadenceMs: 15_000 },
+  'access-ends':      { label: 'App access and guests with an end date', cadenceMs: MIN },
   'app-owner-orphans': { label: 'Apps without an owner (orphan sweep)', cadenceMs: 5 * MIN },
   'vuln-scan':        { label: 'Vulnerability scan (every 6 h) + daily digest', cadenceMs: 6 * HOUR },
   'local-backup':     { label: 'Nightly local backup',             cadenceMs: DAY },
