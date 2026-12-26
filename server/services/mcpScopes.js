@@ -69,7 +69,7 @@ const GROUPS = {
     'appcrane_get_secret', 'appcrane_list_releases', 'appcrane_list_app_releases', 'appcrane_list_requests', 'appcrane_ls', 'appcrane_wait_deploy',
     'appcrane_get_deploy_log', 'appcrane_get_logs', 'appcrane_get_app_context', 'appcrane_get_app_ingress',
     'appcrane_list_app_members', 'appcrane_list_app_roles', 'appcrane_list_access_requests', 'appcrane_get_guide',
-    'appcrane_get_audit', 'appcrane_app_analytics', 'appcrane_list_cron', 'appcrane_check_resource_limits', 'appcrane_get_backup_status',
+    'appcrane_get_audit', 'appcrane_app_analytics', 'appcrane_list_cron', 'appcrane_list_app_errors', 'appcrane_check_resource_limits', 'appcrane_get_backup_status',
     'appcrane_memory_budget', 'appcrane_get_app_scan', 'appcrane_scan_report', 'appcrane_list_databases',
     'appcrane_crew_roster', 'appcrane_crew_who_is_on', 'appcrane_crew_inbox', 'appcrane_crew_rules',
     'appcrane_list_capability_requests', 'appcrane_list_previews', 'appcrane_list_comments',
@@ -83,7 +83,7 @@ const GROUPS = {
     'appcrane_reply_comment',
     'appcrane_set_request_status', 'appcrane_rename_app', 'appcrane_append_app_context', 'appcrane_set_app_context',
     'appcrane_set_app_meta', 'appcrane_set_app_icon', 'appcrane_push_to_managed_app', 'appcrane_managed_push_chunk',
-    'appcrane_managed_assemble', 'appcrane_managed_patch', 'appcrane_set_secret', 'appcrane_cp', 'appcrane_run_cron_now',
+    'appcrane_managed_assemble', 'appcrane_managed_patch', 'appcrane_set_secret', 'appcrane_cp', 'appcrane_run_cron_now', 'appcrane_set_app_error',
     'appcrane_provision_database', 'appcrane_push_staged_file', 'appcrane_request_capability', 'appcrane_import_data',
   ],
   [SCOPE.APP_ACCESS]: [

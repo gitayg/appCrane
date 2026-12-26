@@ -16,6 +16,8 @@ import { SecurityTab } from './SecurityTab'
 import { ResourcesTab } from './ResourcesTab'
 import { UsageTab } from './UsageTab'
 import { AnalyticsTab } from './AnalyticsTab'
+import { JobsTab } from './JobsTab'
+import { ErrorsTab } from './ErrorsTab'
 import { LogsTab } from './LogsTab'
 
 /**
@@ -129,6 +131,8 @@ export function AppManagePage({ slug }: { slug: string }) {
           {tab === 'resources' && <ResourcesTab ctx={ctx} />}
           {tab === 'usage' && <UsageTab ctx={ctx} />}
           {tab === 'analytics' && <AnalyticsTab ctx={ctx} />}
+          {tab === 'jobs' && <JobsTab ctx={ctx} />}
+          {tab === 'errors' && <ErrorsTab ctx={ctx} />}
           {tab === 'logs' && <LogsTab ctx={ctx} />}
         </div>
       </div>

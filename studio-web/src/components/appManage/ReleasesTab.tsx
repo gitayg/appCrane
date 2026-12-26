@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { WhatsNewMailCard } from '../WhatsNewMailCard'
+import { DeployFailureNote } from './DeployFailureNote'
 import { Modal } from './Modal'
 import { ReleaseCompare } from './ReleaseCompare'
 import { useEnvActions } from './useEnvActions'
@@ -74,7 +75,7 @@ export function ReleasesTab({ ctx }: { ctx: ManageCtx }) {
           <span className="when" title={r.finished_at || r.started_at}>{relTime(r.live_from || r.finished_at || r.started_at)}</span>
         </div>
         {r.whats_new && <div className="am2-rel-note">{r.whats_new}</div>}
-        {r.failure_reason && <div className="am2-rel-note" style={{ color: 'var(--red)' }}>{r.failure_reason}</div>}
+        {r.failure ? <DeployFailureNote slug={slug} env={r.env} id={r.id} failure={r.failure} folded /> : r.failure_reason && <div className="am2-rel-note" style={{ color: 'var(--red)' }}>{r.failure_reason}</div>}
         <div className="am2-rel-meta">
           {r.deployed_by && <span>by {r.deployed_by.name} ({r.deployed_by.kind})</span>}
           {r.commit && <span className="am2-mono">{r.commit.slice(0, 10)}</span>}

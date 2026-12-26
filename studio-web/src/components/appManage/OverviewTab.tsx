@@ -8,6 +8,7 @@ import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
 import { AgentHintCard } from './AgentHintCard'
 import { DeployProgress } from './DeployProgress'
+import { DeployFailureNote } from './DeployFailureNote'
 import { useEnvActions } from './useEnvActions'
 import { PromotionRequestCard, useProductionApproval } from './productionApproval'
 import { useEnvStatus } from './useEnvStatus'
@@ -91,6 +92,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
           {rel?.deployed_by && <span className={'am2-pill' + (rel.deployed_by.kind === 'agent' ? ' info' : '')}>{rel.deployed_by.kind}</span>}
           {d.status !== 'live' && <span className={'badge ' + (d.status === 'failed' ? 'badge-failed' : d.status === 'rolled_back' ? 'badge-pending' : 'badge-building')}>{d.status}</span>}
         </div>
+        {d.status === 'failed' && d.failure && <DeployFailureNote slug={slug} env={env} id={d.id} failure={d.failure} onLog={() => ctx.setTab('logs', { env, deploy: String(d.id) })} />}
         <DeployProgress slug={slug} env={env} latest={d} onDone={ctx.refresh} />
       </div>
     )

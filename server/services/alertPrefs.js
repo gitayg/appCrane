@@ -1,7 +1,7 @@
 // Per-person control of operational alert mail (migration 332).
 import { notPreview } from './previews/store.js';
 
-export const APP_FAMILIES = ['outage', 'disk', 'capacity'];
+export const APP_FAMILIES = ['outage', 'disk', 'capacity', 'app_jobs', 'app_errors'];
 export const SERVER_FAMILIES = ['server', 'jobs'];
 export const FAMILIES = [...APP_FAMILIES, ...SERVER_FAMILIES];
 
@@ -9,6 +9,8 @@ const FAMILY_INFO = {
   outage: { label: 'Outages', description: 'Container down or recovered, restart loops, paused cron jobs, host-gateway repair.' },
   disk: { label: 'Disk', description: 'Disk and container-layer limits.' },
   capacity: { label: 'Capacity', description: 'Memory and CPU admission refused or warning.' },
+  app_jobs: { label: 'Scheduled jobs', description: 'A scheduled job of the app started failing, or works again.' },
+  app_errors: { label: 'App errors', description: 'New errors in the production log of the app, at most one mail an hour per app.' },
   server: { label: 'Server resources', description: 'Server CPU, memory and disk warnings.' },
   jobs: { label: 'Background jobs', description: 'Failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures, and the daily Needs attention summary.' },
 };
@@ -42,9 +44,9 @@ export function eligibleApps(db, userId) {
  * The caller's settings, shaped exactly as GET /api/me/alert-prefs returns them:
  * {
  *   families: [{ key, label, scope: 'app'|'server', description }],
- *   defaults: { outage: bool, disk: bool, capacity: bool },        // "all my apps"
+ *   defaults: { [app family]: bool },                             // "all my apps"
  *   server: { server: bool, jobs: bool } | null,                  // null unless platform admin
- *   apps: [{ id, slug, name, role, prefs: { outage: bool|null, disk: bool|null, capacity: bool|null } }]
+ *   apps: [{ id, slug, name, role, prefs: { [app family]: bool|null } }]
  * }
  * A per-app value of null means "follows the default".
  */

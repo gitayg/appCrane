@@ -1,4 +1,10 @@
 {
+  "2.207.0": [
+    "See your scheduled jobs. The new Jobs tab on an app's Manage page shows when each job runs next, how its last runs went and what they printed, with a button to run one now. The owner gets an e-mail when a job starts failing and another when it works again.",
+    "Find out about errors before your users tell you. The new Errors tab lists the errors an app's server logged, grouped, with how often and since which version. New errors in production are e-mailed to the owner, at most once an hour per app. There is nothing to add to the app.",
+    "When a deploy fails, AppCrane now says why in plain words and what to do about it, on the Overview and Releases tabs, in the e-mail and to your coding agent. One click copies it for your coding tool.",
+    "A scheduled job that printed more than 16 KB was stopped and counted as failed. It now runs to its end."
+  ],
   "2.206.0": [
     "Bring your data from Lovable, Anything, Supabase or any Postgres. Upload the export on the app's Resources tab, see its tables, people and files, then import. If any row fails to load, nothing changes; the data it replaced is kept for 7 days, so you can undo.",
     "Imported people get no access and no e-mail until you decide. One click lets in those who already have an account; invite the rest as guests.",

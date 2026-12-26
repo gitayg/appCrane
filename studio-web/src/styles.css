@@ -32,7 +32,8 @@ button {
   border-radius: 6px;
   cursor: pointer;
 }
-button:hover:not(:disabled) { background: #3a3d4a; }
+/* :where keeps this below every class: a coloured button keeps its own colour. */
+button:where(:hover:not(:disabled)) { background: var(--border); }
 button:disabled { opacity: 0.4; cursor: not-allowed; }
 button.primary { background: var(--accent); color: white; border-color: transparent; }
 button.primary:hover:not(:disabled) { background: #2563eb; }

@@ -412,6 +412,16 @@ created as `upload` (`appcrane_create_app`, `POST /api/apps`) gets `markKeptUplo
 insert, an `upload_conversions` row with status `kept_upload` that `candidateApps` skips. A new path
 that creates an upload app must call it too (`test/upload-source-mcp.test.js`).
 
+## Jobs, app errors and deploy failures (cronRuns.js, appErrors/, deployFailure.js)
+All three quote what an app printed, so they are the app owner's and platform admins' (never app admins or
+members), are scrubbed with `outputScrub.js scrubOutput` (keeps lines and paths; `scrubText` joins lines and cuts at
+300 characters) and go by mail only to `appAlertMail.ownerEmails`. `sendAppAlert` takes the text part as `plain`.
+Error detection (`appErrors/parse.js`) reads hostile text line by line: no expression with two open-ended parts
+next to each other; the tests time it. `docker logs` is read from `app_error_cursors.read_to`, minus a 3 s settle;
+two passes at once would count lines twice. A new deploy failure gets a rule in `deployFailure.js` RULES (first match
+wins; `head: true` when it is AppCrane's own message, or a success line in the log can match) and a case in
+`test/deploy-failure-explained.test.js`. A new app alert family needs an `alert_prefs` rebuild (CHECK).
+
 ## Never run `caddy validate` as root (services/caddyApply.js, hostUpdate.js)
 `caddy validate` provisions every logger, creating each log file the config names. As root that file is
 root-owned and Caddy, running as `caddy`, cannot open it: every reload fails until it is handed back

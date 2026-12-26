@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { explainDeployFailure } from '../services/deployFailure.js';
 import { requireStepUp } from '../services/stepUp.js';
 import { existsSync, unlinkSync, symlinkSync, cpSync, writeFileSync, readFileSync, mkdirSync } from 'fs';
 import { resolve, join } from 'path';
@@ -280,7 +281,7 @@ router.get('/:slug/deployments/:env/:id/log', requireAppAccess, (req, res) => {
   );
   if (!deploy) throw new AppError('Deployment not found', 404, 'NOT_FOUND');
 
-  res.json({ log: deploy.log || '', status: deploy.status, failure_reason: deploy.failure_reason ?? null });
+  res.json({ log: deploy.log || '', status: deploy.status, failure_reason: deploy.failure_reason ?? null, failure: explainDeployFailure(deploy) });
 });
 
 /**

@@ -1267,7 +1267,7 @@ required, no surviving-restarts logic to write:
 Inspect / debug jobs with the matching tools:
 
 - `appcrane_list_cron(slug, env?)` — current jobs + last run time + exit code
-  + tail of last log.
+  + tail of last log, the next run, and the last 10 runs.
 - `appcrane_run_cron_now(slug, env, name)` — fire a job immediately
   (regardless of schedule). Use this to validate end-to-end before waiting
   for the next scheduled tick.
