@@ -30,6 +30,7 @@ const OWNED = [
   { key: 'pro_licence', route: 'PUT /api/pro/licence' },
   { key: 'platform_branding', route: 'PUT /api/branding' },
   { key: 'guest_access_policy', route: 'PUT /api/guest-access/policy' },
+  { key: 'setup_card', route: 'PUT /api/setup/card' },
   { key: 'crew_auto_register', route: 'PUT /api/crew/settings' },
 ];
 

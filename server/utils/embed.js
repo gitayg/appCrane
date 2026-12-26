@@ -13,12 +13,13 @@
 // value psl can't resolve to an eTLD+1 disables the default rather than
 // emitting an over-broad allowlist.
 import psl from 'psl';
+import { onSharedDomain } from './sharedDomain.js';
 import { embeddingLicensed } from '../services/embeddingLicence.js';
 
 /** Registrable domain (eTLD+1) of CRANE_DOMAIN, or null if it can't be derived. */
 export function platformRegistrableDomain() {
   const crane = (process.env.CRANE_DOMAIN || '').trim().toLowerCase();
-  if (!crane) return null;
+  if (!crane || onSharedDomain(crane)) return null; // sslip.io and the like: the other hosts there are not ours
   try {
     const parsed = psl.parse(crane);
     return parsed && parsed.domain ? parsed.domain : null;

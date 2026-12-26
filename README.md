@@ -425,17 +425,32 @@ and your admin user:
 curl -fsSL https://raw.githubusercontent.com/gitayg/appCrane/main/install.sh | sudo bash
 ```
 
-It prompts for just two things — your **domain** and **admin email** — and is safe to
-re-run. When it finishes, point your domain's DNS at the server and you're live.
+It asks for your **domain** and **admin email** and is safe to re-run. It ends with a link
+where you choose your password (one use, one hour; `crane signin-link` prints a new one).
 
 **Prerequisites:** a fresh Ubuntu server (root / sudo) and a domain whose DNS `A`
 record points at it — Caddy provisions TLS automatically on first request.
+
+**No domain yet?** Press Enter at the domain question, or run it with `--trial`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gitayg/appCrane/main/install.sh | sudo bash -s -- --trial
+```
+
+The server gets an address made from its own IP, such as `https://203-0-113-7.sslip.io`
+([sslip.io](https://sslip.io) is a public DNS service that answers with the IP in the name).
+On a public IP it gets a normal certificate; ports 80 and 443 must be open. On a private
+network, or in a Linux VM on your laptop (`multipass launch 24.04 --cpus 2 --memory 4G --disk 30G`,
+then `multipass shell`), Caddy signs the certificate itself and the browser warns once. A cloud
+server's public IP is read from its own metadata service; `CRANE_TRIAL_IP` overrides it. When
+you have a domain, point it at the server and run `crane domain crane.example.com`: it checks
+the DNS, updates `.env` (the old one is kept as `.env.before-domain`) and restarts AppCrane.
 
 **Non-interactive** (CI / automation) — no prompts:
 
 ```bash
 sudo CRANE_DOMAIN=crane.example.com ADMIN_EMAIL=admin@example.com bash install.sh
-# flags also work: --domain / --admin-email / --admin-name / --tls-cert / --tls-key
+# flags also work: --domain / --admin-email / --admin-name / --tls-cert / --tls-key / --trial
 ```
 
 <details>

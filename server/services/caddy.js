@@ -764,6 +764,10 @@ export function generateCaddyfile() {
   caddyfile += `${craneDomain} {\n`;
   if (manualTls) {
     caddyfile += `    tls ${certFile} ${keyFile}\n\n`;
+  } else if (process.env.CRANE_TLS === 'internal') {
+    // Trial install on a private address (scripts/lib/trial-address.sh): no
+    // public CA can reach it, so Caddy signs the certificate itself.
+    caddyfile += '    tls internal\n\n';
   }
 
   // ── Baseline security headers for every response on this domain (v2.35.0) ──

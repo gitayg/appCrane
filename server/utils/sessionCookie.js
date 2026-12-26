@@ -26,6 +26,7 @@
 // a `cc_token` cookie for that domain, never a __Host- one, so the legacy name
 // is no longer read at all. Off, `cc_token` exactly as before.
 
+import { onSharedDomain } from './sharedDomain.js';
 import { getDb } from '../db.js';
 import {
   isolationEnabled,
@@ -85,9 +86,11 @@ export function clearSessionCookie(res) {
 
 // App hosts are same-site with the platform once isolation is on, so SameSite
 // no longer stops one of them from sending a write with the platform cookie.
-// A cookie-authenticated write must come from the platform's own pages.
+// A cookie-authenticated write must come from the platform's own pages. The
+// same holds on a shared address service (utils/sharedDomain.js), where every
+// other host is same-site too.
 export function cookieWriteAllowed(req) {
-  if (!isolated()) return true;
+  if (!isolated() && !onSharedDomain()) return true;
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
   const site = req.headers['sec-fetch-site'];
   if (site) return site === 'same-origin';

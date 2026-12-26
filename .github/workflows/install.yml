@@ -1,0 +1,46 @@
+name: Install
+
+# The real installer on a clean Ubuntu machine, without a domain: what a person
+# trying AppCrane does first. scripts/ci/install-trial.sh then uses the server.
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - scripts/lib/**
+      - scripts/ci/install-trial.sh
+      - scripts/host-hardening.sh
+      - cli/**
+      - templates/demo/**
+      - server/routes/setup.js
+      - server/services/demoApp.js
+      - server/services/setup*.js
+      - server/services/caddy*.js
+      - .github/workflows/install.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: install without a domain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install
+        run: |
+          set -o pipefail
+          sudo ADMIN_NAME=Admin ADMIN_EMAIL=admin@example.com bash install.sh --trial </dev/null 2>&1 | tee "$RUNNER_TEMP/install.log"
+      - name: Sign in, add the demo app, move to a domain
+        run: bash scripts/ci/install-trial.sh "$RUNNER_TEMP/install.log"
+      - name: Server log
+        if: failure()
+        run: |
+          sudo journalctl -u appcrane --no-pager | tail -150
+          sudo journalctl -u caddy --no-pager | tail -40

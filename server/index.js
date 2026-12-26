@@ -1292,6 +1292,7 @@ app.use('/api/apps', (await import('./routes/connections.js')).appRouter); // /a
 app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egress allow-list platform mode (platform admin)
 app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
 setErrorPageBrand((await import('./services/branding.js')).errorPageBrand);
+app.use('/api/setup', (await import('./routes/setup.js')).default); // first steps of a new server: sign-in link (open, the token is the proof), Get started card, demo app
 app.use('/api/branding', (await import('./routes/branding.js')).default); // the customer's name, logo and colour (reads are open: the sign-in page asks)
 app.use('/api/pro', (await import('./routes/pro.js')).default); // AppCrane Pro licence + status (platform admin)
 app.use('/api/container-runtime', (await import('./routes/containerRuntime.js')).adminRouter); // gVisor runtime platform default (platform admin)

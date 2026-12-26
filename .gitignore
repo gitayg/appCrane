@@ -1,6 +1,7 @@
 node_modules/
 data/
 .env
+.env.before-domain
 *.log
 
 # Compiled output of studio-web TypeScript sources. These get emitted by

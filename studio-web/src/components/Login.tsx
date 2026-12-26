@@ -12,6 +12,7 @@ import { EnrollPanel, type EnrollmentStart } from './mfa/EnrollPanel'
 import { RecoveryCodes } from './mfa/RecoveryCodes'
 import { takeSignedOutMessage } from './mfa/idle'
 import { GoogleG } from './sso/GoogleG'
+import { SetupPassword, setupToken } from './SetupPassword'
 import { useGuestSignInLink } from './useGuestSignInLink'
 import { ssoErrorText } from './sso/ssoErrorText'
 import { SSO_POPUP_PARAM, capturingMfaStep, tellOpenerFrame, type SsoMfaStep } from './sso/ssoMfaHandoff'
@@ -99,6 +100,8 @@ export function Login() {
   const [rememberDevice, setRememberDevice] = useState(false)
   const [notice] = useState<string | null>(() => takeSignedOutMessage())
   const [popupDone, setPopupDone] = useState(false)
+  const [setup, setSetup] = useState(setupToken)
+  const leaveSetup = () => { setSetup(''); window.history.replaceState(null, '', window.location.pathname) }
 
   const plan = signInPlan({ framed: isFramed(window), ssoEnabled: !!(oidc.enabled || saml.enabled), ssoOnly: !!ssoOnly })
 
@@ -242,14 +245,15 @@ export function Login() {
     postLoginRedirect()
   }
 
-  const doPassLogin = async () => {
-    if (!login || !password) return
+  // `who` and `pw` come from a first password just chosen (SetupPassword).
+  const doPassLogin = async (who = login, pw = password) => {
+    if (!who || !pw) return
     setError('')
     try {
       const res = await fetch('/api/identity/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ login, password }),
+        body: JSON.stringify({ login: who, password: pw }),
       })
       const data = await res.json()
       if (data?.mfa_token && data.error?.code === 'MFA_REQUIRED') { setPassword(''); setRememberDevice(false); setMfa({ kind: 'verify', token: data.mfa_token, rememberDays: Number(data.remember_device_days) || 0 }); return }
@@ -327,10 +331,12 @@ export function Login() {
             {brand.name && <span>{brand.name}</span>}
           </div>
         )}
-        <h2 style={{ marginBottom: 4, fontSize: '1.3rem' }}>Sign In</h2>
+        <h2 style={{ marginBottom: 4, fontSize: '1.3rem' }}>{setup ? 'Welcome to AppCrane' : 'Sign In'}</h2>
         {notice && !mfa && <p style={{ color: 'var(--dim)', fontSize: '.85rem', margin: '4px 0 12px' }}>{notice}</p>}
         {popupDone ? (
           <p style={{ color: 'var(--dim)', marginTop: 16, fontSize: '.9rem' }}>Signed in. You can close this window.</p>
+        ) : setup ? (
+          <SetupPassword token={setup} onCancel={leaveSetup} onDone={(email, pw) => { leaveSetup(); setLogin(email); void doPassLogin(email, pw) }} />
         ) : mfa ? (
           <div style={{ marginTop: 12 }}>
             {error && <div className="login-error">{error}</div>}
@@ -409,7 +415,7 @@ export function Login() {
               onKeyDown={e => e.key === 'Enter' && doPassLogin()}
               style={{ width: '100%', marginBottom: 12 }}
             />
-            <button className="btn btn-accent" onClick={doPassLogin} style={{ width: '100%', padding: 10 }}>Sign In</button>
+            <button className="btn btn-accent" onClick={() => doPassLogin()} style={{ width: '100%', padding: 10 }}>Sign In</button>
           </>
         )}
 
