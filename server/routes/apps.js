@@ -168,6 +168,7 @@ import { parseImageRef } from '../services/imageSource.js';
 import { validateContainerCommand, validateVolumePaths } from '../services/containerRuntimeSpec.js';
 import { DEFAULT_IMAGE_RETENTION } from '../services/imageRetention.js';
 import { sleepingHealth } from '../services/envSleepState.js';
+import { previewParentsById } from '../services/previews/store.js';
 import {
   checkCapability, recordImplicit, neededBypassPaths, neededHeadless, neededPublic, portScopeOf, neededUnprotectedDomain, refuseDomainAtCreate,
 } from '../services/capabilities/enforce.js';
@@ -471,6 +472,11 @@ router.get('/', async (req, res) => {
     `).all();
   }
 
+  // Previews are listed on their app's Previews tab, not among the apps; a
+  // preview's own Manage page asks for them with ?previews=1.
+  const previewParents = previewParentsById(db);
+  if (previewParents.size && req.query.previews !== '1') apps = apps.filter((a) => !previewParents.has(a.id));
+
   // v2.6.7: per-user role on every returned app, so the Launcher can
   // decide whether the user can open the app or needs to request
   // access. Batch-fetched up front to avoid N+1 query per app row.
@@ -602,6 +608,7 @@ router.get('/', async (req, res) => {
       // v2.6.7: per-user role on this app from the caller's perspective.
       // 'admin' / 'owner' / 'user' / 'viewer' / 'none'.
       app_role: userAppRole(app),
+      ...(previewParents.has(app.id) && { preview_of: previewParents.get(app.id) }),
       favorite: favoriteIds.has(app.id),
       // The setting, and whether THIS caller is offered Sandbox on the launch
       // surfaces. Computed here so a member's SPA is told "no" rather than

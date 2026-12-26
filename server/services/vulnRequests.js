@@ -21,6 +21,7 @@
 // them with a link. They are otherwise ordinary requests — status 'new', listed
 // in the app's queue, plannable and buildable like any other.
 
+import { previewOf } from './previews/store.js';
 import { bucketize } from './requestStatus.js';
 import log from '../utils/logger.js';
 import { recordScanEvents } from './eventStore.js';
@@ -68,6 +69,8 @@ function vulnRequestMessage(app, env, source, f, advisoryId) {
 
 /** Open one request per (package, advisory) not seen before. Returns how many were opened. */
 export function openVulnRequests(db, app, env, source, findings) {
+  // A preview's packages are its branch's; the app itself is scanned once merged.
+  if (previewOf(app.id, db)) return 0;
   const insert = db.prepare(`
     INSERT INTO enhancement_requests (app_slug, user_id, user_name, message, status, vuln_key)
     VALUES (?, NULL, ?, ?, 'new', ?)

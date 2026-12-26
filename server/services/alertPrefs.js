@@ -1,3 +1,4 @@
+import { notPreview } from './previews/store.js';
 // Per-person control of operational alert mail (migration 332).
 
 export const APP_FAMILIES = ['outage', 'disk', 'capacity'];
@@ -27,7 +28,7 @@ function isPlatformAdmin(db, userId) {
  */
 export function eligibleApps(db, userId) {
   if (isPlatformAdmin(db, userId)) {
-    return db.prepare("SELECT id, slug, name, 'platform_admin' AS role FROM apps ORDER BY name COLLATE NOCASE, id").all();
+    return db.prepare(`SELECT id, slug, name, 'platform_admin' AS role FROM apps WHERE ${notPreview()} ORDER BY name COLLATE NOCASE, id`).all();
   }
   return db.prepare(`
     SELECT a.id, a.slug, a.name, r.app_role AS role FROM app_user_roles r

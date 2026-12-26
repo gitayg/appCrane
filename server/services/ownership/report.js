@@ -5,6 +5,7 @@
 
 import { ownerActivity, jdToMs, msToIso } from './activity.js';
 import { classify, dormantAfterDays } from './state.js';
+import { notPreview } from '../previews/store.js';
 
 function lastProductionDeploys(db) {
   const rows = db.prepare(`
@@ -26,7 +27,7 @@ function openDormancies(db) {
 export function classifyApps(db, { now = new Date(), days = dormantAfterDays(db) } = {}) {
   const nowMs = now.getTime();
   const owners = ownerActivity(db);
-  const apps = db.prepare('SELECT id, slug, name, julianday(created_at) AS created_jd FROM apps ORDER BY slug').all();
+  const apps = db.prepare(`SELECT id, slug, name, julianday(created_at) AS created_jd FROM apps WHERE ${notPreview()} ORDER BY slug`).all();
   return apps.map((a) => {
     const all = owners.get(a.id) || [];
     const active = all.filter((o) => o.active);

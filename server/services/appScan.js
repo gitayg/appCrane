@@ -23,6 +23,7 @@ import { manifestNotes, noManifestReason } from './pythonManifests.js';
 import { assertFinding, assertPackage } from './scanShapes.js';
 import { syncVulnRequests } from './vulnRequests.js';
 import { alertNewFindings } from './vulnAlerts.js';
+import { notPreview } from './previews/store.js';
 
 const OSV_BATCH_URL = 'https://api.osv.dev/v1/querybatch';
 
@@ -667,6 +668,7 @@ export function fleetScanSummary(db) {
         FROM app_vuln_scans
       ) WHERE rn = 1
     ) s ON s.app_id = a.id
+    WHERE ${notPreview('a')}
     ORDER BY a.slug, s.env
   `);
   return rows.all().map(r => ({

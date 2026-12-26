@@ -42,6 +42,7 @@ import { compareVersions, branchOf, RUNTIMES, runKind } from './runtimeAdvisorie
 import { UnsupportedRegistry } from './runtimeRegistry.js';
 import { sendRuntimePatchMail, notifyAdminsOfAdvisories } from './runtimeMail.js';
 import { NO_PRODUCTION, liveDeployment, productionAppeared } from './sandboxOnly.js';
+import { notPreview } from '../previews/store.js';
 
 export const ACTOR = 'AppCrane runtime patch';
 export const SWEEP_MS = 60 * 60 * 1000;
@@ -161,7 +162,7 @@ export async function surveyRuntimes(db = getDb(), d = dep(), stats = {}) {
   stats.checked = 0;
   const rows = [];
   const cache = new Map();
-  const apps = db.prepare('SELECT * FROM apps ORDER BY id').all();
+  const apps = db.prepare(`SELECT * FROM apps WHERE ${notPreview()} ORDER BY id`).all();
   for (const app of apps) {
     let local = false;
     try { local = await d.usesLocalRepo(app); } catch (_) { local = false; }

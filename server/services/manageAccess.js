@@ -23,6 +23,7 @@ export const MEMBER_ROUTES = new Set([
   'GET /deploy/:/risk',
   'GET /deployments/:',                   // history without the log or the failure text
   'GET /production-approval',
+  'GET /previews', 'POST /previews', 'POST /previews/:/redeploy', 'DELETE /previews/:', // its own page per branch; failure text is left out
   'POST /promotion-requests/:/cancel',
   // app.audit.view decides; secret names are masked (services/secretNames.js).
   'GET /audit',
@@ -37,6 +38,7 @@ export const MEMBER_TOOLS = new Set([
   'appcrane_push_to_managed_app', 'appcrane_managed_push_chunk', 'appcrane_managed_assemble',
   'appcrane_get_app_scan',                // what a developer needs to fix a dependency
   'appcrane_get_audit',
+  'appcrane_list_previews', 'appcrane_create_preview', 'appcrane_delete_preview',
 ]);
 
 /** The key MEMBER_ROUTES uses for the matched route, or null outside one. */

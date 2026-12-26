@@ -16,6 +16,7 @@ const GATED = {
   'server/services/mcpTools.js': 2,     // appcrane_create_app, appcrane_create_managed_app (adopt goes through the latter)
 };
 const EXEMPT = {
+  'server/services/previews/index.js': 'a preview is a temporary copy of an app that is already counted; appLimitStatus leaves previews out and max_active bounds them',
   'server/services/reconcile.js': 're-registers apps whose containers are already running: recovery of existing apps, not a new one',
 };
 

@@ -3,6 +3,7 @@ import { hashApiKey } from './encryption.js';
 import { AppError } from '../utils/errors.js';
 import { readCookie } from '../utils/sessionCookie.js';
 import { PLATFORM_SESSION_COOKIE_LEGACY, PLATFORM_SESSION_COOKIE_ISOLATED } from './appOrigin.js';
+import { notPreview } from './previews/store.js';
 
 // View as role: a read-only preview of AppCrane as a lower role.
 //
@@ -42,11 +43,11 @@ export function allowedTargets(db, realUser, app) {
 export function viewAsOptions(realUser) {
   const db = getDb();
   const apps = realUser.role === 'platform_admin'
-    ? db.prepare('SELECT id, slug, name FROM apps ORDER BY name COLLATE NOCASE').all()
+    ? db.prepare(`SELECT id, slug, name FROM apps WHERE ${notPreview()} ORDER BY name COLLATE NOCASE`).all()
     : db.prepare(`
         SELECT a.id, a.slug, a.name FROM apps a
         JOIN app_user_roles aur ON aur.app_id = a.id
-        WHERE aur.user_id = ? AND aur.app_role = 'owner'
+        WHERE aur.user_id = ? AND aur.app_role = 'owner' AND ${notPreview('a')}
         ORDER BY a.name COLLATE NOCASE
       `).all(realUser.id);
   return {

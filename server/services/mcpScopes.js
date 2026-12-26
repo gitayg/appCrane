@@ -72,11 +72,12 @@ const GROUPS = {
     'appcrane_get_audit', 'appcrane_list_cron', 'appcrane_check_resource_limits', 'appcrane_get_backup_status',
     'appcrane_memory_budget', 'appcrane_get_app_scan', 'appcrane_scan_report', 'appcrane_list_databases',
     'appcrane_crew_roster', 'appcrane_crew_who_is_on', 'appcrane_crew_inbox', 'appcrane_crew_rules',
-    'appcrane_list_capability_requests',
+    'appcrane_list_capability_requests', 'appcrane_list_previews',
   ],
   [SCOPE.SECRETS]: ['appcrane_reveal_secret', 'appcrane_cat'],
   [ENV_DEPLOY]: ['appcrane_deploy', 'appcrane_rollback', 'appcrane_deploy_artifact'],
   [SCOPE.DEPLOY]: ['appcrane_promote'],
+  [SCOPE.DEPLOY_SANDBOX]: ['appcrane_create_preview', 'appcrane_delete_preview'],
   [`${SCOPE.DEPLOY_SANDBOX}|${SCOPE.APP_WRITE}`]: ['appcrane_stage_from_url', 'appcrane_stage_upload_url', 'appcrane_stage_chunk', 'appcrane_stage_assemble'],
   [SCOPE.APP_WRITE]: [
     'appcrane_set_request_status', 'appcrane_rename_app', 'appcrane_append_app_context', 'appcrane_set_app_context',

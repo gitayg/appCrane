@@ -4,6 +4,7 @@ import { recordEvent } from '../eventStore.js';
 import { getPolicy, classificationOf, inScope, LEVELS } from './policy.js';
 import { sendStartMails } from './notify.js';
 import { collectAgentCredentials, insertAgentItem, singleApp } from './agentItems.js';
+import { notPreview } from '../previews/store.js';
 
 const DAY = 86_400_000;
 export const sqlTime = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
@@ -74,7 +75,7 @@ export function createCampaign(db, { scope = 'default', createdBy = null, now = 
   const insItem = db.prepare(`INSERT INTO access_review_items (review_id, user_id, user_name, user_email, role, granted_via, last_access_at)
                               VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const owners = db.prepare("SELECT aur.user_id FROM app_user_roles aur JOIN users u ON u.id = aur.user_id WHERE aur.app_id = ? AND aur.app_role = 'owner' AND u.active = 1 ORDER BY aur.user_id");
-  const allApps = db.prepare('SELECT id, slug, name FROM apps ORDER BY id').all();
+  const allApps = db.prepare(`SELECT id, slug, name FROM apps WHERE ${notPreview()} ORDER BY id`).all();
   const slugs = new Set(allApps.map(a => a.slug));
   const agentsByApp = new Map();
   const platformAgents = [];

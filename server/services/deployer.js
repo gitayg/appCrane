@@ -1400,6 +1400,7 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
   // release is refused and its row marked failed.
   if (env === 'production') {
     try {
+      if ((await import('./previews/store.js')).previewOf(app.id, db)) throw new AppError(`${app.slug} is a preview; it runs in sandbox only. Merge its branch and promote the app itself.`, 409, 'PREVIEW_SANDBOX_ONLY');
       (await import('./productionApproval.js')).assertProductionDeployApproved({ db, app, deployId, opts });
     } catch (e) {
       db.prepare(`UPDATE deployments SET status = 'failed', finished_at = datetime('now'), failure_reason = ?, log = COALESCE(log, '') || ?

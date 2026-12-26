@@ -24,6 +24,7 @@ import { join, resolve } from 'path';
 import { randomBytes } from 'crypto';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
+import { notPreview } from './previews/store.js';
 
 export const DEFAULT_CHECKIN_URL = 'https://ping.appcrane.dev/v1/checkin';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,7 +66,7 @@ export function checkinPayload({ version, dataDir } = {}) {
     node: process.version,
     os: process.platform,
     arch: process.arch,
-    apps: count('SELECT COUNT(*) AS n FROM apps'),
+    apps: count(`SELECT COUNT(*) AS n FROM apps WHERE ${notPreview()}`),
     apps_deployed: count("SELECT COUNT(DISTINCT app_id) AS n FROM deployments WHERE status = 'live'"),
     users: count("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND kind = 'human'"),
   };

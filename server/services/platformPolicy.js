@@ -16,6 +16,7 @@
 // converts them deliberately.
 
 import { AppError } from '../utils/errors.js';
+import { notPreview } from './previews/store.js';
 
 export const POLICY_KEYS = {
   banPublicApps: 'policy_ban_public_apps',
@@ -117,9 +118,9 @@ export function policyViolations(db) {
           SELECT a.id, a.slug, a.name,
                  (SELECT MAX(datetime(s.scanned_at)) FROM app_vuln_scans s
                    WHERE s.app_id = a.id AND s.status != 'error') AS last_ok_scan
-          FROM apps a ORDER BY a.slug
+          FROM apps a WHERE ${notPreview('a')} ORDER BY a.slug
         `).all()
-      : db.prepare('SELECT id, slug, name, NULL AS last_ok_scan FROM apps ORDER BY slug').all();
+      : db.prepare(`SELECT id, slug, name, NULL AS last_ok_scan FROM apps WHERE ${notPreview()} ORDER BY slug`).all();
 
     const cutoff = db.prepare("SELECT datetime('now', ?) AS t").get(SCAN_STALE_AFTER).t;
     for (const a of rows) {

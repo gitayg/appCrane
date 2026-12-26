@@ -55,6 +55,7 @@ import { findSecret } from './crewSecrets.js';
 import { isReservedAppCoderName, APP_CODER_SUFFIX } from './crewAppCoderAgents.js';
 import { assertCrewCaller, audit, CREW_LIMITS, normalizeAgentName, oneLine, restoreDecisions } from './crew.js';
 import { SCOPE, scopesOf } from './mcpScopes.js';
+import { notPreview } from './previews/store.js';
 
 export const SETTING_KEY = 'crew_auto_register';
 export const MODES = Object.freeze(['off', 'name', 'name_and_apps']);
@@ -139,7 +140,7 @@ export function ineligibleReason(req) {
 function personApps(db, userId) {
   return db.prepare(`
     SELECT a.slug, a.name FROM apps a
-    WHERE EXISTS (SELECT 1 FROM app_users au WHERE au.app_id = a.id AND au.user_id = ?)
+    WHERE EXISTS (SELECT 1 FROM app_users au WHERE au.app_id = a.id AND au.user_id = ?) AND ${notPreview('a')}
     ORDER BY a.name COLLATE NOCASE, a.slug`).all(userId);
 }
 

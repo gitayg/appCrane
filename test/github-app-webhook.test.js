@@ -362,7 +362,7 @@ test('re-attaching (GitHub confirms the installation) clears an uninstalled mark
 test('ping is 200; other events are accepted and ignored', async () => {
   const p = await deliver({ zen: 'hi', hook_id: 1 }, { event: 'ping' });
   assert.deepEqual([p.status, p.body.result], [200, 'pong']);
-  const o = await deliver({ action: 'opened' }, { event: 'pull_request' });
+  const o = await deliver({ action: 'opened' }, { event: 'issues' });
   assert.deepEqual([o.status, o.body.result], [202, 'ignored_event']);
 });
 
@@ -391,7 +391,7 @@ test('manifest: webhooks active with a push subscription only when CRANE_DOMAIN 
   try {
     const on = await adminCall('POST', '/api/github-app/manifest', key, {});
     assert.deepEqual(on.body.manifest.hook_attributes, { url: 'https://crane.example.com/api/github-app/webhook', active: true });
-    assert.deepEqual(on.body.manifest.default_events, ['push', 'repository']);
+    assert.deepEqual(on.body.manifest.default_events, ['push', 'pull_request', 'repository']);
   } finally {
     delete process.env.CRANE_DOMAIN;
   }

@@ -107,6 +107,11 @@ export async function pushFilesToManagedRepo(app, files, opts = {}) {
       const { getDb } = await import('../db.js');
       getDb().prepare('UPDATE apps SET last_managed_push_sha = ? WHERE id = ?').run(result.commit.sha, app.id);
     }
+    if (deployOnPush && result?.branch && result.branch !== (app.branch || 'main') && /^[0-9a-f]{40}$/.test(result?.commit?.sha || '')) {
+      const { onLocalBranchPush } = await import('./previews/index.js');
+      const p = await onLocalBranchPush(app, { branch: result.branch, sha: result.commit.sha, userId: actorId });
+      if (p && p.action !== 'skipped') result.preview = { action: p.action };
+    }
     if (deployOnPush) {
       const { deployAfterLocalPush } = await import('./deployTrigger.js');
       result.auto_deploy = await deployAfterLocalPush(app, result, { actorId });

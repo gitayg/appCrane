@@ -462,3 +462,16 @@ through `ensureServer` / `provision` (Redis needs its ACL user again), then each
 (`docker start` with a wake's checks), then the full re-run of the live release as the fallback. `isLiveContainer`
 decides whether the stopped container is the live release's: created before the first deployment row after the live one.
 `test/container-recovery-live.test.js` runs it against real Docker.
+
+## Previews are hidden child apps (services/previews/, migration 356)
+A preview of a pull request or branch is an `apps` row (source_type 'upload', slug `<app>-pr-<n>` / `<app>-br-<word>`) plus an
+`app_previews` row naming its parent. `previews/index.js` checks the branch out itself, drops `.git` and calls `deployApp` with
+`preExtractedDir`; nothing else puts code in one, and `deployApp` refuses production for it. A new list or count of apps that
+people see must leave previews out: `notPreview('<alias>')` from `previews/store.js` in the SQL (the licence count does).
+Infrastructure that acts on containers (Caddy, health, metrics, sleep, disk) must keep including them.
+Roles: three triggers on `app_user_roles` mirror the parent's rows to its previews, so any path that changes a role reaches them;
+never change a preview's roles directly (`applyAppRole` refuses). Copy a new per-app restriction (egress, runtime, access rules)
+in `copyGuards`, or a preview is less confined than its app. `parent_id` has no ON DELETE on purpose: `deleteApp` removes the
+previews first. Forks are never run (`syncPullRequests` compares head.repo to the app's repository); sandbox variables are
+copied only when `share_sandbox_env` is on, and never secret-store references. Status 'closing' is set before a removal and
+finished by the build loop or the sweep, so a removal never races a build.

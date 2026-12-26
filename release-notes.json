@@ -1,4 +1,10 @@
 {
+  "2.198.0": [
+    "Previews: every pull request can now run at its own link, so people can try a change before it is merged. Turn it on in the app's new Previews tab. For apps whose code AppCrane hosts, each pushed branch gets a link instead. Sandbox and production are not touched.",
+    "A preview updates on every push and is removed when the pull request is merged or closed, or after 14 days without a push. The people who can open the app can open its previews, nobody else. Pull requests from forks are never run.",
+    "Each preview has its own empty database. It gets the sandbox variables only if the owner allows it, because anyone who can push a branch could then read them. AppCrane can also post the link on the pull request.",
+    "Previews do not count as apps in your licence. Each app has up to 3 at a time (you can change this), they sleep after an hour without visitors, and agents can list, start and remove them."
+  ],
   "2.197.6": [
     "After a server restart, apps that had shut down cleanly stayed off until AppCrane redeployed each one. AppCrane now simply starts the stopped container again, which takes seconds and adds no new deployment. It redeploys only if the app does not come back healthy.",
     "Managed databases (Postgres, MariaDB, MongoDB, Redis) could also stay off after a server restart. They are now started first, before the apps that use them.",

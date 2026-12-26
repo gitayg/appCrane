@@ -1287,6 +1287,7 @@ app.use('/api', (await import('./routes/apiKeys.js')).default); // /api/me/api-k
 app.use('/api', (await import('./routes/intake.js')).default); // /api/apps/:slug/intake[/review], /api/apps/:slug/classification, /api/intake/queue, /api/data-classification/{policy,apps}
 app.use('/api', (await import('./routes/releaseCheck.js')).default); // /api/apps/:slug/release-check[/run|/exceptions]
 app.use('/api', (await import('./routes/githubSyncStatus.js')).default); // /api/apps/:slug/github-sync: GitHub vs AppCrane copy of the deploy branch
+app.use('/api', (await import('./routes/previews.js')).default); // /api/apps/:slug/previews: a pull request or branch at its own URL
 app.use('/api', (await import('./routes/githubPull.js')).default); // /api/apps/:slug/github-pull[/run]: pull a Crane-hosted app from GitHub with the owner's token, sandbox deploy
 app.use('/api', (await import('./routes/githubExport.js')).default); // POST /api/apps/:slug/github-export: push a Crane-hosted repo to its GitHub repo, fast-forward only, verified
 app.use('/api', (await import('./routes/aiAct.js')).default); // /api/apps/:slug/{ai-act,ai-use,ai-notice}, /api/ai-act/{literacy,inventory,retention}
@@ -2162,6 +2163,15 @@ app.listen(PORT, HOST, async () => {
     startCrewPush();
   } catch (e) {
     log.error('Crew push notifications failed to start: ' + e.message);
+  }
+
+  // Pull request and branch previews: finish what the restart cut off, remove
+  // expired and merged ones (services/previews/).
+  try {
+    const { startPreviewSweep } = await import('./services/previews/index.js');
+    startPreviewSweep();
+  } catch (e) {
+    log.error('Preview sweep failed to start: ' + e.message);
   }
 
   // Automatic pulls from GitHub into Crane-hosted apps that turned them on

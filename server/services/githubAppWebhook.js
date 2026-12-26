@@ -25,6 +25,7 @@ import log from '../utils/logger.js';
 import {
   evaluatePush, recordDelivery, triggerAutoDeploys, pushConfigForApp, GITHUB_APP_PUSH_SOURCE,
 } from './deployTrigger.js';
+import { handlePullRequestEvent } from './previews/index.js';
 import { installationRepoMismatch } from './githubCredential.js';
 import { githubWebBase } from './githubApp.js';
 import {
@@ -116,6 +117,25 @@ async function handlePush({ deliveryId, payload, payloadHash, deps }) {
   const result = apps.some((a) => a.action === 'deploy_triggered') ? 'deploy_triggered'
     : apps.some((a) => a.action === 'deploy_queued') ? 'deploy_queued' : 'no_deploy';
   return { result, apps };
+}
+
+async function handlePullRequest({ deliveryId, payload, payloadHash }) {
+  const installationId = validInstallationId(payload);
+  const repoFullName = payload?.repository?.full_name;
+  if (!installationId || typeof repoFullName !== 'string' || !repoFullName) return { result: 'ignored_no_installation' };
+  const rows = getDb().prepare('SELECT * FROM app_github_installations WHERE installation_id = ? AND lower(repo_full_name) = lower(?) ORDER BY app_id').all(installationId, repoFullName);
+  if (!rows.length) return { result: 'ignored_unattached' };
+  const apps = [];
+  for (const inst of rows) {
+    const app = getDb().prepare('SELECT * FROM apps WHERE id = ?').get(inst.app_id);
+    if (!app) continue;
+    const action = app.source_type !== 'github' || installationRepoMismatch(app, inst) ? 'skipped_repo_mismatch'
+      : installationBlockedReason(app.slug, installationId, inst.repo_full_name) ? 'skipped_installation_removed'
+        : await handlePullRequestEvent(app, payload);
+    recordDelivery({ appId: app.id, event: 'github-app-pull_request', deliveryId, payloadHash, sigValid: true, actionTaken: action });
+    apps.push({ slug: app.slug, action });
+  }
+  return { result: 'pull_request', apps };
 }
 
 function handleInstallation({ payload }) {
@@ -239,6 +259,8 @@ export async function handleGithubAppEvent({ event, deliveryId, payload, payload
       return { result: 'pong' };
     case 'push':
       return handlePush({ deliveryId, payload, payloadHash, deps });
+    case 'pull_request':
+      return handlePullRequest({ deliveryId, payload, payloadHash });
     case 'installation':
       return handleInstallation({ payload });
     case 'installation_repositories':

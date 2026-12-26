@@ -13,6 +13,7 @@ import { isFipsKeyLengthError, shortKeyForFipsError } from '../services/hmacKeys
 import { evaluatePush, recordDelivery, triggerAutoDeploys } from '../services/deployTrigger.js';
 import { usesLocalRepo, localBranchHeadSha } from '../services/managedRepo.js';
 import { resolveGitHubCredential, getInstallation } from '../services/githubCredential.js';
+import { handlePullRequestEvent } from '../services/previews/index.js';
 
 function parseGithubUrl(url) {
   const m = url.match(/github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?(?:\/.*)?$/);
@@ -102,6 +103,13 @@ router.post('/:token', async (req, res) => {
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
     logDelivery({ sigValid: false, actionTaken: 'sig_invalid' });
     return res.status(401).json({ error: 'Invalid signature' });
+  }
+
+  if (event === 'pull_request') {
+    const app = getDb().prepare('SELECT * FROM apps WHERE id = ?').get(config.app_id);
+    const action = await handlePullRequestEvent(app, req.body);
+    logDelivery({ sigValid: true, actionTaken: action });
+    return res.json({ message: `Pull request event: ${action}` });
   }
 
   if (event !== 'push') {
@@ -416,7 +424,7 @@ router.post('/:slug/webhook/register-github', requireAuth, requireAppAccess, asy
       body: JSON.stringify({
         name: 'web',
         active: true,
-        events: ['push'],
+        events: ['push', 'pull_request'],
         config: { url: webhookUrl, content_type: 'json', secret: webhookConfig.secret, insecure_ssl: '0' },
       }),
     });
