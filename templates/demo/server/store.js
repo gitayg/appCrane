@@ -26,7 +26,8 @@ export function openStore(file, now = () => new Date().toISOString()) {
     decide(id, status, decidedBy) {
       const row = rows.find((r) => r.id === id);
       if (!row) return null;
-      Object.assign(row, { status, decidedBy });
+      row.status = status;
+      row.decidedBy = decidedBy;
       save();
       return row;
     },

@@ -13,16 +13,16 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_FILE = join(ROOT, '.env');
 
 export function envValue(text, key) {
-  const m = new RegExp(`^${key}=(.*)$`, 'm').exec(text);
-  return m ? m[1].trim().replace(/^(['"])(.*)\1$/, '$2') : '';
+  const line = text.split('\n').find((l) => l.startsWith(`${key}=`));
+  return line ? line.slice(key.length + 1).trim().replace(/^(['"])(.*)\1$/, '$2') : '';
 }
 
 /** `text` with KEY=value set once (added at the end when absent). */
 export function withEnv(text, key, value) {
-  const line = `${key}=${value}`;
-  const re = new RegExp(`^${key}=.*$`, 'm');
-  if (re.test(text)) return text.replace(re, () => line);
-  return `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
+  const lines = text.split('\n');
+  const at = lines.findIndex((l) => l.startsWith(`${key}=`));
+  if (at >= 0) { lines[at] = `${key}=${value}`; return lines.join('\n'); }
+  return `${text}${text && !text.endsWith('\n') ? '\n' : ''}${key}=${value}\n`;
 }
 
 /** A plain lower-case host name, or null. */
