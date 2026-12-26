@@ -15,7 +15,6 @@ import { logAudit } from '../middleware/audit.js';
 import { isPlatformAdmin } from '../utils/roles.js';
 import { copyAppData } from '../services/copyAppData.js';
 import { isDiskFull, diskFullError, assertDataMounted } from '../services/appDataWrite.js';
-import { assertBackupsLicensed, backupsLicence } from '../services/backupLicence.js';
 import { appBackupEnabled, setAppBackupEnabled } from '../services/appBackupPrefs.js';
 
 const router = Router();
@@ -61,9 +60,6 @@ router.post('/:slug/backup/:env', requireAppUser, auditMiddleware('backup-create
   if (!['production', 'sandbox'].includes(env)) {
     throw new AppError('env must be production or sandbox', 400, 'INVALID_ENV');
   }
-  // v2.187.0: taking a backup needs a licence (402 PRO_REQUIRED); listing and
-  // restoring the backups that exist stay free (the routes below).
-  assertBackupsLicensed();
   const db = getDb();
   const app = req.appRow;
   if (!appBackupEnabled(app.id, db)) {
@@ -166,8 +162,6 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
       const databases = databasesView(b.databases);
       return { ...b, databases, includes_database: databases.length > 0 };
     }),
-    // Whether "Back up now" can work on this server (v2.187.0).
-    backups_licence: backupsLicence(),
     include_in_backups: appBackupEnabled(req.appRow.id),
   });
 });
@@ -178,11 +172,10 @@ router.get('/:slug/backups', requireAppAccess, (req, res) => {
  *
  * On by default (v2.187.0). Off leaves the app out of the scheduled local and
  * off-site backups and refuses its "Back up now"; restoring existing backups
- * is unaffected. Saving it needs no licence: it is a preference, and it takes
- * effect whenever the server takes backups.
+ * is unaffected.
  */
 router.get('/:slug/backup-settings', requireAppAccess, (req, res) => {
-  res.json({ include_in_backups: appBackupEnabled(req.appRow.id), backups_licence: backupsLicence() });
+  res.json({ include_in_backups: appBackupEnabled(req.appRow.id) });
 });
 
 // requireAppAccess, not requireAppUser: the switch is a preference, not app
@@ -197,7 +190,7 @@ router.put('/:slug/backup-settings', requireAppAccess, (req, res) => {
   const before = appBackupEnabled(req.appRow.id);
   const after = setAppBackupEnabled(req.appRow.id, v, req.user.id);
   if (before !== after) logAudit(req.user.id, req.appRow.id, 'backup-include-change', { from: before, to: after });
-  res.json({ include_in_backups: after, backups_licence: backupsLicence() });
+  res.json({ include_in_backups: after });
 });
 
 /**

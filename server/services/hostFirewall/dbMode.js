@@ -3,12 +3,14 @@
 //   observe  allowed sources RETURN; any other is counted and logged
 //            (rate-limited, prefix APPCRANE-DB-WOULD-DROP) and falls through
 //   enforce  allowed sources RETURN; any other is dropped
-// observe is the default, so a host sees what enforce would refuse before it
-// refuses anything. Moving towards off weakens the protection.
+// enforce is the default: the list holds every container AppCrane gave a
+// credential for that port, and a port whose list is not certain stays open.
+// observe shows what would be refused without refusing it. Moving towards off
+// weakens the protection.
 
 export const DB_ALLOWLIST_MODE_SETTING = 'db_allowlist_mode';
 export const DB_ALLOWLIST_MODES = Object.freeze(['off', 'observe', 'enforce']);
-export const DEFAULT_DB_ALLOWLIST_MODE = 'observe';
+export const DEFAULT_DB_ALLOWLIST_MODE = 'enforce';
 
 export function parseDbAllowlistMode(raw) {
   const v = String(raw ?? '').trim().toLowerCase();

@@ -19,6 +19,7 @@ interface Verification {
   ran_at?: string
   ok: boolean
   checked: number
+  amended?: number
   trigger?: string
   problems?: Problem[]
   first_broken?: Record<string, number>
@@ -39,7 +40,7 @@ function Result({ v }: { v: Verification }) {
   return (
     <div className="card" style={{ padding: 12, marginBottom: 16, borderColor: v.ok ? 'var(--green)' : 'var(--red)' }}>
       <b style={{ color: v.ok ? 'var(--green)' : 'var(--red)' }}>
-        {v.ok ? `Intact: ${v.checked} sealed row(s) verified` : `Integrity check FAILED: ${v.total ?? v.total_problems ?? v.problems?.length} problem(s)`}
+        {v.ok ? `Intact: ${v.checked} sealed row(s) verified${v.amended ? `, ${v.amended} of them with secret values AppCrane masked later` : ''}` : `Integrity check FAILED: ${v.total ?? v.total_problems ?? v.problems?.length} problem(s)`}
       </b>
       {v.ran_at && <span style={{ color: 'var(--dim)', fontSize: '.85rem' }}> | {when(v.ran_at)}</span>}
       {firsts.length > 0 && <div style={{ marginTop: 6 }}>First broken: {firsts.map(([s, id]) => `${s} row ${id}`).join(', ')}</div>}

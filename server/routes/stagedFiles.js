@@ -24,6 +24,7 @@ import { getDb } from '../db.js';
 import { requireAuth } from '../middleware/auth.js';
 import { logAudit } from '../middleware/audit.js';
 import { resolveMcpApp, assertWriteCaller } from '../services/mcpGaps/access.js';
+import { assertStagingRoom, reserveStagingRoom } from '../services/stagingQuota.js';
 import log from '../utils/logger.js';
 
 const HANDLE_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -90,6 +91,8 @@ router.post('/chunked', smallJson, (req, res) => {
   const name = sanitizeFilename(filename);
   if (/^\.env/i.test(name)) return fail(res, 400, 'ENV_FILE_REFUSED', '.env files are not staged; set env vars with appcrane_set_env or the env-files tools.');
 
+  assertStagingRoom(req.user.id);
+
   const handle = crypto.randomBytes(16).toString('base64url');
   const root = stagedRoot();
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -126,6 +129,7 @@ router.put('/:handle', (req, res) => {
     return fail(res, 413, 'TOO_LARGE', `upload would exceed the ${max}-byte limit`);
   }
 
+  const release = reserveStagingRoom(req.user.id, Number.isFinite(declared) ? declared : max - have);
   inFlight.add(req.params.handle);
   const out = createWriteStream(meta.file, { flags: 'a' });
   let total = have;
@@ -133,6 +137,7 @@ router.put('/:handle', (req, res) => {
   const finish = (status, body) => {
     if (done) return;
     done = true;
+    release();
     inFlight.delete(req.params.handle);
     if (status !== 200) { try { truncateSync(meta.file, have); } catch (_) {} }
     if (!res.headersSent) res.status(status).json(body);

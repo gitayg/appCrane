@@ -124,22 +124,3 @@ test('usePlanFlow is gone, not left behind as a third dead hook', () => {
     assert.doesNotMatch(web(f), /usePlanFlow/, `${f} still imports usePlanFlow`);
   }
 });
-
-// The portal is where this panel actually renders, and its comment described
-// the plan/refine/build flow as current. A wrong comment next to a Custom
-// Element is the only documentation the next reader gets.
-test('the portal describes the panel it actually mounts', () => {
-  const portal = readFileSync(new URL('../docs/login.html', import.meta.url), 'utf8');
-  assert.match(portal, /<crane-request-panel id="planPanel"/, 'the portal stopped mounting the panel');
-  assert.doesNotMatch(portal, /The React component handles the form, plan SSE, refine,/,
-    'the stale comment is back');
-});
-
-// Not everything named "plan" in the portal is dead, and the cleanup must not
-// take this with it: a request the AppStudio worker parks in
-// 'pending_user_review_plan' still opens its plan from the Jobs panel.
-test('the portal keeps the plan path that Jobs still reaches', () => {
-  const portal = readFileSync(new URL('../docs/login.html', import.meta.url), 'utf8');
-  assert.match(portal, /openPlanById\(req\.id, req\.app_slug\)/,
-    'the Jobs panel lost its View Plan action — that path is reachable whenever the worker runs');
-});

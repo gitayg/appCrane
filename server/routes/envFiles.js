@@ -31,6 +31,7 @@ import { AppError } from '../utils/errors.js';
 import { roleForUserOnApp } from '../services/permissions.js';
 import { usesLocalRepo } from '../services/managedRepo.js';
 import { notifySecretReveal } from '../services/emailService.js';
+import { assertStepUp } from '../services/stepUp.js';
 import {
   ENVS, assertEnvRelPath, deleteStoredEnvFile, listStoredEnvFiles, putStoredEnvFile, readStoredEnvFile,
 } from '../services/envFileStore.js';
@@ -86,6 +87,8 @@ router.get('/:slug/env-files', requireAppUser, requireOwner, requireCraneHosted,
 
 router.get('/:slug/env-files/content', requireAppUser, requireOwner, requireCraneHosted, (req, res) => {
   const { env, path } = envAndPath(query(req));
+  // The same gate as revealing one production variable (routes/envVars.js).
+  if (env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
   const db = getDb();
   const countReveals = (minutes) => db.prepare(`
     SELECT COUNT(*) AS n FROM audit_log

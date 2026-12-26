@@ -360,22 +360,21 @@ const db = getDb();
 const setLicence = (t) => db.prepare("INSERT INTO settings (key, value) VALUES ('pro_licence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(t);
 beforeEach(() => { pro._setProForTests(null); db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run(); });
 
-test('PRO_FEATURES and has(): every feature but backups, sso and embedding is free, unknown names throw', async () => {
+test('PRO_FEATURES and has(): every feature but sso and embedding is free, unknown names throw', async () => {
   assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding']);
-  assert.deepEqual([...pro.LICENSED_FEATURES], ['backups', 'sso', 'embedding']);
+  assert.deepEqual([...pro.LICENSED_FEATURES], ['sso', 'embedding']);
   await pro.loadPro();
   for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) {
     assert.equal(pro.has(f), true, f);
     assert.doesNotThrow(() => pro.requirePro(f));
   }
-  assert.equal(pro.has('backups'), false, 'no licence: no backups');
+  assert.equal(pro.has('backups'), true, 'backups are free (v2.201.0)');
   assert.equal(pro.has('sso'), false, 'no licence: no outside sign-in');
   assert.equal(pro.has('embedding'), false, 'no licence: no embedding');
   assert.throws(() => pro.has('nope'), /unknown feature/);
   const s = pro.proStatus();
   assert.equal(s.enforced, false);
   for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) assert.deepEqual(s.features[f], { licensed: false, source: 'builtin' });
-  assert.deepEqual(s.features.backups, { licensed: false, source: 'licence', requires_licence: true });
   assert.deepEqual(s.features.sso, { licensed: false, source: 'licence', requires_licence: true });
   assert.deepEqual(s.features.embedding, { licensed: false, source: 'licence', requires_licence: true });
 });
@@ -388,45 +387,43 @@ test('has() and requirePro() pass for every free feature with no licence, an inv
     assert.equal(pro.has(f), true, f);
     assert.doesNotThrow(() => pro.requirePro(f));
   }
-  assert.equal(pro.has('backups'), false, 'an invalid licence does not unlock backups');
   assert.equal(pro.has('sso'), false, 'an invalid licence does not unlock outside sign-in');
   assert.equal(pro.has('embedding'), false, 'an invalid licence does not unlock embedding');
   assert.equal(pro.proStatus().enforced, false);
 });
 
-test('backups: refused with 402 PRO_REQUIRED without a valid licence, on with any valid one (trial and grace included)', async () => {
+test('sso: refused with 402 PRO_REQUIRED without a valid licence, on with any valid one (trial and grace included)', async () => {
   let err;
-  try { pro.requirePro('backups'); } catch (e) { err = e; }
+  try { pro.requirePro('sso'); } catch (e) { err = e; }
   assert.equal(err?.statusCode ?? err?.status, 402);
   assert.equal(err.code, 'PRO_REQUIRED');
-  assert.match(err.message, /^Backups need an AppCrane Pro licence\./);
-  assert.match(err.message, /Restoring, downloading and listing existing backups stay free/);
-  assert.equal(err.publicDetails.feature, 'backups');
+  assert.match(err.message, /^Single sign-on needs an AppCrane Pro licence\./);
+  assert.equal(err.publicDetails.feature, 'sso');
   assert.match(err.publicDetails.contact_url, /^https:\/\/appcrane\.dev\/contact\.html#pro-licence$/);
 
   const id = installId(ROOT);
   pro._setProForTests({ publicKeys: [K.pub] });
-  // A licence whose features list does not name backups still unlocks them.
+  // A licence whose features list does not name sso still unlocks it.
   setLicence(sign(base({ install_id: id, expires_at: '2099-01-01T00:00:00Z', features: ['egress'] })));
-  assert.equal(pro.has('backups'), true);
-  assert.doesNotThrow(() => pro.requirePro('backups'));
-  assert.equal(pro.proStatus().features.backups.licensed, true);
+  assert.equal(pro.has('sso'), true);
+  assert.doesNotThrow(() => pro.requirePro('sso'));
+  assert.equal(pro.proStatus().features.sso.licensed, true);
 
   // Expired 3 days ago: inside the 14-day grace, still valid.
   const ago = (d) => new Date(Date.now() - d * 86400000).toISOString();
   setLicence(sign(base({ install_id: id, issued_at: ago(400), expires_at: ago(3) })));
-  assert.equal(pro.has('backups'), true, 'grace counts as licensed');
+  assert.equal(pro.has('sso'), true, 'grace counts as licensed');
   setLicence(sign(base({ install_id: id, issued_at: ago(400), expires_at: ago(30) })));
-  assert.equal(pro.has('backups'), false, 'past the grace: no backups');
+  assert.equal(pro.has('sso'), false, 'past the grace: no outside sign-in');
   setLicence(sign(base({ install_id: 'copied-from-elsewhere', expires_at: '2099-01-01T00:00:00Z' })));
-  assert.equal(pro.has('backups'), false, 'another server\'s licence: no backups');
+  assert.equal(pro.has('sso'), false, 'another server\'s licence: no outside sign-in');
 
   // The test hook, in the style of _setAppLimitForTests.
   db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run();
   pro._setLicensedForTests(true);
-  assert.equal(pro.has('backups'), true);
+  assert.equal(pro.has('sso'), true);
   pro._setLicensedForTests(null);
-  assert.equal(pro.has('backups'), false);
+  assert.equal(pro.has('sso'), false);
 });
 
 test('loadPro reads the stored licence against this install and reports it, never the text', async () => {

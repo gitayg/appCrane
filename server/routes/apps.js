@@ -767,6 +767,10 @@ router.post('/', requireAuth, auditMiddleware('app-create'), async (req, res) =>
   if (wantedVisibility !== undefined) assertVisibilityAllowed(db, wantedVisibility);
 
   const domainCheck = refuseDomainAtCreate(db, req.user, domain);
+  let appDomain; // a custom override only: routing uses CRANE_DOMAIN/slug by default
+  try { appDomain = (await import('../services/domainAliases.js')).claimDomain(db, domain); } catch (e) {
+    throw new AppError(e.message, e.code === 'DOMAIN_TAKEN' ? 409 : 400, e.code || 'VALIDATION');
+  }
 
   // Check uniqueness: another app's slug, or an old slug one still redirects from.
   const slugTaken = slugTakenRefusal(db, slug);
@@ -783,9 +787,6 @@ router.post('/', requireAuth, auditMiddleware('app-create'), async (req, res) =>
   });
 
   const tokenEncrypted = github_token ? encrypt(github_token) : null;
-
-  // domain is a custom override only — routing uses CRANE_DOMAIN/slug by default
-  const appDomain = domain || null;
 
   assertMayCreateApp(db, req.user); // no await between this and the insert
   const result = db.prepare(`
@@ -1224,14 +1225,9 @@ router.put('/:slug', requireAppAccess, auditMiddleware('app-update'), async (req
       throw new AppError('Only the app owner can set a custom domain.', 403, 'FORBIDDEN');
     }
     try {
-      const { validateCustomDomain } = await import('../utils/customDomain.js');
-      updates.domain = validateCustomDomain(domain, process.env.CRANE_DOMAIN);
-    } catch (e) { throw new AppError(e.message, 400, 'VALIDATION'); }
-    // Reject if another app already claims this domain.
-    if (updates.domain) {
-      const clash = db.prepare('SELECT slug FROM apps WHERE lower(domain) = ? AND id != ?').get(updates.domain, app.id);
-      if (clash) throw new AppError(`Domain "${updates.domain}" is already used by app "${clash.slug}"`, 409, 'DOMAIN_TAKEN');
-    }
+      const { claimDomain } = await import('../services/domainAliases.js');
+      updates.domain = claimDomain(db, domain, app);
+    } catch (e) { throw new AppError(e.message, e.code === 'DOMAIN_TAKEN' ? 409 : 400, e.code || 'VALIDATION'); }
   }
   // custom_domain_auth: 1 puts the app's normal AppCrane sign-in in front of its
   // custom domain too (the same one-time handoff isolated app hosts use); 0, the

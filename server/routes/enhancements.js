@@ -501,8 +501,7 @@ router.get('/:id', requireAuth, (req, res) => {
 // ── Comments thread (bugs / notes / reviews) ───────────────────────────
 //
 // Authenticates with the same Bearer-or-API-key pattern as the rest of
-// this file. Read access for any authenticated user; write access for
-// the request submitter or any admin (admins own the triage queue).
+// this file. Reading and writing need canViewRequest on the request itself.
 
 function resolveAuthOrThrow(req) {
   const authHeader = req.headers.authorization || '';
@@ -530,26 +529,15 @@ function loadEnhOr404(id) {
   return enh;
 }
 
-/**
- * Refuse access if the caller isn't admin and isn't assigned to enh.app_slug.
- * Mirror of appstudio.js ensureAppAccessForEnh (kept local here to avoid an
- * import cycle between routes files).
- */
-function ensureAppAccessForEnh(auth, enh) {
-  if (auth?.role === 'platform_admin') return;
-  if (!enh?.app_slug) throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  const db = getDb();
-  const app = db.prepare('SELECT id FROM apps WHERE slug = ?').get(enh.app_slug);
-  if (!app) throw new AppError('Forbidden', 403, 'FORBIDDEN');
-  const ok = db.prepare('SELECT 1 FROM app_users WHERE app_id = ? AND user_id = ?').get(app.id, auth.userId)
-          || db.prepare('SELECT 1 FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(app.id, auth.userId);
-  if (!ok) throw new AppError('Forbidden', 403, 'FORBIDDEN');
+/** A request's comments follow the request: whoever may not open it gets the same 404. */
+function assertCanViewEnh(auth, enh) {
+  if (!canViewRequest(getDb(), { id: auth.userId, role: auth.role }, enh)) throw new AppError('Enhancement not found', 404, 'NOT_FOUND');
 }
 
 router.get('/:id/comments', (req, res) => {
   const auth = resolveAuthOrThrow(req);
   const enh = loadEnhOr404(parseInt(req.params.id, 10));
-  ensureAppAccessForEnh(auth, enh);
+  assertCanViewEnh(auth, enh);
   res.json({ comments: listComments(parseInt(req.params.id, 10)) });
 });
 
@@ -557,7 +545,7 @@ router.post('/:id/comments', (req, res) => {
   const auth = resolveAuthOrThrow(req);
   const enhId = parseInt(req.params.id, 10);
   const enh = loadEnhOr404(enhId);
-  ensureAppAccessForEnh(auth, enh);
+  assertCanViewEnh(auth, enh);
   const { type, body } = req.body || {};
   try {
     const c = createComment(enhId, {
@@ -577,7 +565,7 @@ router.patch('/:id/comments/:cid', (req, res) => {
   const enhId = parseInt(req.params.id, 10);
   const cid   = parseInt(req.params.cid, 10);
   const enh = loadEnhOr404(enhId);
-  ensureAppAccessForEnh(auth, enh);
+  assertCanViewEnh(auth, enh);
   const { status } = req.body || {};
   try {
     const c = setCommentStatus(enhId, cid, status, auth.userId);
@@ -593,7 +581,7 @@ router.delete('/:id/comments/:cid', (req, res) => {
   const enhId = parseInt(req.params.id, 10);
   const cid   = parseInt(req.params.cid, 10);
   const enh = loadEnhOr404(enhId);
-  ensureAppAccessForEnh(auth, enh);
+  assertCanViewEnh(auth, enh);
   const existing = getComment(enhId, cid);
   if (!existing) throw new AppError('comment not found', 404, 'NOT_FOUND');
   // Author can delete their own; admins (admin or platform_admin) can delete anyone's.

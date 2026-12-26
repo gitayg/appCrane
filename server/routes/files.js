@@ -32,6 +32,7 @@ import { getDb } from '../db.js';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, rmSync } from 'fs';
 import { join, resolve } from 'path';
 import crypto from 'crypto';
+import { reserveStagingRoom } from '../services/stagingQuota.js';
 import log from '../utils/logger.js';
 
 const router = Router();
@@ -60,6 +61,10 @@ router.use(requireAuth);
  */
 router.post('/staged', async (req, res) => {
   const multer = (await import('multer')).default;
+
+  const declared = Number(req.headers['content-length']);
+  const release = reserveStagingRoom(req.user.id, Number.isFinite(declared) ? Math.min(declared, STAGED_MAX_BYTES) : STAGED_MAX_BYTES);
+  res.once('close', release);
 
   const root = stagedRoot();
   if (!existsSync(root)) mkdirSync(root, { recursive: true });

@@ -71,7 +71,7 @@ const value = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(
 test('the protected route answers through the real mount, ahead of /api/settings/:key', async () => {
   const read = await call('GET', '/api/settings/protected/db_allowlist_mode', { 'x-api-key': adminKey });
   assert.equal(read.status, 200, JSON.stringify(read.body));
-  assert.deepEqual([read.body.key, read.body.kind, read.body.effective], ['db_allowlist_mode', 'enum', 'observe']);
+  assert.deepEqual([read.body.key, read.body.kind, read.body.effective], ['db_allowlist_mode', 'enum', 'enforce']);
   const all = await call('GET', '/api/settings/protected', { 'x-api-key': adminKey });
   assert.equal(all.status, 200);
   assert.ok(all.body.settings.some((s) => s.key === 'db_allowlist_mode'));

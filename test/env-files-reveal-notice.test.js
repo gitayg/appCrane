@@ -52,6 +52,7 @@ const { errorHandler } = await import('../server/utils/errors.js');
 const { getNextSlot } = await import('../server/services/portAllocator.js');
 const lg = await import('../server/services/localGit.js');
 const store = await import('../server/services/envFileStore.js');
+const { createGrant } = await import('../server/services/stepUp.js');
 const routes = (await import('../server/routes/envFiles.js')).default;
 initDb();
 const db = getDb();
@@ -137,6 +138,8 @@ test('pressing the eye returns that file, writes ONE reveal row and sends ONE no
 });
 
 test('reveal authz: owner and assigned platform admin allowed; app admin, member and another app\'s owner refused', async () => {
+  // Everyone has confirmed it's them, so a refusal below is about the role.
+  for (const who of [OWNER, PLATFORM, APPADMIN, MEMBER, OTHER_OWNER]) createGrant(db, who.id, 'reveal_production_secret', APP.id);
   for (const who of [OWNER, PLATFORM]) {
     const r = await content(who, 'production', '.env');
     assert.equal(r.status, 200, `${who.name}: ${r.json?.error?.message}`);

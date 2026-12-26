@@ -195,11 +195,6 @@ async function withScratch(runId, source, fn) {
 async function drillLocal(ctx) {
   const list = await listLocalBackups();
   if (!list.length) {
-    // Without a licence no local archive is written (v2.187.0): nothing to
-    // drill is the expected state, not a failure to mail about. Archives that
-    // already exist are still drilled, since restoring stays free.
-    const { backupsLicensed, BACKUPS_LICENCE_NOTICE } = await import('./backupLicence.js');
-    if (!backupsLicensed()) return { status: 'skipped', error: BACKUPS_LICENCE_NOTICE, checks: [check('backup_exists', 'A local backup exists', 'skipped')] };
     return { status: 'failed', error: 'No local backup archive exists to restore.', checks: [check('backup_exists', 'A local backup exists', 'fail')] };
   }
   const b = list[0];

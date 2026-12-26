@@ -10,7 +10,6 @@ import { redeemSsoCode } from '../studio-web/src/utils/ssoHandoff.ts';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const LOGIN = read('studio-web/src/components/Login.tsx');
-const LEGACY = read('docs/login.html');
 const ADMIN_APP = read('studio-web/src/AdminApp.tsx');
 
 function fakeStore() {
@@ -54,13 +53,6 @@ test('Login.tsx never reads a session from the URL; it scrubs both params before
   const redeemAt = LOGIN.indexOf('redeemSsoCode(');
   assert.ok(oldScrub > 0 && newScrub > 0 && redeemAt > 0, 'scrub or redeem missing');
   assert.ok(oldScrub < redeemAt && newScrub < redeemAt, 'the code must leave the address bar before the exchange');
-});
-
-test('docs/login.html does not store a token from the URL, and still removes a stale one', () => {
-  assert.doesNotMatch(LEGACY, /params\.get\('oidc_token'\)\s*;[\s\S]{0,120}setItem/);
-  assert.doesNotMatch(LEGACY, /const oidcToken/);
-  assert.doesNotMatch(LEGACY, /setAuthCookie\(oidcToken\)/);
-  assert.match(LEGACY, /searchParams\.delete\('oidc_token'\)/);
 });
 
 test('AdminApp scrubs the code as well as a stale token before its own deep-link replace', () => {

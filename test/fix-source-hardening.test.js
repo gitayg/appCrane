@@ -69,14 +69,14 @@ test('a dangling link aimed outside the root is refused; one that stays inside i
   process.env.PATH = `${TAR_BIN}:${path}`;
   after(() => { process.env.PATH = path; });
   const external = tarOf((d) => symlinkSync('/nonexistent-crane/pwn', join(d, 'link')));
-  assert.throws(() => safeExtractTarGz(external, mkdtempSync(join(ROOT, 'x-'))), /archive-slip/);
+  await assert.rejects(safeExtractTarGz(external, mkdtempSync(join(ROOT, 'x-'))), /archive-slip/);
 
   const relative = tarOf((d) => { mkdirSync(join(d, 'a')); symlinkSync('../../../../nonexistent-crane/pwn', join(d, 'a', 'link')); });
-  assert.throws(() => safeExtractTarGz(relative, mkdtempSync(join(ROOT, 'x-'))), /archive-slip/);
+  await assert.rejects(safeExtractTarGz(relative, mkdtempSync(join(ROOT, 'x-'))), /archive-slip/);
 
   const inside = tarOf((d) => { mkdirSync(join(d, 'a')); symlinkSync('../not-built-yet.js', join(d, 'a', 'link')); writeFileSync(join(d, 'f'), 'x'); });
   const dest = mkdtempSync(join(ROOT, 'x-'));
-  safeExtractTarGz(inside, dest);
+  await safeExtractTarGz(inside, dest);
   assert.ok(existsSync(join(dest, 'f')));
 });
 

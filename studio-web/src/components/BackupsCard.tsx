@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
-import { BackupsLicenceNotice, backupsBlocked, type BackupsLicence } from './pro/BackupsLicenceNotice'
 
 // Per-app backups for one environment (/api/apps/:slug/backups), with the
 // app's managed databases included since v2.102.0. Rendered inside
@@ -40,7 +39,6 @@ function fmtBytes(n: number) {
 
 export function BackupsCard({ slug, env, reload, onMsg }: Props) {
   const [backups, setBackups] = useState<Backup[] | null>(null)
-  const [licence, setLicence] = useState<BackupsLicence | null>(null)
   // "Include in backups" (v2.187.0): on by default; owners and platform admins
   // change it, and the server relays a refusal to anyone else.
   const [included, setIncluded] = useState(true)
@@ -50,8 +48,8 @@ export function BackupsCard({ slug, env, reload, onMsg }: Props) {
   const [phase, setPhase] = useState<string | null>(null)
 
   const load = useCallback(() => {
-    adminApi.get<{ backups: Backup[]; backups_licence?: BackupsLicence; include_in_backups?: boolean }>(`/api/apps/${slug}/backups`)
-      .then(r => { setBackups(r.backups); setLicence(r.backups_licence ?? null); setIncluded(r.include_in_backups !== false) })
+    adminApi.get<{ backups: Backup[]; include_in_backups?: boolean }>(`/api/apps/${slug}/backups`)
+      .then(r => { setBackups(r.backups); setIncluded(r.include_in_backups !== false) })
       .catch(() => setBackups(null))
   }, [slug])
 
@@ -114,14 +112,11 @@ export function BackupsCard({ slug, env, reload, onMsg }: Props) {
     <div className="am-card">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
         <h3>Backups ({env})</h3>
-        <button className="btn btn-sm" disabled={busy || backupsBlocked(licence) || !included} onClick={backupNow}
-          title={backupsBlocked(licence) ? 'Backups need an AppCrane Pro licence' : !included ? 'This app is left out of backups' : undefined}>Back up now</button>
+        <button className="btn btn-sm" disabled={busy || !included} onClick={backupNow}
+          title={!included ? 'This app is left out of backups' : undefined}>Back up now</button>
       </div>
-      {/* No licence: no new backup can be taken; the ones below can still be restored. */}
-      <BackupsLicenceNotice licence={licence} />
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.8rem', marginBottom: 6 }}
-        title={backupsBlocked(licence) ? 'Backups need an AppCrane Pro licence' : undefined}>
-        <input type="checkbox" checked={included} disabled={busy || backupsBlocked(licence)} onChange={e => setInclude(e.target.checked)} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '.8rem', marginBottom: 6 }}>
+        <input type="checkbox" checked={included} disabled={busy} onChange={e => setInclude(e.target.checked)} />
         Include in backups
       </label>
       {!included && (

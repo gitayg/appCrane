@@ -222,25 +222,7 @@ setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedU
  */
 const HTML_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https:; connect-src 'self'; frame-src 'self'; font-src 'self' data: https://fonts.gstatic.com; object-src 'none'; base-uri 'self'";
 
-/**
- * docs/login.html is the last hand-written pre-SPA page: ~2600 lines of inline
- * <script> plus inline on*= handlers, from before the React SPA. script-src
- * 'self' would blank it, so it keeps the weaker policy.
- *
- * The other nine pre-SPA pages (dashboard/applications/settings/users-page/
- * app/coder/audit-page/enhancements-page/dashboard-new) were deleted in
- * v2.37.0 — every one of those routes had already been serving the SPA shell,
- * so express.static was exposing dead HTML at /docs/<name>.html and forcing
- * this carve-out to cover the whole tree.
- *
- * login.html survives them because it is the auth fallback, not because it is
- * maintained. Retiring it means extracting that script to a file; until then
- * the set below keeps the exception to exactly one known page instead of
- * "anything that isn't the SPA".
- */
-const LEGACY_HTML_CSP = HTML_CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'");
 const htmlCsp = (csp = HTML_CSP) => withAppFrames(getDb(), csp);
-const LEGACY_INLINE_PAGES = new Set(['login.html']);
 
 function sendHtml(res, filePath) {
   res.setHeader('Content-Security-Policy', htmlCsp());
@@ -255,21 +237,15 @@ function sendHtml(res, filePath) {
 
 // Static files (favicon)
 app.use('/public', express.static(join(__dirname, '..', 'public')));
+// The pre-SPA sign-in page, removed: old links to it land on the current one.
+app.get('/docs/login.html', (req, res) => forwardToLaunch(req, res));
 app.use('/docs', express.static(join(__dirname, '..', 'docs'), {
   index: false,
   setHeaders(res, filePath) {
-    // Hardened by default; login.html is the one remaining exception. v2.36.1
-    // had to invert this — nine pre-SPA pages still carried inline script, so
-    // the SPA shell was allowlisted and everything else got the loose policy.
-    // Deleting those nine (v2.37.0) leaves login.html alone needing it, so the
-    // default flips back to secure: a page added under docs/ from here on is
-    // covered by script-src 'self'. That fails closed, which is only safe
-    // because test/csp-policy.test.js fails CI on inline script in any page
-    // this branch hardens — the break surfaces in review, not in production.
+    // script-src 'self' for every page: test/csp-policy.test.js fails on inline
+    // script in any page under docs/ or public/.
     if (filePath.endsWith('.html')) {
-      const needsLegacy = LEGACY_INLINE_PAGES.has(basename(filePath))
-        && !filePath.includes(`${sep}admin-app${sep}`);
-      res.setHeader('Content-Security-Policy', htmlCsp(needsLegacy ? LEGACY_HTML_CSP : HTML_CSP));
+      res.setHeader('Content-Security-Policy', htmlCsp());
       if (filePath.includes(`${sep}admin-app${sep}`)) res.setHeader('Cache-Control', 'no-cache');
     } else if (filePath.includes(`${sep}admin-app${sep}assets${sep}`)) {
       // Vite names every file here by its content hash, so a URL never changes
@@ -1439,38 +1415,23 @@ function frameAncestorsForRedirect(redirectRaw) {
 // (/applications), so this must run there too — not just on the legacy login
 // page — or the in-iframe /login → /applications bounce lands on a
 // SAMEORIGIN-locked SPA shell and the frame comes up blank.
-// `baseCsp` lets the legacy login page keep its weaker script-src while every
-// other caller gets the hardened default (v2.36.0).
-function applyEmbedHeaders(req, res, baseCsp = HTML_CSP) {
+function applyEmbedHeaders(req, res) {
   const fa = frameAncestorsForRedirect(req.query.redirect);
   if (!fa) return false;
   res.removeHeader('X-Frame-Options');
-  res.setHeader('Content-Security-Policy', `${htmlCsp(baseCsp)}; frame-ancestors ${fa}`);
+  res.setHeader('Content-Security-Policy', `${htmlCsp()}; frame-ancestors ${fa}`);
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
   return true;
 }
 
-// docs/login.html carries a large inline <script>, so it — and only it — is
-// served with LEGACY_HTML_CSP. Both branches must use it: the embed path
-// sets the header itself, and the plain path would otherwise inherit the
-// hardened HTML_CSP from sendHtml() and blank the page.
-function loginHandler(req, res) {
-  const loginPage = join(__dirname, '..', 'docs', 'login.html');
-  if (applyEmbedHeaders(req, res, LEGACY_HTML_CSP)) return res.sendFile(loginPage);
-  res.setHeader('Content-Security-Policy', htmlCsp(LEGACY_HTML_CSP));
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.sendFile(loginPage);
-}
 // v2.5.14: collapse the dual-login UX. /login and /portal forward to
 // /applications, which renders the SPA's <Login> when unauthenticated.
 // The SPA handles the SSO query params (`sso_code`, `sso_error`,
 // `saml_error`, `redirect`) that docs/login.html used to.
 //
-// loginHandler (above) is kept for any iframe-embedded SSO flow that
-// needs the custom-frame-ancestors CSP — exposed at /login-legacy.
-// Once we confirm SSO works through the SPA, this can be deleted.
+// /login-legacy and /docs/login.html, the page before the SPA, forward here too:
+// that page was removed in v2.201.0.
 // v2.33.0: sign-in lands on /launch — the app picker — rather than
 // /applications (the Manage table). /launch already renders the SPA's <Login>
 // when unauthenticated, exactly as /applications did, so this only changes
@@ -1515,7 +1476,7 @@ function forwardToLaunch(req, res) {
 }
 app.get('/login',  forwardToLaunch);
 app.get('/portal', forwardToLaunch);
-app.get('/login-legacy', loginHandler);
+app.get('/login-legacy', forwardToLaunch);
 
 // Admin SPA — all admin routes served by the React admin-app bundle
 // Static marketing page for RAISEME (the managed AI-security app hosted on this platform).
@@ -2107,8 +2068,7 @@ app.listen(PORT, HOST, async () => {
     // matters.
     const { offSiteState } = await import('./services/backupScheduler.js');
     const offSite = offSiteState();
-    if (offSite.backups_licence && !offSite.backups_licence.licensed) log.warn(`[backup] ${offSite.backups_licence.notice} Add a licence in Settings → Security.`);
-    else if (offSite.notice) log.warn(`[backup] ${offSite.notice} Configure a destination in Settings → Backup.`);
+    if (offSite.notice) log.warn(`[backup] ${offSite.notice} Configure a destination in Settings → Backup.`);
   } catch (e) {
     log.error('Local backup scheduler failed to start: ' + e.message);
   }

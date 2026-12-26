@@ -211,6 +211,7 @@ router.delete('/:slug', requirePlatformAdmin, auditMiddleware('skill.delete'), (
 
 // Minimal zip extractor — uses adm-zip if present, otherwise unzipper.
 // We keep file content in memory; the caller writes them to disk safely.
+const SKILL_UNPACKED_MAX_BYTES = 50 * 1024 * 1024;
 async function unzipBuffer(buf) {
   let AdmZip;
   try {
@@ -220,6 +221,8 @@ async function unzipBuffer(buf) {
   }
   const zip = new AdmZip(buf);
   const entries = zip.getEntries();
+  // Held in memory, and an entry never inflates past its declared size.
+  if (entries.reduce((n, e) => n + e.header.size, 0) > SKILL_UNPACKED_MAX_BYTES) throw new Error('zip is too large: a skill may unpack to at most 50 MB');
   const files = {};
   for (const e of entries) {
     if (e.isDirectory) continue;

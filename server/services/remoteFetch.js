@@ -121,19 +121,23 @@ export async function fetchToBuffer(rawUrl) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, { redirect: 'error', signal: ac.signal });
+    const res = await fetch(url, { redirect: 'error', signal: ac.signal, headers: { 'accept-encoding': 'identity' } });
     if (!res.ok) throw new Error(`fetch failed: HTTP ${res.status} ${res.statusText}`);
 
     const declared = Number(res.headers.get('content-length') || 0);
     if (declared > MAX_BYTES) {
       throw new Error(`file is ${declared} bytes, over the ${MAX_BYTES} byte limit`);
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    // Checked again against the body: content-length is a claim, not a fact.
-    if (buf.length > MAX_BYTES) {
-      throw new Error(`file is ${buf.length} bytes, over the ${MAX_BYTES} byte limit`);
+    // Counted as it arrives: content-length is a claim, and fetch() inflates a
+    // compressed body, so a small response can hold far more than it declares.
+    const parts = [];
+    let total = 0;
+    for await (const chunk of res.body ?? []) {
+      total += chunk.length;
+      if (total > MAX_BYTES) throw new Error(`file is over the ${MAX_BYTES} byte limit`);
+      parts.push(chunk);
     }
-    return buf;
+    return Buffer.concat(parts);
   } catch (e) {
     if (e.name === 'AbortError') throw new Error(`fetch timed out after ${TIMEOUT_MS}ms`);
     if (/redirect/i.test(e.message)) {

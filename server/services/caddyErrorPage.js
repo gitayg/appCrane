@@ -20,7 +20,9 @@ const esc = (s) => String(s ?? '')
   .replace(/[\u0000-\u001f\u007f]/g, ' ')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-  .replace(/\{/g, '&#123;').replace(/\}/g, '&#125;');
+  .replace(/\{/g, '&#123;').replace(/\}/g, '&#125;')
+  // An app may be named after the heredoc's end marker.
+  .replaceAll(HEREDOC_MARKER, HEREDOC_MARKER.replaceAll('_', '&#95;'));
 
 const ENV_LABELS = { production: 'Production', sandbox: 'Sandbox', platform: 'Platform' };
 

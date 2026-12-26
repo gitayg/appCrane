@@ -35,7 +35,7 @@ import { parseContainerCommand, parseVolumePaths, resolveVolumeMounts, declaredV
 import { resolveHealthProbe, isHealthPath } from './healthProbeTarget.js';
 import { fetchAppProbe } from './appProbeFetch.js';
 import { imagesToKeep } from './imageRetention.js';
-import { regularFileInside } from '../utils/paths.js';
+import { assertNoOutsideLinks, regularFileInside } from '../utils/paths.js';
 import { admitContainer, REFUSED_CODE } from './memoryAdmission.js';
 import { recordDeployEvent, recordRollbackEvent } from './eventStore.js';
 import { createDeployLog } from './deployLog.js';
@@ -2202,6 +2202,8 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
         );
       }
       appendLog('No Dockerfile + non-Node app → building with Nixpacks…');
+      // nixpacks runs on this host and follows links.
+      assertNoOutsideLinks(releaseDir);
       const { nixpacksFileReason } = await import('./imageRefGuard.js');
       for (const name of ['nixpacks.toml', 'nixpacks.json']) {
         const file = join(releaseDir, name);

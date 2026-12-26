@@ -15,10 +15,6 @@
  *
  * While the off-site copy is fine but the recovery key for the current key
  * fingerprint was never downloaded, the row reads 'warning' (no e-mail).
- *
- * v2.187.0: without a valid licence the server takes no backups, so this
- * check records no failing run and mails nobody; the row reads disabled with
- * the licence notice as its detail (offSiteHealth reason 'needs-licence').
  */
 import { trackJobSync, jobStarted, setJobDetail, sanitizeError } from './jobHealth.js';
 import { offSiteHealth, getBackupConfig } from './backupScheduler.js';
@@ -29,7 +25,6 @@ import log from '../utils/logger.js';
 import { filterRecipients } from './alertPrefs.js';
 import { brandedFromText } from './mail/brandedLayout.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
-import { backupsLicensed } from './backupLicence.js';
 
 export const JOB_ID = 'platform-backup-offsite';
 const CHECK_MS = 60 * 60 * 1000;
@@ -44,10 +39,6 @@ export function checkPlatformBackupOffsite(now = Date.now()) {
     health = { ok: false, severity: 'failing', warnings: [], reason: 'error', fix: null, message: `The off-site backup state could not be read: ${e.message}` };
   }
   const warnings = health.warnings || [];
-  if (health.reason === 'needs-licence') {
-    setJobDetail(JOB_ID, { reason: health.reason, last_success_at: health.last_success_at ?? null, message: health.message });
-    return health;
-  }
   setJobDetail(JOB_ID, {
     reason: health.reason, last_success_at: health.last_success_at ?? null,
     age_hours: health.age_hours ?? null, max_age_hours: health.max_age_hours ?? null,
@@ -102,7 +93,7 @@ function mailAdmins(health, now) {
 let _timer = null;
 export function startPlatformBackupHealth() {
   if (_timer) return;
-  jobStarted(JOB_ID, { cadenceMs: CHECK_MS, enabled: () => backupsLicensed() });
+  jobStarted(JOB_ID, { cadenceMs: CHECK_MS });
   checkPlatformBackupOffsite();
   _timer = setInterval(() => { try { checkPlatformBackupOffsite(); } catch (e) { log.warn(`[backup-health] check failed: ${e.message}`); } }, CHECK_MS);
   _timer.unref?.();

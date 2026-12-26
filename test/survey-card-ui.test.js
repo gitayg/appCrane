@@ -45,10 +45,6 @@ test('every top bar host mounts the card', () => {
   assert.match(read('studio-web/src/pages/Applications.tsx'), /<SurveyCard slug=\{frame\.slug\}/);
   const panels = read('studio-web/src/topbar-element/CranePanels.tsx');
   assert.match(panels, /customElements\.define\('crane-survey-card',\s+CraneSurveyCard\)/);
-  const portal = read('docs/login.html');
-  assert.match(portal, /<crane-survey-card id="surveyCard"><\/crane-survey-card>/);
-  assert.match(portal, /sc\.setAttribute\('slug', slug\)/);
-  assert.match(portal, /getElementById\('surveyCard'\)\?\.removeAttribute\('slug'\)/, 'closing the app leaves the card up');
 });
 
 test('the admin preview shows the draft in the real card and sends nothing', () => {
