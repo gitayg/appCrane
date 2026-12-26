@@ -78,11 +78,11 @@ const SETTINGS_SUB = [
   { id: 'users',      label: 'Users',       href: '#users',    platformAdminOnly: true },
   { id: 'roles',      label: 'Roles',       href: '#roles',    platformAdminOnly: true },
   { id: 'github',     label: 'GitHub',      href: '#github',   platformAdminOnly: true },
-  { id: 'mail',       label: 'Mail',        href: '#mail',     platformAdminOnly: true },
+  { id: 'mail',       label: 'Mail & Teams', href: '#mail',     platformAdminOnly: true },
   { id: 'backup',     label: 'Backup',      href: '#backup',   platformAdminOnly: true },
   { id: 'jobs',       label: 'Job Health',  href: '#jobs',     platformAdminOnly: true },
   { id: 'compliance', label: 'Compliance',  href: '#compliance', platformAdminOnly: true },
-  { id: 'branding',   label: 'Style Guide', href: '#branding', platformAdminOnly: true },
+  { id: 'branding',   label: 'Branding',    href: '#branding', platformAdminOnly: true },
   { id: 'audit',      label: 'Audit Log',   href: '#audit',    platformAdminOnly: true },
   { id: 'client-errors', label: 'Client Errors', href: '#client-errors', platformAdminOnly: true },
 ]

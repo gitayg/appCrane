@@ -11,6 +11,8 @@ import { EventRetentionCard } from '../components/events/EventRetentionCard'
 import { ServerCapacity } from './ServerCapacity'
 import { ClientErrors } from './ClientErrors'
 import { BrandingTab } from '../components/BrandingTab'
+import { OwnBrandingCard } from '../components/OwnBrandingCard'
+import { TeamsAlertsCard } from '../components/TeamsAlertsCard'
 import { Mcp } from './Mcp'
 import { SkillsTab } from '../components/SkillsTab'
 import { ScimGroupMapping } from '../components/ScimGroupMapping'
@@ -1532,12 +1534,12 @@ export function Settings() {
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}
-      {panel('mail', <MailTab />)}
+      {panel('mail', <><MailTab /><TeamsAlertsCard /></>)}
       {panel('backup', <BackupTab />)}
       {panel('jobs', <><ServerCapacity /><AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
       {panel('compliance', <EvidencePackPanel />)}
       {/* v2.6.9: skills tab removed from Settings — now top-level /skills */}
-      {panel('branding', <BrandingTab />)}
+      {panel('branding', <><OwnBrandingCard /><BrandingTab /></>)}
       {panel('audit', <AuditLog />)}
       {panel('client-errors', <ClientErrors />)}
     </div>

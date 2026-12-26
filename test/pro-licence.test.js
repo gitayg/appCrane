@@ -360,9 +360,9 @@ const db = getDb();
 const setLicence = (t) => db.prepare("INSERT INTO settings (key, value) VALUES ('pro_licence', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(t);
 beforeEach(() => { pro._setProForTests(null); db.prepare("DELETE FROM settings WHERE key = 'pro_licence'").run(); });
 
-test('PRO_FEATURES and has(): every feature but sso and embedding is free, unknown names throw', async () => {
-  assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding']);
-  assert.deepEqual([...pro.LICENSED_FEATURES], ['sso', 'embedding']);
+test('PRO_FEATURES and has(): every feature but sso, embedding and branding is free, unknown names throw', async () => {
+  assert.deepEqual([...pro.PRO_FEATURES], ['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding', 'branding']);
+  assert.deepEqual([...pro.LICENSED_FEATURES], ['sso', 'embedding', 'branding']);
   await pro.loadPro();
   for (const f of pro.PRO_FEATURES.filter((x) => !pro.LICENSED_FEATURES.includes(x))) {
     assert.equal(pro.has(f), true, f);
@@ -371,6 +371,7 @@ test('PRO_FEATURES and has(): every feature but sso and embedding is free, unkno
   assert.equal(pro.has('backups'), true, 'backups are free (v2.201.0)');
   assert.equal(pro.has('sso'), false, 'no licence: no outside sign-in');
   assert.equal(pro.has('embedding'), false, 'no licence: no embedding');
+  assert.equal(pro.has('branding'), false, 'no licence: no own branding');
   assert.throws(() => pro.has('nope'), /unknown feature/);
   const s = pro.proStatus();
   assert.equal(s.enforced, false);

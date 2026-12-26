@@ -1,4 +1,9 @@
 {
+  "2.203.0": [
+      "AppCrane posts to your Microsoft Teams channels when something needs a person: a failed deploy, an app that is down, an approval that is waiting or a request for access. Add a channel under Settings > Mail & Teams and choose what it gets. Error details stay in AppCrane.",
+      "Put your own name, logo and colour on the sign-in page, the dashboard and AppCrane's e-mails: Settings > Branding. This needs a licence; the 30-day trial counts.",
+      "Tell AI coding tools where an app lives. On the app's page, one button adds a short note to AGENTS.md and CLAUDE.md, so Claude Code, Cursor or Codex deploy to AppCrane and don't suggest another host. For a repository on your own GitHub, copy the text."
+  ],
   "2.202.0": [
     "Signing out now ends the session on the server in every case, so a copy of the session cookie stops working too. Security fixes: please update.",
     "A sign-in provider set through an IT setup link signs in your people right away, but not platform admins until one of them allows it: Settings > IT setup links > Review changes, or \"crane sso confirm-idp\" on the server. Admins get an e-mail. Providers already in use are not affected.",

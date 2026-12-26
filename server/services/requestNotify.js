@@ -4,6 +4,7 @@
  * registered AppCrane users — the requester is one (they have a user_id), so
  * no new recipient surface. Best-effort: never throws into the caller.
  */
+import { appLabel, appPageUrl, sendPlatformAlert } from './platformChat.js';
 import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import log from '../utils/logger.js';
@@ -150,6 +151,12 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
 
     const msg = String(row.message || '').trim();
     const isAccess = row.kind === 'access' || /^Access request for app/i.test(msg);
+    if (isAccess) {
+      sendPlatformAlert('access_request', {
+        key: String(row.id), title: `${row.user_name || 'Someone'} asked for access to ${appLabel({ name: app.name, slug: row.app_slug })}`,
+        lines: ["An app admin or owner can approve or deny it."], url: appPageUrl(row.app_slug), button: 'Review',
+      }, { db });
+    }
     const recipients = newRequestRecipients(db, app.id, isAccess);
     if (!recipients.length) return;
 

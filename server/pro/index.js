@@ -19,13 +19,14 @@ import { LICENCE_PUBLIC_KEYS, TRIAL_PUBLIC_KEYS, verifyLicence } from './licence
 // (frame_ancestors) that let other sites frame it, the Launcher API
 // (GET /api/launcher) and sign-in inside another site's frame; the platform's
 // same-site default and AppCrane's own /launch page stay free
-// (services/embeddingLicence.js).
+// (services/embeddingLicence.js). Since v2.203.0 also 'branding': the customer's own
+// name, logo and colour on sign-in, the dashboard and e-mails (services/branding.js).
 // The licence also lifts the app limit (at most
 // FREE_APP_LIMIT apps without one, services/appLimit.js); this file verifies
 // and reports it.
 
-export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding']);
-export const LICENSED_FEATURES = Object.freeze(['sso', 'embedding']);
+export const PRO_FEATURES = Object.freeze(['audit_streams', 'gvisor', 'egress', 'coder', 'backups', 'sso', 'embedding', 'branding']);
+export const LICENSED_FEATURES = Object.freeze(['sso', 'embedding', 'branding']);
 export const LICENCE_SETTING = 'pro_licence';
 export const CONTACT_URL = 'https://appcrane.dev/contact.html';
 export const LICENCE_REQUEST_URL = `${CONTACT_URL}#pro-licence`;
@@ -145,6 +146,7 @@ export function has(feature) {
 export const REQUIRED_MESSAGES = Object.freeze({
   sso: 'Single sign-on needs an AppCrane Pro licence. This server has no valid licence, so sign-in through an outside identity provider (OIDC, Google, Microsoft, Okta, SAML) and SCIM provisioning are off. Saved settings are kept and work again once a licence is added. AppCrane\'s own sign-in (password and two-factor, API keys, and the sign-in in front of every app) stays free.',
   embedding: 'Embedding needs an AppCrane Pro licence. This server has no valid licence, so other websites cannot show its apps in a frame (each app\'s "Allowed embedders" is not applied), the Launcher API (GET /api/launcher) is off, and the sign-in page does not open inside another site\'s frame. Saved settings are kept and work again once a licence is added. Apps still open directly; the platform\'s same-site embedding default and AppCrane\'s own app launcher stay free.',
+  branding: 'Your own name, logo and colour on AppCrane need an AppCrane Pro licence. This server has no valid licence, so people see AppCrane\'s own look. Saved values are kept and apply again once a licence is added.',
 });
 
 export function requirePro(feature) {

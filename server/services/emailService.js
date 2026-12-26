@@ -276,6 +276,19 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
   const { getDb } = await import('../db.js');
   const db = getDb();
 
+  if (status === 'failed') {
+    const { previewOf } = await import('./previews/store.js');
+    const { sendPlatformAlert, appLabel, appPageUrl: pageUrl } = await import('./platformChat.js');
+    // Not the reason: it comes from the deploy log, which is the owner's.
+    if (!previewOf(app.id, db)) {
+      sendPlatformAlert(`deploy_failed_${env === 'production' ? 'production' : 'sandbox'}`, {
+        key: `${app.id}:${env}`, title: `${appLabel(app)}: ${env} deploy failed`,
+        lines: ['The app owner can see why in the deploy log.'],
+        url: pageUrl(app.slug), button: 'Open the app',
+      }, { db });
+    }
+  }
+
   const eventCol = status === 'success' ? 'on_deploy_success' : 'on_deploy_fail';
 
   const configs = db.prepare(`
@@ -336,6 +349,12 @@ export async function notifyHealthChange(appId, env, status) {
   if (!app) return;
 
   const icon = status === 'down' ? 'DOWN' : 'RECOVERED';
+  const { sendPlatformAlert, appLabel } = await import('./platformChat.js');
+  sendPlatformAlert('app_down', {
+    // No key: this runs once per change, and a second "down" must not be dropped after a "back up".
+    title: `${appLabel(app)} (${env}) is ${status === 'down' ? 'down' : 'back up'}`,
+    url: appPageUrl(app.slug), button: 'Open the app',
+  }, { db });
   const subject = `[AppCrane] ${app.slug} ${env} is ${icon}`;
 
   let body = `App: ${app.name} (${app.slug})\n`;
@@ -380,6 +399,12 @@ export async function notifyRestartLoop({ db, appId, env, episode, rule, restart
   const { dashboardBaseUrl } = await import('./vulnRequests.js');
   const app = db.prepare('SELECT id, name, slug FROM apps WHERE id = ?').get(appId);
   if (!app) return [];
+  const { sendPlatformAlert, appLabel } = await import('./platformChat.js');
+  sendPlatformAlert('app_down', {
+    key: `loop:${appId}:${env}:${episode}`, title: `${appLabel(app)} (${env}) is restarting in a loop`,
+    lines: [`AppCrane restarted it ${restarts} times recently and now waits longer between restarts.`],
+    url: appPageUrl(app.slug), button: 'Open the app',
+  }, { db });
   const owners = appOwners(db, appId);
   const seen = new Set();
   const people = (owners.length ? owners : platformAdmins(db)).filter(u => {

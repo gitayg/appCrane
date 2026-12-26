@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, unlinkSync } from 'fs';
 import { execFileSync as runFile } from 'child_process';
 import { initDb, getDb } from './db.js';
-import { errorHandler, notFound } from './utils/errors.js';
+import { errorHandler, setErrorPageBrand, notFound } from './utils/errors.js';
 import log from './utils/logger.js';
 import { frameAncestorsForRedirect as frameAncestorsForRedirectFor } from './utils/embed.js';
 import { isSafeRedirect } from './utils/safeRedirect.js';
@@ -396,7 +396,7 @@ app.use((req, res, next) => {
 // useless exactly when someone is deciding whether to deploy to it. The
 // app-scoped variant (/api/apps/:slug/notices) is NOT listed — it is
 // authenticated and per-app authorized, and pre-init there are no apps anyway.
-const PUBLIC_PATHS = ['/api/info', '/api/notices', '/favicon.svg', '/favicon.ico', '/favicon.png', '/logo.svg', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/logo192.png', '/logo512.png', '/login', '/portal', '/api/identity/login', '/api/identity/verify', '/api/identity/logout', '/api/identity/me'];
+const PUBLIC_PATHS = ['/api/info', '/api/branding', '/api/notices', '/favicon.svg', '/favicon.ico', '/favicon.png', '/logo.svg', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/logo192.png', '/logo512.png', '/login', '/portal', '/api/identity/login', '/api/identity/verify', '/api/identity/logout', '/api/identity/me'];
 app.use((req, res, next) => {
   // Settings GETs skip the setup guard so the login page of a not-yet-
   // initialized instance can still fetch auth_sso_only. This is NOT an
@@ -469,7 +469,7 @@ app.use(RESERVED_APP_PATH, appHostRouter);
 app.use(RESERVED_APP_PATH, appPickerRouter);
 app.use(RESERVED_APP_PATH, widgetsRouter); // drop-in widgets on an app host: /__appcrane/widgets.js, /widgets/token, /widgets/api/*
 
-const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
+const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
 const APPCRANE_PAGE_SLUGS = new Set(['login', 'portal', 'dashboard', 'applications', 'users-page', 'audit-page', 'settings', 'docs', 'app', 'studio', 'appstudio']);
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
@@ -1253,6 +1253,7 @@ app.use('/api/apps', (await import('./routes/appMcpToolReviews.js')).default); /
 app.use('/api/apps', envVarsRoutes);     // /api/apps/:slug/env/:env
 app.use('/api/apps', (await import('./routes/appSecretConnections.js')).default); // /api/apps/:slug/secret-connections
 app.use('/api/apps', (await import('./routes/appChatDestinations.js')).default); // /api/apps/:slug/chat-destinations (Slack / Teams)
+app.use('/api/apps', (await import('./routes/agentHint.js')).default); // /api/apps/:slug/agent-hint (AGENTS.md says the app is hosted here)
 app.use('/api/apps', envFilesRoutes);    // /api/apps/:slug/env-files — stored .env files of a Crane-hosted app
 app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
@@ -1290,6 +1291,8 @@ app.use('/api/connections', (await import('./routes/connections.js')).adminRoute
 app.use('/api/apps', (await import('./routes/connections.js')).appRouter); // /api/apps/:slug/connections: grants + usage (owner, app admin)
 app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egress allow-list platform mode (platform admin)
 app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
+setErrorPageBrand((await import('./services/branding.js')).errorPageBrand);
+app.use('/api/branding', (await import('./routes/branding.js')).default); // the customer's name, logo and colour (reads are open: the sign-in page asks)
 app.use('/api/pro', (await import('./routes/pro.js')).default); // AppCrane Pro licence + status (platform admin)
 app.use('/api/container-runtime', (await import('./routes/containerRuntime.js')).adminRouter); // gVisor runtime platform default (platform admin)
 app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); // /api/apps/:slug/runtime
@@ -1346,6 +1349,7 @@ app.use('/api/mcp', mcpRoutes);          // Model Context Protocol endpoint (JSO
 // (v2.38.0). Before that, this accidental ordering WAS its protection, and
 // moving it would have made every setting world-readable.
 app.use('/api/settings/protected', (await import('./routes/protectedSettings.js')).default); // protected settings with no route of their own (platform admin; before /api/settings/:key)
+app.use('/api/settings', (await import('./routes/platformChat.js')).default); // /api/settings/teams-alerts: AppCrane's own alerts in Teams (platform admin)
 app.use('/api/settings', (await import('./routes/jobHealth.js')).default); // /api/settings/job-health (platform admin)
 app.use('/api/settings', (await import('./routes/hostHardening.js')).default); // /api/settings/host-hardening: Host limits (platform admin)
 app.use('/api/platform', (await import('./routes/hostNetwork.js')).default); // /api/platform/host-network (platform admin)
