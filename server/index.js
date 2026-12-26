@@ -56,6 +56,7 @@ import healthRoutes from './routes/health.js';
 import webhooksRoutes from './routes/webhooks.js';
 import backupsRoutes from './routes/backups.js';
 import dataImportRoutes from './routes/dataImport.js';
+import appHealthDataRoutes from './routes/appHealthData.js';
 import { sweepDataImports, failInterruptedImports } from './services/dataImport/index.js';
 import managedDbRoutes, { serversRouter as managedDbServersRouter } from './routes/managedDb.js';
 import logsRoutes from './routes/logs.js';
@@ -1302,6 +1303,7 @@ app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); 
 app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits
 app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
+app.use('/api/apps', appHealthDataRoutes);  // /api/apps/:slug/jobs, /errors
 app.use('/api/apps', dataImportRoutes);  // /api/apps/:slug/data-imports
 app.use('/api/apps', managedDbRoutes);   // /api/apps/:slug/database — shared Postgres/MariaDB, one DB + one user per app
 app.use('/api/apps', notificationsRoutes); // /api/apps/:slug/notifications
@@ -1914,6 +1916,7 @@ app.listen(PORT, HOST, async () => {
   } catch (e) {
     log.error('Cron scheduler failed to start: ' + e.message);
   }
+  try { (await import('./services/appErrors/index.js')).startAppErrorScan(); } catch (e) { log.error('App error scan failed to start: ' + e.message); }
 
   try {
     const { startEnvSleeper } = await import('./services/envSleeper.js');

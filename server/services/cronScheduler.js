@@ -23,94 +23,22 @@
  * this dataset every day at midnight" and most other periodic-task shapes.
  */
 
-import { execFile } from 'child_process';
+import { spawn } from 'child_process';
 import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob, noteJobFailure } from './jobHealth.js';
 import { inspectContainer, noteContainerDown, noteContainerUp } from './cronContainerGuard.js';
 import { envIsSleepingById } from './envSleepState.js';
 import { runHttpCron } from './cronHttp.js';
+import { parseCron, matchesAtUtc } from './cronSchedule.js';
+import { openRun, closeRun, recordSkip, noteRunResult, closeInterruptedRuns } from './cronRuns.js';
+
+export { parseCron, matchesAtUtc };
 
 const TICK_MS = 60_000;
 const LOG_TAIL_BYTES = 4096;
 const runningJobs = new Set(); // per-job mutex, keyed by `${app_id}:${env}:${name}`
 let timer = null;
-
-// ── Cron expression parser ──────────────────────────────────────────────────
-
-const FIELD_RANGES = [
-  [0, 59], // minute
-  [0, 23], // hour
-  [1, 31], // day of month
-  [1, 12], // month
-  [0, 6],  // day of week (Sunday = 0)
-];
-
-/**
- * Parse one cron field into a Set of matching integers. Supports:
- *   `*`              → every value in range
- *   `5`              → exactly 5
- *   `1,3,5`          → 1 or 3 or 5
- *   `1-5`            → 1 through 5
- *   `* /15`          → 0, 15, 30, 45  (every 15)
- *   `0-30/5`         → 0, 5, 10, 15, 20, 25, 30
- *
- * Throws on out-of-range, malformed, or unsupported syntax.
- */
-function parseField(token, [lo, hi]) {
-  const result = new Set();
-  for (const part of String(token).split(',')) {
-    const [rangeSpec, stepSpec] = part.split('/');
-    const step = stepSpec === undefined ? 1 : parseInt(stepSpec, 10);
-    if (!Number.isFinite(step) || step <= 0) throw new Error(`Invalid step in "${part}"`);
-
-    let start, end;
-    if (rangeSpec === '*') {
-      start = lo; end = hi;
-    } else if (rangeSpec.includes('-')) {
-      const [a, b] = rangeSpec.split('-').map(s => parseInt(s, 10));
-      if (!Number.isFinite(a) || !Number.isFinite(b)) throw new Error(`Invalid range "${rangeSpec}"`);
-      start = a; end = b;
-    } else {
-      const n = parseInt(rangeSpec, 10);
-      if (!Number.isFinite(n)) throw new Error(`Invalid number "${rangeSpec}"`);
-      start = n; end = n;
-    }
-    if (start < lo || end > hi || start > end) {
-      throw new Error(`"${part}" out of range [${lo}-${hi}]`);
-    }
-    for (let i = start; i <= end; i += step) result.add(i);
-  }
-  return result;
-}
-
-/** Parse a 5-field cron expression into five Sets. Throws on bad input. */
-export function parseCron(expr) {
-  const fields = String(expr).trim().split(/\s+/);
-  if (fields.length !== 5) {
-    throw new Error(`Cron expression must have exactly 5 fields (got ${fields.length})`);
-  }
-  return fields.map((f, i) => parseField(f, FIELD_RANGES[i]));
-}
-
-/** True if `now` matches the parsed cron sets. UTC-based. */
-export function matchesAtUtc(parsed, now) {
-  const [minute, hour, dom, month, dow] = parsed;
-  if (!minute.has(now.getUTCMinutes()))    return false;
-  if (!hour.has(now.getUTCHours()))        return false;
-  if (!month.has(now.getUTCMonth() + 1))   return false;
-
-  // Standard cron rule: if BOTH dom and dow are constrained (not `*`), match
-  // when EITHER hits. If only one is constrained, that one must match.
-  const domAll = dom.size === 31;
-  const dowAll = dow.size === 7;
-  const domHit = dom.has(now.getUTCDate());
-  const dowHit = dow.has(now.getUTCDay());
-  if (domAll && dowAll) return true;
-  if (domAll) return dowHit;
-  if (dowAll) return domHit;
-  return domHit || dowHit;
-}
 
 // ── Sync from deployhub.json ────────────────────────────────────────────────
 
@@ -181,24 +109,30 @@ export function syncCronJobsFromManifest(appId, env, cronArray) {
 
 const containerName = (slug, env) => `appcrane-${slug}-${env}`;
 
+// The output is kept as a rolling tail: a job may print any amount. (execFile's
+// maxBuffer used to kill a job that printed more than 16 KB and call it failed.)
 function runDockerExec(slug, env, command, timeoutSeconds) {
   return new Promise((resolve) => {
-    const args = ['exec', containerName(slug, env), 'sh', '-c', command];
-    const child = execFile('docker', args, {
-      timeout: timeoutSeconds * 1000,
-      maxBuffer: LOG_TAIL_BYTES * 4,
-    }, (err, stdout, stderr) => {
-      const combined = (String(stdout || '') + (stderr ? `\n${stderr}` : '')).slice(-LOG_TAIL_BYTES);
-      if (err) {
-        return resolve({
-          exitCode: typeof err.code === 'number' ? err.code : 1,
-          log: combined || err.message,
-          error: err.message,
-        });
-      }
-      resolve({ exitCode: 0, log: combined, error: null });
+    let out = '';
+    let timedOut = false;
+    let done = false;
+    const child = spawn('docker', ['exec', containerName(slug, env), 'sh', '-c', command], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutSeconds * 1000);
+    const add = (d) => { out = (out + d).slice(-LOG_TAIL_BYTES); };
+    child.stdout.setEncoding('utf8').on('data', add);
+    child.stderr.setEncoding('utf8').on('data', add);
+    const end = (exitCode, error) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ exitCode, log: out || error || '', error });
+    };
+    child.on('error', (e) => end(1, e.message));
+    child.on('close', (code) => {
+      if (timedOut) end(1, `still running after ${timeoutSeconds} seconds, so AppCrane stopped waiting for it`);
+      else if (code === 0) end(0, null);
+      else end(typeof code === 'number' ? code : 1, `exit code ${code ?? 'unknown'}`);
     });
-    child.on('error', () => { /* covered by callback */ });
   });
 }
 
@@ -207,7 +141,7 @@ function runDockerExec(slug, env, command, timeoutSeconds) {
  * (when due) and by the appcrane_run_cron_now MCP tool for manual triggers.
  * Records last_run_at / last_exit_code / last_log on the row.
  */
-export async function runCronJob(jobRow) {
+export async function runCronJob(jobRow, { trigger = 'schedule', userId = null } = {}) {
   const key = `${jobRow.app_id}:${jobRow.env}:${jobRow.name}`;
   if (runningJobs.has(key)) {
     log.info(`[cron] skip ${key} — previous run still in flight`);
@@ -216,7 +150,7 @@ export async function runCronJob(jobRow) {
   runningJobs.add(key);
   const db = getDb();
   try {
-    const app = db.prepare('SELECT id, slug, slot FROM apps WHERE id = ?').get(jobRow.app_id);
+    const app = db.prepare('SELECT id, slug, name, slot FROM apps WHERE id = ?').get(jobRow.app_id);
     if (!app) return { skipped: true, reason: 'app not found' };
 
     // Asleep on purpose (envSleeper.js): skipped, recorded, and not reported as
@@ -230,6 +164,7 @@ export async function runCronJob(jobRow) {
         SET last_run_at = ?, last_exit_code = NULL, last_log = ?, updated_at = datetime('now')
         WHERE id = ?
       `).run(at, `[${at}] ${reason}`, jobRow.id);
+      recordSkip(db, jobRow, reason, { trigger, userId });
       return { skipped: true, reason };
     }
     const container = await inspectContainer(containerName(app.slug, jobRow.env));
@@ -241,6 +176,7 @@ export async function runCronJob(jobRow) {
         SET last_run_at = ?, last_exit_code = NULL, last_log = ?, updated_at = datetime('now')
         WHERE id = ?
       `).run(at, `[${at}] ${reason}`, jobRow.id);
+      recordSkip(db, jobRow, reason, { trigger, userId });
       noteContainerDown(db, jobRow, app, container.reason);
       return { skipped: true, reason };
     }
@@ -248,6 +184,7 @@ export async function runCronJob(jobRow) {
 
     const startedAt = new Date().toISOString();
     const isHttp = jobRow.kind === 'http';
+    const runId = openRun(db, jobRow, { trigger, userId });
     log.info(`[cron] running ${key} (${jobRow.schedule}) → ${isHttp ? `GET ${jobRow.http_path}` : jobRow.command}`);
     const result = isHttp
       ? await runHttpCron(app, jobRow)
@@ -262,6 +199,10 @@ export async function runCronJob(jobRow) {
       SET last_run_at = ?, last_exit_code = ?, last_log = ?, last_http_status = ?, updated_at = datetime('now')
       WHERE id = ?
     `).run(finishedAt, result.exitCode, persistedLog, isHttp ? result.httpStatus : null, jobRow.id);
+
+    const summary = isHttp && result.httpStatus ? `the app answered ${result.httpStatus}` : result.error || `exit code ${result.exitCode}`;
+    closeRun(db, runId, { exitCode: result.exitCode, httpStatus: isHttp ? result.httpStatus ?? null : null, output: (result.log || '').slice(-LOG_TAIL_BYTES), reason: result.exitCode === 0 ? null : summary });
+    noteRunResult(db, app, jobRow.id, { ok: result.exitCode === 0, trigger, summary, output: result.log });
 
     if (result.exitCode === 0) {
       log.info(`[cron] ✓ ${key} exit=0`);
@@ -315,6 +256,7 @@ export function startCronScheduler() {
   if (timer) return;
   log.info(`[cron] scheduler started (tick every ${TICK_MS / 1000}s)`);
   jobStarted('cron-scheduler');
+  try { closeInterruptedRuns(); } catch (e) { log.warn(`[cron] could not close interrupted runs: ${e.message}`); }
   timer = setInterval(() => { trackJob('cron-scheduler', tick).catch(() => {}); }, TICK_MS);
   // Don't fire immediately — wait for the first minute boundary tick.
   // (Test setups can call tick() directly.)

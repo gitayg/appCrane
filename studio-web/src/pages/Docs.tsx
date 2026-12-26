@@ -20,8 +20,10 @@ const TOOL_GROUPS: { cat: string; tools: [string, string][] }[] = [
     ["appcrane_wait_deploy", "Block until a deployment reaches a terminal state, then return its final status"],
     ["appcrane_rollback", "Roll an env back to a prior release"],
     ["appcrane_promote", "Promote the current live SANDBOX release to production (the gated sandbox->prod path)"],
-    ["appcrane_list_cron", "List the scheduled jobs declared in an app's deployhub.json cron array"],
+    ["appcrane_list_cron", "List an app's scheduled jobs with their next run and recent runs"],
     ["appcrane_run_cron_now", "Trigger a scheduled cron job right now, regardless of its schedule"],
+    ["appcrane_list_app_errors", "Errors the app's server logged, grouped, with how often and since which version"],
+    ["appcrane_set_app_error", "Mark an app error fixed or ignore it"],
   ] },
   { cat: "App management", tools: [
     ["appcrane_create_app", "Register a new app in AppCrane from a GitHub repository"],

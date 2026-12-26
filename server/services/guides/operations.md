@@ -781,6 +781,8 @@ app's own at `/api/apps/:slug/secret-connections` (the app's owner).
 | `appcrane_promote` | Promote the current live SANDBOX release to production — the gated sandbox→prod path |
 | `appcrane_list_cron` | List an app's scheduled jobs: its deployhub.json `cron` array and the `crons` of its vercel.json (after the most recent deploy) |
 | `appcrane_run_cron_now` | Trigger a scheduled cron job RIGHT NOW, regardless of its schedule |
+| `appcrane_list_app_errors` | Errors the app's server logged, grouped: message, stack, count, first and last seen |
+| `appcrane_set_app_error` | Mark an app error fixed (it returns if it happens again) or ignore it |
 | `appcrane_check_resource_limits` | Which containers are NOT running with their configured CPU/RAM? Admin only |
 
 ### Platform operations (platform admin)

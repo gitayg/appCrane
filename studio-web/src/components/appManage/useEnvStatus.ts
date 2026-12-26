@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import type { EnvName } from './types'
+import type { DeployFailure } from './DeployFailureNote'
 
 export interface Deployment {
   id: number
@@ -13,6 +14,7 @@ export interface Deployment {
   deployed_by_name?: string
   release_label?: string | null
   log?: string
+  failure?: DeployFailure | null
 }
 export interface Visitor { id: number; name: string | null; email: string | null }
 export interface SleepEnv {

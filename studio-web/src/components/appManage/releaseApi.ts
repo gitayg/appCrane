@@ -1,5 +1,6 @@
 import { adminApi } from '../../adminApi'
 import type { EnvName } from './types'
+import type { DeployFailure } from './DeployFailureNote'
 import { sessionFetch } from '../../sessionExpiry'
 
 export interface ReleaseMetrics {
@@ -32,6 +33,7 @@ export interface Release {
   started_at: string
   finished_at: string | null
   failure_reason: string | null
+  failure?: DeployFailure | null
   live_from: string | null
   live_until: string | null
   live_ms: number | null

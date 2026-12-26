@@ -309,9 +309,17 @@ export async function notifyDeploy(app, env, version, status, errorMsg) {
   // platform admins'. An address someone else once saved still hears that the
   // deploy failed, not why.
   const { isAppOwnerOrPlatformAdmin } = await import('./permissions.js');
+  let why = '';
+  if (errorMsg && status === 'failed') {
+    const { explainDeployFailure } = await import('./deployFailure.js');
+    const last = db.prepare('SELECT status, failure_reason, log FROM deployments WHERE app_id = ? AND env = ? ORDER BY id DESC LIMIT 1').get(app.id, env);
+    const mine = last?.status === 'failed' && last.failure_reason && errorMsg.startsWith(last.failure_reason.slice(0, 200));
+    const f = explainDeployFailure(mine ? last : { status: 'failed', failure_reason: errorMsg, log: '' });
+    if (f.code !== 'unknown') why = `${f.title}. ${f.detail}\n\nWhat to do:\n\n${f.fixes.map((x) => `- ${x}`).join('\n')}\n\n`;
+  }
   const message = (config) => {
     const full = !errorMsg || isAppOwnerOrPlatformAdmin({ id: config.user_id, role: config.role }, app);
-    const text = errorMsg ? `${body}\n${full ? `Error: ${errorMsg}` : 'The app owner can see why in the deploy log.'}\n` : body;
+    const text = errorMsg ? `${body}\n${full ? `${why}Error: ${errorMsg.slice(0, 1500)}` : 'The app owner can see why in the deploy log.'}\n` : body;
     return { text, html: brandedFromText({
       text,
       preheader: `${app.slug} ${env} deploy of ${version}: ${status}.`,

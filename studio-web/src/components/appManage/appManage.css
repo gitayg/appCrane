@@ -63,6 +63,18 @@
 .am2 .am2-rel-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .am2 .am2-rel-top .ver { font-weight: 600; }
 .am2 .am2-rel-top .when { margin-left: auto; color: var(--dim); font-size: .74rem; }
+.am2 .am2-why { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--red); border-radius: 6px; font-size: 13px; line-height: 1.5; white-space: normal; }
+.am2 .am2-why summary { cursor: pointer; }
+.am2 .am2-why ul { margin: 6px 0; padding-left: 18px; }
+.am2 .am2-why-line { display: block; padding: 6px 8px; font-size: 12px; background: var(--surface2, var(--bg)); border-radius: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.am2 .am2-out { max-height: 320px; overflow: auto; margin: 10px 0 0; padding: 10px 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface2, var(--bg)); border: 1px solid var(--border); border-radius: 6px; }
+.am2 .am2-runs { display: flex; gap: 3px; margin: 10px 0 8px; }
+.am2 .am2-runs span { width: 10px; height: 22px; border-radius: 2px; background: var(--border); }
+.am2 .am2-runs .r-ok { background: var(--green); }
+.am2 .am2-runs .r-failed { background: var(--red); }
+.am2 .am2-runs .r-running { background: var(--accent); }
+.am2 .am2-runtable th, .am2 .am2-runtable td { white-space: nowrap; }
+.am2 .am2-runtable td:nth-child(5) { white-space: normal; min-width: 180px; }
 .am2 .am2-rel-note { font-size: .8rem; margin: 6px 0; white-space: pre-wrap; word-break: break-word; }
 .am2 .am2-rel-meta { font-size: .74rem; color: var(--dim); display: flex; gap: 10px; flex-wrap: wrap; }
 .am2 .am2-rel-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }

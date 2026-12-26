@@ -1,5 +1,6 @@
 import log from '../utils/logger.js';
 import { isAppOwnerOrPlatformAdmin } from './permissions.js';
+import { explainDeployment } from './deployFailure.js';
 
 // One deploy's log: every line goes to the deployments row (what the dashboard
 // and appcrane_get_deploy_log show), and only the deploy's own steps go to the
@@ -43,9 +44,12 @@ export function createDeployLog(deployId, db, logger = log) {
 // and the failure text taken from it, is the owner's and platform admins' to read.
 export const DEPLOY_LOG_HIDDEN = 'Only the app owner and platform admins can read why a deploy failed.';
 
-/** A deployments row without what only the owner and platform admins may read. */
+/**
+ * A deployments row without what only the owner and platform admins may read. For
+ * them a failed one also says why in plain words (`failure`, deployFailure.js).
+ */
 export function deploymentFor(user, app, row) {
-  if (isAppOwnerOrPlatformAdmin(user, app)) return row;
+  if (isAppOwnerOrPlatformAdmin(user, app)) return row.status === 'failed' ? { ...row, failure: explainDeployment(row) } : row;
   const { log: _log, release_path: _path, ...rest } = row;
   return { ...rest, ...('failure_reason' in rest && { failure_reason: rest.failure_reason ? DEPLOY_LOG_HIDDEN : null }) };
 }

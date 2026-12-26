@@ -3,7 +3,9 @@ import { requireAuth, requireAppAccess } from '../middleware/auth.js';
 import { auditMiddleware } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import { getDb } from '../db.js';
-import { isAppOwnerAdminOrPlatformAdmin } from '../services/permissions.js';
+import { isAppOwnerAdminOrPlatformAdmin, isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
+import { explainDeployment } from '../services/deployFailure.js';
+import { DEPLOY_LOG_HIDDEN } from '../services/deployLog.js';
 import { listReleases, parseReleaseQuery, releasesCsv, setReleaseLabel } from '../services/releaseLog.js';
 
 // Release log (services/releaseLog.js). Mounted at /api.
@@ -26,6 +28,14 @@ router.get('/apps/:slug/releases', requireAuth, requireAppAccess, requireRelease
   const params = Object.fromEntries(new URL(req.originalUrl, 'http://x').searchParams);
   const q = parseReleaseQuery(params);
   const out = listReleases(getDb(), req.appRow, q);
+  // Why a deploy failed comes from its log, which app admins may not read.
+  const mayRead = isAppOwnerOrPlatformAdmin(req.user, req.appRow);
+  let explained = 0;
+  for (const r of out.releases) {
+    if (r.raw_status !== 'failed') continue;
+    if (!mayRead) r.failure_reason = r.failure_reason && DEPLOY_LOG_HIDDEN;
+    else if (params.format !== 'csv' && explained++ < 20) r.failure = explainDeployment({ id: r.id, status: 'failed' });
+  }
   if (params.format === 'csv') {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${req.appRow.slug}-releases.csv"`);

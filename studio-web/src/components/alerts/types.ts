@@ -1,5 +1,5 @@
 // Shapes of GET/PUT /api/me/alert-prefs.
-export type AppFamily = 'outage' | 'disk' | 'capacity'
+export type AppFamily = 'outage' | 'disk' | 'capacity' | 'app_jobs' | 'app_errors'
 export type ServerFamily = 'server' | 'jobs'
 export type Family = AppFamily | ServerFamily
 
