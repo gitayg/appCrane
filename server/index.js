@@ -107,6 +107,7 @@ import surveysRoutes from './routes/surveys.js';
 import a2aRoutes, { wellKnownAgentCard } from './routes/a2a.js';
 import gitHttpRoutes from './routes/gitHttp.js';
 import clientErrorsRoutes, { adminRouter as clientErrorsAdminRoutes } from './routes/clientErrors.js';
+import appAnalyticsIngestRoutes from './routes/appAnalyticsIngest.js';
 import { refererSlug } from './utils/refererSlug.js';
 import { globalNotices } from './services/platformNotices.js';
 import { adminExists } from './services/adminExists.js';
@@ -382,6 +383,7 @@ app.use('/api/service/llm', (await import('./routes/llmGateway.js')).default); /
 app.use('/api/service/audit', (await import('./routes/appAuditService.js')).default); // app audit events write path (service-token auth, internal-only, own 32 KB parser; before the 50 MB parser)
 app.use('/api/stage', stageUploadRoutes); // PUT /api/stage/upload: single-use token in Authorization is its only credential (appcrane_stage_upload_url); raw streamed body, so before both global parsers
 app.use('/api', clientErrorsRoutes); // POST /api/client-errors: browser error reports, own 8 KB parser (before the 50 MB one)
+app.use(RESERVED_APP_PATH, appAnalyticsIngestRoutes); // /__appcrane/analytics[.js]: page views and page speed from app pages, own 2 KB parser
 app.use(createJsonBody()); // middleware/jsonBody.js: no compressed bodies, 1 MB without a live credential, 50 MB with one
 app.use(express.urlencoded({ extended: true, inflate: false }));
 
@@ -1281,6 +1283,7 @@ app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
 app.use('/api/apps', (await import('./routes/accessRules.js')).default); // /api/apps/:slug/access-rules[/:env]: path role rules
 app.use('/api', (await import('./routes/sleep.js')).default); // /api/apps/:slug/sleep[/:env/wake], /api/sleep/defaults
 app.use('/api', (await import('./routes/usage.js')).default); // /api/apps/:slug/usage[/settings], /api/usage/apps
+app.use('/api', (await import('./routes/appAnalytics.js')).default); // GET /api/apps/:slug/analytics (owner, platform admin)
 app.use('/api', (await import('./routes/releases.js')).default); // /api/apps/:slug/releases[/:id/label] (owner, app admin)
 app.use('/api', (await import('./routes/restartIncidents.js')).default); // /api/apps/:slug/incidents?env= (members; log tail owner or platform admin)
 app.use('/api', (await import('./routes/apiKeys.js')).default); // /api/me/api-key, /api/me/api-key/rotate, /api/api-key-policy

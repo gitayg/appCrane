@@ -74,6 +74,35 @@
 
 .am2 .am2-log { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; height: 52vh; overflow: auto; padding: 10px 14px; font-family: 'SF Mono', Monaco, monospace; font-size: .74rem; line-height: 1.6; white-space: pre-wrap; word-break: break-all; }
 
+/* Analytics tab. Series colours checked for both surfaces (contrast, colour vision). */
+.am2 .am2-an { --an-views: var(--accent); --an-visitors: #ea580c; }
+.am2 .am2-an-p { font-size: .8rem; margin: 10px 0; max-width: 80ch; line-height: 1.5; }
+.am2 .am2-an-code { font-family: 'SF Mono', Monaco, monospace; font-size: .78rem; background: var(--surface2); border: 1px solid var(--border); border-radius: 5px; padding: 7px 10px; overflow-x: auto; white-space: nowrap; user-select: all; }
+.am2 .am2-an-tiles { display: flex; gap: 36px; flex-wrap: wrap; margin-bottom: 14px; }
+.am2 .am2-an-tiles .k { font-size: .76rem; color: var(--dim); }
+.am2 .am2-an-tiles .v { font-size: 1.6rem; font-weight: 600; line-height: 1.25; }
+.am2 .am2-an-legend { display: flex; gap: 16px; font-size: .76rem; color: var(--dim); margin-bottom: 4px; }
+.am2 .am2-an-legend i, .am2 .am2-an-tip i { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
+.am2 .am2-an-plot { position: relative; height: 200px; overflow: hidden; border-radius: 4px; touch-action: pan-y; }
+.am2 .am2-an-plot svg { display: block; }
+.am2 .am2-an-tick { font-size: 11px; fill: var(--dim); font-variant-numeric: tabular-nums; }
+.am2 .am2-an-tip { position: absolute; top: 14px; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); padding: 7px 10px; font-size: .78rem; white-space: nowrap; line-height: 1.6; }
+.am2 .am2-an-details { font-size: .8rem; margin-top: 14px; }
+.am2 .am2-an-details summary { cursor: pointer; color: var(--dim); }
+.am2 .am2-an-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.am2 .am2-an-grid .am-card { margin-bottom: 0; min-width: 0; }
+.am2 .am2-an-list { list-style: none; margin: 0; padding: 0; font-size: .82rem; }
+.am2 .am2-an-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 5px 0; }
+.am2 .am2-an-list .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am2 .am2-an-list .num { font-variant-numeric: tabular-nums; }
+.am2 .am2-an-list .bar { grid-column: 1 / -1; margin-top: 4px; height: 4px; }
+.am2 .am2-an-list .bar i { display: block; height: 100%; min-width: 2px; background: var(--an-views); border-radius: 0 2px 2px 0; }
+.am2 .am2-an-vital { display: flex; flex-direction: column; gap: 6px; }
+.am2 .am2-an-vital h3 { margin-bottom: 0; }
+.am2 .am2-an-vital .big { font-size: 1.4rem; font-weight: 600; }
+.am2 .am2-an-vital .split { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; }
+.am2 .am2-an-vital .split i { flex-basis: 2px; }
+
 .am2-modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 10500; display: flex; align-items: center; justify-content: center; }
 .am2-modal { width: min(620px, 92vw); max-height: 85vh; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); display: flex; flex-direction: column; overflow: hidden; }
 .am2-modal-head { padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface2); display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: .95rem; }

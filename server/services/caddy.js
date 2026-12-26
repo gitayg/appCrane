@@ -1263,6 +1263,14 @@ export function generateCaddyfile() {
     // strip costs one line and holds if that cookie ever gains a Domain, or if a
     // custom domain is ever pointed at a host that does receive it.
     caddyfile += platformCookieStrip('    ');
+    // App analytics (routes/appAnalyticsIngest.js): the only two paths AppCrane
+    // answers here, matched exactly. visitSkip: the site's tag above covers this route too, and a
+    // report from a page left open is not a visit (Idle reclaim).
+    caddyfile += `    @appcrane_analytics path ${RESERVED_APP_PATH}/analytics ${RESERVED_APP_PATH}/analytics.js\n`;
+    caddyfile += `    handle @appcrane_analytics {\n`;
+    if (visits) caddyfile += visitSkip('        ');
+    caddyfile += craneProxy('        ', cranePort, ingress);
+    caddyfile += `    }\n`;
     caddyfile += `    reverse_proxy 127.0.0.1:${ports.prod_be}\n`;
     // No dashboard link: this site's visitors are the app's own public, and
     // nothing else on it names the platform host.

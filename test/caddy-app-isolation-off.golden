@@ -626,6 +626,10 @@ shop.example.com {
     request_header X-AppCrane-Auth-Mode "bypass"
     request_header Cookie "(^|;\s*)cc_token=[^;]*" ""
     request_header Cookie "^;\s*" ""
+    @appcrane_analytics path /__appcrane/analytics /__appcrane/analytics.js
+    handle @appcrane_analytics {
+        reverse_proxy 127.0.0.1:5001
+    }
     reverse_proxy 127.0.0.1:4007
     handle_errors {
         @appdown expression `{err.status_code} in [502, 503, 504]`
@@ -705,6 +709,10 @@ boxed.example.com {
     request_header X-AppCrane-Auth-Mode "bypass"
     request_header Cookie "(^|;\s*)cc_token=[^;]*" ""
     request_header Cookie "^;\s*" ""
+    @appcrane_analytics path /__appcrane/analytics /__appcrane/analytics.js
+    handle @appcrane_analytics {
+        reverse_proxy 127.0.0.1:5001
+    }
     reverse_proxy 127.0.0.1:4011
     handle_errors {
         @appdown expression `{err.status_code} in [502, 503, 504]`

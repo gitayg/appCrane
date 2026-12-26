@@ -2,7 +2,7 @@ export type EnvName = 'production' | 'sandbox'
 export const ENVS: EnvName[] = ['production', 'sandbox']
 export const ENV_LABEL: Record<EnvName, string> = { production: 'Production', sandbox: 'Sandbox' }
 
-export type TabId = 'overview' | 'releases' | 'previews' | 'env' | 'access' | 'network' | 'security' | 'resources' | 'usage' | 'logs'
+export type TabId = 'overview' | 'releases' | 'previews' | 'env' | 'access' | 'network' | 'security' | 'resources' | 'usage' | 'analytics' | 'logs'
 export const TABS: { id: TabId; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'releases', label: 'Releases' },
@@ -13,6 +13,7 @@ export const TABS: { id: TabId; label: string }[] = [
   { id: 'security', label: 'Security' },
   { id: 'resources', label: 'Resources' },
   { id: 'usage', label: 'Usage' },
+  { id: 'analytics', label: 'Analytics' },
   { id: 'logs', label: 'Logs' },
 ]
 

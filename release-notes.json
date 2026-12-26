@@ -1,4 +1,10 @@
 {
+  "2.200.0": [
+    "Analytics: see how many people use an app and how fast its pages load for them. Add one line to the app's pages, and the new Analytics tab in Manage app shows page views, visitors, top pages, referrers, devices and page speed, for production and sandbox.",
+    "The numbers stay on your AppCrane server as daily counts, kept for 90 days. No cookie is set, and no user, address or query string is stored. To count a browser once a day, today's date is kept in that browser.",
+    "Only the app's owner and platform admins can see them. Agents can read the same numbers.",
+    "Reports from open pages do not keep an idle app awake."
+  ],
   "2.199.0": [
     "Comments on the page: open an app's Sandbox or one of its previews, press Comments, click the part you mean and write. A numbered pin stays on that spot, and everyone who can open the app can answer or resolve it.",
     "The app's owner and the people in a thread get one e-mail for a round of comments, with a link that opens the page on that comment. Comments made on a preview are kept after the preview is removed.",

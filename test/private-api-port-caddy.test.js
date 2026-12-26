@@ -146,8 +146,13 @@ test('set: app hosts and custom-domain sign-in sites stamp every proxy to AppCra
     assert.ok(i >= 0, h);
     assert.match(hub.slice(i, hub.indexOf('\n    }', i)), STAMP_PUBLIC, h);
   }
-  // A custom domain WITHOUT sign-in never reaches AppCrane at all.
-  assert.equal(craneProxies(sites(text).get('shop.example.com')).length, 0);
+  // A custom domain WITHOUT sign-in reaches AppCrane for app analytics only:
+  // two exact paths, stamped public.
+  const shop = sites(text).get('shop.example.com');
+  const shopProxies = craneProxies(shop);
+  assert.equal(shopProxies.length, 1);
+  assert.match(shopProxies[0].block, STAMP_PUBLIC);
+  assert.match(shop, /@appcrane_analytics path \/__appcrane\/analytics \/__appcrane\/analytics\.js\n\s+handle @appcrane_analytics \{[^}]*reverse_proxy/);
 });
 
 test('the stamp uses header_up\'s set form, never add or delete, so a client value cannot win', () => {

@@ -1,10 +1,15 @@
 {
-  "count": 83,
+  "count": 84,
   "tools": [
     {
       "name": "appcrane_adopt_app",
       "requiredRole": "create_app",
       "readOnly": false
+    },
+    {
+      "name": "appcrane_app_analytics",
+      "requiredRole": "any",
+      "readOnly": true
     },
     {
       "name": "appcrane_append_app_context",
