@@ -17,6 +17,12 @@ import { fileURLToPath } from 'url';
 import { isEnvFilePath } from './envFilePushGuard.js';
 
 export const SCAFFOLD_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'templates', 'scaffold');
+// The Get started card's demo app (services/demoApp.js): rendered like a
+// template, but not offered as one. Its identity module and test helper are the
+// static-site template's, so there is one copy to keep right.
+export const DEMO_TEMPLATE_ID = 'demo';
+const DEMO_ROOT = resolve(SCAFFOLD_ROOT, '..', 'demo');
+const DEMO_SHARED = ['server/identity.js', 'test/helpers.js'];
 export const SCAFFOLD_TEMPLATE_IDS = Object.freeze(['node-react', 'python-fastapi', 'static-site']);
 
 const MANIFEST = 'template.json';
@@ -32,6 +38,7 @@ const NAME_ESCAPERS = {
 };
 
 function templateDir(id) {
+  if (id === DEMO_TEMPLATE_ID) return DEMO_ROOT;
   if (!SCAFFOLD_TEMPLATE_IDS.includes(id)) {
     throw new Error(`unknown template '${id}': use one of ${SCAFFOLD_TEMPLATE_IDS.join(', ')}`);
   }
@@ -86,7 +93,7 @@ export async function seedManagedAppFromTemplate(app, templateId, { name, actorI
       actorId,
       deployOnPush: false,
       branch: app.branch || undefined,
-      message: `scaffold: ${templateId} template for ${app.slug}`,
+      message: templateId === DEMO_TEMPLATE_ID ? 'The demo app' : `scaffold: ${templateId} template for ${app.slug}`,
     });
     return { id: templateId, seeded: true, files: files.length, commit: r?.commit?.sha || null };
   } catch (e) {
@@ -102,7 +109,9 @@ export function renderScaffoldTemplate(id, { slug, name } = {}) {
   if (typeof slug !== 'string' || !SLUG_RE.test(slug)) throw new Error('slug must be lowercase letters, digits and dashes');
   const root = templateDir(id);
   const appName = cleanName(name, slug);
-  return walk(root).map((path) => {
+  const files = walk(root).map((path) => ({ root, path }));
+  if (id === DEMO_TEMPLATE_ID) files.push(...DEMO_SHARED.map((path) => ({ root: templateDir('static-site'), path })));
+  return files.map(({ root, path }) => {
     if (isEnvFilePath(path)) throw new Error(`template ${id} contains a .env file (${path}); name it env.example`);
     if (lstatSync(join(root, path)).size > 512 * 1024) throw new Error(`template file ${path} is over 512 KB`);
     let content = readFileSync(join(root, path), 'utf8');

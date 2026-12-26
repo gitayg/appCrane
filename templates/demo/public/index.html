@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>__APP_NAME__</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>__APP_NAME__</h1>
+        <p id="who"></p>
+      </header>
+      <form id="ask">
+        <label>What do you need?<input name="item" required maxlength="80" placeholder="A second monitor" /></label>
+        <label>Why?<input name="reason" maxlength="200" placeholder="Optional" /></label>
+        <button>Send request</button>
+      </form>
+      <p id="error" role="alert"></p>
+      <ul id="list" aria-live="polite"></ul>
+      <footer>
+        This is a demo app. To change it, tell your AI coding tool:
+        <q>Open __APP_SLUG__ in AppCrane, add a due date to each request, and deploy it to sandbox.</q>
+      </footer>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

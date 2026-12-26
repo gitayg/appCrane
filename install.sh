@@ -21,6 +21,12 @@
 # --tls-cert / --tls-key: skip ACME and use a pre-provisioned cert (required for
 #   HSTS-preloaded domains where browsers block HTTP challenges).
 #
+# --trial: no domain yet. AppCrane gets an address made from this server's IP
+#   (https://203-0-113-7.sslip.io) with a normal HTTPS certificate; ports 80 and
+#   443 must be open. On a private network or a VM on your laptop the
+#   certificate is self-signed, so the browser warns once. Move to your own
+#   domain later with: crane domain crane.example.com
+#
 # --fips: run AppCrane's Node process with the OpenSSL FIPS provider AppCrane
 #   ships (scripts/fips-enable.sh, docs/FIPS.md): downloaded and checked
 #   against its pinned SHA-256, or built here when no pinned build exists.
@@ -45,11 +51,12 @@ while [[ $# -gt 0 ]]; do
     --admin-name)   ADMIN_NAME="${2:?--admin-name requires a value}";    shift 2 ;;
     --tls-cert)     TLS_CERT_FILE="${2:?--tls-cert requires a value}";   shift 2 ;;
     --tls-key)      TLS_KEY_FILE="${2:?--tls-key requires a value}";     shift 2 ;;
+    --trial)        CRANE_TRIAL=1;                                       shift ;;
     --fips)         CRANE_FIPS=1;                                        shift ;;
     -h|--help)
       sed -n '2,/^$/p' "$0" | grep '^#' | sed 's/^# \?//'
       exit 0 ;;
-    *) die "Unknown flag: $1  (supported: --domain, --admin-email, --admin-name, --tls-cert, --tls-key, --fips)" ;;
+    *) die "Unknown flag: $1  (supported: --domain, --admin-email, --admin-name, --tls-cert, --tls-key, --trial, --fips)" ;;
   esac
 done
 
@@ -57,6 +64,7 @@ done
 
 [[ "$(uname -s)" == "Linux" ]] || die "This installer targets Linux. Detected: $(uname -s)"
 [[ $EUID -eq 0 ]] || die "Run as root: sudo bash install.sh"
+[[ -z "${CRANE_DOMAIN:-}" || "${CRANE_TRIAL:-0}" != 1 ]] || die "--trial is for a server without a domain: leave it out, or leave out --domain."
 
 RUN_USER="${SUDO_USER:-root}"
 RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
@@ -249,7 +257,18 @@ ask() {
 if [[ ! -f "$ENV_FILE" ]]; then
   log "Creating .env"
 
-  ask CRANE_DOMAIN "AppCrane domain (e.g. crane.example.com)"
+  if [[ "${CRANE_TRIAL:-0}" != 1 ]]; then
+    ask CRANE_DOMAIN "AppCrane domain, e.g. crane.example.com (press Enter to try it without one)" "none"
+    [[ "$CRANE_DOMAIN" == none ]] && CRANE_TRIAL=1
+  fi
+  TRIAL_TLS=""
+  if [[ "${CRANE_TRIAL:-0}" == 1 ]]; then
+    # shellcheck source=scripts/lib/trial-address.sh
+    . "$REPO_DIR/scripts/lib/trial-address.sh"
+    trial_address || die "No trial address. Run the installer again with --domain."
+    CRANE_DOMAIN="$TRIAL_DOMAIN"
+    log "Trial address: https://$CRANE_DOMAIN"
+  fi
 
   ENCRYPTION_KEY="$(node -e 'console.log(require("crypto").randomBytes(32).toString("hex"))')"
 
@@ -272,6 +291,9 @@ CRANE_DOMAIN=${CRANE_DOMAIN}
 TLS_CERT_FILE=${TLS_CERT_FILE:-}
 TLS_KEY_FILE=${TLS_KEY_FILE:-}
 
+# "internal": Caddy signs its own certificate (a trial on a private address)
+CRANE_TLS=${TRIAL_TLS}
+
 CADDY_ADMIN_URL=http://localhost:2019
 DATA_DIR=${REPO_DIR}/data
 EOF
@@ -280,6 +302,8 @@ EOF
   log ".env written (chmod 600)"
 else
   log ".env already exists — leaving untouched"
+  CRANE_DOMAIN="$(sed -n 's/^CRANE_DOMAIN=//p' "$ENV_FILE" | tail -1)"
+  TRIAL_TLS="$(sed -n 's/^CRANE_TLS=//p' "$ENV_FILE" | tail -1)"
 fi
 
 # ---------- Docker + systemd setup (idempotent) --------------------------
@@ -490,19 +514,33 @@ fi
 
 # ---------- done ---------------------------------------------------------
 
+# A link that lets the first admin choose a password in the browser. Refused
+# (and left out below) once that admin has one.
+SIGNIN_LINK="$(sudo -u "$RUN_USER" -H crane signin-link 2>/dev/null | grep '^https\?://' || true)"
+
 cat <<EOF
 
 $(printf '\033[1;32mAppCrane is up.\033[0m')
 
-  API:        http://localhost:5001
-  Domain:     https://${CRANE_DOMAIN:-<set in .env>}
+  Address:    https://${CRANE_DOMAIN:-<set in .env>}
   Admin key:  $CONFIG_FILE
   systemd:    systemctl status appcrane | journalctl -u appcrane -f
   Docker:     docker ps --filter label=appcrane=true
 
-Next:
-  1. Point DNS for ${CRANE_DOMAIN:-your crane domain} at this server.
-  2. crane app create --name MyApp --slug myapp --repo https://github.com/...
-     → reachable at https://${CRANE_DOMAIN:-your crane domain}/myapp
-  3. Back up ${ENV_FILE} — losing ENCRYPTION_KEY bricks every stored env var.
 EOF
+if [[ -n "$SIGNIN_LINK" ]]; then
+  printf '\033[1mOpen this link to choose your password (one use, one hour):\033[0m\n\n  %s\n\n' "$SIGNIN_LINK"
+  echo "  Too late? Get a new one: crane signin-link"
+  echo
+fi
+if [[ "$CRANE_DOMAIN" == *.sslip.io ]]; then
+  if [[ "${TRIAL_TLS:-}" == internal ]]; then
+    echo "This is a trial address on a private network. Your browser warns about the certificate once; continue."
+  else
+    echo "This is a trial address. Ports 80 and 443 must be open in your cloud firewall for it to load."
+  fi
+  echo "When you have a domain, point it at this server, then run: crane domain crane.example.com"
+else
+  echo "Next: point DNS for ${CRANE_DOMAIN:-your domain} at this server."
+fi
+echo "Back up ${ENV_FILE}: without its ENCRYPTION_KEY, stored secrets cannot be read."

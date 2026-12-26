@@ -38,6 +38,15 @@ jobs:
           docker version --format 'server {{.Server.Version}}'
           for t in git jq rsync zip curl gpg; do command -v "$t"; done
 
+      # Test files run in parallel. Several pulling the same image into an empty daemon at
+      # once can fail while a layer is unpacked ("failed to extract layer ... redis:8.10-alpine",
+      # PR #74), so the managed database images are here before the first test.
+      - name: Pull the managed database images once
+        run: |
+          for i in postgres:16-alpine mariadb:11.4 redis:8.10-alpine; do
+            docker pull -q "$i" || { sleep 5; docker pull -q "$i"; }
+          done
+
       # test/host-network.test.js runs host hardening in an ubuntu:20.04 container, whose
       # iptables is the legacy backend. The runner's kernel does not load the legacy
       # tables until asked (the 20.04 container reported "can't initialize iptables table

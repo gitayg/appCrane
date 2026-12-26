@@ -781,5 +781,7 @@ const { registerSecrets } = await import('./secrets.js');
 registerSecrets(program, out);
 const { registerSignin } = await import('./signin.js');
 registerSignin(program, out);
+const { registerAddress } = await import('./address.js');
+registerAddress(program, out);
 
 program.parse();

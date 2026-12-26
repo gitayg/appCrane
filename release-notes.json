@@ -1,4 +1,10 @@
 {
+  "2.205.0": [
+    "Try AppCrane without a domain. Run the installer and press Enter when it asks for one, or add --trial: the server gets an address made from its IP, with HTTPS. It also works on a private network or a Linux VM on your laptop, where the browser warns about the certificate once.",
+    "No key to paste on a new server. The installer ends with a link where you choose your password; it works once, for an hour. Get another with crane signin-link.",
+    "A Get started card on the Launch page of a new server adds a demo app with one click and shows what is left to set up: a coding tool, a colleague, your domain, e-mail and backups. Servers that already run apps don't see it.",
+    "Move to your own domain with one command: crane domain crane.example.com. It checks that the domain points at the server first."
+  ],
   "2.204.0": [
     "Invite guests: give a client, supplier or auditor one app by e-mail. They sign in with a code, see nothing else on the server, and their access ends on the date you pick. Manage app > Access > Invite a guest. Settings > Users lists every guest and sets who may invite them: platform admins at first, app owners too if you allow it.",
     "Give colleagues access until a date. Set an end date next to anyone's role on the Access tab, for a contractor, holiday cover or an audit. They and the app's owners get an e-mail three days before, and the access is removed on the day."

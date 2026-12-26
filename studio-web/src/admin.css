@@ -2371,3 +2371,19 @@ input[type='email'], select, textarea {
   position: fixed; z-index: 10000; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
   padding: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.35);
 }
+
+/* Get started card on Launch (components/GetStarted.tsx). */
+.lstage-first:has(.gs-card) { flex-direction: column; gap: 28px; justify-content: flex-start; padding: 24px 16px; overflow-y: auto; }
+.gs-card { width: 100%; max-width: 900px; box-sizing: border-box; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 6px; margin: 0 0 26px; color: var(--text); }
+.lstage-first .gs-card { margin: 0; }
+.gs-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.gs-head h2 { margin: 0; font-size: 1.05rem; }
+.gs-head button { margin-left: auto; }
+.gs-dim { color: var(--dim); font-size: .82rem; }
+.gs-card ol { list-style: none; margin: 0; padding: 0; }
+.gs-card li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--border); }
+.gs-mark { flex: none; width: 20px; height: 20px; border: 2px solid var(--border); border-radius: 50%; display: grid; place-items: center; font-size: .75rem; font-weight: 700; }
+.gs-done .gs-mark { background: var(--green); border-color: var(--green); color: #fff; }
+.gs-text { flex: 1 1 260px; display: grid; gap: 2px; font-size: .88rem; }
+.gs-text span { color: var(--dim); font-size: .82rem; line-height: 1.45; }
+.gs-act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .82rem; }

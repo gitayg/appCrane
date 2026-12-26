@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { adminApi, ApiError } from '../adminApi'
 import { isAdmin, useMe } from '../hooks/useMe'
+import { GetStarted } from './GetStarted'
 import { ClassificationBadge } from './intake/ClassificationBadge'
 import type { Level } from './intake/types'
 import { appOpenUrl } from '../lib/appLinks'
@@ -93,6 +94,9 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
     try { localStorage.setItem('cc_picker_sort', s) } catch (_) { /* private mode */ }
   }
 
+  // Again when the Get started card's demo app is up.
+  const [round, setRound] = useState(0)
+  const reload = useCallback(() => setRound(n => n + 1), [])
   useEffect(() => {
     let cancelled = false
     adminApi.get<{ apps: PickerApp[] }>('/api/apps')
@@ -102,7 +106,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
       .then(r => { if (!cancelled) setLevels(r?.levels ?? {}) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [])
+  }, [round])
 
   // Close the open menu on any outside click or Escape. Registered only while
   // a menu is actually open, so the picker isn't holding global listeners for
@@ -140,9 +144,12 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   const openable = apps.filter(a => canOpen(a) && isLive(a))
   const requestable = apps.filter(a => !canOpen(a))
 
+  const getStarted = isAdmin(me) && <GetStarted onOpen={onOpen} onChange={reload} />
+
   if (openable.length === 0 && requestable.length === 0) {
     return (
-      <div className="lstage-empty">
+      <div className={'lstage-empty' + (getStarted ? ' lstage-first' : '')}>
+        {getStarted}
         <div className="lstage-empty-inner">
           <div className="lstage-empty-glyph">🚀</div>
           <h3>No apps available yet</h3>
@@ -369,6 +376,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   return (
     <div className="lstage-empty lstage-picker">
       <div className="lstage-picker-inner">
+        {getStarted}
         <h3>Open an app</h3>
 
         <div className="picker-controls">

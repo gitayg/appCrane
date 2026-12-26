@@ -541,3 +541,11 @@ tables need one too. An end date lives in `app_access_ends` and is enforced by `
 one-minute 'access-ends' job then removes the role. So any new check of "may this person open the app" goes through
 `resolveAppRole`, never through `app_user_roles` alone. Owners have no end date, and a role that came from a SCIM group
 cannot get one (the next sync would bring it back). `guest_access_policy` is off | platform_admins | app_owners.
+
+## Trial installs without a domain (scripts/lib/trial-address.sh, server/utils/sharedDomain.js)
+A trial server's `CRANE_DOMAIN` is `<ip-with-dashes>.sslip.io`. Everyone else's servers sit under sslip.io too and it is not
+on the Public Suffix List, so anything that trusts "the same registrable domain" or a same-site request must ask
+`onSharedDomain()` first (the embedding default and `cookieWriteAllowed` do). `CRANE_TLS=internal` (private address) makes
+`generateCaddyfile` emit `tls internal`. `.github/workflows/install.yml` runs the real installer on a clean runner and then
+`scripts/ci/install-trial.sh`: sign-in link, demo app, `crane domain`. The demo app is `templates/demo` plus the static-site
+template's `identity.js` (`DEMO_SHARED` in scaffoldTemplates.js); it is not in `SCAFFOLD_TEMPLATE_IDS`, so no MCP schema lists it.

@@ -1,0 +1,5 @@
+{
+  "id": "demo",
+  "name": "Equipment requests",
+  "description": "The demo app of the Get started card (server/services/demoApp.js). server/identity.js and test/helpers.js come from the static-site template."
+}
