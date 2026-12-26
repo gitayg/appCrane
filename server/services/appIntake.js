@@ -7,6 +7,7 @@
 // confidential and restricted wait; public and internal are approved on
 // submission). Sandbox is never gated.
 
+import { appLabel, sendPlatformAlert } from './platformChat.js';
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { isPlatformAdmin } from '../utils/roles.js';
@@ -210,6 +211,10 @@ function answerLines(row) {
 
 function notifyApprovers(db, app, row) {
   const url = `${dashboardBaseUrl()}/intake`;
+  sendPlatformAlert('approval_waiting', {
+    key: `intake:${app.id}:${row.submitted_at}`, title: `${appLabel(app)} needs security approval before production`,
+    lines: ['Still needed: a platform admin.'], url, button: 'Review',
+  }, { db });
   for (const a of platformAdmins(db)) {
     send({
       appId: app.id, to: a.email,

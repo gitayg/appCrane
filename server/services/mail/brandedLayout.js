@@ -5,9 +5,14 @@
 // wordmark is the login page's "App<span>Crane</span>" in --text and --accent,
 // and the body uses the light theme's tokens, which read well on white.
 //
+// With the customer's own branding on (services/branding.js, licensed) the wordmark
+// is their name and the accent their colour; the rest stays.
+//
 // E-mail-safe on purpose: nested tables, inline styles and bgcolor attributes,
 // six-digit hex only, no web fonts and no images (the wordmark is text, so a
 // dark-mode client has nothing to invert into an unreadable logo).
+
+import { accentFor, activeBranding } from '../branding.js';
 
 export const BRAND = {
   header: '#1a1d27',
@@ -40,9 +45,23 @@ export function bulletList(lines) {
   return `<ul style="margin:6px 0 0;padding-left:20px;font-size:14px;line-height:21px;color:${BRAND.text};">${items}</ul>`;
 }
 
-function button(label, url) {
+/** The accents of this mail: the customer's when set, else AppCrane's. */
+function look() {
+  const b = activeBranding();
+  const a = b?.color ? accentFor(b.color) : null;
+  return { name: b?.name || null, line: a?.dark || BRAND.accent, button: a?.light || BRAND.accentStrong };
+}
+
+function wordmark(l) {
+  const s = (color, t) => `<span style="font-family:${FONT};font-size:20px;font-weight:800;letter-spacing:-0.2px;color:${color};">${t}</span>`;
+  if (l.name) return s(BRAND.headerText, esc(l.name));
+  return s(BRAND.headerText, 'App') + s(l.line, 'Crane')
+    + `<span style="display:inline-block;width:6px;height:6px;border-radius:3px;background:${BRAND.green};margin-left:3px;"></span>`;
+}
+
+function button(label, url, color) {
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 4px;"><tr>`
-    + `<td bgcolor="${BRAND.accentStrong}" style="background:${BRAND.accentStrong};border-radius:6px;">`
+    + `<td bgcolor="${color}" style="background:${color};border-radius:6px;">`
     + `<a href="${esc(url)}" style="display:inline-block;padding:10px 18px;font-family:${FONT};font-size:14px;`
     + `font-weight:600;color:#ffffff;text-decoration:none;">${esc(label)}</a></td></tr></table>`;
 }
@@ -54,22 +73,21 @@ function button(label, url) {
  *           cta?: { label: string, url: string }, footer: string }} p
  */
 export function renderBrandedEmail({ preheader = '', greeting = '', intro = '', bodyHtml = '', cta = null, footer }) {
+  const l = look();
   return `<div style="margin:0;padding:0;background:${BRAND.page};">`
     + (preheader ? `<div style="display:none;max-height:0;overflow:hidden;opacity:0;">${esc(preheader)}</div>` : '')
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${BRAND.page}" style="background:${BRAND.page};">`
     + `<tr><td align="center" style="padding:24px 12px;">`
     + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border-collapse:separate;">`
-    + `<tr><td bgcolor="${BRAND.header}" style="background:${BRAND.header};padding:16px 24px;border-radius:8px 8px 0 0;border-bottom:3px solid ${BRAND.accent};">`
-    + `<span style="font-family:${FONT};font-size:20px;font-weight:800;letter-spacing:-0.2px;color:${BRAND.headerText};">App</span>`
-    + `<span style="font-family:${FONT};font-size:20px;font-weight:800;letter-spacing:-0.2px;color:${BRAND.accent};">Crane</span>`
-    + `<span style="display:inline-block;width:6px;height:6px;border-radius:3px;background:${BRAND.green};margin-left:3px;"></span>`
+    + `<tr><td bgcolor="${BRAND.header}" style="background:${BRAND.header};padding:16px 24px;border-radius:8px 8px 0 0;border-bottom:3px solid ${l.line};">`
+    + wordmark(l)
     + `</td></tr>`
     + `<tr><td bgcolor="${BRAND.card}" style="background:${BRAND.card};padding:24px;font-family:${FONT};color:${BRAND.text};`
     + `border-left:1px solid ${BRAND.border};border-right:1px solid ${BRAND.border};">`
     + (greeting ? `<p style="margin:0 0 8px;font-size:15px;line-height:22px;color:${BRAND.text};">${esc(greeting)}</p>` : '')
     + (intro ? `<p style="margin:0 0 4px;font-size:14px;line-height:21px;color:${BRAND.text};">${esc(intro)}</p>` : '')
     + bodyHtml
-    + (cta ? button(cta.label, cta.url) : '')
+    + (cta ? button(cta.label, cta.url, l.button) : '')
     + `</td></tr>`
     + `<tr><td bgcolor="${BRAND.card}" style="background:${BRAND.card};padding:14px 24px 20px;border:1px solid ${BRAND.border};`
     + `border-top:1px solid ${BRAND.border};border-radius:0 0 8px 8px;font-family:${FONT};font-size:12px;line-height:18px;color:${BRAND.dim};">`

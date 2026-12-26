@@ -147,7 +147,12 @@ body.resizing-sidebar .admin-sidebar, body.resizing-sidebar .admin-content { tra
   white-space: nowrap;
   overflow: hidden;
 }
-.sidebar-logo span { color: var(--accent); }
+.wordmark { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; vertical-align: middle; }
+.wordmark img { height: 22px; max-width: 110px; object-fit: contain; flex-shrink: 0; }
+.wordmark-name { overflow: hidden; text-overflow: ellipsis; }
+.admin-sidebar.collapsed .wordmark img { max-width: 30px; }
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 1.15rem; font-weight: 700; }
+.login-brand img { max-height: 40px; max-width: 180px; object-fit: contain; }
 .sidebar-logo .sidebar-logo-pro {
   margin-left: 6px; padding: 1px 6px; border-radius: 4px; vertical-align: 2px;
   font-size: .62rem; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;

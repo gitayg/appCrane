@@ -4,14 +4,15 @@ import { AdminApp } from './AdminApp'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { installClientErrorReporter } from './lib/clientErrors'
 import { authHeaders } from './adminApi'
+import { startBranding } from './lib/branding'
 import './admin.css'
 import './styles.css'
 import './responsive.css'
 
 installClientErrorReporter({ source: 'admin', headers: authHeaders })
 
-// The tab says which AppCrane this is: several instances look identical otherwise.
-document.title = `${window.location.hostname} - AppCrane`
+// Also sets the tab's title.
+startBranding()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

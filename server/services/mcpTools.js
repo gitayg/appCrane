@@ -1,3 +1,4 @@
+import { agentHintTip } from './agentHint.js';
 import { getDb } from '../db.js';
 import { canonicalToolName } from './mcpToolAliases.js';
 import { assertVisibilityAllowed } from './platformPolicy.js';
@@ -4278,6 +4279,7 @@ const TOOLS = [
         ...(result.deleted ? { deleted: result.deleted } : {}),
         message: result.message,
         ...pushDeployView(app.slug, result, `Files pushed. Next: appcrane_deploy slug="${app.slug}" stage="sandbox" to ship.`),
+        ...(await agentHintTip(app)),
         ...pushAdvice(app, result, inputFiles
           .filter((f) => typeof f?.content === 'string' && !f.staged_token)
           .map((f) => ({ path: f.path, bytes: f.encoding === 'base64' ? Buffer.from(f.content, 'base64').length : Buffer.byteLength(f.content, 'utf-8') }))),

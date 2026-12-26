@@ -45,6 +45,7 @@ const ALLOWED = {
   'components/appManage/AccessTab.tsx': [1, '/api/enhancements/owned takes only a signed-in session: an API-key dashboard gets a 401 there with a working session'],
   'components/backup/configArchiveFetch.ts': [1, 'archiveFetch: runs step-up, then handleUnauthorized itself (checked below)'],
   'pages/Catalog.tsx': [1, 'its 401 is sent again through adminApi.post, which runs step-up and handleUnauthorized'],
+  'lib/branding.ts': [1, 'public /api/branding, read by the sign-in page before anyone has signed in'],
   'lib/clientErrors.ts': [1, 'error reporting: must never navigate or recurse'],
   'utils/popupSignIn.ts': [1, 'the sign-in popup asks whether sign-in finished; a 401 there means not yet'],
   'components/selfUpdateFlow.ts': [1, 'public /api/info while the server restarts'],

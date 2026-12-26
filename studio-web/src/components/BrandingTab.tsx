@@ -33,7 +33,7 @@ export function BrandingTab() {
 
   return (
     <div className="setting-card">
-      <h3>Brand Guidelines</h3>
+      <h3>Brand guidelines for the apps you build</h3>
       <p>Paste your brand guidelines here — AI agents read this via <code>GET /api/settings/branding</code> before building apps.</p>
       <FocusTextarea
         value={guidelines}

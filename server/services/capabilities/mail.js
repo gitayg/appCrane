@@ -6,6 +6,7 @@
 import { enqueueEmail } from '../emailQueue.js';
 import { dashboardBaseUrl } from '../vulnRequests.js';
 import { brandedFromText } from '../mail/brandedLayout.js';
+import { appLabel, sendPlatformAlert } from '../platformChat.js';
 import log from '../../utils/logger.js';
 import { capabilityDef } from './registry.js';
 
@@ -24,6 +25,10 @@ export function mailNewRequest(db, app, capability, id, requester, reason, scope
   try {
     const admins = db.prepare("SELECT id, email, name FROM users WHERE role = 'platform_admin' AND active = 1 AND email IS NOT NULL AND COALESCE(kind, 'human') != 'agent'").all();
     const who = requester.name || requester.email || `user ${requester.id}`;
+    sendPlatformAlert('approval_waiting', {
+      key: `capability:${id}`, title: `${appLabel(app)} asks for: ${label(capability)}`,
+      lines: ['Still needed: a platform admin.'], url: queueUrl(), button: 'Review',
+    }, { db });
     for (const a of admins) {
       if (a.id === requester.id) continue;
       send(a.email, `[AppCrane] ${app.name || app.slug} asks for: ${label(capability)}`,

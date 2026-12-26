@@ -518,3 +518,15 @@ unpacked bytes and entries, runs adm-zip in a worker, and pipes tar.gz through a
 response with `arrayBuffer()` when its size is not ours: fetch inflates, so count the chunks (`remoteFetch.js`).
 A domain someone names for an app goes through `domainAliases.claimDomain`, on create too, never
 `validateCustomDomain` alone.
+
+## AppCrane's own Teams alerts (services/platformChat.js)
+`sendPlatformAlert(event, { key, title, lines, url, button })` posts to the channels a platform admin added. Everyone in the
+channel reads it, so never pass a deploy error, a log line, a request's text or an intake answer: those are the owner's. It never
+throws or waits; do not `await` a delivery in a deploy path. A `key` drops the same alert for 10 minutes; leave it out where a
+later state would be hidden (down, back up, down). A new event goes in `PLATFORM_CHAT_EVENTS`; `chatNotify.js` is for hosted apps' own messages.
+
+## Own branding (services/branding.js, licensed)
+`activeBranding()` is null without a valid licence, and every reader must treat null as AppCrane's own look. `GET /api/branding`
+is open to anyone (sign-in page), so nothing private goes in it. The logo is PNG or JPEG checked by its bytes; never allow SVG
+(served from the dashboard's origin). Text sits on the accent and the accent on the page: take colours from `accentFor()`, never
+the saved colour. `utils/errors.js` gets it through `setErrorPageBrand`, not an import (branding.js imports errors.js).

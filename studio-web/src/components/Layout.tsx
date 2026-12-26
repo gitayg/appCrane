@@ -4,6 +4,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { adminApi } from '../adminApi'
 import { Icon } from './icons'
+import { Wordmark } from './Wordmark'
 import { WhatsNewModal, type WhatsNewChange } from './WhatsNewModal'
 import { useAppTabs } from './AppTabsContext'
 import { CredentialAlertBanner } from './CredentialAlertBanner'
@@ -745,7 +746,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
       {/* Mobile topbar */}
       <div className="mobile-topbar">
         <a href="/dashboard" style={{ fontWeight: 700, fontSize: '1.05rem', textDecoration: 'none', color: 'var(--text)' }}>
-          App<span style={{ color: 'var(--accent)' }}>Crane</span>
+          <Wordmark />
         </a>
         <div className="mobile-topbar-actions">
           <AccountMenu user={account} theme={theme} onToggleTheme={toggleTheme} onSignOut={signOut} viewAs={viewAs} />
@@ -773,7 +774,7 @@ export function Layout({ children, subItems, activeSub }: Props) {
         {/* Logo + version */}
         <div className="sidebar-logo-section">
           <a href="/dashboard" className="sidebar-logo">
-            App<span>Crane</span>
+            <Wordmark compact={collapsed} />
             {licensed && !collapsed && (
               <span className={`sidebar-logo-pro${appsLimit?.source === 'trial' ? ' sidebar-logo-pro-trial' : ''}`}
                 title={appsLimit?.source === 'trial' ? 'AppCrane Pro trial: unlimited apps for 30 days' : 'AppCrane Pro: licensed, unlimited apps'}>

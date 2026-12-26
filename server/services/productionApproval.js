@@ -21,6 +21,7 @@
 // assertProductionDeployApproved, so a new path that forgets the gate is
 // refused there rather than shipping.
 
+import { appLabel, appPageUrl, sendPlatformAlert } from './platformChat.js';
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { isAdmin } from '../utils/roles.js';
@@ -364,6 +365,12 @@ export function notifyApprovers(db, app, row) {
   const needOwner = !row.owner_approved_at;
   const needAdmin = !row.admin_approved_at;
   if (!needOwner && !needAdmin) return 0;
+  sendPlatformAlert('approval_waiting', {
+    key: `promotion:${row.id}:${needOwner ? 'o' : ''}${needAdmin ? 'a' : ''}`,
+    title: `${appLabel(app)}: production release waiting for approval`,
+    lines: [`Still needed: ${[needOwner && 'an app owner', needAdmin && 'a platform admin'].filter(Boolean).join(' and ')}. The request expires ${row.expires_at} UTC.`],
+    url: appPageUrl(app.slug), button: 'Review',
+  }, { db });
   const people = new Map();
   if (needOwner) for (const p of appOwners(db, app.id)) people.set(p.id, p);
   if (needAdmin) for (const p of platformAdmins(db)) people.set(p.id, p);

@@ -68,6 +68,8 @@ db.prepare("INSERT INTO secret_connections (name, provider, app_id, settings_jso
   .run(appId, put('secret_connections.credentials_enc', '{"token":"hvs.x"}'));
 db.prepare("INSERT INTO app_chat_destinations (app_id, name, kind, url_enc, url_host) VALUES (?, 'ops', 'slack', ?, 'hooks.slack.com')")
   .run(appId, put('app_chat_destinations.url_enc', 'https://hooks.slack.com/services/T0/B0/x'));
+db.prepare("INSERT INTO platform_chat_channels (name, url_enc, url_host, events_json) VALUES ('ops', ?, 'prod-01.westus.logic.azure.com', '[]')")
+  .run(put('platform_chat_channels.url_enc', 'https://prod-01.westus.logic.azure.com/workflows/x?sig=y'));
 db.prepare("INSERT INTO api_connections (name, provider, base_url, auth_type, credentials_enc, identity_secret_enc) VALUES ('c', 'generic', 'https://x.test', 'bearer', ?, ?)")
   .run(put('api_connections.credentials_enc', '{"token":"upstream"}'), put('api_connections.identity_secret_enc', 'acting-secret'));
 db.prepare("INSERT INTO app_egress_tokens (app_id, env, token_hash, token_encrypted) VALUES (?, 'production', 'eh1', ?)").run(appId, put('app_egress_tokens.token_encrypted', 'aceg_x'));

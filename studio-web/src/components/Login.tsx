@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
+import { useBranding } from '../lib/branding'
 import { isSafeRedirect } from '../utils/safeRedirect'
 import { redeemSsoCode } from '../utils/ssoHandoff'
 import { PasswordInput } from './secret/PasswordInput'
@@ -63,6 +64,7 @@ type MfaStep =
   | { kind: 'codes'; codes: string[] }
 
 export function Login() {
+  const brand = useBranding()
   const { setKey } = useAuth()
   const [showKey, setShowKey] = useState(false)
   const [login, setLogin] = useState('')
@@ -317,6 +319,12 @@ export function Login() {
   return (
     <div className="login-wrap">
       <div className="login-box">
+        {(brand.name || brand.logo_url) && (
+          <div className="login-brand">
+            {brand.logo_url && <img src={brand.logo_url} alt={brand.name ? '' : 'Company logo'} />}
+            {brand.name && <span>{brand.name}</span>}
+          </div>
+        )}
         <h2 style={{ marginBottom: 4, fontSize: '1.3rem' }}>Sign In</h2>
         {notice && !mfa && <p style={{ color: 'var(--dim)', fontSize: '.85rem', margin: '4px 0 12px' }}>{notice}</p>}
         {popupDone ? (
