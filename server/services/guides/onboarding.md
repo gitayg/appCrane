@@ -1323,6 +1323,31 @@ path, a schedule Vercel would refuse, or more than 100 entries is reported in
 the deploy log and changes nothing. Jobs from `deployhub.json` are never
 touched by this.
 
+## Background workers — `workers` in `deployhub.json` (2.212.0)
+
+For a queue, a listener or anything a request should not wait for, declare a
+process that keeps running beside the app:
+
+```json
+{ "workers": [{ "name": "queue", "command": "node worker.js", "env": ["production"] }] }
+```
+
+- It runs in the app's **own container**: same code, `/data`, variables and
+  network rules, and it **shares the app's memory and CPU limit**. Raise the
+  limit if the two together need more. Up to 5; `env` is optional (default both).
+- AppCrane starts it after a deploy goes live and again whenever it ends, also
+  with exit code 0, waiting longer after each quick end (2 s to 5 min). After 5
+  quick ends in a row the owner gets one e-mail, and one more when it stays up.
+- On a deploy or restart it gets SIGTERM and 10 s, then SIGKILL. Finish or put
+  back the current item on SIGTERM.
+- Only one copy runs per environment. Sandbox and production are separate, but
+  they share a database unless the app asked for a separate one: make sure a
+  sandbox worker does not take production's work, or leave sandbox out of `env`.
+- Production with a worker never sleeps. The image needs `sh`.
+- `APPCRANE_WORKER` holds the worker's name. Check it with
+  `appcrane_list_workers(slug)` after the deploy; the owner sees the same on the
+  app's Jobs tab, with Restart and Pause.
+
 ## Path-level SSO bypass — when one endpoint takes its own token
 
 Headless mode (`auth_mode: 'headless'`) drops SSO from the WHOLE app — right
@@ -1412,6 +1437,41 @@ await openai.chat.completions.create({ model, messages }, { headers: identity })
 - This is tracking, not billing: the app holds `APPCRANE_IDENTITY_SECRET`, so it
   could sign any user id for its own calls. The per-user figures are as
   trustworthy as the app, and are not a basis for charging a user.
+
+## Helper files: `appcrane.js` and `appcrane.py` (2.212.0)
+
+One file each, no dependencies. Download it from the AppCrane the app runs on,
+**commit it** (a build may not reach AppCrane), and use it on the server only:
+
+```bash
+curl -fsSO $CRANE_URL/api/sdk/appcrane.js     # Node 18+
+curl -fsSO $CRANE_URL/api/sdk/appcrane.py     # Python 3.8+
+```
+
+```js
+import { requireUser, atLeast, sendEmail, sendChat, audit, tasks, connection } from './appcrane.js'
+const user = requireUser(req)          // { id, email, name, role, isAdmin, roles, via }; 401 unless AppCrane signed it
+if (!atLeast(user, 'admin')) return res.sendStatus(403)
+await audit(req, 'invoice.paid', { targets: [{ type: 'invoice', id: '42' }] })
+await sendEmail({ to: user.email, subject: 'Paid', text: 'Invoice 42 is paid.' })
+```
+
+Python has the same in its own spelling: `require_user(request)`,
+`at_least(user, "admin")`, `audit(request, ...)`, `send_email(to, subject, text=...)`.
+`appcrane-tenant` stays the package for per-person databases and rows.
+
+## Running the app on your own computer — `crane dev` (2.212.0)
+
+```bash
+curl -fsSO $CRANE_URL/api/sdk/crane-dev.mjs && node crane-dev.mjs -- npm run dev
+```
+
+It starts the app with the variables AppCrane sets, serves it at
+`http://localhost:5100/<app>/` with the path stripped and real signed identity
+headers, and shows e-mails, chat messages, audit events and tasks on a panel
+(`/_dev`) instead of sending them. The panel also switches who you are and runs
+scheduled jobs; workers run by themselves. Use it to test sign-in, roles and
+base-path problems before a deploy. Do not deploy the file as part of the app.
 
 ## Sending email from an app
 

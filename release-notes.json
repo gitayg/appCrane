@@ -1,4 +1,9 @@
 {
+  "2.212.0": [
+    "Background workers: an app can have a second process that AppCrane keeps running beside it, for queues and slow work. The Jobs tab shows how it is doing, with Restart and Pause, and the owner gets an e-mail when it keeps stopping.",
+    "Try an app on your own computer the way AppCrane runs it: crane dev signs you in as one of four made-up people and shows the e-mails and messages the app would have sent.",
+    "Ready-made helper files for apps written in JavaScript and Python: who is signed in, sending e-mail and chat messages, and recording what people did."
+  ],
   "2.211.0": [
     "The Launch page has tags to filter by. An app's owner sets up to eight, and can add up to four screenshots that people see under \"About this app\".",
     "\"Copy this app\" makes a new app with the same code, description, tags and icon. Data, people, values of variables and secrets stay behind.",

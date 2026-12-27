@@ -1,0 +1,14 @@
+{
+  "name": "appcrane",
+  "version": "1.0.0",
+  "description": "Helpers for apps hosted on AppCrane: the signed-in user, e-mail, chat messages, audit events, tasks and platform connections.",
+  "type": "module",
+  "main": "appcrane.js",
+  "exports": "./appcrane.js",
+  "engines": { "node": ">=18" },
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/gitayg/appCrane.git", "directory": "packages/sdk" },
+  "homepage": "https://appcrane.dev",
+  "keywords": ["appcrane", "internal-tools", "identity", "self-hosted"],
+  "files": ["appcrane.js", "README.md"]
+}

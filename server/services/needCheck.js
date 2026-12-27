@@ -67,6 +67,7 @@ export function quietSince(db, app, days, now = Date.now()) {
   const created = fromSqlTime(app.created_at);
   if (!created || created > cut) return null;
   if (db.prepare('SELECT 1 FROM app_cron_jobs WHERE app_id = ? AND enabled = 1 LIMIT 1').get(app.id)) return null;
+  if (db.prepare('SELECT 1 FROM app_workers WHERE app_id = ? AND paused = 0 LIMIT 1').get(app.id)) return null;
   if (db.prepare('SELECT 1 FROM app_mcp_tools WHERE app_id = ? LIMIT 1').get(app.id)) return null;
   if (db.prepare('SELECT 1 FROM llm_gateway_usage WHERE app_id = ? AND created_at >= ? LIMIT 1').get(app.id, toSqlTime(cut))) return null;
   const last = db.prepare("SELECT MAX(started_at) AS at FROM deployments WHERE app_id = ? AND deployed_by IS NOT NULL AND COALESCE(log, '') NOT LIKE 'auto-heal:%'").get(app.id);

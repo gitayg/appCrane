@@ -598,3 +598,14 @@ history or copy values of variables, only their names. It creates through `callT
 and intake apply, and it refuses an existing slug itself, because `appcrane_create_managed_app` would "repair" it.
 This module's git runs with literal pathspecs. The manifest is fetched by the browser with the cookie only, so
 `installApp.js` resolves the session itself and answers 404 to anyone who may not open the app.
+
+## Background workers, crane dev and the helper files (2.212.0)
+`services/appWorkers.js`: a worker is a `docker exec` child of the server in the app's own container, so it has every
+gate, limit and log scrub the app has; never give it a container of its own. Killing the docker client does not end
+the process in the container, so every start and stop first runs `STOP`, which ends every process carrying
+`APPCRANE_WORKER=<name>` in its environment (POSIX sh, busybox tools only). Rows change only when a deploy passed its
+health check. `sleepBlockers` keeps production with an unpaused worker awake.
+`packages/sdk/appcrane.js`, `packages/sdk-python/appcrane.py` and `packages/dev/crane-dev.mjs` are single files without
+dependencies, served at `/api/sdk/*` and committed by apps into their repositories: keep them that way, keep both
+languages and crane dev equal to the signer in `packages/tenant` (`test/builder-tools.test.js` checks all three), and
+bump `VERSION` in a file that changes. crane dev listens on 127.0.0.1 only and checks Host and Origin.
