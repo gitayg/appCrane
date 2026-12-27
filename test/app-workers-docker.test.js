@@ -22,13 +22,14 @@ test('a worker in a busybox container', { skip: !has && 'needs Docker', timeout:
   const app = db.prepare('SELECT * FROM apps WHERE id = ?').get(id);
   W.syncWorkers(db, id, 'production', [{ name: 'queue', command: 'echo "hi $APPCRANE_WORKER"; sleep 3333 & wait' }]);
   const until = async (fn) => { for (let i = 0; i < 100; i++) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 200)); } return false; };
-  const sleeps = () => (docker('exec', name, 'ps', '-o', 'args').stdout.match(/^sleep 3333$/gm) || []).length;
+  // The shell and its child. busybox runs sleep without exec, so the child shows the shell's own arguments.
+  const processes = () => docker('exec', name, 'ps', '-o', 'args').stdout.split('\n').filter((l) => l.includes('3333')).length;
   await W.tick();
-  assert.ok(await until(() => W.listWorkers(db, app)[0].output?.includes('hi queue') && sleeps() === 1));
+  assert.ok(await until(() => W.listWorkers(db, app)[0].output?.includes('hi queue') && processes() === 2));
   const [w] = W.listWorkers(db, app); assert.equal(w.status, 'running');
   await W.restartWorker(db, app, w.id);
-  assert.ok(await until(() => W.listWorkers(db, app)[0].running_since > w.running_since && sleeps() === 1), 'started again, and only one is left');
+  assert.ok(await until(() => W.listWorkers(db, app)[0].running_since > w.running_since && processes() === 2), 'started again, and only that one is left');
   await W.pauseWorker(db, app, w.id, true);
-  assert.ok(await until(() => sleeps() === 0), 'its children ended too');
+  assert.ok(await until(() => processes() === 0), 'its children ended too');
   assert.equal(docker('inspect', '-f', '{{.State.Running}}', name).stdout.trim(), 'true', 'the app itself still runs');
 });
