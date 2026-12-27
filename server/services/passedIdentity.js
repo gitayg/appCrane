@@ -6,7 +6,8 @@
 // attribution).
 
 import { identitySecretFor } from './identitySignature.js';
-import { verifyIdentity } from '../../packages/tenant/index.js';
+import { realActorId } from './sandboxViewAs.js';
+import { orgFromEmail, verifyIdentity } from '../../packages/tenant/index.js';
 
 export const IDENTITY_SIG_HEADERS = ['X-AppCrane-Identity-Sig', 'X-AppCrane-Identity-Sig-V2', 'X-AppCrane-Identity-Sig-V3'];
 
@@ -21,7 +22,13 @@ export function verifyPassedIdentity(db, appId, headers, { envs, triggerHeaders 
   for (const env of envs) {
     try {
       const who = verifyIdentity({ headers }, { secret: identitySecretFor(db, appId, env) });
-      if (who.userId) return { ...who, env };
+      if (who.userId) {
+        // A sandbox opened as another person: the call is the real person's.
+        const id = realActorId(who);
+        if (String(id) === who.userId) return { ...who, env };
+        const real = db.prepare('SELECT id, email FROM users WHERE id = ? AND active = 1').get(id);
+        return real ? { ...who, userId: String(real.id), email: real.email || '', org: orgFromEmail(real.email || ''), env } : false;
+      }
     } catch (_) { /* try the next environment's secret */ }
   }
   return false;

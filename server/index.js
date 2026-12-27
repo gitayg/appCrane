@@ -1265,6 +1265,7 @@ app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
 app.use('/api/apps', (await import('./routes/accessRules.js')).default); // /api/apps/:slug/access-rules[/:env]: path role rules
 app.use('/api', (await import('./routes/needCheck.js')).default); // /api/apps/:slug/need-check, /api/need-check/settings
+app.use('/api', (await import('./routes/sandboxViewAs.js')).default); // /api/apps/:slug/sandbox-view-as
 app.use('/api', (await import('./routes/sleep.js')).default); // /api/apps/:slug/sleep[/:env/wake], /api/sleep/defaults
 app.use('/api', (await import('./routes/usage.js')).default); // /api/apps/:slug/usage[/settings], /api/usage/apps
 app.use('/api', (await import('./routes/appAnalytics.js')).default); // GET /api/apps/:slug/analytics (owner, platform admin)

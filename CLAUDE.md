@@ -581,3 +581,10 @@ Access requests are decided only through `decideAccess` (MCP, `/decide`, Teams),
 row (`cards.js`), hold names and versions only, and `refreshCards` (60 s) edits the ones decided elsewhere. Bot channels are rows of
 `platform_chat_channels` with kind `teams-bot`, `url_enc` NULL and no events until an admin picks them. Live Teams was never reached
 from a test: `test/teams-bot.test.js` stubs Microsoft with its own signing key.
+
+## Sandbox as another person (services/sandboxViewAs.js)
+`/api/identity/verify` swaps the identity for a sandbox request only, after the real person passed the access check;
+visits and the audit log keep the real person. `X-AppCrane-Auth-Via: view-as:<real id>` says so and is covered by the
+v2/v3 signatures, so no v1 signature is issued then: with one, an app could drop the header and pass the other person's
+identity on to the LLM or connections gateway. Anything on AppCrane's side that reads a passed-on identity must go
+through `verifyPassedIdentity` or `realActorId`.

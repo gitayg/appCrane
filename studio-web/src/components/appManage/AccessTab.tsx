@@ -5,6 +5,9 @@ import { AccessRulesCard } from '../AccessRulesCard'
 import { WidgetScopesCard } from '../WidgetScopesCard'
 import { AccessEnd } from './AccessEnd'
 import { GuestInvite } from './GuestInvite'
+import { OwnRowsCard } from './OwnRowsCard'
+import { SandboxViewAsCard } from './SandboxViewAsCard'
+import { appOpenUrl } from '../../lib/appLinks'
 import { errText, relTime } from './format'
 import type { ManageCtx } from './types'
 
@@ -155,6 +158,8 @@ export function AccessTab({ ctx }: { ctx: ManageCtx }) {
         )}
       </div>
 
+      <SandboxViewAsCard slug={slug} sandboxUrl={appOpenUrl(app, 'sandbox')} reload={ctx.reload} onMsg={ctx.onMsg} />
+      <OwnRowsCard slug={slug} reload={ctx.reload} />
       <AccessRulesCard slug={slug} env="production" reload={ctx.reload} onMsg={ctx.onMsg} />
       <AccessRulesCard slug={slug} env="sandbox" reload={ctx.reload} onMsg={ctx.onMsg} />
       <WidgetScopesCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />

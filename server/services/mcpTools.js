@@ -3924,6 +3924,32 @@ const TOOLS = [
 
   adoptAppTool,
   importDataTool({ getAppForUser, requireAppUserTier }),
+  {
+    name: 'appcrane_check_own_rows',
+    description:
+      'Which tables of an app\'s Postgres database keep each person to their own rows, by a rule in the database itself. Use it when an app stores things that belong to one person '
+      + '(expenses, requests, notes) and only they, or the app\'s admins, should see them. '
+      + 'unprotected lists tables with a column that looks like a person (user_id, owner_email, created_by...) and no working rule: look at each and decide with the user, because some are meant to be shared. '
+      + 'To add the rule, put ownRowsSql(table, { column }) from appcrane-tenant in a migration and run each request\'s queries through asPerson(pool, req, fn); see "Only my rows" in appcrane_get_guide. '
+      + 'Reads table and column names and rules, never a row. App owner or platform admin only.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'The app.' },
+        env: { type: 'string', enum: ['sandbox', 'production'], description: 'Whose database to look at. Default sandbox.' },
+      },
+      required: ['slug'],
+      additionalProperties: false,
+    },
+    requiredRole: 'any',
+    readOnly: true,
+    handler: async (user, args) => {
+      const app = getAppForUser(user, args.slug);
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error('Only the app owner or a platform admin can look at its tables.');
+      const { rowProtection } = await import('./rowProtection.js');
+      return { app: app.slug, ...await rowProtection(getDb(), app, args.env || 'sandbox') };
+    },
+  },
   requestCapabilityTool,
   listCapabilityRequestsTool,
   deleteAppTool,

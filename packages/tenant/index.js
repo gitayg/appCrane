@@ -308,3 +308,87 @@ export function assertTenantQuota(req, opts) {
     throw err;
   }
 }
+
+// ── Only my rows (1.5.0, Postgres) ─────────────────────────────────────────
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+const quoted = (name, what) => {
+  if (typeof name !== 'string' || !IDENT.test(name)) throw new Error(`appcrane-tenant: ${what} must be a plain name (letters, digits, _), got ${JSON.stringify(name)}`);
+  return `"${name}"`;
+};
+
+/**
+ * The SQL that makes Postgres itself return, change and accept only the rows of
+ * the person asking. Run it in a migration, once per table; running it again
+ * replaces its own rule. A query that forgets its WHERE then shows nothing extra,
+ * and one made without asPerson() finds no rows at all.
+ *
+ *   table       'expenses' or 'schema.expenses'
+ *   column      the column that says whose row it is
+ *   by          'id' (default): the AppCrane user id. 'email': their e-mail address,
+ *               compared in lower case
+ *   type        the column's type when by is 'id': 'bigint' (default), 'integer' or 'text'
+ *   adminsSeeAll  true: the app's admins and owners (X-AppCrane-Is-Admin) get every row
+ *
+ * FORCE makes the rule hold for the login that owns the table too, which is what
+ * DATABASE_URL is. A superuser is never held by it; AppCrane gives an app none.
+ */
+export function ownRowsSql(table, { column, by = 'id', type = 'bigint', adminsSeeAll = false } = {}) {
+  const t = String(table).split('.');
+  if (t.length > 2) throw new Error(`appcrane-tenant: table must be 'name' or 'schema.name', got ${JSON.stringify(table)}`);
+  const name = t.map((p) => quoted(p, 'table')).join('.');
+  const col = quoted(column, 'column');
+  if (!['id', 'email'].includes(by)) throw new Error("appcrane-tenant: by must be 'id' or 'email'");
+  if (!['bigint', 'integer', 'text'].includes(type)) throw new Error("appcrane-tenant: type must be 'bigint', 'integer' or 'text'");
+  const mine = by === 'email'
+    ? `lower(${col}) = NULLIF(current_setting('appcrane.user_email', true), '')`
+    : `${col} = NULLIF(current_setting('appcrane.user_id', true), '')::${type}`;
+  const rule = [mine, "current_setting('appcrane.all_rows', true) = '1'", ...(adminsSeeAll ? ["current_setting('appcrane.is_admin', true) = '1'"] : [])].join(' OR ');
+  return [
+    `ALTER TABLE ${name} ENABLE ROW LEVEL SECURITY;`,
+    `ALTER TABLE ${name} FORCE ROW LEVEL SECURITY;`,
+    `DROP POLICY IF EXISTS appcrane_own_rows ON ${name};`,
+    `CREATE POLICY appcrane_own_rows ON ${name} USING (${rule}) WITH CHECK (${rule});`,
+  ].join('\n');
+}
+
+async function inTransaction(pool, settings, fn) {
+  const client = await pool.connect();
+  let broken;
+  try {
+    await client.query('BEGIN');
+    // Local to this transaction, so a pooled connection never carries one
+    // person into the next request.
+    for (const [k, v] of Object.entries(settings)) await client.query('SELECT set_config($1, $2, true)', [k, v]);
+    const out = await fn(client);
+    await client.query('COMMIT');
+    return out;
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (e) { broken = e; }
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
+
+/**
+ * Run `fn(client)` in one transaction as the person behind the request. `pool` is
+ * a node-postgres Pool. The identity signature is checked first (verifyIdentity,
+ * which takes `opts`), so a forged header finds nobody's rows. Use `client` for
+ * every query inside: the pool itself is nobody.
+ */
+export async function asPerson(pool, req, fn, opts) {
+  const who = verifyIdentity(req, opts);
+  if (!who.userId) throw new Error('appcrane-tenant: the request names no signed-in person');
+  return inTransaction(pool, {
+    'appcrane.user_id': who.userId,
+    'appcrane.user_email': who.email.toLowerCase(),
+    'appcrane.is_admin': header(req, 'X-AppCrane-Is-Admin') === '1' ? '1' : '0',
+    'appcrane.all_rows': '0',
+  }, (client) => fn(client, who));
+}
+
+/** Every row, for work no person asked for: a nightly job, a report, a migration that moves rows. */
+export function asSystem(pool, fn) {
+  return inTransaction(pool, { 'appcrane.all_rows': '1' }, fn);
+}

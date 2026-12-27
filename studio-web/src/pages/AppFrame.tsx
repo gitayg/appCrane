@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { SandboxViewAsBanner } from '../components/appManage/SandboxViewAsCard'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { adminApi } from '../adminApi'
 import { usePeek, type PeekCtx } from '../hooks/usePeek'
@@ -564,6 +565,9 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
                 setTimeout(() => setEnvNotice(null), 8000)
               }}
             />
+          )}
+          {active && stage.env === 'sandbox' && !notDeployed && (stage.isOwner || platformAdmin) && (
+            <SandboxViewAsBanner slug={stage.slug} onStopped={() => goToPage('/')} />
           )}
           {active && envNotice && (
             <div className="env-notice" role="status">{envNotice}</div>

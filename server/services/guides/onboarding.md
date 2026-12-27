@@ -1115,6 +1115,41 @@ Notes:
   but keeps the role, so a dump taken while it existed still restores. Adding it
   back issues a new password.
 
+### Only my rows — let Postgres keep people apart (2.210.0, appcrane-tenant 1.5.0)
+
+When a table holds things that belong to one person, put the rule in the database, so a
+query that forgets its `WHERE` shows nothing extra. Copy `packages/tenant/index.js` from
+the AppCrane repo (it is not on npm).
+
+```js
+import { ownRowsSql, asPerson, asSystem } from './appcrane-tenant.js'
+
+// In a migration, once per table. user_id holds the AppCrane user id (X-AppCrane-User-Id).
+await pool.query(ownRowsSql('expenses', { column: 'user_id', adminsSeeAll: true }))
+// Or by e-mail: ownRowsSql('notes', { column: 'owner_email', by: 'email' })
+
+app.get('/api/expenses', async (req, res) => {
+  const { rows } = await asPerson(pool, req, (c) => c.query('SELECT * FROM expenses ORDER BY id'))
+  res.json(rows)                       // only this person's rows
+})
+await asSystem(pool, (c) => c.query('SELECT count(*) FROM expenses'))   // a job: every row
+```
+
+- Use the client `asPerson` gives you for every query inside. A query on `pool` itself
+  finds no rows in a protected table.
+- `asPerson` checks AppCrane's signature first, so it works only behind AppCrane.
+- Another language: start a transaction, check the signature, then
+  `SELECT set_config('appcrane.user_id', $1, true), set_config('appcrane.user_email', lower($2), true)`.
+- It protects against mistakes in the app's code, not against SQL injection: whoever can
+  run any SQL can set those values too.
+- Check it: `appcrane_check_own_rows`, or Manage → Access. Then open the sandbox as
+  another person (Manage → Access → See the sandbox as someone else).
+
+**When the owner views your sandbox as someone else** (2.210.0), your app gets that
+person's `X-AppCrane-*` headers and `X-AppCrane-Auth-Via: view-as:<real user id>`, which the
+v2 and v3 signatures cover. The v1 signature is left out, so `verifyIdentity` 1.3.0 or
+later is needed there. The sample person has the id `999999999` and no AppCrane account.
+
 ### Production's route into its sandbox database — `sandbox_url_env`
 
 ```json

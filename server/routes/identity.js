@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { auditLogin, logAudit } from '../middleware/audit.js';
+import { viewAsForRequest } from '../services/sandboxViewAs.js';
 import { identitySecretFor, signIdentity, signIdentityV2, signIdentityV3 } from '../services/identitySignature.js';
 import { sessionAuth, assertStepUpFor, WINDOW_BOUNDS } from '../services/stepUp.js';
 import { sendSecurityChangeMail } from '../services/signinRisk/mail.js';
@@ -614,6 +615,20 @@ router.get('/verify', (req, res) => {
     throw new AppError('You do not have access to this app', 403, 'FORBIDDEN');
   }
 
+  // Sandbox opened as another person (services/sandboxViewAs.js): from here the app
+  // is told about them. The access check above and the visit below are the real person's.
+  const realUserId = session.user_id;
+  let viewedBy = null;
+  if (appIdForRoles && appSlug && !apiKey && (isolated ? isolatedEnv === 'sandbox' : req.query.prefix === `/${appSlug}-sandbox`)) {
+    const appRecord = db.prepare('SELECT * FROM apps WHERE id = ?').get(appIdForRoles);
+    const va = viewAsForRequest(db, appRecord, session, { method: req.headers['x-forwarded-method'], websocket: !!req.headers['sec-websocket-key'] });
+    if (va) {
+      viewedBy = realUserId;
+      session = { ...session, ...va.person };
+      appRole = va.sample ? 'user' : resolveAppRole(db, session, appRecord);
+    }
+  }
+
   // Path role rules (services/accessRules.js): the app's own pages and APIs
   // that need more than plain access. Only a Caddy forward_auth call carries
   // X-Forwarded-Uri, and Caddy always sets ?app=, so a direct /verify call by
@@ -636,7 +651,7 @@ router.get('/verify', (req, res) => {
   const visitAppId = appSlug ? appIdForRoles : session.app_id;
   if (visitAppId) {
     const today = new Date().toISOString().slice(0, 10);
-    db.prepare('INSERT OR IGNORE INTO app_visits (user_id, app_id, day) VALUES (?, ?, ?)').run(session.user_id, visitAppId, today);
+    db.prepare('INSERT OR IGNORE INTO app_visits (user_id, app_id, day) VALUES (?, ?, ?)').run(realUserId, visitAppId, today);
   }
 
   // Request activity per environment (services/envActivity.js): only a Caddy
@@ -644,7 +659,7 @@ router.get('/verify', (req, res) => {
   // is not counted as use of the app.
   if (appIdForRoles && appSlug && forwardedUri !== undefined) {
     const env = isolated ? isolatedEnv : (req.query.prefix === `/${appSlug}-sandbox` ? 'sandbox' : 'production');
-    noteRequest(appIdForRoles, env, session.user_id ?? null);
+    noteRequest(appIdForRoles, env, realUserId ?? null);
   }
 
   // v2.7.19: emit X-AppCrane-* response headers so Caddy's per-app
@@ -744,6 +759,7 @@ router.get('/verify', (req, res) => {
   // signed string, and every deployed app on an older appcrane-tenant would
   // start rejecting every request.
   if (session.via_app_key) res.setHeader('X-AppCrane-Auth-Via', 'app-key');
+  else if (viewedBy !== null) res.setHeader('X-AppCrane-Auth-Via', `view-as:${viewedBy}`);
 
   // Step-up (services/stepUp.js): when the person behind a browser session last
   // authenticated (sign-in or step-up, unix seconds) and with which second
@@ -773,7 +789,8 @@ router.get('/verify', (req, res) => {
       const v = res.getHeader(h);
       return v === undefined ? undefined : String(v);
     };
-    res.setHeader('X-AppCrane-Identity-Sig', signIdentity(secret, ts, issued));
+    // Not on a view-as: v1 leaves Auth-Via out, and that is what says who it really is.
+    if (viewedBy === null) res.setHeader('X-AppCrane-Identity-Sig', signIdentity(secret, ts, issued));
     // v2.125.14: v2 also covers X-AppCrane-Auth-Via, which v1 leaves out.
     res.setHeader('X-AppCrane-Identity-Sig-V2', signIdentityV2(secret, ts, issued));
     res.setHeader('X-AppCrane-Identity-Sig-V3', signIdentityV3(secret, ts, issued));

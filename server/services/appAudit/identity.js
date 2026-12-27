@@ -1,3 +1,4 @@
+import { realActorId } from '../sandboxViewAs.js';
 import { decrypt } from '../encryption.js';
 import { verifyIdentity } from '../../../packages/tenant/index.js';
 
@@ -24,7 +25,7 @@ export function verifyForwardedIdentity(db, appId, identity, now = Date.now()) {
     let who;
     try { who = verifyIdentity(headers, { secret, now }); } catch { continue; }
     if (!who.userId) throw fail('the signed identity names no user');
-    return { userId: Number(who.userId), env: s.env };
+    return { userId: realActorId(who), env: s.env };
   }
   throw fail('identity is not a valid, current identity signature for this app');
 }
