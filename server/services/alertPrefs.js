@@ -3,7 +3,8 @@ import { notPreview } from './previews/store.js';
 
 export const APP_FAMILIES = ['outage', 'disk', 'capacity', 'app_jobs', 'app_errors'];
 export const SERVER_FAMILIES = ['server', 'jobs'];
-export const FAMILIES = [...APP_FAMILIES, ...SERVER_FAMILIES];
+export const PERSON_FAMILIES = ['weekly']; // about the person's own mail, not one app
+export const FAMILIES = [...APP_FAMILIES, ...SERVER_FAMILIES, ...PERSON_FAMILIES];
 
 const FAMILY_INFO = {
   outage: { label: 'Outages', description: 'Container down or recovered, restart loops, paused cron jobs, host-gateway repair.' },
@@ -12,6 +13,7 @@ const FAMILY_INFO = {
   app_jobs: { label: 'Scheduled jobs', description: 'A scheduled job of the app started failing, or works again.' },
   app_errors: { label: 'App errors', description: 'New errors in the production log of the app, at most one mail an hour per app.' },
   server: { label: 'Server resources', description: 'Server CPU, memory and disk warnings.' },
+  weekly: { label: 'Monday summary', description: 'Last week for the apps you own and what is waiting for you. Sent only when there is something to say.' },
   jobs: { label: 'Background jobs', description: 'Failing or late jobs, credential checks, failed mail delivery, backup and restore-drill failures, and the daily Needs attention summary.' },
 };
 
@@ -46,6 +48,7 @@ export function eligibleApps(db, userId) {
  *   families: [{ key, label, scope: 'app'|'server', description }],
  *   defaults: { [app family]: bool },                             // "all my apps"
  *   server: { server: bool, jobs: bool } | null,                  // null unless platform admin
+ *   person: { weekly: bool },
  *   apps: [{ id, slug, name, role, prefs: { [app family]: bool|null } }]
  * }
  * A per-app value of null means "follows the default".
@@ -59,7 +62,7 @@ export function getPrefs(db, userId) {
     else appRow.set(`${r.app_id}:${r.family}`, !!r.enabled);
   }
   const families = FAMILIES.map((key) => ({
-    key, label: FAMILY_INFO[key].label, scope: APP_FAMILIES.includes(key) ? 'app' : 'server', description: FAMILY_INFO[key].description,
+    key, label: FAMILY_INFO[key].label, scope: APP_FAMILIES.includes(key) ? 'app' : PERSON_FAMILIES.includes(key) ? 'person' : 'server', description: FAMILY_INFO[key].description,
   }));
   const defaults = Object.fromEntries(APP_FAMILIES.map((f) => [f, defaultRow.has(f) ? defaultRow.get(f) : true]));
   const server = isPlatformAdmin(db, userId)
@@ -72,7 +75,8 @@ export function getPrefs(db, userId) {
       return [f, appRow.has(k) ? appRow.get(k) : null];
     })),
   }));
-  return { families, defaults, server, apps };
+  const person = Object.fromEntries(PERSON_FAMILIES.map((f) => [f, defaultRow.has(f) ? defaultRow.get(f) : true]));
+  return { families, defaults, server, person, apps };
 }
 
 /**
@@ -91,6 +95,8 @@ export function setPref(db, userId, { appId, family, enabled }) {
   if (SERVER_FAMILIES.includes(family)) {
     if (!isPlatformAdmin(db, userId)) throw fail(403, 'Only a platform admin can set server alerts');
     if (app !== null) throw fail(400, `${family} alerts are about the server, not an app: app_id must be null`);
+  } else if (PERSON_FAMILIES.includes(family)) {
+    if (app !== null) throw fail(400, `${family} is about your own mail, not an app: app_id must be null`);
   } else if (app !== null && !eligibleApps(db, userId).some((a) => a.id === app)) {
     throw fail(403, 'You can set alerts only for apps you own or administer');
   }

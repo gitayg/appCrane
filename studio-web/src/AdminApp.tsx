@@ -43,6 +43,7 @@ const Events = lazyPage(() => import('./pages/Events'), 'Events')
 const Adopt = lazyPage(() => import('./pages/Adopt'), 'Adopt')
 const IntakeQueue = lazyPage(() => import('./pages/IntakeQueue'), 'IntakeQueue')
 const AccessReviews = lazyPage(() => import('./pages/AccessReviews'), 'AccessReviews')
+const Decide = lazyPage(() => import('./pages/Decide'), 'Decide')
 const OwnerTransfers = lazyPage(() => import('./pages/OwnerTransfers'), 'OwnerTransfers')
 const CapabilityApprovals = lazyPage(() => import('./pages/CapabilityApprovals'), 'CapabilityApprovals')
 const StepUp = lazyPage(() => import('./pages/StepUp'), 'StepUp')
@@ -307,6 +308,7 @@ export function AdminApp() {
           <Route path="/adopt" element={<Layout><Adopt /></Layout>} />
           <Route path="/intake" element={<Layout><IntakeQueue /></Layout>} />
           <Route path="/access-reviews" element={<Layout><AccessReviews /></Layout>} />
+          <Route path="/decide" element={<Layout><Decide /></Layout>} />
           <Route path="/owner-transfers" element={<Layout><OwnerTransfers /></Layout>} />
           <Route path="/capability-approvals" element={<Layout><CapabilityApprovals /></Layout>} />
           <Route path="/access-reviews/campaigns" element={<Layout><AccessReviewCampaigns /></Layout>} />

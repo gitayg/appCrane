@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { loadAlertPrefs, saveAlertPref, applyChange, currentValue } from './alertPrefsApi'
 import { PrefSelect } from './PrefSelect'
 import { ServerAlerts } from './ServerAlerts'
-import type { AlertPrefs, AppFamily, PrefChange, ServerFamily } from './types'
+import type { AlertPrefs, AppFamily, PersonFamily, PrefChange, ServerFamily } from './types'
 import { TableScroll } from '../TableScroll'
 
 const FILTER_AT = 8
@@ -134,6 +134,17 @@ export function MyAlertsCard() {
           </ul>
         </>
       )}
+
+      {prefs.families.filter(f => f.scope === 'person').map(f => {
+        const fam = f.key as PersonFamily
+        return (
+          <label key={fam} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '16px 0 0', fontSize: '.84rem' }}>
+            <input type="checkbox" checked={prefs.person[fam]} disabled={busy(null, fam)}
+              onChange={e => change({ app_id: null, family: fam, enabled: e.target.checked })} />
+            <span><b>{f.label}</b><span style={{ color: 'var(--dim)' }}>: {f.description}</span></span>
+          </label>
+        )
+      })}
 
       {prefs.server && (
         <ServerAlerts families={prefs.families} server={prefs.server}

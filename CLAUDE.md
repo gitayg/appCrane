@@ -570,3 +570,14 @@ What is required (tables, rows) aborts the whole load; the rest lands in `skippe
 triggers. E-mails of imported people live only in `data_imports.result_json` (7 days), never in an audit row, a log or an MCP answer.
 `auth.users` keeps the columns in `USER_COLUMNS`; password hashes only with `keep_passwords`. `test/data-import.test.js` runs it on a
 real Postgres 16 when the machine has one (GitHub's runners do).
+
+## Approve from Teams (server/services/teamsBot/, services/accessDecision.js)
+`POST /api/teams-bot/messages` has no session: Microsoft's signed token is the only credential (`verify.js`: RS256, issuer,
+audience, validity, `serviceUrl` claim, key endorsed for msteams). Never add a way to skip a check. The bot token goes only to the
+hosts in `connector.js`. A button is a claim: `inbound.js` reads who pressed it from the Teams roster, needs the configured tenant, no
+guest, and exactly one active human user whose e-mail is the UPN or address, then calls the service the dashboard calls. Approving a
+release in Teams needs `teams_bot.direct_release` (a press is not a recent sign-in); without it the card links to `/decide`.
+Access requests are decided only through `decideAccess` (MCP, `/decide`, Teams), which never lowers a role. Cards are built from the
+row (`cards.js`), hold names and versions only, and `refreshCards` (60 s) edits the ones decided elsewhere. Bot channels are rows of
+`platform_chat_channels` with kind `teams-bot`, `url_enc` NULL and no events until an admin picks them. Live Teams was never reached
+from a test: `test/teams-bot.test.js` stubs Microsoft with its own signing key.

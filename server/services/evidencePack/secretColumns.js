@@ -11,4 +11,5 @@ export const SECRET_COLUMNS = [
   ['user_mfa', ['totp_secret_enc', 'pending_secret_enc']],
   ['app_chat_destinations', ['url_enc']],
   ['platform_chat_channels', ['url_enc']],
+  ['teams_bot', ['secret_enc']],
 ];

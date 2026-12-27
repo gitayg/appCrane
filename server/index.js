@@ -57,6 +57,8 @@ import webhooksRoutes from './routes/webhooks.js';
 import backupsRoutes from './routes/backups.js';
 import dataImportRoutes from './routes/dataImport.js';
 import appHealthDataRoutes from './routes/appHealthData.js';
+import teamsBotRoutes, { messagesRouter as teamsBotMessages } from './routes/teamsBot.js';
+import accessRequestRoutes from './routes/accessRequests.js';
 import { sweepDataImports, failInterruptedImports } from './services/dataImport/index.js';
 import managedDbRoutes, { serversRouter as managedDbServersRouter } from './routes/managedDb.js';
 import logsRoutes from './routes/logs.js';
@@ -361,6 +363,7 @@ app.use('/api/service/connections', (await import('./routes/connections.js')).de
 app.use('/api/service/llm', (await import('./routes/llmGateway.js')).default); // LLM gateway for hosted apps (gateway-token auth, internal-only, own body limit; before the 50 MB parser)
 app.use('/api/service/audit', (await import('./routes/appAuditService.js')).default); // app audit events write path (service-token auth, internal-only, own 32 KB parser; before the 50 MB parser)
 app.use('/api/stage', stageUploadRoutes); // PUT /api/stage/upload: single-use token in Authorization is its only credential (appcrane_stage_upload_url); raw streamed body, so before both global parsers
+app.use('/api/teams-bot', teamsBotMessages); // POST /api/teams-bot/messages: Microsoft's signed token is its only credential; own 256 KB parser
 app.use('/api', clientErrorsRoutes); // POST /api/client-errors: browser error reports, own 8 KB parser (before the 50 MB one)
 app.use(RESERVED_APP_PATH, appAnalyticsIngestRoutes); // /__appcrane/analytics[.js]: page views and page speed from app pages, own 2 KB parser
 app.use(createJsonBody()); // middleware/jsonBody.js: no compressed bodies, 1 MB without a live credential, 50 MB with one
@@ -1304,6 +1307,8 @@ app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/a
 app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
 app.use('/api/apps', appHealthDataRoutes);  // /api/apps/:slug/jobs, /errors
+app.use('/api/apps', accessRequestRoutes);  // /api/apps/:slug/access-requests/:id[/decide]
+app.use('/api/settings', teamsBotRoutes);  // /api/settings/teams-bot: approve from Teams (platform admin)
 app.use('/api/apps', dataImportRoutes);  // /api/apps/:slug/data-imports
 app.use('/api/apps', managedDbRoutes);   // /api/apps/:slug/database — shared Postgres/MariaDB, one DB + one user per app
 app.use('/api/apps', notificationsRoutes); // /api/apps/:slug/notifications
@@ -1553,6 +1558,7 @@ app.get('/access-reviews/campaigns', (req, res) => sendHtml(res, adminSpa));
 app.get('/access-reviews/campaigns/:id', (req, res) => sendHtml(res, adminSpa));
 app.get('/audit-integrity', (req, res) => sendHtml(res, adminSpa));
 app.get('/owner-transfers', (req, res) => sendHtml(res, adminSpa));
+app.get('/decide', (req, res) => sendHtml(res, adminSpa)); // one release or access request, from a mail or a Teams card
 app.get('/governance', (req, res) => sendHtml(res, adminSpa));
 app.get('/ownership', (req, res) => sendHtml(res, adminSpa));
 app.get('/capability-approvals', (req, res) => sendHtml(res, adminSpa));
@@ -1916,6 +1922,8 @@ app.listen(PORT, HOST, async () => {
   } catch (e) {
     log.error('Cron scheduler failed to start: ' + e.message);
   }
+  try { (await import('./services/teamsBot/post.js')).startTeamsCardSweep(); } catch (e) { log.error('Teams card sweep failed to start: ' + e.message); }
+  try { (await import('./services/weeklySummary.js')).startWeeklySummary(); } catch (e) { log.error('Weekly summary failed to start: ' + e.message); }
   try { (await import('./services/appErrors/index.js')).startAppErrorScan(); } catch (e) { log.error('App error scan failed to start: ' + e.message); }
 
   try {

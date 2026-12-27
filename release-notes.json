@@ -1,4 +1,10 @@
 {
+  "2.208.0": [
+    "Approve from Teams. The message about a waiting production release or access request can now have buttons to answer it, once a platform admin sets up your own Azure bot under Settings, Mail & Teams. Approving a release still opens AppCrane for a recent sign-in, unless a platform admin allows it in Teams.",
+    "A new page shows one waiting release or access request with its buttons, and works on a phone. E-mails and Teams messages about a release open it directly.",
+    "A summary every Monday. App owners get last week for their apps and what is waiting for them; platform admins also get the whole server. Nothing is sent when there is nothing to say, and you can turn it off on your Account page.",
+    "Someone whose access request is denied now gets an e-mail with the reason. Approving a request never lowers a role the person already has."
+  ],
   "2.207.0": [
     "See your scheduled jobs. The new Jobs tab on an app's Manage page shows when each job runs next, how its last runs went and what they printed, with a button to run one now. The owner gets an e-mail when a job starts failing and another when it works again.",
     "Find out about errors before your users tell you. The new Errors tab lists the errors an app's server logged, grouped, with how often and since which version. New errors in production are e-mailed to the owner, at most once an hour per app. There is nothing to add to the app.",
