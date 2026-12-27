@@ -6,6 +6,10 @@ import { GetStarted } from './GetStarted'
 import { ClassificationBadge } from './intake/ClassificationBadge'
 import type { Level } from './intake/types'
 import { appOpenUrl } from '../lib/appLinks'
+import './appManage/appManage.css'
+import { AboutAppModal } from './launch/AboutApp'
+import { CopyAppModal } from './launch/CopyApp'
+import { PhoneInstallModal } from './launch/PhoneInstall'
 
 /**
  * v2.32.0: the /launch empty state. Previously a rocket glyph telling you to
@@ -27,6 +31,8 @@ interface PickerApp {
   name: string
   description?: string | null
   category?: string | null
+  /** The app's own tags, set by its owner. */
+  tags?: string[]
   has_icon?: boolean
   owner?: { id?: number; name?: string; email?: string } | null
   owners?: { id?: number; name?: string }[]
@@ -56,7 +62,7 @@ function builderOf(a: PickerApp): string {
 // called, by who made it, or by the URL they half-remember.
 function matches(a: PickerApp, q: string): boolean {
   if (!q) return true
-  const hay = [a.name, builderOf(a), a.owner?.email, a.slug, a.category]
+  const hay = [a.name, builderOf(a), a.owner?.email, a.slug, a.category, ...(a.tags ?? [])]
     .filter(Boolean).join(' ').toLowerCase()
   return q.toLowerCase().split(/\s+/).filter(Boolean).every(term => hay.includes(term))
 }
@@ -84,6 +90,8 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   const [menuFor, setMenuFor] = useState<string | null>(null)
   const [favError, setFavError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [tag, setTag] = useState<string | null>(null)
+  const [dialog, setDialog] = useState<{ kind: 'about' | 'copy' | 'phone'; slug: string; name: string } | null>(null)
   // Persisted: sort order is a standing preference, not a per-visit decision,
   // and this screen is now the post-login landing page.
   const [sortBy, setSortBy] = useState<'name' | 'category'>(
@@ -127,11 +135,19 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   // Not autoFocus: the picker stays mounted (hidden) on other pages, and the
   // box only renders once the apps have loaded.
   const searchRef = useRef<HTMLInputElement>(null)
-  const onHome = useLocation().pathname === '/launch'
+  const location = useLocation()
+  const onHome = location.pathname === '/launch'
   const loaded = apps !== null
   useEffect(() => {
     if (onHome && loaded) searchRef.current?.focus({ preventScroll: true })
   }, [onHome, loaded])
+
+  // The QR code of "Put it on your phone" lands here, on the phone.
+  const install = onHome ? new URLSearchParams(location.search).get('install') : null
+  useEffect(() => {
+    const a = install ? apps?.find(x => x.slug === install && canOpen(x)) : null
+    if (a) setDialog({ kind: 'phone', slug: a.slug, name: a.name })
+  }, [install, apps])
 
   // Render nothing while loading rather than flashing "no apps" at someone who
   // has plenty.
@@ -163,11 +179,15 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
     )
   }
 
-  const visibleOpenable = openable.filter(a => matches(a, query))
+  const tagCount = new Map<string, number>()
+  for (const a of openable) for (const t of a.tags ?? []) tagCount.set(t, (tagCount.get(t) ?? 0) + 1)
+  const allTags = [...tagCount.keys()].sort((x, y) => x.localeCompare(y))
+  const activeTag = tag && tagCount.has(tag) ? tag : null
+  const visibleOpenable = openable.filter(a => matches(a, query) && (!activeTag || (a.tags ?? []).includes(activeTag)))
   const favorites = visibleOpenable.filter(a => a.favorite)
   const owned = visibleOpenable.filter(a => !a.favorite && isOwned(a))
   const others = visibleOpenable.filter(a => !a.favorite && !isOwned(a))
-  const visibleRequestable = requestable.filter(a => matches(a, query))
+  const visibleRequestable = activeTag ? [] : requestable.filter(a => matches(a, query))
   const anyVisible = visibleOpenable.length + visibleRequestable.length > 0
   const byName = (x: PickerApp, y: PickerApp) => x.name.localeCompare(y.name)
 
@@ -357,6 +377,19 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
                     >
                       Open in a new tab ↗
                     </a>
+                    <button type="button" className="picker-menu-action" onClick={() => { setMenuFor(null); setDialog({ kind: 'about', slug: a.slug, name: a.name }) }}>
+                      About this app
+                    </button>
+                    {prodLive && (
+                      <button type="button" className="picker-menu-action" onClick={() => { setMenuFor(null); setDialog({ kind: 'phone', slug: a.slug, name: a.name }) }}>
+                        Put it on your phone
+                      </button>
+                    )}
+                    {(isAdmin(me) || isOwned(a)) && (
+                      <button type="button" className="picker-menu-action" onClick={() => { setMenuFor(null); setDialog({ kind: 'copy', slug: a.slug, name: a.name }) }}>
+                        Copy this app
+                      </button>
+                    )}
                     {/* The people the Manage page itself lets in (AppManagePage). */}
                     {(isAdmin(me) || isOwned(a)) && (
                       <Link
@@ -410,9 +443,19 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
           </div>
         </div>
 
+        {allTags.length > 0 && (
+          <div className="picker-tags" role="group" aria-label="Filter by tag">
+            {allTags.map(t => (
+              <button key={t} type="button" className="picker-tag" aria-pressed={activeTag === t} onClick={() => setTag(activeTag === t ? null : t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+
         <p className="lstage-picker-sub">
-          {query
-            ? `${visibleOpenable.length} of ${openable.length} app${openable.length === 1 ? '' : 's'} match “${query}”`
+          {query || activeTag
+            ? `${visibleOpenable.length} of ${openable.length} app${openable.length === 1 ? '' : 's'} match ${[query && `“${query}”`, activeTag && `the tag ${activeTag}`].filter(Boolean).join(' and ')}`
             : openable.length === 0
               ? 'No apps you can open yet — request access to one below.'
               : `${openable.length} app${openable.length === 1 ? '' : 's'} available — it opens here as a tab.`}
@@ -420,7 +463,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
 
         {!anyVisible ? (
           <p className="picker-no-match">
-            Nothing matches “{query}”. Search covers app name, builder and slug.
+            Nothing matches. Search covers app name, builder, slug and tags.
           </p>
         ) : (
           <>
@@ -432,6 +475,13 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
           </>
         )}
       </div>
+      {dialog && (
+        <div className="am2" style={{ display: 'contents' }}>
+          {dialog.kind === 'about' && <AboutAppModal slug={dialog.slug} name={dialog.name} onClose={() => setDialog(null)} />}
+          {dialog.kind === 'phone' && <PhoneInstallModal slug={dialog.slug} name={dialog.name} onClose={() => setDialog(null)} />}
+          {dialog.kind === 'copy' && <CopyAppModal slug={dialog.slug} name={dialog.name} onClose={() => { setDialog(null); reload() }} />}
+        </div>
+      )}
     </div>
   )
 }

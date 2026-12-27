@@ -3,7 +3,7 @@ import { adminApi } from '../../adminApi'
 import { errText } from './format'
 import type { ManageCtx } from './types'
 
-/** Name, description and tag (any app admin, as on the apps list), and the slug rename (owner or platform admin). */
+/** Name, description and category (any app admin, as on the apps list), and the slug rename (owner or platform admin). */
 export function AppDetailsCard({ ctx }: { ctx: ManageCtx }) {
   const { app, slug } = ctx
   const [name, setName] = useState(app.name)
@@ -41,7 +41,7 @@ export function AppDetailsCard({ ctx }: { ctx: ManageCtx }) {
         <label className="am2-small am2-dim">Name
           <input className="am2-input" style={{ display: 'block', width: '100%', marginTop: 4 }} value={name} onChange={e => setName(e.target.value)} />
         </label>
-        <label className="am2-small am2-dim">Tag
+        <label className="am2-small am2-dim">Category
           <input className="am2-input" style={{ display: 'block', width: '100%', marginTop: 4 }} value={tag} placeholder="—" onChange={e => setTag(e.target.value)} />
         </label>
       </div>

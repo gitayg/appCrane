@@ -552,6 +552,7 @@ router.get('/', async (req, res) => {
   const aliasesByApp = groupByApp(db.prepare(
     'SELECT app_id, id, domain, source, created_at FROM app_domain_aliases ORDER BY app_id, created_at, id'
   ).all());
+  const tagsByApp = groupByApp(db.prepare('SELECT app_id, tag FROM app_tags ORDER BY app_id, tag').all());
   const absoluteUrls = !!process.env.CRANE_DOMAIN || isolationEnabled(db);
 
   // Enrich with ports and health status
@@ -610,6 +611,7 @@ router.get('/', async (req, res) => {
       app_role: userAppRole(app),
       ...(previewParents.has(app.id) && { preview_of: previewParents.get(app.id) }),
       favorite: favoriteIds.has(app.id),
+      tags: (tagsByApp.get(app.id) ?? []).map((r) => r.tag),
       // The setting, and whether THIS caller is offered Sandbox on the launch
       // surfaces. Computed here so a member's SPA is told "no" rather than
       // trusted to work it out from app_role.

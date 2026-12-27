@@ -6,6 +6,7 @@ import { OwnershipCard } from '../ownership/OwnershipCard'
 import { AppTimeline } from '../events/AppTimeline'
 import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
+import { LaunchPageCard } from './LaunchPageCard'
 import { AgentHintCard } from './AgentHintCard'
 import { NeedCheckCard } from './NeedCheckCard'
 import { DeployProgress } from './DeployProgress'
@@ -204,6 +205,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         <PromotionRequestCard slug={slug} state={approval.data} refresh={approval.refresh} onMsg={ctx.onMsg} onPromoted={() => setTimeout(ctx.refresh, 3000)} />
         <OwnershipCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AppDetailsCard ctx={ctx} />
+        <LaunchPageCard ctx={ctx} />
         <AgentHintCard ctx={ctx} />
         <IncidentsCard data={incidents} />
         <AppTimeline slug={slug} />

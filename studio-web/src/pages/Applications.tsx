@@ -1388,10 +1388,10 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
             <option value="private">private</option>
             <option value="public">public</option>
           </select>
-          <select aria-label="Set tag for selected apps" value=""
+          <select aria-label="Set category for selected apps" value=""
             onChange={e => { if (e.target.value) { bulkSetTag(e.target.value === '__none__' ? '' : e.target.value); e.currentTarget.value = '' } }}>
-            <option value="">Set tag…</option>
-            <option value="__none__">— (clear tag)</option>
+            <option value="">Set category…</option>
+            <option value="__none__">— (clear category)</option>
             {allTags.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
           <button className="btn btn-xs btn-red" onClick={bulkDelete}>Delete selected</button>
@@ -1419,7 +1419,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
               {sortTh('code', 'Code')}
               <th className="apps-col-hideable">Description</th>
               {sortTh('visibility', 'Visibility', true)}
-              {sortTh('category', 'Tag', true)}
+              {sortTh('category', 'Category', true)}
               {sortTh('ram', 'RAM (MB)', true)}
               {sortTh('cpu', 'CPU (%)', true)}
               {sortTh('images', 'Images', true)}
@@ -1461,7 +1461,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
               </th>
               <th className="apps-col-hideable">
                 <select
-                  className="apps-filter-input" aria-label="Filter by tag"
+                  className="apps-filter-input" aria-label="Filter by category"
                   value={filter.tag} onChange={e => setFilter(f => ({ ...f, tag: e.target.value }))}
                 >
                   <option value="">all</option>
@@ -1650,7 +1650,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                       {tagDraftVal !== undefined ? (
                         <input
                           className="editable" autoFocus defaultValue={tagDraftVal}
-                          placeholder="new tag…" aria-label={`New tag for ${app.name}`}
+                          placeholder="new category…" aria-label={`New category for ${app.name}`}
                           onBlur={e => {
                             saveCategory(app.slug, e.target.value)
                             setTagDraft(d => { const n = { ...d }; delete n[app.slug]; return n })
@@ -1661,7 +1661,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                       ) : (
                         <select
                           value={app.category ?? ''}
-                          aria-label={`Tag for ${app.name}`}
+                          aria-label={`Category for ${app.name}`}
                           onChange={e => {
                             const v = e.target.value
                             if (v === '__new__') setTagDraft(d => ({ ...d, [app.slug]: '' }))
@@ -1671,7 +1671,7 @@ code. Only a compiled build (Go, Rust, Java) keeps the source itself off the ser
                         >
                           <option value="">—</option>
                           {allTags.map(t => <option key={t} value={t}>{t}</option>)}
-                          <option value="__new__">+ New tag…</option>
+                          <option value="__new__">+ New category…</option>
                         </select>
                       )}
                     </td>
