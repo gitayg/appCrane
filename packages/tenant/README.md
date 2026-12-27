@@ -83,6 +83,20 @@ injects it as `APPCRANE_TENANT_QUOTA_BYTES`, and `assertTenantQuota(req)` (calle
 before a write) throws once the tenant is full. The quota covers the DB **and**
 storage, and revoke purges both.
 
+## Only my rows (1.5.0, Postgres)
+
+For an app with one shared Postgres database: the rule lives in the database, so a
+query that forgets its `WHERE` shows nothing extra.
+
+| Function | What it does |
+|---|---|
+| `ownRowsSql(table, { column, by?, type?, adminsSeeAll? })` | the SQL for a migration: row-level security on that table, by AppCrane user id (`by: 'id'`, default) or e-mail (`by: 'email'`) |
+| `asPerson(pool, req, fn, opts?)` | checks the identity signature, then runs `fn(client, who)` in one transaction as that person |
+| `asSystem(pool, fn)` | the same with every row, for jobs |
+
+`pool` is a node-postgres `Pool`. Outside these two, a protected table looks empty. The
+rule guards against mistakes in the app, not against SQL injection.
+
 ## Security
 
 Always build tenant paths through this helper, never from raw user input — the

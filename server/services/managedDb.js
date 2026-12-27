@@ -2545,6 +2545,14 @@ export function credentialsFor(scope, engine) {
   return connectionFor(row, server?.host_port || ENGINES[engine].defaultPort);
 }
 
+/** A fixed catalog query in one app's Postgres database, unaligned output (rowProtection.js). */
+export function readCatalog(database, sql) {
+  return dockerExecStdin(
+    ['exec', '-u', 'postgres', '-i', ENGINES.postgres.container, 'psql', '-X', '-q', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', assertIdent(database), '-f', '-'],
+    sql, { timeout: 20_000 },
+  );
+}
+
 /** Rows for an app, without decrypting anything. Safe to hand to an API. */
 export function listForApp(appId) {
   return getDb().prepare(

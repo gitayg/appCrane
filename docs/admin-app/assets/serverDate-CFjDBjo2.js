@@ -1,0 +1,1 @@
+function e(e){if(e==null||e===``)return new Date(NaN);if(typeof e==`number`)return new Date(e);let t=String(e).trim();return/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(t)?new Date(t.replace(` `,`T`)+`Z`):new Date(t)}export{e as t};

@@ -1,4 +1,9 @@
 {
+  "2.210.0": [
+    "See the sandbox as someone else: under Manage, Access, an app's owner picks a person who can open the app, or a made-up one, and the sandbox shows what they would see. It lasts an hour, changes only your own sign-in and only the sandbox, and is in the audit log. If the sandbox uses production's data you can look but not change anything.",
+    "Only my rows: an app can let its Postgres database keep each person to their own rows, so a mistake in the app's code shows nobody else's. The helper is in appcrane-tenant 1.5.0 and the guide your agent reads explains it.",
+    "Manage, Access lists which tables have such a rule and which seem to hold people's own rows without one. Agents can check it with appcrane_check_own_rows. AppCrane reads table names and rules, never the rows."
+  ],
   "2.209.0": [
     "When nobody has used an app for 60 days, AppCrane asks its owners by e-mail whether they still need it. They choose \"Keep it\" or \"No longer needed\" on the app's Manage page.",
     "Nothing is stopped or deleted, whatever the answer. Opening the app also counts as an answer.",
