@@ -349,6 +349,9 @@ appears in the conversation — reveal only when the user explicitly needs it, n
 to inspect config. Setting an env var does not redeploy automatically — call
 `appcrane_deploy` after changes to make them take effect.
 
+`appcrane_set_secret` with an empty value stores an empty value. To remove a variable use
+`appcrane_delete_secret(slug, env, key)`; neither keeps a copy of the old value.
+
 ### Values kept in AWS Secrets Manager
 
 When this AppCrane has a secrets provider configured (`APPCRANE_SECRETS_PROVIDER`), an

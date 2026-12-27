@@ -18,8 +18,9 @@ import { recordSecretReveal } from '../services/secretReveal.js';
 import { secretFingerprint, secretPreview } from '../services/secretMask.js';
 import { AppError } from '../utils/errors.js';
 import {
-  REF_SOURCE, SecretRefError, assertStorableValue, assertStoreRequest, isSecretRef, refSource, retainedSecretName, storeAppSecrets,
+  REF_SOURCE, SecretRefError, assertStorableValue, assertStoreRequest, isSecretRef, refSource, storeAppSecrets,
 } from '../services/secretRefs.js';
+import { deleteEnvVar } from '../services/envVarDelete.js';
 
 const router = Router();
 
@@ -208,21 +209,7 @@ router.put('/:slug/env/:env', requireAppUser, requireSecretsAccess, auditMiddlew
 router.delete('/:slug/env/:env/:key', requireAppUser, requireSecretsAccess, auditMiddleware('env-delete'), (req, res) => {
   const { env, key } = req.params;
   if (!['production', 'sandbox'].includes(env)) throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
-  const db = getDb();
-
-  const existing = db.prepare('SELECT value_encrypted FROM env_vars WHERE app_id = ? AND env = ? AND key = ?').get(req.appRow.id, env, key);
-  let retained = null;
-  if (existing) {
-    try { retained = retainedSecretName(req.appRow, env, decrypt(existing.value_encrypted)); } catch (_) { /* an undecryptable row can still be deleted */ }
-  }
-
-  const result = db.prepare(
-    'DELETE FROM env_vars WHERE app_id = ? AND env = ? AND key = ?'
-  ).run(req.appRow.id, env, key);
-
-  if (result.changes === 0) {
-    throw new AppError(`Env var '${key}' not found in ${env}`, 404, 'NOT_FOUND');
-  }
+  const retained = deleteEnvVar({ user: req.user, app: req.appRow, env, key });
 
   // The AWS secret is the operator's to delete: AppCrane holds no delete call.
   res.json({ message: `Deleted ${key} from ${env}`, ...(retained && { aws_secret_retained: retained }) });
