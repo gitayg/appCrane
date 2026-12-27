@@ -33,6 +33,7 @@ export const JOBS = {
   'disk-quota':       { label: 'App disk sweep',                    cadenceMs: 5 * MIN },
   'cron-scheduler':   { label: 'App cron scheduler',                cadenceMs: MIN },
   'weekly-summary':   { label: 'Monday summary',                    cadenceMs: null },
+  'need-check':       { label: 'Still need this app?',              cadenceMs: DAY },
   'app-errors':       { label: 'App error scan',                    cadenceMs: 2 * MIN },
   'crew-retention':   { label: 'Crew history retention',            cadenceMs: DAY },
   'db-auth-alerts':   { label: 'Managed database login alerts',     cadenceMs: 3 * MIN },

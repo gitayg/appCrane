@@ -79,13 +79,14 @@ test('one mail a week, and none for someone who turned it off', () => {
   assert.deepEqual(mails().map((m) => m.to_email), ['owner@t.test']);
 });
 
-test('an app nobody opened, only when AppCrane watched long enough', () => {
-  const set = (id, last, since) => db.prepare("INSERT OR REPLACE INTO env_activity_last (app_id, env, last_request_at, tracking_since) VALUES (?, 'production', ?, ?)").run(id, last, since);
+test('an app AppCrane asks about is in the summary, until it is answered', () => {
   const text = () => W.appWeek(db, db.prepare('SELECT * FROM apps WHERE id = ?').get(beta), monday.getTime()).waiting.map((l) => l.text).join();
   assert.equal(text(), '');
-  set(beta, null, sqlAt(20)); assert.equal(text(), '');
-  set(beta, sqlAt(10), sqlAt(200)); assert.equal(text(), '');
-  set(beta, sqlAt(90), sqlAt(200)); assert.match(text(), /Do you still need it/);
+  db.prepare('INSERT INTO app_need_checks (app_id, quiet_since, asked_at) VALUES (?, ?, ?)').run(beta, sqlAt(90), sqlAt(2));
+  assert.match(text(), /Do you still need it/);
+  assert.match(W.serverWeek(db, monday.getTime()).waiting.map((l) => l.text).join(), /Nobody uses this app: beta/);
+  db.prepare("UPDATE app_need_checks SET status = 'kept'").run();
+  assert.equal(text(), '');
 });
 
 test('due on Mondays from eight, once, unless switched off', () => {

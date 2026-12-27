@@ -7,6 +7,7 @@ import { AppTimeline } from '../events/AppTimeline'
 import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
 import { AgentHintCard } from './AgentHintCard'
+import { NeedCheckCard } from './NeedCheckCard'
 import { DeployProgress } from './DeployProgress'
 import { DeployFailureNote } from './DeployFailureNote'
 import { useEnvActions } from './useEnvActions'
@@ -190,6 +191,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
 
   return (
     <>
+      <NeedCheckCard slug={slug} name={ctx.app.name || slug} reload={ctx.reload} onMsg={ctx.onMsg} />
       <EnvTable
         caption="Environments"
         rows={rows}

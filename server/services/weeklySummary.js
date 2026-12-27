@@ -15,11 +15,9 @@ import { notPreview } from './previews/store.js';
 import { dashboardBaseUrl } from './vulnRequests.js';
 import { collectNeedsAttention, localDay } from './needsAttention.js';
 import { openApprovalsCount } from './governance/approvals.js';
-import { visitBlindSpots } from './sleepPolicy.js';
 import { renderBrandedEmail, esc, BRAND } from './mail/brandedLayout.js';
 
 export const WEEKLY_SOURCE = 'weekly-summary';
-export const UNUSED_DAYS = 60;
 const DAY = 86_400_000;
 const APPS_SHOWN = 15;
 const K = { enabled: 'weekly_summary_enabled', hour: 'weekly_summary_hour', last: 'weekly_summary_last_run' };
@@ -31,13 +29,8 @@ const put = (db, key, value) => db.prepare(`INSERT INTO settings (key, value, up
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`).run(key, String(value));
 const one = (db, q, ...a) => Object.values(db.prepare(q).get(...a))[0] || 0;
 
-/** Nobody opened production for UNUSED_DAYS, and AppCrane would have seen it. */
-function unused(db, app, now) {
-  const a = db.prepare("SELECT last_request_at, tracking_since FROM env_activity_last WHERE app_id = ? AND env = 'production'").get(app.id);
-  const since = sql(now - UNUSED_DAYS * DAY);
-  const quiet = a && a.tracking_since.replace('T', ' ') < since && (!a.last_request_at || a.last_request_at.replace('T', ' ') < since);
-  return !!quiet && visitBlindSpots(db, app, 'production').length === 0;
-}
+/** The open "Still need this app?" question (needCheck.js), so the summary never says otherwise. */
+const unusedSince = (db, app) => db.prepare("SELECT quiet_since AS at FROM app_need_checks WHERE app_id = ? AND status = 'open'").get(app.id)?.at;
 
 /** { app, waiting, problems, week } as lines { text, tab } for one owned app. */
 export function appWeek(db, app, now = Date.now()) {
@@ -69,7 +62,8 @@ export function appWeek(db, app, now = Date.now()) {
   add(problems, last?.status === 'failed', 'The last production deploy failed', tab('releases'));
   const ends = one(db, 'SELECT COUNT(*) FROM app_access_ends WHERE app_id = ? AND julianday(ends_at) BETWEEN julianday(?) AND julianday(?)', app.id, sql(now), sql(now + 7 * DAY));
   add(waiting, ends, `Access ends this week for ${n(ends, 'person', 'people')}`, tab('access'));
-  add(waiting, unused(db, app, now), `Nobody opened it for ${UNUSED_DAYS} days or more. Do you still need it?`, tab('overview'));
+  const quiet = unusedSince(db, app);
+  add(waiting, quiet, `Nobody has used it since ${String(quiet).slice(0, 10)}. Do you still need it?`, tab('overview'));
 
   const deploys = one(db, "SELECT COUNT(*) FROM deployments WHERE app_id = ? AND env = 'production' AND started_at >= ? AND status != 'failed'", app.id, from);
   add(week, deploys, n(deploys, 'production deploy'), tab('releases'));
@@ -93,11 +87,11 @@ export function serverWeek(db, now = Date.now()) {
   const people = c('SELECT COUNT(DISTINCT user_id) FROM env_activity_users WHERE day >= ?', day);
   const approvals = openApprovalsCount(db);
   const attention = collectNeedsAttention(db, { now }).items.filter((i) => i.key !== 'approvals');
-  const idle = db.prepare(`SELECT * FROM apps WHERE ${notPreview()} ORDER BY name COLLATE NOCASE`).all().filter((a) => unused(db, a, now));
+  const idle = db.prepare(`SELECT * FROM apps WHERE ${notPreview()} ORDER BY name COLLATE NOCASE`).all().filter((a) => unusedSince(db, a));
   const waiting = [
     ...(approvals ? [{ text: `${n(approvals, 'approval')} waiting`, link: '/governance' }] : []),
     ...(attention.length ? [{ text: `${n(attention.length, 'thing needs', 'things need')} attention`, link: '/needs-attention' }] : []),
-    ...(idle.length ? [{ text: `Nobody opened ${idle.length === 1 ? 'this app' : `these ${idle.length} apps`} for ${UNUSED_DAYS} days or more: ${idle.slice(0, 8).map((a) => a.name || a.slug).join(', ')}${idle.length > 8 ? ' and others' : ''}`, link: '/applications' }] : []),
+    ...(idle.length ? [{ text: `Nobody uses ${idle.length === 1 ? 'this app' : `these ${idle.length} apps`}: ${idle.slice(0, 8).map((a) => a.name || a.slug).join(', ')}${idle.length > 8 ? ' and others' : ''}`, link: '/applications' }] : []),
   ];
   const week = [
     { text: `${n(apps, 'app')}${fresh ? `, ${fresh} new` : ''}`, link: '/applications' },

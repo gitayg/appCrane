@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { adminApi } from '../../adminApi'
+import { confirmAndDeleteApp } from './deleteApp'
 import { appOpenUrl } from '../../lib/appLinks'
 import { GithubSettingsModal } from './GithubSettingsModal'
 import { errText } from './format'
@@ -51,11 +52,8 @@ export function ManageHeader({ ctx }: { ctx: ManageCtx }) {
 
   async function deleteApp() {
     setMenu(false)
-    if (!confirm(`Delete "${app.name}"?`)) return
-    if (!confirm(`This is irreversible. Really delete "${app.name}"?`)) return
     try {
-      await adminApi.del(`/api/apps/${slug}?confirm=true`)
-      window.location.assign('/applications')
+      await confirmAndDeleteApp(slug, app.name)
     } catch (e) {
       ctx.onMsg({ text: errText(e), ok: false })
     }

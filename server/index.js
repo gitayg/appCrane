@@ -1264,6 +1264,7 @@ app.use('/api/apps', envFilesRoutes);    // /api/apps/:slug/env-files — stored
 app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
 app.use('/api/apps', (await import('./routes/accessRules.js')).default); // /api/apps/:slug/access-rules[/:env]: path role rules
+app.use('/api', (await import('./routes/needCheck.js')).default); // /api/apps/:slug/need-check, /api/need-check/settings
 app.use('/api', (await import('./routes/sleep.js')).default); // /api/apps/:slug/sleep[/:env/wake], /api/sleep/defaults
 app.use('/api', (await import('./routes/usage.js')).default); // /api/apps/:slug/usage[/settings], /api/usage/apps
 app.use('/api', (await import('./routes/appAnalytics.js')).default); // GET /api/apps/:slug/analytics (owner, platform admin)
@@ -1924,6 +1925,7 @@ app.listen(PORT, HOST, async () => {
   }
   try { (await import('./services/teamsBot/post.js')).startTeamsCardSweep(); } catch (e) { log.error('Teams card sweep failed to start: ' + e.message); }
   try { (await import('./services/weeklySummary.js')).startWeeklySummary(); } catch (e) { log.error('Weekly summary failed to start: ' + e.message); }
+  try { (await import('./services/needCheck.js')).startNeedCheck(); } catch (e) { log.error('Need check failed to start: ' + e.message); }
   try { (await import('./services/appErrors/index.js')).startAppErrorScan(); } catch (e) { log.error('App error scan failed to start: ' + e.message); }
 
   try {
