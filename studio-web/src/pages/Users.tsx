@@ -11,6 +11,7 @@ import { UserSessionsButton } from '../components/sessions/UserSessionsButton'
 import { OrphanedAppsCard } from '../components/ownership/OrphanedAppsCard'
 import { LeastUsedAppsCard } from '../components/LeastUsedAppsCard'
 import { GuestsCard } from '../components/GuestsCard'
+import { NeedCheckSettingsCard } from '../components/NeedCheckSettingsCard'
 import { IdleReclaimSettingsCard } from '../components/IdleReclaimSettingsCard'
 import { TableScroll } from '../components/TableScroll'
 
@@ -282,6 +283,7 @@ export function Users() {
     <div className="container">
       <OrphanedAppsCard />
       <IdleReclaimSettingsCard />
+      <NeedCheckSettingsCard />
       <LeastUsedAppsCard />
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>Users</h2>

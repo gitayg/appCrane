@@ -17,6 +17,7 @@ import { openFindingsCount } from './reconcileState.js';
 import { getJobHealth, jobStarted, trackJob } from './jobHealth.js';
 import { getLastHostSample, describeResource } from './hostResources.js';
 import { filterRecipients } from './alertPrefs.js';
+import { needCheckAttention } from './needCheck.js';
 import { renderBrandedEmail, esc, BRAND } from './mail/brandedLayout.js';
 
 export const SEVERITIES = ['critical', 'warning', 'info'];
@@ -182,6 +183,7 @@ const SOURCES = [
   ['jobs', 'Background jobs', () => jobs()],
   ['decisions', 'Decisions', (db) => [...approvals(db), ...capabilities(db), ...campaigns(db)]],
   ['ownership', 'Ownership', (db) => ownership(db)],
+  ['need-check', 'Unused apps', (db, now) => needCheckAttention(db, now)],
   ['reconcile', 'Server', (db) => reconcile(db)],
 ];
 

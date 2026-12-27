@@ -1,4 +1,9 @@
 {
+  "2.209.0": [
+    "When nobody has used an app for 60 days, AppCrane asks its owners by e-mail whether they still need it. They choose \"Keep it\" or \"No longer needed\" on the app's Manage page.",
+    "Nothing is stopped or deleted, whatever the answer. Opening the app also counts as an answer.",
+    "Platform admins see apps that are no longer needed, and apps nobody answered for, under Needs attention. They can change the number of days or switch this off under Settings, Users."
+  ],
   "2.208.1": [
     "Your coding agent can now delete one of your app's secrets when you ask it to. It used to have no way to, and setting an empty value only replaced the real one.",
     "If your administrator limits who may change production settings, that limit now also covers deleting them in the dashboard."
