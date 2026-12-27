@@ -1,5 +1,5 @@
 {
-  "count": 87,
+  "count": 88,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -99,6 +99,11 @@
     {
       "name": "appcrane_delete_preview",
       "requiredRole": "any",
+      "readOnly": false
+    },
+    {
+      "name": "appcrane_delete_secret",
+      "requiredRole": "app_admin",
       "readOnly": false
     },
     {

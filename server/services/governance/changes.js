@@ -39,7 +39,7 @@ const RELEASE_KIND_SQL = `CASE
 // plain text; CASE evaluates the extract only for valid JSON.
 const jx = (path) => `(CASE WHEN json_valid(al.detail) THEN json_extract(al.detail, '${path}') END)`;
 
-const MCP_SECRET = ['mcp.appcrane_set_secret', 'mcp.appcrane_set_env'];
+const MCP_SECRET = ['mcp.appcrane_set_secret', 'mcp.appcrane_set_env', 'mcp.appcrane_delete_secret'];
 const AUDIT_CATEGORY_SQL = `CASE
   WHEN al.action IN ('production_approval.enabled', 'production_approval.disabled') THEN 'dual_approval'
   WHEN al.action LIKE 'change.%' THEN 'auto_patch'
@@ -86,6 +86,7 @@ function auditAction(action, d) {
     case 'env_file.delete': return `Deleted production env file${d?.path ? ` ${d.path}` : ''}`;
     case 'mcp.appcrane_set_secret':
     case 'mcp.appcrane_set_env': return `Set production secret${key ? ` ${key}` : ''} (MCP)`;
+    case 'mcp.appcrane_delete_secret': return `Deleted production secret${key ? ` ${key}` : ''} (MCP)`;
     case 'production_approval.enabled': return 'Turned dual approval for production on';
     case 'production_approval.disabled': return 'Turned dual approval for production off';
     case 'app-intake-approve': return 'Approved the app intake';

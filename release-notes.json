@@ -1,4 +1,8 @@
 {
+  "2.208.1": [
+    "Your coding agent can now delete one of your app's secrets when you ask it to. It used to have no way to, and setting an empty value only replaced the real one.",
+    "If your administrator limits who may change production settings, that limit now also covers deleting them in the dashboard."
+  ],
   "2.208.0": [
     "Approve from Teams. The message about a waiting production release or access request can now have buttons to answer it, once a platform admin sets up your own Azure bot under Settings, Mail & Teams. Approving a release still opens AppCrane for a recent sign-in, unless a platform admin allows it in Teams.",
     "A new page shows one waiting release or access request with its buttons, and works on a phone. E-mails and Teams messages about a release open it directly.",

@@ -87,6 +87,7 @@ test('MCP: the secret tools and container files are refused to app admins and me
       ['appcrane_get_secret', { slug: SLUG, env }],
       ['appcrane_reveal_secret', { slug: SLUG, env, key: 'API_TOKEN' }],
       ['appcrane_set_secret', { slug: SLUG, env, key: 'API_TOKEN', value: 'x' }],
+      ['appcrane_delete_secret', { slug: SLUG, env, key: 'API_TOKEN' }],
       ['appcrane_cat', { slug: SLUG, env, path: '/app/.env' }],
     ];
     for (const [tool, args] of calls) {
@@ -211,4 +212,34 @@ test('wiring: the deployer marks container output in the log, and the Manage pag
   const refusal = page.search(/if \(app && me && !canAdmin\) \{\s*return \([^]*?Only the owner of \{app\.name\} and platform admins can open its Manage page/);
   assert.ok(refusal > 0, 'no refusal card');
   assert.ok(refusal < page.indexOf('<ManageHeader') && refusal < page.indexOf('{TABS.map('), 'the page renders before the refusal');
+});
+
+test('deleting: only that key and environment, the same production gate on REST and MCP, and an empty value is not a delete', async () => {
+  const has = (env, key = 'API_TOKEN') => !!db.prepare('SELECT 1 FROM env_vars WHERE app_id = ? AND env = ? AND key = ?').get(APP, env, key);
+  const del = (args) => callTool(OWNER.row, 'appcrane_delete_secret', { slug: SLUG, key: 'API_TOKEN', ...args });
+  seed();
+  unwrap(await callTool(OWNER.row, 'appcrane_set_secret', { slug: SLUG, env: 'sandbox', key: 'EMPTY', value: '' }));
+  assert.ok(has('sandbox', 'EMPTY'), 'an empty value is stored');
+
+  const r = unwrap(await del({}));
+  assert.equal(r.deleted, true);
+  assert.equal(r.env, 'sandbox', 'sandbox unless asked');
+  assert.ok(!JSON.stringify(r).includes('canary'));
+  assert.equal(has('sandbox'), false);
+  assert.ok(has('production'));
+  assert.ok(has('sandbox', 'EMPTY'));
+  await assert.rejects(del({}), /not found in sandbox/);
+  assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action = 'mcp.appcrane_delete_secret' AND user_id = ?").get(OWNER.id));
+
+  db.prepare("UPDATE role_permissions SET granted = 0 WHERE permission = 'env.write.production' AND role = 'owner'").run();
+  try {
+    await assert.rejects(del({ env: 'production' }), /env\.write\.production/);
+    assert.equal((await call(OWNER, 'DELETE', `${base}/env/production/API_TOKEN`)).status, 403);
+    assert.ok(has('production'));
+  } finally {
+    db.prepare("UPDATE role_permissions SET granted = 1 WHERE permission = 'env.write.production' AND role = 'owner'").run();
+  }
+  await del({ env: 'production' });
+  assert.equal(has('production'), false);
+  seed();
 });

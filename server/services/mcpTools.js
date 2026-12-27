@@ -51,6 +51,7 @@ import { normalizeFrameAncestors } from '../utils/frameAncestors.js';
 import { assertEmbeddingLicensed, embeddingLicensed, frameAncestorsWriteNeedsLicence } from './embeddingLicence.js';
 import { secretPreview, opaquePreview, secretFingerprint } from './secretMask.js';
 import { REF_SOURCE, assertStorableValue, assertStoreRequest, isSecretRef, refSource, storeAppSecrets } from './secretRefs.js';
+import { deleteEnvVar } from './envVarDelete.js';
 import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpKey.js';
 import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
@@ -4530,6 +4531,7 @@ const TOOLS = [
     name: 'appcrane_set_secret',
     description:
       'Set or update a secret (an encrypted environment variable injected into the app). Encrypted at rest; only the running app process can read the plaintext. ' +
+      'It overwrites the current value at once and keeps no copy of it. An empty value is stored as empty and does NOT remove the variable: use appcrane_delete_secret for that. The app gets the new value at its next restart or deploy, whoever starts it. ' +
       'With store="secrets_manager" (needs a secrets provider on this AppCrane) the value goes to AWS Secrets Manager under this app and env\'s own path, and AppCrane keeps only the reference secretsmanager:<KEY>; do not call it more than once every 10 minutes per key. ' +
       'You can also set a reference directly as the value: secretsmanager:<NAME> or secretsmanager:<NAME>#<jsonField>, where NAME holds only letters, digits, _ and - and always resolves under this app and env, never an ARN or a path. A reference is resolved at every deploy and restart, and one that cannot be read fails that deploy or restart. Removing the env var, or the app, does not delete the AWS secret. ' +
       'Defaults to sandbox; require explicit stage="production" only when the user asks. ' +
@@ -4582,6 +4584,37 @@ const TOOLS = [
       `).run(app.id, env, args.key, encrypted, user.id);
       log.info(`MCP: env var ${args.key} set on ${app.slug}/${env} by user ${user.id}`);
       return { app: app.slug, env, key: args.key, ok: true, ...(stored && { source: REF_SOURCE, reference: stored.reference, aws_secret: stored.name }) };
+    },
+  },
+
+  {
+    name: 'appcrane_delete_secret',
+    description:
+      'Delete one secret (environment variable) from an app. There is no undo and no history: the value is gone, so only do this when the user asks for it, and offer to save the value first if they may need it again. ' +
+      'The running app keeps the variable until its next restart or deploy, whoever starts it; after that the app starts without it, which can stop an app that needs it. A value kept in AWS Secrets Manager stays there. ' +
+      'Defaults to sandbox; env="production" only when the user explicitly asks. App owner or platform admin only, in both environments.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'App slug.' },
+        env:  { type: 'string', enum: ['sandbox', 'production'], default: 'sandbox' },
+        key:  { type: 'string', description: 'Exact env var name to delete. One key per call.' },
+      },
+      required: ['slug', 'key'],
+      additionalProperties: false,
+    },
+    requiredRole: 'app_admin', // also gated per-slug inside handler
+    handler: async (user, args) => {
+      const env = args.env === 'production' ? 'production' : 'sandbox';
+      const app = getAppForUser(user, args.slug);
+      if (!canAccessAppSecrets(user, app)) throw new Error(`Forbidden: ${SECRETS_REFUSAL}`);
+      const retained = deleteEnvVar({ user, app, env, key: String(args.key) });
+      log.info(`MCP: env var ${args.key} deleted from ${app.slug}/${env} by user ${user.id}`);
+      return {
+        app: app.slug, env, key: args.key, deleted: true,
+        note: 'The running app keeps the old value until its next restart or deploy.',
+        ...(retained && { aws_secret_retained: retained }),
+      };
     },
   },
 

@@ -19,7 +19,7 @@ Self-hosted PaaS caught up on governance during 2026. Coolify shipped structured
 
 **1. Most governance is in the free build.** Per-app roles, the audit log, two-factor sign-in and AppCrane's sign-in in front of every app are all in the source-available build (Elastic License 2.0) with nothing to activate. Sign-in through an outside identity provider (SAML 2.0, OIDC, SCIM provisioning) needs an AppCrane Pro licence since v2.189.0 (so does embedding), as it does in Dokploy, which ships it as [Enterprise](https://docs.dokploy.com/docs/core/enterprise) gated on a license key. Coolify's is free, but its changelog lists OIDC and audit logging without SAML or SCIM. Komodo's is free too — GPL-3.0, with per-resource permissions and an audit trail in the box — but its [documented sign-on](https://komo.do/docs/intro) is username/password and OAuth (GitHub, Google, generic OIDC), with no SAML or SCIM in the docs.
 
-**2. The built-in agent interface can change things.** Coolify's instance-level MCP server is deliberately **read-only** — ten list/get tools. AppCrane's 78 include `appcrane_deploy`, `appcrane_rollback`, `appcrane_promote`, `appcrane_set_secret` and `appcrane_grant_app_access`. Dokploy's official MCP package is write-capable too, and far larger (508 tools across 49 categories) — AppCrane's surface is smaller by choice, not by capability, and is paired with `appcrane_get_guide(topic="onboarding"|"operations")`, which serves the current playbook from the server so the agent reads the procedure instead of inferring it from a tool list. Komodo ships no MCP server of its own; neither its [repo](https://github.com/moghtech/komodo) nor its docs contain one, and the several that exist are third-party wrappers over its REST API.
+**2. The built-in agent interface can change things.** Coolify's instance-level MCP server is deliberately **read-only** — ten list/get tools. AppCrane's 88 include `appcrane_deploy`, `appcrane_rollback`, `appcrane_promote`, `appcrane_set_secret` and `appcrane_grant_app_access`. Dokploy's official MCP package is write-capable too, and far larger (508 tools across 49 categories) — AppCrane's surface is smaller by choice, not by capability, and is paired with `appcrane_get_guide(topic="onboarding"|"operations")`, which serves the current playbook from the server so the agent reads the procedure instead of inferring it from a tool list. Komodo ships no MCP server of its own; neither its [repo](https://github.com/moghtech/komodo) nor its docs contain one, and the several that exist are third-party wrappers over its REST API.
 
 **3. The audit log tells an agent from a person.** Every row carries `actor_kind`, so "what did the agents do on this box last week" is one query. The others record a user identity — Komodo's trail records "who made it and when" ([intro](https://komo.do/docs/intro)) — but none of their docs describe separating automated actors from humans.
 
@@ -34,7 +34,7 @@ Versus vendor-hosted governed platforms (Replit, Lovable, Retool, Superblocks), 
 | | AppCrane | Coolify | Dokploy | Komodo | CapRover / Dokku |
 |---|---|---|---|---|---|
 | Multi-host / fleet deploys | **no — single host** | yes (experimental) | yes, remote servers | yes, agent per host | Swarm cluster (CapRover) |
-| Built-in MCP that can deploy | 78 tools, incl. rollback | 10 tools, **read-only** | 508 tools (official package), incl. rollback | community projects only | community projects only |
+| Built-in MCP that can deploy | 88 tools, incl. rollback | 10 tools, **read-only** | 508 tools (official package), incl. rollback | community projects only | community projects only |
 | SAML 2.0 | yes | not in changelog | Enterprise | not documented | no |
 | OIDC | yes | yes (v4.4-rc.1) | Enterprise | yes, generic OIDC | no |
 | SCIM provisioning | yes | not in changelog | Enterprise | not documented | no |
@@ -625,7 +625,7 @@ the same per-app roles.
 | Roll back | `appcrane_rollback` | `POST /api/apps/:slug/rollback/:env` |
 | Promote sandbox → production | `appcrane_promote` | `POST /api/apps/:slug/promote` |
 | Dual approval for production (switch, approve, reject, cancel) | `appcrane_promote` creates the request | `GET` / `PUT /api/apps/:slug/production-approval`, `POST /api/apps/:slug/promotion-requests/:id/approve` \| `reject` \| `cancel` |
-| Env vars / secrets | `appcrane_set_secret`, `appcrane_get_secret`, `appcrane_reveal_secret` (a value may be a `secretsmanager:NAME` or `ref+vault://…`, `ref+infisical://…`, `ref+op://…`, `ref+awsssm:///…` reference) | `GET` / `PUT /api/apps/:slug/env/:env`, `DELETE …/:key` |
+| Env vars / secrets | `appcrane_set_secret`, `appcrane_get_secret`, `appcrane_reveal_secret`, `appcrane_delete_secret` (a value may be a `secretsmanager:NAME` or `ref+vault://…`, `ref+infisical://…`, `ref+op://…`, `ref+awsssm:///…` reference) | `GET` / `PUT /api/apps/:slug/env/:env`, `DELETE …/:key` |
 | Grant access | `appcrane_grant_app_access` | `PUT /api/apps/:slug/users` |
 | Health | `appcrane_get_health` | `GET` / `PUT /api/apps/:slug/health/:env` |
 | Backups | `appcrane_run_backup_now`, `appcrane_get_backup_status` | `POST /api/apps/:slug/backup/:env`, `GET /api/apps/:slug/backups` |
