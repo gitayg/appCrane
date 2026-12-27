@@ -3759,14 +3759,15 @@ const TOOLS = [
       if (!['user', 'admin', 'owner'].includes(role)) {
         throw new Error('role must be one of: user, admin, owner');
       }
-      await (await import('./accessDecision.js')).decideAccess({ db, app, user, requestId: req.id, decision: 'approve', role, via: 'mcp' });
+      // The role they hold now: approving never lowers a higher one.
+      const { role: held } = await (await import('./accessDecision.js')).decideAccess({ db, app, user, requestId: req.id, decision: 'approve', role, via: 'mcp' });
 
-      log.info(`MCP: approved access request #${req.id} → ${role} on ${app.slug} for user ${req.user_id} by ${user.id}`);
+      log.info(`MCP: approved access request #${req.id} → ${held} on ${app.slug} for user ${req.user_id} by ${user.id}`);
       return {
         request_id: req.id,
         app: app.slug,
         granted_to: { id: req.user_id, name: req.user_name },
-        role,
+        role: held,
         status: 'approved',
       };
     },

@@ -57,14 +57,21 @@ test('MCP revoke counts ACTIVE owners: a deactivated co-owner does not keep the 
   assert.equal(roleOf(app, gone), undefined, 'with two active owners one may go');
 });
 
-test('MCP approve-access writes through the same guard; a refused approval leaves the request open', async () => {
+test('MCP approve-access never lowers a role, and a refused approval leaves the request open', async () => {
   const app = mkApp('a1');
   assign(app, owner, 'owner');
-  const reqId = db.prepare("INSERT INTO enhancement_requests (app_slug,user_id,user_name,message,status,kind) VALUES ('a1',?,?,'Access request for app “a1”','new','access')")
-    .run(owner.id, owner.name).lastInsertRowid;
-  await assert.rejects(callTool(owner, 'appcrane_approve_access_request', { request_id: Number(reqId), role: 'user' }), /last owner/);
-  assert.equal(roleOf(app, owner), 'owner');
-  assert.notEqual(db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(reqId).status, 'done', 'a refused approval leaves the request open');
+  const ask = (u) => Number(db.prepare("INSERT INTO enhancement_requests (app_slug,user_id,user_name,message,status,kind) VALUES ('a1',?,?,'Access request for app “a1”','new','access')").run(u.id, u.name).lastInsertRowid);
+  const status = (id) => db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(id).status;
+  const own = ask(owner);
+  await callTool(owner, 'appcrane_approve_access_request', { request_id: own, role: 'user' });
+  assert.equal(roleOf(app, owner), 'owner', 'the last owner stays the owner');
+  assert.equal(status(own), 'done');
+
+  const guest = { name: 'guest1', id: db.prepare("INSERT INTO users (name,email,role,active,kind) VALUES ('guest1','guest1@t.test','user',1,'guest')").run().lastInsertRowid };
+  const no = ask(guest);
+  await assert.rejects(callTool(owner, 'appcrane_approve_access_request', { request_id: no, role: 'owner' }), /guest/i);
+  assert.equal(roleOf(app, guest), undefined);
+  assert.notEqual(status(no), 'done', 'a refused approval leaves the request open');
 
   const app2 = mkApp('a2');
   const req2 = db.prepare("INSERT INTO enhancement_requests (app_slug,user_id,user_name,message,status,kind) VALUES ('a2',?,?,'Access request for app “a2”','new','access')")

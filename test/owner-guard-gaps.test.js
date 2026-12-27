@@ -209,10 +209,8 @@ test('appcrane_approve_access_request cannot demote the last active owner to the
   checkAppOwnership(db);
   const reqId = db.prepare(`INSERT INTO enhancement_requests (app_slug, user_id, user_name, message, status)
                             VALUES (?, ?, 'owner', 'Access request for app x', 'new')`).run(app.slug, owner.id).lastInsertRowid;
-  await assert.rejects(
-    callTool(asUser(PA), 'appcrane_approve_access_request', { request_id: Number(reqId), role: 'user' }),
-    /last owner/,
-  );
+  const r = await callTool(asUser(PA), 'appcrane_approve_access_request', { request_id: Number(reqId), role: 'user' });
+  assert.match(JSON.stringify(r), /owner/, 'the answer names the role they still have');
   assert.equal(roleOf(app, owner), 'owner');
 });
 
