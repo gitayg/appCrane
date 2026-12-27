@@ -52,6 +52,7 @@ import { tmpdir } from 'os';
 import { join, resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { watchDirBytes } from './fetchSizeWatch.js';
+import { isEnvFilePath } from './envFilePushGuard.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(join(__dirname, '..', '..'));
@@ -617,6 +618,29 @@ export function cloneForDeploySync(slug, destDir, branch) {
   }
   const b = assertBranch(branch || DEFAULT_BRANCH);
   deployGitSync('clone', ['clone', '--quiet', '--no-local', '--template=', '--depth', '1', '--branch', b, '--', repoPath(slug), destDir], slug);
+}
+
+/**
+ * One tree as one parentless commit, for a copy of an app (copyApp.js): cloned from
+ * `source` (a release directory with its .git) or from <slug>.git, with every .env
+ * file taken out (this module runs git with literal pathspecs). Returns { dir, commit }.
+ */
+export function snapshotForCopySync({ source, slug, branch, into, message }) {
+  if (source) deployGitSync('clone', ['clone', '--quiet', '--no-local', '--template=', '--depth', '1', '--', source, into], slug);
+  else cloneForDeploySync(slug, into, branch);
+  const git = (...args) => deployGitSync(args[0], ['-C', into, ...args], slug).toString('utf8');
+  const env = git('ls-files', '-z').split('\0').filter((p) => p && isEnvFilePath(p));
+  if (env.length) git('rm', '--cached', '--quiet', '--', ...env);
+  const commit = git('commit-tree', git('write-tree').trim(), '-m', message).trim();
+  git('update-ref', 'refs/heads/appcrane-copy', commit);
+  return { dir: into, commit };
+}
+
+/** Make a snapshot the only commit on `branch` of a just-created <slug>.git. */
+export function adoptSnapshotSync(slug, branch, { dir, commit }) {
+  if (!localRepoExists(slug)) throw fail('REPO_NOT_FOUND', 404, `the managed repository '${MANAGED_REPO_PREFIX}${slug}' does not exist on this host.`);
+  deployGitSync('fetch', ['-C', repoPath(slug), 'fetch', '--quiet', '--no-tags', '--', dir, `+refs/heads/appcrane-copy:refs/heads/${assertBranch(branch)}`], slug);
+  return commit;
 }
 
 /**

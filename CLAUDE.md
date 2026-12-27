@@ -588,3 +588,13 @@ visits and the audit log keep the real person. `X-AppCrane-Auth-Via: view-as:<re
 v2/v3 signatures, so no v1 signature is issued then: with one, an app could drop the header and pass the other person's
 identity on to the LLM or connections gateway. Anything on AppCrane's side that reads a passed-on identity must go
 through `verifyPassedIdentity` or `realActorId`.
+
+## The Launch page and copies of an app (services/launchPage.js, copyApp.js, routes/installApp.js)
+Tags (`app_tags`, up to 8, any word) are not `category` (one, on the apps row; the dashboard called it Tag until
+v2.211.0). Screenshots live in `apps/<slug>/screenshots/<id>.<ext>`, typed by their bytes, and need access to the app
+to read; the icon and `app-icon.svg` are public. `copyApp` takes one tree (the production release's `.git`, else
+sandbox's, else a Crane-hosted repository's tip) as one parentless commit with every `.env*` removed: never clone
+history or copy values of variables, only their names. It creates through `callTool`, so the app limit, slug rules
+and intake apply, and it refuses an existing slug itself, because `appcrane_create_managed_app` would "repair" it.
+This module's git runs with literal pathspecs. The manifest is fetched by the browser with the cookie only, so
+`installApp.js` resolves the session itself and answers 404 to anyone who may not open the app.

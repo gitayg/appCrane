@@ -1,4 +1,10 @@
 {
+  "2.211.0": [
+    "The Launch page has tags to filter by. An app's owner sets up to eight, and can add up to four screenshots that people see under \"About this app\".",
+    "\"Copy this app\" makes a new app with the same code, description, tags and icon. Data, people, values of variables and secrets stay behind.",
+    "\"Put it on your phone\" shows a QR code and the steps to add an app to a phone's home screen with its own name and icon.",
+    "What the dashboard called Tag is now Category, one per app as before."
+  ],
   "2.210.0": [
     "See the sandbox as someone else: under Manage, Access, an app's owner picks a person who can open the app, or a made-up one, and the sandbox shows what they would see. It lasts an hour, changes only your own sign-in and only the sandbox, and is in the audit log. If the sandbox uses production's data you can look but not change anything.",
     "Only my rows: an app can let its Postgres database keep each person to their own rows, so a mistake in the app's code shows nobody else's. The helper is in appcrane-tenant 1.5.0 and the guide your agent reads explains it.",

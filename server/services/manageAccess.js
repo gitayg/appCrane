@@ -16,6 +16,7 @@ export const MEMBER_ROUTES = new Set([
   'PUT /favorite', 'DELETE /favorite',
   'GET /whats-new', 'POST /whats-new/seen',
   'GET /notices',
+  'GET /about', 'GET /screenshots/:',      // the Launch page; copy and edit rights only for the owner
   'GET /live-version/:',                  // the version number only
   'POST /sleep/:/wake',
   // Shipping code to it. Each keeps its own check (deploy.production and so on).

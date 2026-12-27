@@ -1381,6 +1381,23 @@ textarea:focus { border-color: var(--accent); }
   font-size: .78rem; color: var(--accent, #3b82f6); text-decoration: none;
 }
 .picker-menu-action:hover { text-decoration: underline; }
+button.picker-menu-action { width: 100%; background: none; border-width: 1px 0 0; font-family: inherit; text-align: left; cursor: pointer; }
+
+/* Tags on the Launch page, and an app's screenshots (v2.211.0). */
+.picker-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.picker-tag {
+  padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); color: var(--text); font-family: inherit; font-size: .76rem;
+}
+button.picker-tag { cursor: pointer; }
+button.picker-tag:hover { border-color: var(--accent); }
+button.picker-tag[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.app-shot { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 8px; }
+.app-shot-wait { height: 160px; background: var(--surface2); }
+.app-shot-fig { margin: 12px 0 0; }
+.app-shot-fig figcaption { margin-top: 4px; }
+.app-shot-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.qr { display: block; width: min(220px, 100%); margin: 10px auto; border-radius: 8px; }
 
 /* ── Persistent multi-app tabs (v2.15.0) — overlays the content area ── */
 .persistent-app-tabs {

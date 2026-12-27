@@ -1265,6 +1265,7 @@ app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
 app.use('/api/apps', (await import('./routes/accessRules.js')).default); // /api/apps/:slug/access-rules[/:env]: path role rules
 app.use('/api', (await import('./routes/needCheck.js')).default); // /api/apps/:slug/need-check, /api/need-check/settings
+app.use('/api', (await import('./routes/launchPage.js')).default); // /api/apps/:slug/about, tags, screenshots, copy
 app.use('/api', (await import('./routes/sandboxViewAs.js')).default); // /api/apps/:slug/sandbox-view-as
 app.use('/api', (await import('./routes/sleep.js')).default); // /api/apps/:slug/sleep[/:env/wake], /api/sleep/defaults
 app.use('/api', (await import('./routes/usage.js')).default); // /api/apps/:slug/usage[/settings], /api/usage/apps
@@ -1587,6 +1588,7 @@ app.get('/app', (req, res) => sendHtml(res, adminSpa));
 // SSO step render — the v2.24.5 fix, which previously only had to cover
 // /applications because that was where /login bounced to.
 app.get('/launch', sendAdminSpa);
+app.use('/launch', (await import('./routes/installApp.js')).installAppRouter); // app.webmanifest, app-icon.svg
 app.get('/launch/*splat', (req, res) => sendHtml(res, adminSpa));
 
 // Root redirects to login

@@ -2935,12 +2935,13 @@ const TOOLS = [
   {
     name: 'appcrane_set_app_meta',
     description:
-      'Set an app\'s category, visibility, auth_mode, and/or auth_bypass_paths — the owner self-service fields (same controls the dashboard Launcher exposes to owners). Owner of the app (or platform admin) required. visibility is one of public / private / hidden. auth_mode is `authenticated` (default — all routes go through AppCrane SSO) or `headless` (the app bypasses forward_auth ENTIRELY and is reachable without identity — right tool for telemetry ingest, public webhooks, status pages; the app\'s own server is responsible for any payload-level authn). A headless app is still served BY CADDY over HTTP — TLS, security headers and access logging all still apply; it is not a raw port. An app that does not speak HTTP at all needs ingress_type=\'tcp\', and an app that speaks HTTP AND needs a second raw port for non-HTTP clients needs ingress_type=\'dual\' (both via appcrane_set_app_ingress, platform admin only) — different and far more exposed things. auth_bypass_paths (v2.7.27+) is an array of path prefixes (e.g. ["/ws/local-runner"]) that bypass SSO on this app only — narrower than headless mode; the app authenticates those paths itself (e.g. token in query string). The platform strips incoming X-AppCrane-* headers on bypass paths (forgery defense intact) and suppresses access logging for them (token-in-query never sits in log storage). Owners may only assign an EXISTING category; creating a brand-new category is reserved for platform admins. For powerful fields (github_url, branch, token, source_type, resource limits) use appcrane_update_app (admin only).',
+      'Set an app\'s category, tags, visibility, auth_mode, and/or auth_bypass_paths — the owner self-service fields (same controls the dashboard Launcher exposes to owners). Owner of the app (or platform admin) required. visibility is one of public / private / hidden. auth_mode is `authenticated` (default — all routes go through AppCrane SSO) or `headless` (the app bypasses forward_auth ENTIRELY and is reachable without identity — right tool for telemetry ingest, public webhooks, status pages; the app\'s own server is responsible for any payload-level authn). A headless app is still served BY CADDY over HTTP — TLS, security headers and access logging all still apply; it is not a raw port. An app that does not speak HTTP at all needs ingress_type=\'tcp\', and an app that speaks HTTP AND needs a second raw port for non-HTTP clients needs ingress_type=\'dual\' (both via appcrane_set_app_ingress, platform admin only) — different and far more exposed things. auth_bypass_paths (v2.7.27+) is an array of path prefixes (e.g. ["/ws/local-runner"]) that bypass SSO on this app only — narrower than headless mode; the app authenticates those paths itself (e.g. token in query string). The platform strips incoming X-AppCrane-* headers on bypass paths (forgery defense intact) and suppresses access logging for them (token-in-query never sits in log storage). Owners may only assign an EXISTING category; creating a brand-new category is reserved for platform admins. For powerful fields (github_url, branch, token, source_type, resource limits) use appcrane_update_app (admin only).',
     inputSchema: {
       type: 'object',
       properties: {
         slug:       { type: 'string', description: 'App slug.' },
-        category:   { type: 'string', description: 'Category/tag. Owners must pick one already in use; pass empty string to clear.' },
+        category:   { type: 'string', description: 'Category. Owners must pick one already in use; pass empty string to clear.' },
+        tags:       { type: 'array', maxItems: 8, items: { type: 'string' }, description: 'The app\'s own tags, up to 8 words people can filter the Launch page by. Replaces the ones it has; [] clears them. Any word is fine, unlike category.' },
         visibility: { type: 'string', enum: ['public', 'private', 'hidden'], description: 'public = anyone; private = assigned users; hidden = not discoverable.' },
         auth_mode:  { type: 'string', enum: ['authenticated', 'headless'], description: 'authenticated = AppCrane SSO + per-app role checks; headless = NO auth at the proxy (the entire app is reachable by anyone on the internet).' },
         auth_bypass_paths: {
@@ -2968,11 +2969,12 @@ const TOOLS = [
       if (!globalAdmin && roleForUserOnApp(user, app) !== 'owner') {
         throw new Error('Forbidden: only the app owner (or a platform admin) can change category/visibility/auth_mode/auth_bypass_paths/domain/custom_domain_auth.');
       }
-      if (args.category === undefined && args.visibility === undefined && args.auth_mode === undefined && args.auth_bypass_paths === undefined && args.domain === undefined && args.custom_domain_auth === undefined) {
-        throw new Error('Pass at least one of category, visibility, auth_mode, auth_bypass_paths, domain, or custom_domain_auth.');
+      if (args.category === undefined && args.tags === undefined && args.visibility === undefined && args.auth_mode === undefined && args.auth_bypass_paths === undefined && args.domain === undefined && args.custom_domain_auth === undefined) {
+        throw new Error('Pass at least one of category, tags, visibility, auth_mode, auth_bypass_paths, domain, or custom_domain_auth.');
       }
       const db = getDb();
       const updates = {};
+      const { setTags, tagsOf } = await import('./launchPage.js');
 
       // v2.20.2: shared invariant helper (see resolveVisibility) — no-op when
       // visibility isn't in the patch.
@@ -3040,7 +3042,8 @@ const TOOLS = [
       }
       const keys = Object.keys(updates);
       const setClause = keys.map(k => `${k} = ?`).join(', ');
-      db.prepare(`UPDATE apps SET ${setClause} WHERE id = ?`).run(...keys.map(k => updates[k]), app.id);
+      if (args.tags !== undefined) setTags(db, app, args.tags);
+      if (keys.length) db.prepare(`UPDATE apps SET ${setClause} WHERE id = ?`).run(...keys.map(k => updates[k]), app.id);
       recordImplicit(db, { app, user, via: 'mcp' }, capChecks);
 
       // v2.7.22: auth_mode flips the Caddy block shape (forward_auth on/off);
@@ -3061,12 +3064,13 @@ const TOOLS = [
       return {
         app: app.slug,
         category: fresh.category,
+        tags: tagsOf(db, app.id),
         visibility: fresh.visibility,
         public_access: fresh.public_access,
         auth_mode: effectiveAuthMode(fresh.auth_mode),
         auth_bypass_paths: bypassPaths,
         custom_domain_auth: !!fresh.custom_domain_auth,
-        updated_fields: keys,
+        updated_fields: args.tags !== undefined ? [...keys, 'tags'] : keys,
       };
     },
   },

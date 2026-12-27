@@ -113,6 +113,10 @@ export const ALLOWLIST = {
     'Retired in v2.6.0 — returns 410 GONE unconditionally, touches no data',
   'ask.js GET /sessions/:appSlug':
     'Query is scoped `WHERE app_slug = ? AND user_id = ?` — returns only the caller\'s own sessions',
+  'installApp.js GET /:slug/app.webmanifest':
+    'The browser fetches it with the session cookie only; the handler resolves that session and answers 404 unless resolveAppRole lets the person open the app',
+  'installApp.js GET /:slug/app-icon.svg':
+    'Same public picture as /api/apps/:slug/icon; a slug with no app gets a letter icon, so it does not say which apps exist',
   'index.js GET /api/apps/:slug/icon':
     'Public by design: the sign-in page and the app topbar show the icon before anyone is signed in. '
     + 'The slug must match ^[a-z0-9][a-z0-9-]*$ and only DATA_DIR/apps/<slug>/icon.<ext> is served '
