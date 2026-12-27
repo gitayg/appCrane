@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "appcrane"
+version = "1.0.0"
+description = "Helpers for apps hosted on AppCrane: the signed-in user, e-mail, chat messages, audit events, tasks and platform connections."
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.urls]
+Homepage = "https://appcrane.dev"
+Source = "https://github.com/gitayg/appCrane"
+
+[tool.setuptools]
+py-modules = ["appcrane"]

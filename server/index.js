@@ -359,6 +359,7 @@ app.use('/a2a', a2aRoutes);
 // git clone/fetch over HTTPS for Crane-hosted apps. Before express.json(): the
 // upload-pack request body is a binary (often gzipped) stream git must read raw.
 app.use('/git', gitHttpRoutes);
+app.use('/api/sdk', (await import('./routes/sdk.js')).default); // public helper files for app code; before every pathless requireAuth
 app.use('/api/service/connections', (await import('./routes/connections.js')).default); // Connections gateway for hosted apps (service-token auth, internal-only, raw body; before the 50 MB parser)
 app.use('/api/service/llm', (await import('./routes/llmGateway.js')).default); // LLM gateway for hosted apps (gateway-token auth, internal-only, own body limit; before the 50 MB parser)
 app.use('/api/service/audit', (await import('./routes/appAuditService.js')).default); // app audit events write path (service-token auth, internal-only, own 32 KB parser; before the 50 MB parser)
@@ -475,7 +476,7 @@ app.use(RESERVED_APP_PATH, appHostRouter);
 app.use(RESERVED_APP_PATH, appPickerRouter);
 app.use(RESERVED_APP_PATH, widgetsRouter); // drop-in widgets on an app host: /__appcrane/widgets.js, /widgets/token, /widgets/api/*
 
-const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/guest', '/api/service', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
+const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/guest', '/api/service', '/api/sdk', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
 const APPCRANE_PAGE_SLUGS = new Set(['login', 'portal', 'dashboard', 'applications', 'users-page', 'audit-page', 'settings', 'docs', 'app', 'studio', 'appstudio']);
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
@@ -1926,6 +1927,7 @@ app.listen(PORT, HOST, async () => {
   } catch (e) {
     log.error('Cron scheduler failed to start: ' + e.message);
   }
+  try { (await import('./services/appWorkers.js')).startAppWorkers(); } catch (e) { log.error('App workers failed to start: ' + e.message); }
   try { (await import('./services/teamsBot/post.js')).startTeamsCardSweep(); } catch (e) { log.error('Teams card sweep failed to start: ' + e.message); }
   try { (await import('./services/weeklySummary.js')).startWeeklySummary(); } catch (e) { log.error('Weekly summary failed to start: ' + e.message); }
   try { (await import('./services/needCheck.js')).startNeedCheck(); } catch (e) { log.error('Need check failed to start: ' + e.message); }

@@ -2714,6 +2714,13 @@ export async function deployApp(deployId, app, env, ports, opts = {}) {
     }
     appendLog('Health check passed');
 
+    // Background workers: only now, so a deploy that fails keeps the ones it had.
+    try {
+      const { syncWorkers } = await import('./appWorkers.js');
+      const n = syncWorkers(db, app.id, env, manifest.workers);
+      if (n) appendLog(`${n} background worker(s) from deployhub.json will start in this container`);
+    } catch (e) { appendLog(`WARNING: background workers were not changed (deploy continues): ${e.message}`); }
+
     // keep = retention + 1: the image just started, plus the ones behind it.
     // At the default (1) that leaves the PREVIOUS commit's image on the host,
     // which is what lets a rollback to it restart rather than rebuild.

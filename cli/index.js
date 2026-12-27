@@ -654,6 +654,19 @@ program
     }
   });
 
+// ── Dev ─────────────────────────────
+program
+  .command('dev')
+  .description('Run an app on this computer the way AppCrane runs it (crane dev --help)')
+  .helpOption(false)
+  .allowUnknownOption()
+  .allowExcessArguments()
+  .action(async () => {
+    // Its own argument reader: everything after `dev`, the `--` included.
+    const { main } = await import('../packages/dev/crane-dev.mjs');
+    await main(process.argv.slice(process.argv.indexOf('dev') + 1));
+  });
+
 // ── Me ──────────────────────────────
 program
   .command('me')

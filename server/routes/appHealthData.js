@@ -6,12 +6,15 @@ import { getDb } from '../db.js';
 import log from '../utils/logger.js';
 import { isAppOwnerOrPlatformAdmin } from '../services/permissions.js';
 import { listJobs } from '../services/cronRuns.js';
+import { listWorkers, pauseWorker, restartWorker } from '../services/appWorkers.js';
 import { listAppErrors, setErrorState } from '../services/appErrors/index.js';
 
 // An app's scheduled jobs and the errors its server logged. Mounted at /api/apps.
 //
 //   GET  /:slug/jobs                       jobs, next run, last 20 runs each
 //   POST /:slug/jobs/:jobId/run            run one now (202; the run shows up in the list)
+//   POST /:slug/workers/:workerId/restart  end a background worker and start it again
+//   PUT  /:slug/workers/:workerId {paused} pause or resume one
 //   GET  /:slug/errors?resolved=1          distinct errors, newest first
 //   POST /:slug/errors/:errorId {action}   resolve | mute | reopen
 //
@@ -32,7 +35,7 @@ const idOf = (raw, what) => {
 };
 
 router.get('/:slug/jobs', requireAuth, requireAppAccess, requireOwner, (req, res) => {
-  res.json({ jobs: listJobs(getDb(), req.appRow), server_time: new Date().toISOString() });
+  res.json({ jobs: listJobs(getDb(), req.appRow), workers: listWorkers(getDb(), req.appRow), server_time: new Date().toISOString() });
 });
 
 router.post('/:slug/jobs/:jobId/run', requireAuth, requireAppAccess, requireOwner, auditMiddleware('cron-run'), async (req, res) => {
@@ -48,6 +51,16 @@ router.post('/:slug/jobs/:jobId/run', requireAuth, requireAppAccess, requireOwne
   // A job may take up to an hour: answer now, the page follows the run.
   runCronJob(job, { trigger: 'manual', userId: req.user.id }).catch((e) => log.error(`[cron] manual run of ${req.appRow.slug}/${job.env}/${job.name}: ${e.message}`));
   res.status(202).json({ started: true, job_id: job.id });
+});
+
+router.post('/:slug/workers/:workerId/restart', requireAuth, requireAppAccess, requireOwner, auditMiddleware('worker-restart'), async (req, res) => {
+  await restartWorker(getDb(), req.appRow, idOf(req.params.workerId, 'Worker'));
+  res.json({ workers: listWorkers(getDb(), req.appRow) });
+});
+
+router.put('/:slug/workers/:workerId', requireAuth, requireAppAccess, requireOwner, auditMiddleware('worker-pause'), async (req, res) => {
+  await pauseWorker(getDb(), req.appRow, idOf(req.params.workerId, 'Worker'), req.body?.paused);
+  res.json({ workers: listWorkers(getDb(), req.appRow) });
 });
 
 router.get('/:slug/errors', requireAuth, requireAppAccess, requireOwner, (req, res) => {

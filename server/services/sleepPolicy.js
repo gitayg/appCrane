@@ -231,5 +231,8 @@ export function sleepBlockers(db, app, env) {
   if (env === 'production' && db.prepare("SELECT 1 FROM app_cron_jobs WHERE app_id = ? AND env = 'production' AND enabled = 1 LIMIT 1").get(app.id)) {
     reasons.push('production has enabled cron jobs, which cannot run while it sleeps');
   }
+  if (env === 'production' && db.prepare("SELECT 1 FROM app_workers WHERE app_id = ? AND env = 'production' AND paused = 0 LIMIT 1").get(app.id)) {
+    reasons.push('production has a background worker, which cannot run while it sleeps');
+  }
   return reasons;
 }
