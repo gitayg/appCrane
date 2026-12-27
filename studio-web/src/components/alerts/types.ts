@@ -1,12 +1,13 @@
 // Shapes of GET/PUT /api/me/alert-prefs.
 export type AppFamily = 'outage' | 'disk' | 'capacity' | 'app_jobs' | 'app_errors'
 export type ServerFamily = 'server' | 'jobs'
-export type Family = AppFamily | ServerFamily
+export type PersonFamily = 'weekly'
+export type Family = AppFamily | ServerFamily | PersonFamily
 
 export interface FamilyDef {
   key: Family
   label: string
-  scope: 'app' | 'server'
+  scope: 'app' | 'server' | 'person'
   description: string
 }
 
@@ -22,6 +23,7 @@ export interface AlertPrefs {
   families: FamilyDef[]
   defaults: Record<AppFamily, boolean>
   server: Record<ServerFamily, boolean> | null
+  person: Record<PersonFamily, boolean>
   apps: AppAlertRow[]
 }
 

@@ -4,7 +4,7 @@ import { serverDate } from '../utils/serverDate'
 import { PasswordInput } from './secret/PasswordInput'
 
 type Channel = {
-  id: number; name: string; host: string; events: string[]
+  id: number; name: string; kind: 'teams' | 'teams-bot'; host: string; events: string[]
   last_sent_at: string | null; last_status: string | null; last_error: string | null; sent_count: number
 }
 type EventDef = { key: string; label: string; default: boolean }
@@ -36,6 +36,12 @@ export function TeamsAlertsCard() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const load = () => adminApi.get<{ channels: Channel[]; events: EventDef[] }>('/api/settings/teams-alerts').then(r => { setChannels(r.channels); setDefs(r.events); return r })
+  // The bot card changes this list (a removed bot takes its channels along).
+  useEffect(() => {
+    const again = () => { load().catch(() => {}) }
+    window.addEventListener('teams-channels-changed', again)
+    return () => window.removeEventListener('teams-channels-changed', again)
+  }, [])
   useEffect(() => {
     load().then(r => setEvents(r.events.filter(e => e.default).map(e => e.key))).catch(e => setMsg({ ok: false, text: text(e) }))
   }, [])
@@ -69,9 +75,9 @@ export function TeamsAlertsCard() {
             <button className="btn btn-sm btn-dim" disabled={busy} onClick={() => { if (confirm(`Remove ${c.name}? AppCrane stops posting there.`)) void run(() => adminApi.del(`/api/settings/teams-alerts/${c.id}`), `Removed ${c.name}.`) }}>Remove</button>
           </div>
           <EventBoxes defs={defs} value={c.events} disabled={busy}
-            onChange={v => { if (!v.length) return setMsg({ ok: false, text: 'Keep at least one event, or remove the channel.' }); void run(() => adminApi.put(`/api/settings/teams-alerts/${c.id}`, { events: v }), `Saved for ${c.name}.`) }} />
+            onChange={v => { if (!v.length && c.kind !== 'teams-bot') return setMsg({ ok: false, text: 'Keep at least one event, or remove the channel.' }); void run(() => adminApi.put(`/api/settings/teams-alerts/${c.id}`, { events: v }), `Saved for ${c.name}.`) }} />
           <span style={c.last_error ? { ...dim, color: 'var(--red)' } : dim}>
-            {c.last_sent_at ? `${c.last_error || 'Last message delivered'}, ${serverDate(c.last_sent_at).toLocaleString()}. ${c.sent_count} sent in all.` : 'Nothing sent yet.'}
+            {c.kind === 'teams-bot' && !c.events.length ? 'Off: tick what this channel should get. ' : ''}{c.last_sent_at ? `${c.last_error || 'Last message delivered'}, ${serverDate(c.last_sent_at).toLocaleString()}. ${c.sent_count} sent in all.` : 'Nothing sent yet.'}
           </span>
         </div>
       ))}

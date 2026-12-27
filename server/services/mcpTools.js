@@ -3759,14 +3759,7 @@ const TOOLS = [
       if (!['user', 'admin', 'owner'].includes(role)) {
         throw new Error('role must be one of: user, admin, owner');
       }
-      // An admin can file an access request for themselves and approve it, so
-      // this is the same owner-tier rule as grant, not a weaker one.
-      assertMayChangeMemberRole(user, app, {
-        newRole: role,
-        currentRole: db.prepare('SELECT app_role FROM app_user_roles WHERE app_id = ? AND user_id = ?').get(app.id, req.user_id)?.app_role,
-      });
-      await applyAppRole(db, user.id, app, req.user_id, role, { cause: 'access-approve' });
-      db.prepare("UPDATE enhancement_requests SET status = 'done' WHERE id = ?").run(req.id);
+      await (await import('./accessDecision.js')).decideAccess({ db, app, user, requestId: req.id, decision: 'approve', role, via: 'mcp' });
 
       log.info(`MCP: approved access request #${req.id} → ${role} on ${app.slug} for user ${req.user_id} by ${user.id}`);
       return {
@@ -3805,10 +3798,7 @@ const TOOLS = [
       const app = getAppForUser(user, req.app_slug);
       if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error('Forbidden: only the app owner or a platform admin can deny access');
 
-      const newMessage = args.reason
-        ? `${req.message}\n\n[DENIED by ${user.email || user.username || user.id} on ${new Date().toISOString().slice(0, 19).replace('T', ' ')}]\n${args.reason}`
-        : req.message;
-      db.prepare("UPDATE enhancement_requests SET status = 'done', message = ? WHERE id = ?").run(newMessage, req.id);
+      await (await import('./accessDecision.js')).decideAccess({ db, app, user, requestId: req.id, decision: 'deny', reason: args.reason, via: 'mcp' });
 
       log.info(`MCP: denied access request #${req.id} on ${app.slug} by ${user.id}`);
       return { request_id: req.id, app: app.slug, status: 'denied', reason: args.reason || null };

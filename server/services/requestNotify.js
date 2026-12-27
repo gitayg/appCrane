@@ -4,7 +4,7 @@
  * registered AppCrane users — the requester is one (they have a user_id), so
  * no new recipient surface. Best-effort: never throws into the caller.
  */
-import { appLabel, appPageUrl, sendPlatformAlert } from './platformChat.js';
+import { appLabel, sendPlatformAlert } from './platformChat.js';
 import { getDb } from '../db.js';
 import { enqueueEmail } from './emailQueue.js';
 import log from '../utils/logger.js';
@@ -26,6 +26,9 @@ function reviewLine(requestId) {
   if (!process.env.CRANE_DOMAIN && !process.env.BASE_URL) return 'Review it in AppCrane -> Requests.';
   return `Open the request: ${requestUrl(requestId)}`;
 }
+
+/** The page with the two buttons for one access request. */
+const decidePage = (row) => `${dashboardBaseUrl()}/decide?app=${encodeURIComponent(row.app_slug)}&access=${row.id}`;
 
 export function notifyRequesterFulfilled(enhancementId, actorUserId) {
   try {
@@ -154,7 +157,7 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
     if (isAccess) {
       sendPlatformAlert('access_request', {
         key: String(row.id), title: `${row.user_name || 'Someone'} asked for access to ${appLabel({ name: app.name, slug: row.app_slug })}`,
-        lines: ["An app admin or owner can approve or deny it."], url: appPageUrl(row.app_slug), button: 'Review',
+        lines: ["The app's owner or a platform admin can answer."], url: decidePage(row), button: 'Review', subject: { kind: 'access', id: row.id },
       }, { db });
     }
     const recipients = newRequestRecipients(db, app.id, isAccess);

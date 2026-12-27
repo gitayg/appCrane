@@ -8,6 +8,9 @@
 // a log line, a request's text or an intake answer: those stay with the app's
 // owner and platform admins, behind the link.
 //
+// A channel is reached by a webhook, which can only be written to, or by the
+// Teams bot (teamsBot/), whose cards can carry buttons that decide.
+//
 // - The webhook URL is the credential, so it is stored encrypted and only its
 //   host is ever shown. checkWebhookUrl accepts Microsoft's hosts only.
 // - sendPlatformAlert never throws and never waits: a Teams outage must not slow
@@ -57,6 +60,7 @@ export function channelView(row) {
   };
 }
 
+export const usesBot = (row) => row.kind === 'teams-bot';
 export const listChannels = (db = getDb()) => db.prepare('SELECT * FROM platform_chat_channels ORDER BY name').all();
 
 export function getChannel(id, db = getDb()) {
@@ -77,11 +81,14 @@ export function createChannel({ name, url, events, userId }, db = getDb()) {
 }
 
 export function setChannelEvents(id, events, db = getDb()) {
-  getChannel(id, db);
+  const row = getChannel(id, db);
   if (events === undefined) throw new ChatError('events is required');
-  db.prepare('UPDATE platform_chat_channels SET events_json = ? WHERE id = ?').run(JSON.stringify(checkEvents(events)), id);
+  db.prepare('UPDATE platform_chat_channels SET events_json = ? WHERE id = ?').run(JSON.stringify(eventsFor(row, events)), id);
   return getChannel(id, db);
 }
+
+/** A bot channel can be quiet; a webhook channel with nothing to post is removed instead. */
+const eventsFor = (row, events) => (usesBot(row) && Array.isArray(events) && !events.length ? [] : checkEvents(events));
 
 export function deleteChannel(id, db = getDb()) {
   const row = getChannel(id, db);
@@ -91,7 +98,7 @@ export function deleteChannel(id, db = getDb()) {
 
 // A TextBlock renders a subset of Markdown, so a name such as
 // "[Sign in](https://evil.example)" would become a link in AppCrane's name.
-const plain = (s) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, 300).replace(/([\\`*[\]<])/g, '\\$1');
+export const plain = (s) => String(s ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, 300).replace(/([\\`*[\]<])/g, '\\$1');
 
 /** The Teams message: an Adaptive Card with a button to the page that acts on it. */
 export function alertCard({ title, lines = [], url = null, button = 'Open in AppCrane', skipped = 0 }) {
@@ -153,12 +160,23 @@ async function post(url, payload, fetchFn) {
   }
 }
 
-async function deliver(row, payload, { db, fetchFn, retries = retryDelaysMs }) {
+/** The same through the bot. subject: what the card's buttons decide, if anything. */
+async function postByBot(row, payload, subject, db) {
+  try {
+    await (await import('./teamsBot/post.js')).postToBotChannel(row, { subject, content: payload.attachments[0].content }, db);
+    return { ok: true, status: '200', error: null };
+  } catch (e) {
+    return { ok: false, retry: e.retry === true, status: 'error', error: e.message };
+  }
+}
+
+async function deliver(row, payload, { db, fetchFn, retries = retryDelaysMs, subject = null }) {
+  const bot = usesBot(row);
   let url;
-  try { url = decrypt(row.url_enc); } catch { url = null; }
-  let r = url ? null : { ok: false, retry: false, status: 'error', error: 'The stored webhook URL could not be read; add the channel again' };
-  for (let i = 0; url && !r?.ok; i++) {
-    r = await post(url, payload, fetchFn);
+  try { url = bot ? null : decrypt(row.url_enc); } catch { url = null; }
+  let r = url || bot ? null : { ok: false, retry: false, status: 'error', error: 'The stored webhook URL could not be read; add the channel again' };
+  for (let i = 0; (url || bot) && !r?.ok; i++) {
+    r = bot ? await postByBot(row, payload, subject, db) : await post(url, payload, fetchFn);
     if (r.ok || !r.retry || i >= retries.length) break;
     await wait(retries[i]);
   }
@@ -171,7 +189,8 @@ async function deliver(row, payload, { db, fetchFn, retries = retryDelaysMs }) {
 /**
  * Post one alert to every channel that takes `event`. Returns at once with the
  * number of channels it is going to. `key` names the occurrence, so a second
- * call for the same one is dropped.
+ * call for the same one is dropped. `subject` ({ kind, id }, teamsBot/cards.js)
+ * gives a channel the bot is in a card whose buttons decide it.
  */
 export function sendPlatformAlert(event, { key, ...message }, { db = getDb(), fetchFn = fetch, now = Date.now() } = {}) {
   try {
@@ -184,7 +203,7 @@ export function sendPlatformAlert(event, { key, ...message }, { db = getDb(), fe
       const skipped = takeSlot(c.id, now);
       if (skipped === null) continue;
       going++;
-      const p = deliver(c, alertCard({ ...message, skipped }), { db, fetchFn })
+      const p = deliver(c, alertCard({ ...message, skipped }), { db, fetchFn, subject: message.subject })
         .catch((e) => log.warn(`[teams] alert to channel ${c.name} failed: ${e.message}`))
         .finally(() => pending.delete(p));
       pending.add(p);

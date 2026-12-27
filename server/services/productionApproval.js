@@ -21,7 +21,7 @@
 // assertProductionDeployApproved, so a new path that forgets the gate is
 // refused there rather than shipping.
 
-import { appLabel, appPageUrl, sendPlatformAlert } from './platformChat.js';
+import { appLabel, sendPlatformAlert } from './platformChat.js';
 import { getDb } from '../db.js';
 import { AppError } from '../utils/errors.js';
 import { isAdmin } from '../utils/roles.js';
@@ -306,7 +306,7 @@ export function cancelRequest({ db = getDb(), app, user, requestId }) {
   return finishRequest(db, row, 'cancelled', { by: user.id });
 }
 
-function expireIfDue(db, row) {
+export function expireIfDue(db, row) {
   if (row.status === 'pending' && row.expires_at <= sqlNow()) {
     finishRequest(db, row, 'expired', { note: `Not approved within ${REQUEST_TTL_DAYS} days.` });
   }
@@ -369,14 +369,15 @@ export function notifyApprovers(db, app, row) {
     key: `promotion:${row.id}:${needOwner ? 'o' : ''}${needAdmin ? 'a' : ''}`,
     title: `${appLabel(app)}: production release waiting for approval`,
     lines: [`Still needed: ${[needOwner && 'an app owner', needAdmin && 'a platform admin'].filter(Boolean).join(' and ')}. The request expires ${row.expires_at} UTC.`],
-    url: appPageUrl(app.slug), button: 'Review',
+    url: `${dashboardBaseUrl()}/decide?app=${encodeURIComponent(app.slug)}&release=${row.id}`, button: 'Review and approve',
+    subject: { kind: 'release', id: row.id },
   }, { db });
   const people = new Map();
   if (needOwner) for (const p of appOwners(db, app.id)) people.set(p.id, p);
   if (needAdmin) for (const p of platformAdmins(db)) people.set(p.id, p);
   people.delete(row.requested_by);
   if (!people.size) return 0;
-  const url = `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(app.slug)}`;
+  const url = `${dashboardBaseUrl()}/decide?app=${encodeURIComponent(app.slug)}&release=${row.id}`;
   const requester = row.requested_by == null ? 'AppCrane auto-patch' : (userName(db, row.requested_by)?.name || `user #${row.requested_by}`);
   const waiting = [needOwner && 'an app owner', needAdmin && 'a platform admin'].filter(Boolean).join(' and ');
   const subject = `[AppCrane] ${app.slug}: production release waiting for approval`;
@@ -385,7 +386,7 @@ export function notifyApprovers(db, app, row) {
     `This app needs an approval from an app owner and from a platform admin. Still waiting for: ${waiting}.`,
     `The request expires ${row.expires_at} UTC if it is not approved.`,
     '',
-    `Approve or reject it on the app page: ${url}`,
+    `Approve or reject it: ${url}`,
   ].join('\n');
   const html = brandedFromText({
     text,

@@ -89,10 +89,12 @@ test('getPrefs reflects defaults, per-app overrides, and server scope only for a
   assert.deepEqual(p.families.map((f) => [f.key, f.label, f.scope]), [
     ['outage', 'Outages', 'app'], ['disk', 'Disk', 'app'], ['capacity', 'Capacity', 'app'],
     ['app_jobs', 'Scheduled jobs', 'app'], ['app_errors', 'App errors', 'app'],
-    ['server', 'Server resources', 'server'], ['jobs', 'Background jobs', 'server'],
+    ['server', 'Server resources', 'server'], ['jobs', 'Background jobs', 'server'], ['weekly', 'Monday summary', 'person'],
   ]);
   assert.deepEqual(p.defaults, { outage: true, disk: true, capacity: false, app_jobs: true, app_errors: true });
   assert.equal(p.server, null);
+  assert.deepEqual(p.person, { weekly: true });
+  assert.throws(() => prefs.setPref(db, owner, { appId: alpha, family: 'weekly', enabled: false }), /own mail/);
   assert.deepEqual(p.apps.find((a) => a.slug === 'beta').prefs, { outage: false, disk: null, capacity: null, app_jobs: null, app_errors: null });
   prefs.setPref(db, root, { appId: null, family: 'server', enabled: false });
   assert.deepEqual(prefs.getPrefs(db, root).server, { server: false, jobs: true });

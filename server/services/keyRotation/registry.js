@@ -32,6 +32,7 @@ export const COLUMNS = [
   ['it_setup_changes', ['after_enc', 'before_enc']],
   ['app_chat_destinations', ['url_enc']],
   ['platform_chat_channels', ['url_enc']],
+  ['teams_bot', ['secret_enc']],
 ];
 
 // settings: every value shaped like a blob is one (the same structural rule

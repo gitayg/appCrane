@@ -13,6 +13,7 @@ import { ClientErrors } from './ClientErrors'
 import { BrandingTab } from '../components/BrandingTab'
 import { OwnBrandingCard } from '../components/OwnBrandingCard'
 import { TeamsAlertsCard } from '../components/TeamsAlertsCard'
+import { TeamsBotCard } from '../components/TeamsBotCard'
 import { Mcp } from './Mcp'
 import { SkillsTab } from '../components/SkillsTab'
 import { ScimGroupMapping } from '../components/ScimGroupMapping'
@@ -1534,7 +1535,7 @@ export function Settings() {
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}
-      {panel('mail', <><MailTab /><TeamsAlertsCard /></>)}
+      {panel('mail', <><MailTab /><TeamsAlertsCard /><TeamsBotCard /></>)}
       {panel('backup', <BackupTab />)}
       {panel('jobs', <><ServerCapacity /><AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
       {panel('compliance', <EvidencePackPanel />)}
