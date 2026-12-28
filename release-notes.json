@@ -1,4 +1,10 @@
 {
+  "2.214.0": [
+    "A new Costs page for platform admins shows what each app and each team costs in a month: the AI an app uses, building it with AI, and how much memory and disk it takes. Download it as a spreadsheet file.",
+    "Enter what your server costs a month and AppCrane splits that price over the apps, half by memory and half by disk.",
+    "An app belongs to its owner's department, or to a team a platform admin sets.",
+    "App owners see their own app's cost on its Overview tab, for this month and earlier ones. AI assistants can read it too."
+  ],
   "2.213.0": [
     "Maintenance mode: people who open an app see your own message and when to expect it back, while its owner and admins can still get in and test. The app keeps running. Turn it on for production or sandbox on the app's Overview tab.",
     "Send a message to everybody who uses an app: a bar above the app, for as long as you choose, and an e-mail too if you want.",

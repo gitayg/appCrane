@@ -12,6 +12,7 @@ import { NeedCheckCard } from './NeedCheckCard'
 import { MaintenanceCard } from './MaintenanceCard'
 import { UptimeCard } from './UptimeCard'
 import { UserMessageCard } from './UserMessageCard'
+import { CostCard } from './CostCard'
 import { DeployProgress } from './DeployProgress'
 import { DeployFailureNote } from './DeployFailureNote'
 import { useEnvActions } from './useEnvActions'
@@ -212,6 +213,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         <UptimeCard ctx={ctx} />
         <MaintenanceCard ctx={ctx} />
         <UserMessageCard ctx={ctx} />
+        <CostCard ctx={ctx} />
         <AgentHintCard ctx={ctx} />
         <IncidentsCard data={incidents} />
         <AppTimeline slug={slug} />

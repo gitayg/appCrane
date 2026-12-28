@@ -599,6 +599,12 @@ and intake apply, and it refuses an existing slug itself, because `appcrane_crea
 This module's git runs with literal pathspecs. The manifest is fetched by the browser with the cookie only, so
 `installApp.js` resolves the session itself and answers 404 to anyone who may not open the app.
 
+## What each app costs (services/appCosts.js, 2.214.0)
+`app_cost_days` holds one row per app, env and UTC day, because `metrics_history` keeps 7 days and gateway usage 90. The
+sampler, the disk sweep and `recordUsage` write it; coder sessions and request jobs are read from their own tables. AI is an
+estimate at list prices, never called a bill. Database servers are shared and named as left out: do not put their use in an
+app's row without a way to split it.
+
 ## Maintenance mode, messages to users, uptime (2.213.0)
 `services/maintenance.js`: `/api/identity/verify` answers for routes with sign-in, Caddy (`maintenanceFor` in caddy.js, to
 `/api/_maintenance`) for `caddyCountedRoutes`. A new route kind that skips forward_auth needs both `visitTag()` and

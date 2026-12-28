@@ -50,6 +50,7 @@ const StepUp = lazyPage(() => import('./pages/StepUp'), 'StepUp')
 const AccessReviewCampaigns = lazyPage(() => import('./pages/AccessReviewCampaigns'), 'AccessReviewCampaigns')
 const AuditIntegrity = lazyPage(() => import('./pages/AuditIntegrity'), 'AuditIntegrity')
 const Governance = lazyPage(() => import('./pages/Governance'), 'Governance')
+const Costs = lazyPage(() => import('./pages/Costs'), 'Costs')
 const OwnershipReport = lazyPage(() => import('./pages/OwnershipReport'), 'OwnershipReport')
 const Reconcile = lazyPage(() => import('./pages/Reconcile'), 'Reconcile')
 const NeedsAttention = lazyPage(() => import('./pages/NeedsAttention'), 'NeedsAttention')
@@ -315,6 +316,7 @@ export function AdminApp() {
           <Route path="/access-reviews/campaigns/:id" element={<Layout><AccessReviewCampaigns /></Layout>} />
           <Route path="/audit-integrity" element={<Layout><AuditIntegrity /></Layout>} />
           <Route path="/governance" element={<Layout><Governance /></Layout>} />
+          <Route path="/costs" element={<Layout><Costs /></Layout>} />
           <Route path="/ownership" element={<Layout><OwnershipReport /></Layout>} />
           <Route path="/reconcile" element={<Layout><Reconcile /></Layout>} />
           <Route path="/needs-attention" element={<Layout><NeedsAttention /></Layout>} />

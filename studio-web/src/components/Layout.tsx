@@ -133,6 +133,7 @@ const NAV: NavItem[] = [
   { id: 'needs-attention', label: 'Needs attention', href: '/needs-attention', icon: <Icon.Activity />, platformAdminOnly: true },
   { id: 'governance', label: 'Governance', href: '/governance', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'ownership', label: 'Ownership', href: '/ownership', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
+  { id: 'costs', label: 'Costs', href: '/costs', icon: <Icon.Activity />, platformAdminOnly: true },
   { id: 'intake',       label: 'Intake',       href: '/intake',       icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'capability-approvals', label: 'Capability approvals', href: '/capability-approvals', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
   { id: 'access-review-campaigns', label: 'Access reviews', href: '/access-reviews/campaigns', icon: <Icon.ShieldCheck />, platformAdminOnly: true },
