@@ -413,7 +413,7 @@ app.use((req, res, next) => {
   // requireAuth + requirePlatformAdmin. All this carve-out does is let the
   // request reach that router before an admin account exists.
   const isPublicSettingsRead = req.method === 'GET' && req.path.startsWith('/api/settings');
-  const isCrashPage = req.path.startsWith('/api/_crashed/');
+  const isCrashPage = req.path.startsWith('/api/_crashed/') || req.path.startsWith('/api/_maintenance/');
   if (PUBLIC_PATHS.includes(req.path) || req.path.startsWith('/docs/') || isPublicSettingsRead || isCrashPage || req.method === 'OPTIONS') return next();
 
   if (!adminExists(getDb())) {
@@ -476,7 +476,7 @@ app.use(RESERVED_APP_PATH, appHostRouter);
 app.use(RESERVED_APP_PATH, appPickerRouter);
 app.use(RESERVED_APP_PATH, widgetsRouter); // drop-in widgets on an app host: /__appcrane/widgets.js, /widgets/token, /widgets/api/*
 
-const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/guest', '/api/service', '/api/sdk', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
+const APPCRANE_PASSTHROUGH = ['/api/identity', '/api/apps', '/api/info', '/api/notices', '/api/_crashed', '/api/_maintenance', '/api/me', '/api/directory', '/api/mcp', '/api/launcher', '/api/branding', '/guest', '/api/service', '/api/sdk', '/api/enhancements', '/favicon.svg', '/docs', '/a2a', '/.well-known', '/oauth'];
 const APPCRANE_PAGE_SLUGS = new Set(['login', 'portal', 'dashboard', 'applications', 'users-page', 'audit-page', 'settings', 'docs', 'app', 'studio', 'appstudio']);
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
@@ -1166,6 +1166,8 @@ app.use('/api/scim/v2', scimRoutes);
 // Friendly crash page. Caddy's handle_errors rewrites failed app proxy requests
 // to /api/_crashed<original-uri> so we can identify the app from the URL and
 // render a useful page instead of a blank upstream error.
+// Maintenance page for app routes without sign-in (services/maintenance.js), above the auth walls for the same reason.
+app.all('/api/_maintenance/:target', (await import('./services/maintenance.js')).maintenanceRoute);
 app.all('/api/_crashed/*splat', async (req, res) => {
   const { handleSleepingRequest, tokenOk, WAKE_HEADER } = await import('./services/sleepWakeHandler.js');
   if (await handleSleepingRequest(req, res)) return;
@@ -1266,6 +1268,7 @@ app.use('/api/apps', healthRoutes);      // /api/apps/:slug/health/:env
 app.use('/api/apps', backupsRoutes);     // /api/apps/:slug/backup/:env
 app.use('/api/apps', (await import('./routes/accessRules.js')).default); // /api/apps/:slug/access-rules[/:env]: path role rules
 app.use('/api', (await import('./routes/needCheck.js')).default); // /api/apps/:slug/need-check, /api/need-check/settings
+app.use('/api', (await import('./routes/appNotices.js')).default); // /api/apps/:slug/maintenance, message(s), uptime
 app.use('/api', (await import('./routes/launchPage.js')).default); // /api/apps/:slug/about, tags, screenshots, copy
 app.use('/api', (await import('./routes/sandboxViewAs.js')).default); // /api/apps/:slug/sandbox-view-as
 app.use('/api', (await import('./routes/sleep.js')).default); // /api/apps/:slug/sleep[/:env/wake], /api/sleep/defaults

@@ -2424,3 +2424,13 @@ input[type='email'], select, textarea {
 .gs-text { flex: 1 1 260px; display: grid; gap: 2px; font-size: .88rem; }
 .gs-text span { color: var(--dim); font-size: .82rem; line-height: 1.45; }
 .gs-act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .82rem; }
+
+/* The owner's message above an app (AppMessageBar) and the uptime card. */
+.app-message-bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 8px 14px; font-size: .88rem; line-height: 1.45; background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border-bottom: 1px solid var(--border); color: var(--text); max-height: 30vh; overflow-y: auto; flex-shrink: 0; }
+.app-message-bar span { white-space: pre-line; overflow-wrap: anywhere; }
+.app-message-bar small { color: var(--dim); margin-left: 6px; }
+.uptime-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 0 0 10px; }
+.uptime-nums dt { font-size: .75rem; color: var(--dim); }
+.uptime-nums dd { margin: 2px 0 0; font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.uptime-bars { display: flex; gap: 1px; height: 30px; margin-bottom: 4px; }
+.uptime-bars span { flex: 1; min-width: 1px; border-radius: 1px; }

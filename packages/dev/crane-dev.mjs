@@ -133,7 +133,7 @@ export async function startDev(opts, { say = (l) => console.log(l) } = {}) {
 
   function runChild(key, cmd, extraEnv, { onEnd, prefix } = {}) {
     // Its own process group, so its children end with it.
-    const c = spawn(cmd, { cwd: dir, env: { ...env, ...extraEnv }, shell: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(cmd, { cwd: dir, env: { ...env, ...extraEnv }, shell: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] }); // nosemgrep: spawn-shell-true — the start command of the developer's own project, on their own computer
     let out = '';
     const add = (d) => { out = (out + d).slice(-16_384); for (const l of String(d).replace(/\n$/, '').split('\n')) say(prefix ? `[${prefix}] ${l}` : l); };
     c.stdout.setEncoding('utf8').on('data', add); c.stderr.setEncoding('utf8').on('data', add);

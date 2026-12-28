@@ -197,7 +197,7 @@ pageRouter.post('/guest/sign-in', signInLimit, (req, res) => {
   res.clearCookie(ASK_COOKIE, { path: '/guest' });
   const to = destination(db, guest, w);
   if (!to) return appList(res, db, guest, w.app ? 'You do not have access to that app, or your access has ended.' : '');
-  page(res, 200, 'Signed in', `<h1>You are signed in</h1><p>Opening your app.</p><a class="go" href="${esc(to)}">Open it now</a>`, { goTo: to });
+  page(res, 200, 'Signed in', `<h1>You are signed in</h1><p>Opening your app.</p><a class="go" href="${esc(to)}">Open it now</a>`, { goTo: to }); // nosemgrep: raw-html-format — the only value in the page is an app address, escaped by esc()
 });
 
 pageRouter.post('/guest/sign-out', (req, res) => {
