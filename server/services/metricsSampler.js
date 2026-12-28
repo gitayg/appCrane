@@ -43,7 +43,7 @@ async function tick() {
         if (!s) continue;
         // mem_mb is MiB: docker stats gives bytes once parsed, and the charts label MB.
         const memMb = Math.round(((parseMemUsage(s.memUsage) ?? 0) / 1048576) * 10) / 10;
-        const cpu = parseFloat(s.cpuPerc.replace('%', '')) || 0;
+        const cpu = parseFloat(s.cpuPerc) || 0;
         ins.run(app.id, env, cpu, memMb);
         noteMemory(db, app.id, env, memMb, cpu, SAMPLE_MS / 3_600_000);
       }
