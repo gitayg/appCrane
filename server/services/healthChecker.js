@@ -5,6 +5,8 @@ import { fetchAppProbe } from './appProbeFetch.js';
 import { getIngressForApp } from './tcpIngress.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob } from './jobHealth.js';
+import { noteCheck } from './uptime.js';
+import { maintenanceRow } from './maintenance.js';
 import { restoreInProgress } from './managedDbRestoreGuard.js';
 import { envIsSleepingById } from './envSleepState.js';
 import { captureContainer } from './restartCapture.js';
@@ -213,9 +215,9 @@ export async function runCheck(config) {
                                  WHERE hc.app_id = ? AND hc.env = ?`).get(config.app_id, config.env);
   if (!live || !live.enabled) { unscheduleCheck(config.app_id, config.env); return; }
   // Stopped on purpose for a restore: no failure count, no auto-restart, no DOWN mail.
-  if (restoreInProgress(config.slug, config.env)) return;
+  if (restoreInProgress(config.slug, config.env)) { noteCheck(config, 'planned'); return; }
   // Asleep on purpose (envSleeper.js): same treatment as a restore.
-  if (envIsSleepingById(config.app_id, config.env)) return;
+  if (envIsSleepingById(config.app_id, config.env)) { noteCheck(config, 'asleep'); return; }
   const db = getDb();
   const ports = getPortsForSlot(config.slot);
   const port = config.env === 'production' ? ports.prod_be : ports.sand_be;
@@ -272,9 +274,10 @@ export async function runCheck(config) {
         last_status = ?, last_response_ms = ?, is_down = 0
       WHERE app_id = ? AND env = ?
     `).run(status, responseMs, config.app_id, config.env);
+    noteCheck(config, 'up', { db });
 
     // Recovery notification
-    if (wasDown) {
+    if (wasDown && !maintenanceRow(db, config.app_id, config.env)) {
       log.info(`[RECOVERY] ${config.slug} ${config.env} is back up`);
       try {
         const { notifyHealthChange } = await import('./emailService.js');
@@ -291,6 +294,7 @@ export async function runCheck(config) {
         last_status = ?, last_response_ms = ?, is_down = ?
       WHERE app_id = ? AND env = ?
     `).run(newFails, status, responseMs, isNowDown ? 1 : 0, config.app_id, config.env);
+    noteCheck(config, 'down', { db, isDown: isNowDown, fails: newFails });
 
     // Auto-restart at fail threshold. Past it, only an env in a restart loop
     // whose backoff has run out is tried again (restartIncidents.js).
@@ -301,7 +305,8 @@ export async function runCheck(config) {
     // Down notification
     if (isNowDown && !wasDown) {
       log.error(`[DOWN] ${config.slug} ${config.env} is DOWN (${newFails} failures)`);
-      try {
+      // In maintenance nobody is mailed; setMaintenance() sends it if the app is still down at the end.
+      if (!maintenanceRow(db, config.app_id, config.env)) try {
         const { notifyHealthChange } = await import('./emailService.js');
         notifyHealthChange(config.app_id, config.env, 'down');
       } catch (e) {}

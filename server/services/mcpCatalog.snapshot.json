@@ -1,5 +1,5 @@
 {
-  "count": 91,
+  "count": 94,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -182,6 +182,11 @@
       "readOnly": true
     },
     {
+      "name": "appcrane_get_uptime",
+      "requiredRole": "app_admin",
+      "readOnly": true
+    },
+    {
       "name": "appcrane_grant_app_access",
       "requiredRole": "any",
       "readOnly": false
@@ -285,6 +290,11 @@
       "name": "appcrane_memory_budget",
       "requiredRole": "admin",
       "readOnly": true
+    },
+    {
+      "name": "appcrane_message_users",
+      "requiredRole": "app_admin",
+      "readOnly": false
     },
     {
       "name": "appcrane_platform_policy",
@@ -394,6 +404,11 @@
     {
       "name": "appcrane_set_backup_config",
       "requiredRole": "admin",
+      "readOnly": false
+    },
+    {
+      "name": "appcrane_set_maintenance",
+      "requiredRole": "app_admin",
       "readOnly": false
     },
     {

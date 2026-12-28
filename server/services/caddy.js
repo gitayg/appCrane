@@ -11,6 +11,7 @@ import { safeFrameAncestors } from '../utils/frameAncestors.js';
 import { embeddingLicensed, effectiveFrameAncestors } from './embeddingLicence.js';
 import { INGRESS_HEADER, privateApiPort } from '../utils/ingress.js';
 import { sleepEnabledAnywhere, wakeToken } from './sleepPolicy.js';
+import { maintenanceSet } from './maintenance.js';
 import { unavailablePage, unavailableErrors } from './caddyErrorPage.js';
 import { applyCaddyfile, coalescedApply, startCaddyWatchdog } from './caddyApply.js';
 import { visitsLogPath, visitsLoggers, visitTag, visitSkip, setVisitsEmitted, ACCESS_LOGGER, VISITS_LOGGER } from './caddyVisits.js';
@@ -570,6 +571,7 @@ function isolatedSiteBody(o) {
   for (const p of bypassPaths) {
     for (const mount of prefix ? [prefix, ''] : ['']) {
       s += `    handle ${mount}${p}* {\n`;
+      if (o.maintenance) { s += o.maintenance('        ') + `    }\n\n`; continue; }
       s += tag('        ');
       s += isolatedCookieStrip('        ');
       s += identityStrip('        ');
@@ -588,8 +590,11 @@ function isolatedSiteBody(o) {
 
   const compat = prefix ? `uri @appcrane_compat strip_prefix ${prefix}\n` : '';
   s += `    handle {\n`;
-  s += authMode('        ', isHeadless ? 'headless' : 'authenticated');
-  if (isHeadless) {
+  // Maintenance: with sign-in, verify answers instead (services/maintenance.js).
+  const closed = isHeadless && o.maintenance;
+  if (closed) s += o.maintenance('        ');
+  else s += authMode('        ', isHeadless ? 'headless' : 'authenticated');
+  if (closed) { /* nothing reaches the app */ } else if (isHeadless) {
     s += tag('        ');
     s += isolatedCookieStrip('        ');
     s += identityStrip('        ');
@@ -609,8 +614,10 @@ function isolatedSiteBody(o) {
     if (compat) s += `            ${compat}`;
     s += `        }\n`;
   }
-  if (fa) s += embedHeaderBlock(fa, '        ');
-  s += `        reverse_proxy 127.0.0.1:${port}\n`;
+  if (!closed) {
+    if (fa) s += embedHeaderBlock(fa, '        ');
+    s += `        reverse_proxy 127.0.0.1:${port}\n`;
+  }
   s += `    }\n`;
 
   // Crash page: AppCrane names the app from the first path segment, which on
@@ -710,6 +717,13 @@ export function generateCaddyfile() {
   // (services/caddyVisits.js), while something can sleep and the log's
   // directory exists (Caddy refuses a config whose log file it cannot open).
   // Without it those envs stay "visits unknown" and are never stopped.
+  // Routes without sign-in of an env in maintenance go to AppCrane, with the
+  // same token so it can name the app (services/maintenance.js).
+  const inMaintenance = maintenanceSet(db);
+  const maintenanceFor = (app, env) => (!inMaintenance.has(`${app.id}:${env}`) ? null : (indent) =>
+    `${indent}rewrite * /api/_maintenance/${app.slug}${env === 'sandbox' ? '-sandbox' : ''}\n` +
+    `${indent}request_header X-AppCrane-Wake "${wakeToken(db)}"\n` +
+    craneProxy(indent, cranePort, privateApiPort() ? 'public' : null));
   const visits = !!wakeHeader && accessLogDirExists(dirname(visitsLogPath()));
   setVisitsEmitted(visits);
 
@@ -826,7 +840,7 @@ export function generateCaddyfile() {
         for (const [env, mount] of [['sandbox', `/${alias}-sandbox`], ['production', `/${alias}`]]) {
           caddyfile += `    handle ${mount}* {\n`;
           caddyfile += redirOrLegacy(app, mount, env === 'sandbox' ? ports.sand_be : ports.prod_be,
-            bypassByApp.get(app.id), appHost(db, slug, env), liveSet.has(`${app.id}:${env}`), craneTag('            ', app.id, env));
+            bypassByApp.get(app.id), appHost(db, slug, env), liveSet.has(`${app.id}:${env}`) && !maintenanceFor(app, env), craneTag('            ', app.id, env));
           caddyfile += `    }\n\n`;
         }
       }
@@ -834,7 +848,7 @@ export function generateCaddyfile() {
         caddyfile += `    handle ${mount}* {\n`;
         if (liveSet.has(`${app.id}:${env}`)) {
           caddyfile += redirOrLegacy(app, mount, env === 'sandbox' ? ports.sand_be : ports.prod_be,
-            bypassByApp.get(app.id), appHost(db, slug, env), true, craneTag('            ', app.id, env));
+            bypassByApp.get(app.id), appHost(db, slug, env), !maintenanceFor(app, env), craneTag('            ', app.id, env));
         } else {
           caddyfile += `        respond "Not deployed" 503\n`;
         }
@@ -1014,6 +1028,8 @@ export function generateCaddyfile() {
     // so the app sees its native /ws/local-runner.
     const emitBypass = (mountPrefix, bypassPath, port, env) => {
       caddyfile += `    handle ${mountPrefix}${bypassPath}* {\n`;
+      const closed = maintenanceFor(app, env);
+      if (closed) { caddyfile += closed('        ') + `    }\n\n`; return; }
       caddyfile += craneTag('        ', app.id, env);
       caddyfile += stripPlatformCookie;
       caddyfile += stripIncoming;
@@ -1034,7 +1050,9 @@ export function generateCaddyfile() {
     }
 
     caddyfile += `    handle /${slug}-sandbox* {\n`;
-    if (liveSet.has(`${app.id}:sandbox`)) {
+    if (liveSet.has(`${app.id}:sandbox`) && isHeadless && maintenanceFor(app, 'sandbox')) {
+      caddyfile += maintenanceFor(app, 'sandbox')('        ');
+    } else if (liveSet.has(`${app.id}:sandbox`)) {
       caddyfile += stampAuthMode;
       if (isHeadless) {
         caddyfile += craneTag('        ', app.id, 'sandbox');
@@ -1053,7 +1071,9 @@ export function generateCaddyfile() {
 
     // Production
     caddyfile += `    handle /${slug}* {\n`;
-    if (liveSet.has(`${app.id}:production`)) {
+    if (liveSet.has(`${app.id}:production`) && isHeadless && maintenanceFor(app, 'production')) {
+      caddyfile += maintenanceFor(app, 'production')('        ');
+    } else if (liveSet.has(`${app.id}:production`)) {
       caddyfile += stampAuthMode;
       if (isHeadless) {
         caddyfile += craneTag('        ', app.id, 'production');
@@ -1172,6 +1192,7 @@ export function generateCaddyfile() {
           isHeadless: app.auth_mode === 'headless',
           bypassPaths: bypassByApp.get(app.id),
           visit: visits ? { appId: app.id, env } : null,
+          maintenance: maintenanceFor(app, env),
         });
         caddyfile += `}\n`;
       }
@@ -1245,6 +1266,7 @@ export function generateCaddyfile() {
         isHeadless: false,
         bypassPaths: bypassByApp.get(app.id),
         visit: visits ? { appId: app.id, env: 'production' } : null,
+        maintenance: maintenanceFor(app, 'production'),
       });
       caddyfile += `}\n`;
       continue;
@@ -1276,7 +1298,9 @@ export function generateCaddyfile() {
     if (visits) caddyfile += visitSkip('        ');
     caddyfile += craneProxy('        ', cranePort, ingress);
     caddyfile += `    }\n`;
-    caddyfile += `    reverse_proxy 127.0.0.1:${ports.prod_be}\n`;
+    const closed = maintenanceFor(app, 'production');
+    if (closed) caddyfile += `    handle {\n${visits ? visitSkip('        ') : ''}${closed('        ')}    }\n`;
+    else caddyfile += `    reverse_proxy 127.0.0.1:${ports.prod_be}\n`;
     // No dashboard link: this site's visitors are the app's own public, and
     // nothing else on it names the platform host.
     //

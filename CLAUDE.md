@@ -599,6 +599,13 @@ and intake apply, and it refuses an existing slug itself, because `appcrane_crea
 This module's git runs with literal pathspecs. The manifest is fetched by the browser with the cookie only, so
 `installApp.js` resolves the session itself and answers 404 to anyone who may not open the app.
 
+## Maintenance mode, messages to users, uptime (2.213.0)
+`services/maintenance.js`: `/api/identity/verify` answers for routes with sign-in, Caddy (`maintenanceFor` in caddy.js, to
+`/api/_maintenance`) for `caddyCountedRoutes`. A new route kind that skips forward_auth needs both `visitTag()` and
+`maintenanceFor()`. Those blocks carry the wake token always, and never a visit tag. Down mails are held while it is on and
+sent when it ends if the app is still down. `services/uptime.js` adds one interval per health check to
+`app_uptime_days`; a new early return in `healthChecker.runCheck` must say what it was with `noteCheck`.
+
 ## Background workers, crane dev and the helper files (2.212.0)
 `services/appWorkers.js`: a worker is a `docker exec` child of the server in the app's own container, so it has every
 gate, limit and log scrub the app has; never give it a container of its own. Killing the docker client does not end

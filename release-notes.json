@@ -1,4 +1,10 @@
 {
+  "2.213.0": [
+    "Maintenance mode: people who open an app see your own message and when to expect it back, while its owner and admins can still get in and test. The app keeps running. Turn it on for production or sandbox on the app's Overview tab.",
+    "Send a message to everybody who uses an app: a bar above the app, for as long as you choose, and an e-mail too if you want.",
+    "Uptime history: each app shows how available it was today and over the last 7, 30 and 90 days, with a bar for each day and a list of outages. Counting starts with this update.",
+    "AI assistants can do all three when an app's owner asks them to."
+  ],
   "2.212.0": [
     "Background workers: an app can have a second process that AppCrane keeps running beside it, for queues and slow work. The Jobs tab shows how it is doing, with Restart and Pause, and the owner gets an e-mail when it keeps stopping.",
     "Try an app on your own computer the way AppCrane runs it: crane dev signs you in as one of four made-up people and shows the e-mails and messages the app would have sent.",

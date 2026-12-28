@@ -9,6 +9,9 @@ import { AppDetailsCard } from './AppDetailsCard'
 import { LaunchPageCard } from './LaunchPageCard'
 import { AgentHintCard } from './AgentHintCard'
 import { NeedCheckCard } from './NeedCheckCard'
+import { MaintenanceCard } from './MaintenanceCard'
+import { UptimeCard } from './UptimeCard'
+import { UserMessageCard } from './UserMessageCard'
 import { DeployProgress } from './DeployProgress'
 import { DeployFailureNote } from './DeployFailureNote'
 import { useEnvActions } from './useEnvActions'
@@ -206,6 +209,9 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         <OwnershipCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
         <AppDetailsCard ctx={ctx} />
         <LaunchPageCard ctx={ctx} />
+        <UptimeCard ctx={ctx} />
+        <MaintenanceCard ctx={ctx} />
+        <UserMessageCard ctx={ctx} />
         <AgentHintCard ctx={ctx} />
         <IncidentsCard data={incidents} />
         <AppTimeline slug={slug} />

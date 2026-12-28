@@ -16,6 +16,7 @@ import { setVisibleInterval } from '../utils/visibleInterval'
 import { useEnvHealth } from '../components/appViewer/useEnvHealth'
 import { EnvStatusPanel, EnvUnstableBanner } from '../components/appViewer/EnvStatusPanel'
 import { frameShowsUnavailable } from '../components/appViewer/envStatus'
+import { AppMessageBar } from '../components/appViewer/AppMessageBar'
 import { NoAccessNotice, NotDeployedNotice } from '../components/appViewer/AppNotice'
 import { envDeploying, envLive } from '../components/appViewer/envLive'
 
@@ -519,6 +520,7 @@ export function AppFrame({ slug, active, onClose, onFoldChange }: Props) {
               )}
             </span>
           </crane-app-topbar>
+          <AppMessageBar slug={stage.slug} active={active} />
           {notDeployed && (
             <NotDeployedNotice
               name={stage.name}

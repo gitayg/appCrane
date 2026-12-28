@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { auditLogin, logAudit } from '../middleware/audit.js';
+import { maintenanceRow, passesMaintenance, sendMaintenance } from '../services/maintenance.js';
 import { viewAsForRequest } from '../services/sandboxViewAs.js';
 import { identitySecretFor, signIdentity, signIdentityV2, signIdentityV3 } from '../services/identitySignature.js';
 import { sessionAuth, assertStepUpFor, WINDOW_BOUNDS } from '../services/stepUp.js';
@@ -613,6 +614,14 @@ router.get('/verify', (req, res) => {
     if (!isApiClient && isolated) return refuseNoAccess(req, res, appName || appSlug, appSlug);
     if (!isApiClient) return loginRedirect({ denied: '1', app: appSlug || '', name: appName || '' });
     throw new AppError('You do not have access to this app', 403, 'FORBIDDEN');
+  }
+
+  // Maintenance (services/maintenance.js): everybody but the app's owners and
+  // admins gets the owner's page. Only for a page request through Caddy.
+  if (appIdForRoles && appSlug && req.headers['x-forwarded-uri'] !== undefined && !passesMaintenance(appRole)) {
+    const env = isolated ? isolatedEnv : (req.query.prefix === `/${appSlug}-sandbox` ? 'sandbox' : 'production');
+    const down = maintenanceRow(db, appIdForRoles, env);
+    if (down) return sendMaintenance(db, req, res, db.prepare('SELECT * FROM apps WHERE id = ?').get(appIdForRoles), env, down);
   }
 
   // Sandbox opened as another person (services/sandboxViewAs.js): from here the app
