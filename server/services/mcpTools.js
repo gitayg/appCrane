@@ -4814,6 +4814,29 @@ const TOOLS = [
     },
   },
   {
+    name: 'appcrane_get_costs',
+    description:
+      'What apps cost in a month, in US dollars. AI is an estimate at list prices: ai_app_usd is what the app itself used through the LLM gateway, ai_build_usd is building it with AI here. hosting_usd is the app\'s share of the server price, null until a platform admin enters that price. With slug: one app, this month and up to five before, for its owner or a platform admin. Without slug: every app and team in one month, platform admin only.',
+    inputSchema: {
+      type: 'object',
+      properties: { slug: { type: 'string' }, month: { type: 'string', pattern: '^[0-9]{4}-[0-9]{2}$', description: 'Without slug: the month, for example 2026-12. Default: this month.' } },
+      additionalProperties: false,
+    },
+    requiredRole: 'app_admin',
+    readOnly: true,
+    handler: async (user, args) => {
+      const { appCosts, monthCosts } = await import('./appCosts.js');
+      if (!args.slug) {
+        // A key held to some apps gets no list of all of them, whoever holds it.
+        if (user.role !== 'platform_admin' || mcpScope(user)) throw new Error('Forbidden: costs of every app are for a platform admin. Pass slug for an app you own.');
+        return monthCosts(getDb(), args.month || null);
+      }
+      const app = getAppForUser(user, args.slug);
+      if (!isAppOwnerOrPlatformAdmin(user, app)) throw new Error('Forbidden: costs are for the app owner or a platform admin');
+      return { app: app.slug, months: appCosts(getDb(), app) };
+    },
+  },
+  {
     name: 'appcrane_get_uptime',
     description:
       'How available an app was: the share of health checks that passed today and over 7, 30 and 90 days, and the last outages with start, end and length, for each environment. Maintenance, restores and time asleep count neither way; time nothing was checked is not measured. null means nothing was measured in that period. App owner or platform admin only.',

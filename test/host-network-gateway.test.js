@@ -34,7 +34,9 @@ on_hup() {
   if [ -f /run/fake/bug ]; then echo broken > /run/fake/hg; fi
 }
 trap on_hup HUP
-while :; do sleep 0.1; done
+# read, not sleep: a forked child is still named dockerd until it execs, and pidof then finds two.
+mkfifo /run/fake/wait; exec 9<>/run/fake/wait
+while :; do read -r -t 0.1 -u 9; done
 EOF
 cat > /usr/local/bin/docker <<'EOF'
 #!/bin/bash

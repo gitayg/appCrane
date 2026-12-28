@@ -1,3 +1,4 @@
+import { noteDisk } from '../appCosts.js';
 import { existsSync } from 'node:fs';
 import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
@@ -139,6 +140,7 @@ export async function sweepOnce() {
     const reading = { used_bytes: t.used ?? null, layer_bytes: layer ? layer.bytes : null };
     noteMeasured(app.id, env, reading);
     const peaks = recordMeasurement(db, app.id, env, reading);
+    if (reading.used_bytes != null) noteDisk(db, app.id, env, reading.used_bytes + (reading.layer_bytes || 0));
     if (t.image && t.mounted === false && lockOf(app.id, env)) {
       log.info(`[app-disk] ${app.slug} ${env}: its disk image is not mounted while a ${lockOf(app.id, env)} runs on it; no alert`);
     } else if (t.image && t.mounted === false) {

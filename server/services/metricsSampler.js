@@ -15,6 +15,7 @@
 import { getDb } from '../db.js';
 import { runningContainers, statsAll } from './dockerSnapshot.js';
 import { parseMemUsage } from './memoryAdmission.js';
+import { noteMemory, pruneCostDays } from './appCosts.js';
 import log from '../utils/logger.js';
 import { jobStarted, trackJob, noteJobFailure } from './jobHealth.js';
 
@@ -42,10 +43,13 @@ async function tick() {
         if (!s) continue;
         // mem_mb is MiB: docker stats gives bytes once parsed, and the charts label MB.
         const memMb = Math.round(((parseMemUsage(s.memUsage) ?? 0) / 1048576) * 10) / 10;
-        ins.run(app.id, env, parseFloat(s.cpuPerc.replace('%', '')) || 0, memMb);
+        const cpu = parseFloat(s.cpuPerc) || 0;
+        ins.run(app.id, env, cpu, memMb);
+        noteMemory(db, app.id, env, memMb, cpu, SAMPLE_MS / 3_600_000);
       }
     }
     db.prepare(`DELETE FROM metrics_history WHERE recorded_at < datetime('now', '-${RETAIN_DAYS} days')`).run();
+    pruneCostDays(db);
   } catch (e) {
     log.warn(`[metrics-sampler] tick failed: ${e.message}`);
     noteJobFailure('metrics-sampler', e);

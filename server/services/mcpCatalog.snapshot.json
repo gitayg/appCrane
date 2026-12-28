@@ -1,5 +1,5 @@
 {
-  "count": 94,
+  "count": 95,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -154,6 +154,11 @@
     {
       "name": "appcrane_get_backup_status",
       "requiredRole": "admin",
+      "readOnly": true
+    },
+    {
+      "name": "appcrane_get_costs",
+      "requiredRole": "app_admin",
       "readOnly": true
     },
     {

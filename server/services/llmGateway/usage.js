@@ -1,5 +1,6 @@
 import { getDb } from '../../db.js';
 import { recordEvent } from '../eventStore.js';
+import { noteAi } from '../appCosts.js';
 import { pruneLlmUsage } from '../aiAct/retention.js';
 
 // Usage rows are metadata only. Budgets count every forwarded request
@@ -19,6 +20,7 @@ export function recordUsage(row, db = getDb()) {
     Math.max(0, Math.floor(row.inputTokens || 0)), Math.max(0, Math.floor(row.outputTokens || 0)),
     row.costUsd ?? null, row.latencyMs ?? null, row.userId ?? null,
   );
+  if (row.outcome !== 'refused') noteAi(db, row.appId, row.env, row.costUsd ?? null, row.outcome === 'ok');
   if (++insertsSincePrune >= PRUNE_EVERY) {
     insertsSincePrune = 0;
     pruneLlmUsage({ db });
