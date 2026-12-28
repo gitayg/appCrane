@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi, authHeaders } from '../../adminApi'
 import { sessionFetch } from '../../sessionExpiry'
+import { serverDate } from '../../utils/serverDate'
 import { setVisibleInterval } from '../../utils/visibleInterval'
 import { errText, fmtBytes } from '../appManage/format'
 import { count, databasesText, type AppBring } from './moveTypes'
@@ -102,7 +103,7 @@ function Ready({ move, act, onStarted, onCancel }: { move: AppBring; act: Act; o
   }
   return (
     <form onSubmit={run} style={{ display: 'contents' }}>
-      <div><b>{r.name}</b>{r.server && <> from {r.server}</>}{r.exported_at && <>, exported {new Date(r.exported_at).toLocaleString()}</>}</div>
+      <div><b>{r.name}</b>{r.server && <> from {r.server}</>}{r.exported_at && <>, exported {serverDate(r.exported_at).toLocaleString()}</>}</div>
       {move.error && <div role="alert" style={{ color: 'var(--red)', fontSize: '.85rem' }}>{move.error} Nothing was left behind; you can try again.</div>}
       <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4, fontSize: '.85rem', overflowWrap: 'anywhere' }}>
         <li>{code}</li>
