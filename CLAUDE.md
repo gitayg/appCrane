@@ -599,6 +599,15 @@ and intake apply, and it refuses an existing slug itself, because `appcrane_crea
 This module's git runs with literal pathspecs. The manifest is fetched by the browser with the cookie only, so
 `installApp.js` resolves the session itself and answers 404 to anyone who may not open the app.
 
+## Moving an app between servers (services/moveApp/, routes/appMoves.js, 2.215.0)
+The file comes from a server nobody here controls. `parseSettings` rebuilds the settings from known fields: a new field
+is added in `export.js readSettings` and there, checked as if a person had typed it. Never carry a setting that opens the app
+wider (visibility, sign-in exceptions, domains, ports, tokens); put it in `left_behind` and in the to-do list. Login names repeat
+between servers (`crane_a42_u` is another app here), so a foreign dump is restored with `restoreDatabase({ from })`: no Postgres
+privileges, MariaDB definers rewritten, Mongo database renamed. A member name in the tar must match `MEMBER_RE` and be a plain file.
+Both halves take a dashboard session only, never an API or MCP key: the file holds every secret. The transfer code is in the
+start response and nowhere else. A failed import deletes only the app it created (`before` in `bring`), never one at that address.
+
 ## What each app costs (services/appCosts.js, 2.214.0)
 `app_cost_days` holds one row per app, env and UTC day, because `metrics_history` keeps 7 days and gateway usage 90. The
 sampler, the disk sweep and `recordUsage` write it; coder sessions and request jobs are read from their own tables. AI is an

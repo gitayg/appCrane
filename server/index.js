@@ -60,6 +60,8 @@ import appHealthDataRoutes from './routes/appHealthData.js';
 import teamsBotRoutes, { messagesRouter as teamsBotMessages } from './routes/teamsBot.js';
 import accessRequestRoutes from './routes/accessRequests.js';
 import { sweepDataImports, failInterruptedImports } from './services/dataImport/index.js';
+import { exportRoutes as appMoveExportRoutes, importRoutes as appMoveRoutes } from './routes/appMoves.js';
+import { sweepAppMoves, failInterruptedMoves } from './services/moveApp/store.js';
 import managedDbRoutes, { serversRouter as managedDbServersRouter } from './routes/managedDb.js';
 import logsRoutes from './routes/logs.js';
 import monitoringRoutes from './routes/monitoring.js';
@@ -205,7 +207,7 @@ const apiRateLimit = createApiRateLimit();
 // MCP-E (v2.2.18): reap expired staged_files rows + their scratch dirs every
 // 5 minutes. Idempotent; safe across server restarts (the row's expires_at
 // is the source of truth, not in-memory state).
-setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} try { sweepUploadTokens(); } catch (_) {} try { sweepDataImports(); } catch (_) {} }, 5 * 60_000);
+setInterval(() => { try { sweepStagedFiles(); } catch (_) {} try { sweepChunkedUploads(); } catch (_) {} try { sweepUploadTokens(); } catch (_) {} try { sweepDataImports(); } catch (_) {} try { sweepAppMoves(); } catch (_) {} }, 5 * 60_000);
 
 /**
  * v2.36.0: `script-src` no longer allows 'unsafe-inline'.
@@ -1317,6 +1319,8 @@ app.use('/api', (await import('./routes/capabilities.js')).default); // capabili
 app.use('/api/apps', appHealthDataRoutes);  // /api/apps/:slug/jobs, /errors
 app.use('/api/apps', accessRequestRoutes);  // /api/apps/:slug/access-requests/:id[/decide]
 app.use('/api/settings', teamsBotRoutes);  // /api/settings/teams-bot: approve from Teams (platform admin)
+app.use('/api/apps', appMoveExportRoutes); // /api/apps/:slug/move-exports: one app as a file
+app.use('/api/app-moves', appMoveRoutes);  // that file brought in here
 app.use('/api/apps', dataImportRoutes);  // /api/apps/:slug/data-imports
 app.use('/api/apps', managedDbRoutes);   // /api/apps/:slug/database — shared Postgres/MariaDB, one DB + one user per app
 app.use('/api/apps', notificationsRoutes); // /api/apps/:slug/notifications
@@ -1823,6 +1827,7 @@ app.listen(PORT, HOST, async () => {
     log.warn(`Marked ${orphaned.changes} orphaned deployment(s) as failed (interrupted by restart)`);
   }
 
+  try { failInterruptedMoves(); } catch (e) { log.warn('App move cleanup skipped: ' + e.message); }
   try { failInterruptedImports(); } catch (e) { log.warn('Data import cleanup skipped: ' + e.message); }
 
   // Wipe any leftover per-app shared containers + workspaces from a prior

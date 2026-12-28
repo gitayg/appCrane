@@ -34,6 +34,7 @@ import { createReadStream, createWriteStream } from 'fs';
 import { rm, stat } from 'fs/promises';
 import { randomBytes } from 'crypto';
 import { Readable } from 'stream';
+import { pipeline } from 'stream/promises';
 import { getDb } from '../db.js';
 import * as cmd from './managedDbDumpCmd.js';
 import * as tlsCfg from './managedDbTls.js';
@@ -413,10 +414,10 @@ async function preparePostgresStaging(row, o) {
 
 const dropPostgresStaging = (row, o) => o.runAdminSql('postgres', cmd.pgDropStagingSql(row.db_name)).catch(() => {});
 
-async function restorePostgres(row, file, o) {
+async function restorePostgres(row, file, o, from) {
   await preparePostgresStaging(row, o);
   try {
-    await execFromFile(cmd.restoreArgs('postgres', { container: o.containerFor('postgres'), database: row.db_name, username: row.db_user }), file);
+    await execFromFile(cmd.restoreArgs('postgres', { container: o.containerFor('postgres'), database: row.db_name, username: row.db_user, from }), file);
   } catch (e) {
     // The live database was never touched; only the staging copy goes.
     await dropPostgresStaging(row, o);
@@ -493,7 +494,51 @@ async function withAppLoginScratch(o, engine, row, fn) {
   }
 }
 
-async function restoreMariadb(row, file, o) {
+// A trigger, view or routine names the login that made it, which on another
+// server is nobody or another app. Rewritten to the loading login. A dump writes
+// each row on a line of its own that starts with INSERT, so only the lines that
+// define something are read, and only their first characters.
+const DEFINER_RE = /^((?:\/\*![0-9]{5,6} (?:CREATE\*\/ \/\*![0-9]{5,6} )?|CREATE (?:OR REPLACE )?))DEFINER=`(?:[^`]|``)*`@`(?:[^`]|``)*`/;
+const HEAD = 1024;
+
+export async function* definerless(chunks) {
+  let head = Buffer.alloc(0); // the start of a line, until it is long enough to judge
+  let rest = false;           // inside a line that has been judged
+  for await (const c of chunks) {
+    let buf = rest ? c : Buffer.concat([head, c]);
+    head = Buffer.alloc(0);
+    const out = [];
+    while (buf.length) {
+      const nl = buf.indexOf(10);
+      if (rest) {
+        const end = nl < 0 ? buf.length : nl + 1;
+        out.push(buf.subarray(0, end)); buf = buf.subarray(end);
+        if (nl >= 0) rest = false;
+        continue;
+      }
+      if (nl < 0 && buf.length < HEAD) { head = Buffer.from(buf); break; }
+      const line = nl < 0 || nl > HEAD ? HEAD : nl + 1;
+      out.push(judged(buf.subarray(0, line))); buf = buf.subarray(line);
+      rest = nl < 0 || nl >= line;
+    }
+    if (out.length) yield Buffer.concat(out);
+  }
+  if (head.length) yield judged(head);
+}
+const judged = (b) => {
+  const s = b.toString('latin1');
+  const t = s.replace(DEFINER_RE, '$1DEFINER=CURRENT_USER');
+  return t === s ? b : Buffer.from(t, 'latin1');
+};
+
+async function withoutDefiners(dump) {
+  const file = `${dump}.sql`;
+  await pipeline(createReadStream(dump), definerless, createWriteStream(file, { mode: 0o600 }));
+  return file;
+}
+
+async function restoreMariadb(row, dump, o, from) {
+  const file = from ? await withoutDefiners(dump) : dump;
   await o.ensureServer('mariadb');
   // Locked first, so the app cannot reconnect between the KILLs and the
   // DROP and read a half-loaded database. Unlocked in `finally` whatever
@@ -534,7 +579,7 @@ async function restoreMariadb(row, file, o) {
   }
 }
 
-async function restoreMongo(row, file, o) {
+async function restoreMongo(row, file, o, from) {
   await o.ensureServer('mongo');
   const { port, adminPassword } = o.adminCoordsFor('mongo');
   // Admin step, no dump content: empty the database.
@@ -542,7 +587,7 @@ async function restoreMongo(row, file, o) {
   // The load itself, as the app login.
   await withAppLoginScratch(o, 'mongo', row, ({ container, dir, certRequired }) =>
     execFromFile(cmd.restoreArgs('mongo', {
-      container, database: row.db_name, username: row.db_user, port, scratch: dir, certRequired,
+      container, database: row.db_name, username: row.db_user, port, scratch: dir, certRequired, from,
     }), file));
 }
 
@@ -577,8 +622,11 @@ async function restoreRedis(row, file, o) {
  * taken from, as recorded with it — must be that row's database. A backup
  * record of app X carries X's database name; asked to restore into app Y it
  * names a database Y does not own and is refused before anything runs.
+ *
+ * `from` (moveApp only) is the database's name on the server the dump came
+ * from; see managedDbDumpCmd.restoreArgs. expectDbName stays the target's own.
  */
-export async function restoreDatabase({ appId, tenant, engine, expectDbName }, file, { ops = null } = {}) {
+export async function restoreDatabase({ appId, tenant, engine, expectDbName, from = null }, file, { ops = null } = {}) {
   const o = await engineOps(ops);
   const row = o.rowFor({ appId, tenant }, engine);
   if (!row) throw Object.assign(new Error(`app has no ${engine} database for that environment`), { status: 404 });
@@ -587,9 +635,9 @@ export async function restoreDatabase({ appId, tenant, engine, expectDbName }, f
   }
   o.assertIdent(row.db_name);
   o.assertIdent(row.db_user);
-  if (engine === 'postgres') await restorePostgres(row, file, o);
-  else if (engine === 'mariadb') await restoreMariadb(row, file, o);
-  else if (engine === 'mongo') await restoreMongo(row, file, o);
+  if (engine === 'postgres') await restorePostgres(row, file, o, from);
+  else if (engine === 'mariadb') await restoreMariadb(row, file, o, from);
+  else if (engine === 'mongo') await restoreMongo(row, file, o, from);
   else if (engine === 'redis') await restoreRedis(row, file, o);
   else throw new Error(`managedDbBackup: unknown engine '${engine}'`);
   await reapplyLoginPolicy(row, o);

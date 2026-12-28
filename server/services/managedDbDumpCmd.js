@@ -171,10 +171,16 @@ export function dumpArgs(engine, { container, database, port: p, configPath, pgK
  *             database) bound what the restore can touch, and --nsInclude
  *             '<db>.*' skips anything else an archive holds; --drop replaces
  *             each collection rather than merging into it.
+ *
+ * `from` is the database a dump was taken from on ANOTHER server (moveApp).
+ * Role names repeat between servers (crane_a42_u here is somebody else's app),
+ * so Postgres then restores no privileges at all (--no-privileges; the app
+ * login's grants are put back from the row), and Mongo renames the database.
  */
-export function restoreArgs(engine, { container, database, username, port: p, scratch, certRequired = false } = {}) {
+export function restoreArgs(engine, { container, database, username, port: p, scratch, certRequired = false, from = null } = {}) {
   ident(database);
   ident(username);
+  if (from) ident(from);
   if (engine === 'postgres') {
     // statement_timeout=0 for this session only: the login carries the
     // platform's per-statement cap as a role default (managedDbTls
@@ -183,7 +189,7 @@ export function restoreArgs(engine, { container, database, username, port: p, sc
     // this grants nothing the app could not already do.
     return ['exec', '-i', '-u', 'postgres', '-e', 'PGOPTIONS=-c statement_timeout=0', container,
       'pg_restore', '-U', username, '--no-password', '-d', pgStagingName(database),
-      '--no-owner', '--exit-on-error', '--single-transaction'];
+      '--no-owner', ...(from ? ['--no-privileges'] : []), '--exit-on-error', '--single-transaction'];
   }
   if (engine === 'mariadb') {
     const dir = scratchDir(scratch);
@@ -203,8 +209,8 @@ export function restoreArgs(engine, { container, database, username, port: p, sc
       : ' --username "$4" --authenticationDatabase "$3" --config "$2/app.yaml"';
     return ['exec', '-i', container, 'sh', '-c',
       'exec mongorestore --host 127.0.0.1 --port "$1" --ssl --sslCAFile ' + SERVER_CA + auth
-      + ' --nsInclude "$3.*" --drop --archive --gzip',
-      'sh', port(p), dir, database, username];
+      + (from ? ' --nsInclude "$5.*" --nsFrom "$5.*" --nsTo "$3.*"' : ' --nsInclude "$3.*"') + ' --drop --archive --gzip',
+      'sh', port(p), dir, database, username, ...(from ? [from] : [])];
   }
   throw new Error(`managedDbDumpCmd: no streamed restore for engine '${engine}' (redis restores by file swap)`);
 }

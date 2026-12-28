@@ -1,0 +1,1 @@
+var e={postgres:`Postgres`,mariadb:`MariaDB`,mongo:`MongoDB`,redis:`Redis`},t=t=>t.map(t=>`${e[t.engine]||t.engine} (${t.env})`).join(`, `),n=(e,t,n=`${t}s`)=>`${e.toLocaleString()} ${e===1?t:n}`;export{t as n,n as t};

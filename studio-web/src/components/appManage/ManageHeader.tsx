@@ -3,6 +3,7 @@ import { adminApi } from '../../adminApi'
 import { confirmAndDeleteApp } from './deleteApp'
 import { appOpenUrl } from '../../lib/appLinks'
 import { CopyAppModal } from '../launch/CopyApp'
+import { MoveAppModal } from '../move/MoveAppModal'
 import { GithubSettingsModal } from './GithubSettingsModal'
 import { errText } from './format'
 import type { ManageCtx } from './types'
@@ -21,6 +22,7 @@ export function ManageHeader({ ctx }: { ctx: ManageCtx }) {
   const [menu, setMenu] = useState(false)
   const [github, setGithub] = useState(false)
   const [copying, setCopying] = useState(false)
+  const [moving, setMoving] = useState(false)
   const [iconUrl, setIconUrl] = useState<string | null>(app.has_icon ? `/api/apps/${slug}/icon?v=${Date.now()}` : null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -89,12 +91,14 @@ export function ManageHeader({ ctx }: { ctx: ManageCtx }) {
           <div className="am2-menu" role="menu">
             <button role="menuitem" onClick={() => { setMenu(false); setGithub(true) }}>GitHub settings…</button>
             <button role="menuitem" onClick={() => { setMenu(false); setCopying(true) }}>Copy this app…</button>
+            <button role="menuitem" onClick={() => { setMenu(false); setMoving(true) }}>Move to another server…</button>
             {app.github_url && <a role="menuitem" href={app.github_url} target="_blank" rel="noreferrer">Open repository ↗</a>}
             <hr />
             <button role="menuitem" className="danger" onClick={deleteApp}>Delete app…</button>
           </div>
         )}
       </div>
+      {moving && <MoveAppModal slug={slug} name={app.name} onClose={() => setMoving(false)} />}
       {copying && <CopyAppModal slug={slug} name={app.name} onClose={() => setCopying(false)} />}
       {github && <GithubSettingsModal ctx={ctx} onClose={() => setGithub(false)} />}
     </div>
