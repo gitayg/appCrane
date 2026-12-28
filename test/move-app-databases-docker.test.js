@@ -45,7 +45,8 @@ after(async () => {
     for (const id of [A, B]) await mdb.deprovision({ appId: id }, 'redis').catch(() => {});
     for (const e of ['postgres', 'mariadb', 'mongo']) await mdb.stopServer(e).catch(() => {});
   }
-  rmSync(process.env.DATA_DIR, { recursive: true, force: true });
+  // The database containers leave files of their own users, which only root can delete.
+  try { rmSync(process.env.DATA_DIR, { recursive: true, force: true }); } catch (_) {}
 });
 
 async function move(engine, fill) {
