@@ -29,7 +29,7 @@ const realStop = d.stop;
 void realStop;
 let STOP = null;
 d.running = async () => containers;
-d.stop = (name, worker) => new Promise((res) => { const c = spawn('sh', ['-c', STOP, 'sh', worker], { stdio: 'ignore' }); c.on('close', (code) => res({ code })); });
+d.stop = (name, worker) => new Promise((res) => { const c = spawn('sh', ['-c', STOP, 'sh', worker], { stdio: 'ignore' }); c.on('close', (code) => res({ code })); }); // nosemgrep: dangerous-spawn-shell — a fixed script from this repository
 d.start = (_n, worker, command) => spawn('sh', ['-c', command], { env: { PATH: process.env.PATH, APPCRANE_WORKER: worker }, stdio: ['ignore', 'pipe', 'pipe'] });
 STOP = /const STOP = `([\s\S]*?)`;/.exec(readFileSync(new URL('../server/services/appWorkers.js', import.meta.url), 'utf8'))[1].replaceAll('\\\\', '\\').replaceAll('\\$', '$');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
