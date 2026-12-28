@@ -1,4 +1,10 @@
 {
+  "2.215.0": [
+    "Move an app to another AppCrane server in one file. \"Move to another server\" in an app's menu puts its code with history, its files, databases, variables and secrets, settings and people into a single encrypted file.",
+    "On the other server, choose \"From another AppCrane\" on the Adopt page and give it the file and the transfer code. You see what is inside, and pick the name and address, before anything is created.",
+    "The app arrives without running. AppCrane lists what is left for you to do, such as the custom address or a sign-in option, and you deploy it to the sandbox first.",
+    "The transfer code is shown once and never stored. Only the app's owner or a platform admin can make the file, after confirming who they are."
+  ],
   "2.214.0": [
     "A new Costs page for platform admins shows what each app and each team costs in a month: the AI an app uses, building it with AI, and how much memory and disk it takes. Download it as a spreadsheet file.",
     "Enter what your server costs a month and AppCrane splits that price over the apps, half by memory and half by disk.",

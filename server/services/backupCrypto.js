@@ -83,16 +83,16 @@ export function encryptStream(key) {
   });
 }
 
-/** Decrypt `src` into `dest`. Returns { bytes, sha256 } of the plaintext. */
-export async function decryptFile(src, dest, key) {
-  const size = (await stat(src)).size;
+/** Decrypt `src` (from byte `offset`) into `dest`. Returns { bytes, sha256 } of the plaintext. */
+export async function decryptFile(src, dest, key, { offset = 0 } = {}) {
+  const size = (await stat(src)).size - offset;
   if (size < ENC_MAGIC.length + IV_LEN + TAG_LEN) throw new Error('encrypted backup is truncated');
   const fh = await open(src, 'r');
   const head = Buffer.alloc(ENC_MAGIC.length + IV_LEN);
   const authTag = Buffer.alloc(TAG_LEN);
   try {
-    await fh.read(head, 0, head.length, 0);
-    await fh.read(authTag, 0, TAG_LEN, size - TAG_LEN);
+    await fh.read(head, 0, head.length, offset);
+    await fh.read(authTag, 0, TAG_LEN, offset + size - TAG_LEN);
   } finally {
     await fh.close();
   }
@@ -105,14 +105,14 @@ export async function decryptFile(src, dest, key) {
   const end = size - TAG_LEN - 1;
   try {
     if (end >= head.length) {
-      await pipeline(createReadStream(src, { start: head.length, end }), decipher, tap, createWriteStream(dest, { mode: 0o600 }));
+      await pipeline(createReadStream(src, { start: offset + head.length, end: offset + end }), decipher, tap, createWriteStream(dest, { mode: 0o600 }));
     } else {
       decipher.final();
       await writeFile(dest, '', { mode: 0o600 });
     }
   } catch (e) {
     await rm(dest, { force: true });
-    throw new Error(`encrypted backup failed authentication (wrong ENCRYPTION_KEY or damaged object): ${e.message}`);
+    throw new Error(`encrypted backup failed authentication (wrong ENCRYPTION_KEY or damaged object): ${e.message}`, { cause: e });
   }
   return { bytes, sha256: hash.digest('hex') };
 }

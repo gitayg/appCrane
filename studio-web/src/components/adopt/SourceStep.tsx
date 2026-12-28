@@ -7,9 +7,10 @@ interface Props {
   guides: SourceGuide[]
   maxBytes: number | null
   onAnalyzed: (a: Analysis) => void
+  onAppFile: () => void
 }
 
-export function SourceStep({ guides, maxBytes, onAnalyzed }: Props) {
+export function SourceStep({ guides, maxBytes, onAnalyzed, onAppFile }: Props) {
   const [mode, setMode] = useState<'github' | 'zip'>('github')
   const [url, setUrl] = useState('')
   const [ref, setRef] = useState('')
@@ -39,9 +40,10 @@ export function SourceStep({ guides, maxBytes, onAnalyzed }: Props) {
 
   return (
     <form onSubmit={analyze} className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" className={`btn btn-sm${mode === 'github' ? ' btn-accent' : ''}`} onClick={() => setMode('github')}>GitHub repository</button>
         <button type="button" className={`btn btn-sm${mode === 'zip' ? ' btn-accent' : ''}`} onClick={() => setMode('zip')}>Upload a zip</button>
+        <button type="button" className="btn btn-sm" onClick={onAppFile}>From another AppCrane</button>
       </div>
 
       {mode === 'github' ? (
