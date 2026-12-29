@@ -1,4 +1,7 @@
 {
+  "2.215.1": [
+    "When an outside service sends a reply that is too large, AppCrane still refuses it, and now also ends the request at once instead of keeping a timer running for up to the connection's time limit."
+  ],
   "2.215.0": [
     "Move an app to another AppCrane server in one file. \"Move to another server\" in an app's menu puts its code with history, its files, databases, variables and secrets, settings and people into a single encrypted file.",
     "On the other server, choose \"From another AppCrane\" on the Adopt page and give it the file and the transfer code. You see what is inside, and pick the name and address, before anything is created.",

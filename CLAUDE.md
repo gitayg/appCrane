@@ -118,7 +118,9 @@ need Node 24 (`.nvmrc`); `npm test` stops with one line on any other version.
 `.github/workflows/test.yml` runs the full suite on every push to main and every
 pull request (ubuntu-latest, Docker), split across 8 jobs: `TEST_SHARD=3/8 npm run
 test:shard` runs one of them locally (`--test-shard` must come before the file list;
-after it, node ignores it and runs everything). A test that starts containers pins
+after it, node ignores it and runs everything). node's `--test-timeout` does not stop a
+file that blocks or never exits, so `scripts/test-shard.mjs` names and stops any file still running after
+15 minutes (`TEST_FILE_LIMIT_SECONDS`; look for `STUCK TEST FILE` in the job log). A test that starts containers pins
 `container_runtime_default=runc` after `initDb()`: the test docker shims answer
 `docker info` with no runtime list, and the built-in gVisor default refuses then.
 

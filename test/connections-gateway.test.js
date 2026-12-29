@@ -208,6 +208,27 @@ test('a compressed answer that unpacks past the size limit is refused while it u
   }
 });
 
+test('a refused reply leaves no deadline timer running', async () => {
+  const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+  const live = new Set();
+  let armed = 0;
+  globalThis.setTimeout = (fn, ms, ...a) => {
+    const t = real.set(fn, ms, ...a);
+    if (/connections\/upstream\.js/.test(new Error().stack)) { armed++; live.add(t); }
+    return t;
+  };
+  globalThis.clearTimeout = (t) => { live.delete(t); real.clear(t); };
+  try {
+    const big = await gw(tokenA, 'GET', '/acme-api/repos/acme/zipped-gzip-64');
+    assert.equal(big.status, 502, big.text.slice(0, 200));
+    assert.equal(armed, 1, 'the upstream deadline was not seen');
+    assert.equal(live.size, 0, 'the deadline is still running after the reply was refused');
+  } finally {
+    globalThis.setTimeout = real.set;
+    globalThis.clearTimeout = real.clear;
+  }
+});
+
 test("another app's token, a bad token and a proxied request are refused", async () => {
   const n = hits.length;
   const b = await gw(tokenB, 'GET', '/acme-api/repos/acme/x');

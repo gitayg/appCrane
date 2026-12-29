@@ -1,6 +1,6 @@
 {
   "name": "appcrane",
-  "version": "2.215.0",
+  "version": "2.215.1",
   "engines": {
     "node": ">=24 <25"
   },
@@ -26,7 +26,7 @@
     "pretest": "node scripts/check-node-version.mjs",
     "test": "node --test --test-timeout=240000 test/*.test.js packages/tenant/*.test.js",
     "pretest:shard": "node scripts/check-node-version.mjs",
-    "test:shard": "node --test --test-timeout=240000 --test-shard=${TEST_SHARD:?set TEST_SHARD=i/n} test/*.test.js packages/tenant/*.test.js",
+    "test:shard": "node scripts/test-shard.mjs --test-timeout=240000 --test-shard=${TEST_SHARD:?set TEST_SHARD=i/n} test/*.test.js packages/tenant/*.test.js",
     "pretest:serial": "node scripts/check-node-version.mjs",
     "test:serial": "node --test --test-concurrency=1 --test-timeout=300000 test/serial/*.test.js",
     "gen:mcp-snapshot": "node scripts/gen-mcp-snapshot.mjs",

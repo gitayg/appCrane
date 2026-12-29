@@ -55,7 +55,9 @@ export function upstreamRequest(url, { method, headers, body, timeoutMs, maxResp
     let host;
     try { host = assertHostNotBlocked(url).toLowerCase(); } catch (e) { return reject(new UpstreamError('UPSTREAM_BLOCKED', e.message)); }
     let settled = false;
-    const fail = (e) => { if (!settled) { settled = true; reject(e); } };
+    let deadline = null;
+    // Every way out clears the deadline: a refused reply once left it running for its full length.
+    const fail = (e) => { clearTimeout(deadline); if (!settled) { settled = true; reject(e); } };
     const lookup = lookupFor(host);
     const req = https.request({
       method,
@@ -88,9 +90,8 @@ export function upstreamRequest(url, { method, headers, body, timeoutMs, maxResp
         resolve({ status: res.statusCode || 502, headers: res.headers, body: out });
       });
     });
-    const deadline = setTimeout(() => { req.destroy(); fail(new UpstreamError('UPSTREAM_TIMEOUT', `the upstream did not answer within ${timeoutMs} ms`)); }, timeoutMs);
+    deadline = setTimeout(() => { req.destroy(); fail(new UpstreamError('UPSTREAM_TIMEOUT', `the upstream did not answer within ${timeoutMs} ms`)); }, timeoutMs);
     req.on('error', (e) => {
-      clearTimeout(deadline);
       fail(e.code === 'EBLOCKEDADDRESS'
         ? new UpstreamError('UPSTREAM_BLOCKED', 'the upstream resolves to a private, loopback or link-local address')
         : new UpstreamError('UPSTREAM_UNREACHABLE', `could not reach the upstream (${e.code || 'network error'})`));
