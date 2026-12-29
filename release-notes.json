@@ -1,4 +1,7 @@
 {
+  "2.218.1": [
+    "Opening an app no longer stops at \"This sign-in link was started in another browser\" when you have the app open in two tabs, or an open page refreshes in the background while you sign in. If a sign-in is interrupted, it starts again by itself."
+  ],
   "2.218.0": [
     "Restart the server from AppCrane. When installed system updates need a restart, a platform admin opens Settings, Job Health and presses \"Restart the server\". No command line is needed.",
     "The restart starts after one minute and can be cancelled until then. You confirm it's you first, and it is in the audit log. AppCrane refuses while an app is being deployed, or if Docker, the web server or AppCrane would not start again by itself."

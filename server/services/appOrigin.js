@@ -28,7 +28,8 @@ export const HANDOFF_CODE_TTL_SECONDS = 60;
 // code. Without it, someone could send a victim a link with a code issued to
 // their own account and sign the victim in to the app as themselves.
 export const HANDOFF_STATE_COOKIE = '__Host-cc_handoff';
-export const HANDOFF_STATE_MAX_AGE_SECONDS = 600;
+// A day: someone may leave the sign-in page open over lunch before finishing.
+export const HANDOFF_STATE_MAX_AGE_SECONDS = 24 * 3600;
 
 const ENVS = new Set(['sandbox', 'production']);
 

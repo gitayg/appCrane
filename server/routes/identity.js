@@ -454,13 +454,20 @@ router.get('/verify', (req, res) => {
   // rewrite there, so X-Forwarded-Uri is the original).
   // The state cookie is set on the app host (Caddy returns this response
   // there) and its hash rides along, binding the code to this browser.
+  // One value per browser, reused: a value per request let a second tab, or an
+  // open page polling after its session ended, replace the one a sign-in in
+  // progress was waiting for. A fetch cannot finish a sign-in (it stops at the
+  // cross-origin redirect), so it never sets the cookie.
   function handoffRedirect() {
     const domain = String(process.env.CRANE_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
     const base = domain ? `https://${domain}` : craneUrl;
-    const state = crypto.randomBytes(32).toString('base64url');
-    res.cookie(HANDOFF_STATE_COOKIE, state, {
-      httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: HANDOFF_STATE_MAX_AGE_SECONDS * 1000,
-    });
+    const held = readCookie(req, HANDOFF_STATE_COOKIE);
+    const state = /^[\w-]{43}$/.test(held || '') ? held : crypto.randomBytes(32).toString('base64url');
+    if (!['cors', 'same-origin', 'websocket'].includes(req.headers['sec-fetch-mode'])) {
+      res.cookie(HANDOFF_STATE_COOKIE, state, {
+        httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: HANDOFF_STATE_MAX_AGE_SECONDS * 1000,
+      });
+    }
     const p = new URLSearchParams({
       app: String(req.query.app || ''),
       env: isolatedEnv,
