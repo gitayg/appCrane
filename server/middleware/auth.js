@@ -1,3 +1,4 @@
+import { agentAccessOn, agentPathAllowed, agentScopes } from '../services/agentKey.js';
 import { ensureAppMembership } from '../services/platformAdminAccess.js';
 import { manageRouteRefusal } from '../services/manageAccess.js';
 import { getDb } from '../db.js';
@@ -63,7 +64,7 @@ export function requireAuth(req, res, next) {
       const keyHash = hashApiKey(apiKey);
       const row = mcpRow = db.prepare(`
         SELECT umk.id AS umk_id, umk.label, umk.expires_at, umk.revoked_at,
-               umk.read_only, umk.coder_session_id, umk.app_id, umk.blueprint_id,
+               umk.read_only, umk.coder_session_id, umk.app_id, umk.blueprint_id, umk.agent_access,
                u.id AS uid, u.name, u.email, u.role, u.active, u.kind, u.username,
                u.mcp_app_scope
         FROM user_mcp_keys umk
@@ -79,7 +80,20 @@ export function requireAuth(req, res, next) {
       if (row && (row.expires_at == null || !isPast(row.expires_at))) {
         const who = { userId: row.uid, method: 'mcp_key', keyId: row.umk_id };
         if (!row.active) return refuse(req, next, new AppError('Account is deactivated', 403, 'DEACTIVATED'), { ...who, reason: 'deactivated' });
-        if (!isMcpPath) {
+        // An agent's short-lived key (services/agentKey.js): one app, POST /api/mcp and
+        // that app's own git repository, and nothing else.
+        let agent = null;
+        if (row.agent_access) {
+          if (!agentAccessOn(db)) return refuse(req, next, new AppError('A platform admin has turned agent access off on this server', 403, 'AGENT_ACCESS_OFF'), { ...who, reason: 'agent_access_off' });
+          const app = db.prepare('SELECT slug FROM apps WHERE id = ?').get(row.app_id);
+          if (!app) return refuse(req, next, new AppError('Invalid API key', 401, 'UNAUTHORIZED'), { ...who, reason: 'app_gone' });
+          if (!agentPathAllowed(req.method, path, app.slug)) {
+            return refuse(req, next, new AppError(`This agent access opens POST /api/mcp and the git repository of '${app.slug}' only`, 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
+          }
+          const ingressErr = path.startsWith('/git/') ? userKeyIngressError(req, row.uid, 'git') : null;
+          if (ingressErr) return refuse(req, next, ingressErr, { ...who, reason: 'private_port_only' });
+          agent = { appId: row.app_id, slug: app.slug, name: row.label };
+        } else if (!isMcpPath) {
           return refuse(req, next, new AppError('Personal MCP keys (dhk_mcp_*) are restricted to /api/mcp and /api/files/staged endpoints', 403, 'KEY_SCOPE_RESTRICTED'), { ...who, reason: 'wrong_scope' });
         }
         let coder = null;
@@ -111,16 +125,18 @@ export function requireAuth(req, res, next) {
         req.user = {
           id: row.uid, name: row.name, email: row.email,
           role: row.role, active: row.active, kind: row.kind, username: row.username,
-          mcp_app_scope: coder ? coderScope(row.mcp_app_scope, coder.slug) : row.mcp_app_scope,
+          mcp_app_scope: coder || agent ? coderScope(row.mcp_app_scope, (coder || agent).slug) : row.mcp_app_scope,
           mcp_read_only: !!row.read_only || !!coder,
           ...(coder ? { coder_key: coder } : {}),
+          ...(agent ? { agent_access: agent } : {}),
         };
         req.user_mcp_key = {
           id: row.umk_id, label: row.label, read_only: !!row.read_only || !!coder,
           ...(coder ? { coder } : {}),
+          ...(agent ? { agent } : {}),
         };
         req.auth_kind = 'mcp_key';
-        applyCredentialScopes(req.user, req.user_mcp_key, effectiveScopes({ blueprintId: row.blueprint_id }, db));
+        applyCredentialScopes(req.user, req.user_mcp_key, agent ? agentScopes() : effectiveScopes({ blueprintId: row.blueprint_id }, db));
         return next();
       }
     }

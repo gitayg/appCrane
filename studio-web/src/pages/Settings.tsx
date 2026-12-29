@@ -6,6 +6,7 @@ import { Users } from './Users'
 import { AuditLog } from './AuditLog'
 import { JobHealth } from './JobHealth'
 import { S3BackupCard } from '../components/backup/S3BackupCard'
+import { AgentAccessSettingCard } from '../components/AgentAccessSettingCard'
 import { McpAuthPolicyCard } from '../components/McpAuthPolicyCard'
 import { EventRetentionCard } from '../components/events/EventRetentionCard'
 import { ServerCapacity } from './ServerCapacity'
@@ -1531,7 +1532,7 @@ export function Settings() {
     <div className="container">
       {panel('mcp', <Mcp />)}
       {panel('skills', <SkillsTab />)}
-      {panel('security', <><ProCard /><UserAppQuotaCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><McpBehaviourAlertsPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
+      {panel('security', <><ProCard /><UserAppQuotaCard /><SecurityTab /><SignInPolicyCard /><SignInRiskPanel /><McpBehaviourAlertsPanel /><SsoDomainsCard /><ItSetupLinksCard /><McpAuthPolicyCard /><AgentAccessSettingCard /><OAuthAdminCard /><ClientSourcesCard /><BlueprintsCard /><ClassificationPolicyCard /><VulnAlertsCard /><AutoPatchPolicyCard /><RuntimePatchCard /><ImagePatchCard /><CryptographyCard /><MongoFipsCard /><SecretsManagerCard /><ImageTrustPolicyCard /><PlatformAnthropicKeyCard /><LlmGatewaySettingsCard /><SiemSinks /><AppAuditPlatformCard /></>)}
       {panel('users', <Users />)}
       {panel('roles', <RolesTab />)}
       {panel('github', <GithubTab />)}

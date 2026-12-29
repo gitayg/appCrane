@@ -1154,6 +1154,11 @@ app.use('/api', viewAsWriteGuard);       // view as role is read-only: refuses e
 app.use('/.well-known', oauthWellKnownRoutes); // MCP OAuth: RFC 9728 + RFC 8414 metadata
 app.use('/.well-known', appMcpWellKnownRouter); // MCP front door: per-app RFC 9728 metadata
 app.use('/oauth', oauthRoutes);          // MCP OAuth: register / authorize / token / revoke
+{
+  const agentAccess = await import('./routes/agentAccess.js');
+  app.use('/api/agent-access', agentAccess.default); // an AI agent's way in without a connector; two routes are open
+  app.use('/api/apps', agentAccess.appAgentAccess); // /api/apps/:slug/agent-access
+}
 app.use('/api/oauth', oauthConsentRoutes); // MCP OAuth consent data + connected clients (signed-in)
 app.use('/api/launcher', (await import('./routes/launcher.js')).default); // GET /api/launcher: apps the caller may open (OAuth scope mcp:launcher, session or user key); before any pathless /api requireAuth
 app.use('/api/auth', authRoutes);
@@ -1587,6 +1592,7 @@ app.get('/surveys', (req, res) => sendHtml(res, adminSpa)); // NPS & surveys; su
 // but a direct load never reaches React to be redirected.
 app.get('/skills', (req, res) => sendHtml(res, adminSpa));
 app.get('/mcp', (req, res) => sendHtml(res, adminSpa));
+app.get('/mcp/agent', (req, res) => sendHtml(res, adminSpa)); // approve an agent's ask for access
 app.get('/mcp/authorize', (req, res) => sendHtml(res, adminSpa)); // MCP OAuth consent screen
 app.get('/studio', (req, res) => res.redirect(301, '/appstudio'));
 app.get('/studio/*splat', (req, res) => res.redirect(301, '/appstudio'));

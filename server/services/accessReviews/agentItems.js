@@ -82,7 +82,7 @@ function mcpKeys(db) {
     SELECT k.id, k.user_id, k.label, k.purpose, k.read_only, k.blueprint_id, k.created_at, k.issued_at, k.last_used_at, k.expires_at,
            a.slug AS key_app_slug
       FROM user_mcp_keys k LEFT JOIN apps a ON a.id = k.app_id
-     WHERE k.coder_session_id IS NULL AND k.revoked_at IS NULL
+     WHERE k.coder_session_id IS NULL AND k.agent_access = 0 AND k.revoked_at IS NULL
        AND (k.expires_at IS NULL OR datetime(k.expires_at) > datetime('now'))
      ORDER BY k.id`).all().map((k) => {
     const eff = effectiveScopes({ blueprintId: k.blueprint_id ?? null }, db);

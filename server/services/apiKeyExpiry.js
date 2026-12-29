@@ -199,7 +199,7 @@ function dueCredentials(db) {
     ...db.prepare(`SELECT 'mcp' AS kind, k.id AS cred_id, u.id AS user_id, u.name, u.email, k.expires_at,
                           'Your personal MCP key' || CASE WHEN k.label IS NOT NULL AND k.label != '' THEN ' "' || k.label || '"' ELSE '' END AS label
                      FROM user_mcp_keys k JOIN users u ON u.id = k.user_id
-                    WHERE k.coder_session_id IS NULL AND k.revoked_at IS NULL
+                    WHERE k.coder_session_id IS NULL AND k.agent_access = 0 AND k.revoked_at IS NULL
                       AND k.expires_at > datetime('now') AND k.expires_at <= ${window} AND ${human}`).all(),
     ...db.prepare(`SELECT 'crew' AS kind, t.id AS cred_id, u.id AS user_id, u.name, u.email, t.expires_at,
                           'The Crew token of your agent "' || a.name || '"' AS label

@@ -161,7 +161,10 @@ test('a building block: offered, read, approved, used, and frozen', async () => 
 test('an agent that arrives without MCP is shown the right door', async () => {
   const no = await call(null, 'GET', '/api/apps/orders/plain-settings');
   assert.equal(no.status, 401); assert.match(no.body.hint, /https:\/\/crane\.test\.local\/api\/mcp/);
-  for (const t of [no.body.hint, llmsTxt()]) { assert.match(t, /cannot add them/); assert.match(t, /Add custom connector/); assert.match(t, /new session/); }
+  assert.match(no.body.hint, /agent-access\/requests/);
+  // With that way in turned off (test/agent-access.test.js covers it on), the steps are the person's.
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('agent_access', 'off')").run();
+  for (const t of [agentHint(), llmsTxt()]) { assert.match(t, /cannot add them/); assert.match(t, /Add custom connector/); assert.match(t, /new session/); }
   assert.equal((await call('Zed', 'GET', '/api/apps/nope/plain-settings')).body.hint, undefined);
   const page = await call(null, 'GET', '/api/mcp');
   assert.equal(page.status, 405); assert.equal(page.headers.get('allow'), 'POST'); assert.match(page.body.hint, /appcrane_\*/);
