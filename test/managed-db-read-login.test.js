@@ -87,9 +87,9 @@ before(async () => {
     must(spawnSync('/usr/bin/mariadb-install-db', ['--no-defaults', `--datadir=${dir}`, '--auth-root-authentication-method=normal', '--skip-test-db', ...(root ? ['--user=mysql'] : [])], { encoding: 'utf8' }), 'install-db');
     const c = certs.ensureServerCert('mariadb', { dnsNames: ['localhost'], ips: ['127.0.0.1'] });
     writeFileSync(CA, c.ca.certPem);
-    const own = (name, body) => { writeFileSync(join(dir, name), body, { mode: 0o600 }); if (root) chownSync(join(dir, name), ids.uid, ids.gid); return join(dir, name); };
+    const own = (file, body) => { writeFileSync(file, body, { mode: 0o600 }); if (root) chownSync(file, ids.uid, ids.gid); return file; };
     mysqld = spawn('/usr/sbin/mariadbd', ['--no-defaults', `--datadir=${dir}`, `--socket=${SOCK}/my.sock`, `--port=${MYPORT}`, '--bind-address=127.0.0.1', `--pid-file=${dir}/my.pid`,
-      `--ssl-ca=${own('ca.pem', c.ca.certPem)}`, `--ssl-cert=${own('srv.pem', c.certPem)}`, `--ssl-key=${own('srv.key', c.keyPem)}`, ...(root ? ['--user=mysql'] : [])], { stdio: 'ignore' });
+      `--ssl-ca=${own(join(dir, 'ca.pem'), c.ca.certPem)}`, `--ssl-cert=${own(join(dir, 'srv.pem'), c.certPem)}`, `--ssl-key=${own(join(dir, 'srv.key'), c.keyPem)}`, ...(root ? ['--user=mysql'] : [])], { stdio: 'ignore' });
     for (let i = 0; i < 100; i++) { try { maria('SELECT 1;'); break; } catch (e) { if (i === 99) throw e; await new Promise((r) => { setTimeout(r, 200); }); } }
     maria(`CREATE DATABASE \`${database}\`; CREATE TABLE \`${database}\`.orders (id int auto_increment primary key, who text, note text); INSERT INTO \`${database}\`.orders (who, note) VALUES ('dana', 'a\\tb\\nc\\\\d'), ('lée', NULL); CREATE DATABASE other; CREATE TABLE other.t (id int);`);
     db.prepare("INSERT INTO managed_databases (app_id, tenant, engine, db_name, db_user, password_enc) VALUES (?, '', 'mariadb', ?, ?, ?)").run(appId, database, username, encrypt('AppPw_' + 'z'.repeat(30)));

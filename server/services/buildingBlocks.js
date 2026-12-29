@@ -30,7 +30,9 @@ async function withScratch(fn) {
   const root = join(resolve(process.env.DATA_DIR || './data'), 'tmp');
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(join(root, 'block-'));
-  try { return await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  const at = { tree: join(dir, 'tree'), bundle: join(dir, 'block.bundle'), read: join(dir, 'read') };
+  mkdirSync(at.read);
+  try { return await fn(at); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 /** What anyone who may create apps sees: approved ones, without the app they came from. */
@@ -72,15 +74,13 @@ export async function offerBlock(user, app, input = {}, db = getDb()) {
   const other = db.prepare("SELECT source_app_id FROM building_blocks WHERE key = ? AND status IN ('approved', 'pending') AND source_app_id IS NOT ?").get(key, app.id);
   if (other) throw new AppError(`There is already a building block called "${name}". Choose another name.`, 409, 'NAME_TAKEN');
 
-  const made = await withScratch(async (dir) => {
+  const made = await withScratch(async (at) => {
     const git = await import('./localGit.js');
-    const { snap } = await snapshotOfApp(db, app, join(dir, 'tree'), `Building block: ${name}`);
-    const file = join(dir, 'block.bundle');
-    git.bundleSnapshotSync(snap, file);
-    const size = statSync(file).size;
+    const { snap } = await snapshotOfApp(db, app, at.tree, `Building block: ${name}`);
+    git.bundleSnapshotSync(snap, at.bundle);
+    const size = statSync(at.bundle).size;
     if (size > MAX_BUNDLE_BYTES) throw new AppError(`The code is ${Math.ceil(size / 1048576)} MB packed; a building block may be ${MAX_BUNDLE_BYTES / 1048576} MB. Take large files out of the repository first.`, 413, 'TOO_LARGE');
-    mkdirSync(join(dir, 'read'));
-    return { commit: snap.commit, bundle: readFileSync(file), files: git.openSnapshotSync(file, join(dir, 'read')).list().length };
+    return { commit: snap.commit, bundle: readFileSync(at.bundle), files: git.openSnapshotSync(at.bundle, at.read).list().length };
   });
   if (!made.files) throw new AppError('The repository has no files.', 409, 'NO_CODE');
 
@@ -133,11 +133,10 @@ export async function blockFiles(user, id, path = null, db = getDb()) {
   const b = byId(db, id);
   const row = db.prepare('SELECT bundle FROM building_blocks WHERE id = ?').get(b.id);
   if (!row.bundle) throw new AppError('The code of this one is no longer kept.', 410, 'GONE');
-  return withScratch(async (dir) => {
+  return withScratch(async (at) => {
     const git = await import('./localGit.js');
-    writeFileSync(join(dir, 'block.bundle'), row.bundle, { mode: 0o600 });
-    mkdirSync(join(dir, 'read'));
-    const s = git.openSnapshotSync(join(dir, 'block.bundle'), join(dir, 'read'));
+    writeFileSync(at.bundle, row.bundle, { mode: 0o600 });
+    const s = git.openSnapshotSync(at.bundle, at.read);
     if (path == null) return { commit: b.commit_sha, files: s.list() };
     const body = s.read(String(path));
     if (!body) throw new AppError('There is no such file', 404, 'NOT_FOUND');
@@ -164,11 +163,10 @@ export async function seedFromBlock(app, block, user, db = getDb()) {
     // By id: the version that was approved when the request was checked.
     const row = db.prepare("SELECT bundle FROM building_blocks WHERE id = ? AND status = 'approved'").get(block.id);
     if (!row?.bundle) throw new Error('it was withdrawn a moment ago');
-    await withScratch(async (dir) => {
+    await withScratch(async (at) => {
       const git = await import('./localGit.js');
-      const file = join(dir, 'block.bundle');
-      writeFileSync(file, row.bundle, { mode: 0o600 });
-      git.adoptSnapshotSync(app.slug, app.branch || 'main', { dir: file, commit: block.commit_sha });
+      writeFileSync(at.bundle, row.bundle, { mode: 0o600 });
+      git.adoptSnapshotSync(app.slug, app.branch || 'main', { dir: at.bundle, commit: block.commit_sha });
     });
     db.prepare('UPDATE apps SET last_managed_push_sha = ? WHERE id = ?').run(block.commit_sha, app.id);
     db.prepare('UPDATE building_blocks SET times_used = times_used + 1 WHERE id = ?').run(block.id);
