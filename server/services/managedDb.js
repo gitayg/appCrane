@@ -128,6 +128,8 @@ import { AppError } from '../utils/errors.js';
 import { logAudit } from '../middleware/audit.js';
 import * as appLogin from './managedDbAppLogin.js';
 import * as pgStats from './managedDbStats.js';
+import { applyReadLogin } from './managedDbRead.js';
+import { readLoginDropSql } from './managedDbReadSql.js';
 import { passwordOnlyLogins } from './managedDbPasswordOnly.js';
 import { OOM_DB_FLAG } from './oomPriority.js';
 import { CPU_DB_FLAG } from './cpuPriority.js';
@@ -2664,6 +2666,8 @@ export async function secureLogin(scope, engine, { certRequired = false, prepare
       connLimit: settings.conn_limit,
       statementTimeoutS: settings.statement_timeout_s,
     }));
+    // A schema or table made since, and a hand-edited grant. Never fails a deploy.
+    await applyReadLogin(row, { runAdminSql: sql, decrypt, redactSecret }).catch((e) => log.warn(`managedDb: ${row.db_name}: ${e.message}`));
   }
 
   if (requireCert && row.client_cert_required !== 1) {
@@ -3130,7 +3134,7 @@ export async function revertTls(databaseId, { ops = null } = {}) {
   return { ...base, reverted: true };
 }
 
-async function dropInEngine(engine, database, username, appUser = null) {
+async function dropInEngine(engine, database, username, appUser = null, roUser = null) {
   assertIdent(database);
   assertIdent(username);
   if (appUser) assertIdent(appUser);
@@ -3147,6 +3151,7 @@ async function dropInEngine(engine, database, username, appUser = null) {
     await runAdminSql('postgres', [
       `DROP DATABASE IF EXISTS "${database}" WITH (FORCE);`,
       ...(appUser ? [appLogin.appLoginDropSql('postgres', appUser).trim()] : []),
+      ...(roUser ? [readLoginDropSql('postgres', roUser)] : []),
       `DROP ROLE IF EXISTS "${username}";`,
     ].join('\n'));
     return;
@@ -3155,6 +3160,7 @@ async function dropInEngine(engine, database, username, appUser = null) {
     `DROP DATABASE IF EXISTS \`${database}\`;`,
     `DROP USER IF EXISTS '${username}'@'%';`,
     ...(appUser ? [`DROP USER IF EXISTS '${appUser}'@'%';`] : []),
+    ...(roUser ? [readLoginDropSql('mariadb', roUser)] : []),
     'FLUSH PRIVILEGES;',
   ].join('\n'));
 }
@@ -3197,7 +3203,7 @@ async function dropRow(row) {
     return;
   }
   await ensureServer(row.engine);
-  await dropInEngine(row.engine, row.db_name, row.db_user, row.app_user || null);
+  await dropInEngine(row.engine, row.db_name, row.db_user, row.app_user || null, row.ro_user || null);
 }
 
 /**

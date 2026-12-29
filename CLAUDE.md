@@ -424,6 +424,12 @@ two passes at once would count lines twice. A new deploy failure gets a rule in 
 wins; `head: true` when it is AppCrane's own message, or a success line in the log can match) and a case in
 `test/deploy-failure-explained.test.js`. A new app alert family needs an `alert_prefs` rebuild (CHECK).
 
+## Read-only login, plain settings, building blocks (2.216.0)
+`managedDbRead.js`: any new path that recreates or restores a managed database must re-apply the read login's grants (`ensureReadRole` before the restore, `applyReadLogin` after), or the dump fails on a missing role or the login reads nothing. The login always requires a client certificate. Its query output is parsed from psql/mariadb: never run a statement that did not pass `readableStatement`, and never as the app's own login.
+`plainSettings.js`: a value is shown only through `isShown(row, plain)`, which repeats the credential check at every read; never trust the `not_secret` column alone. A path that copies `env_vars` rows carries the column (previews, copyApp, moveApp do).
+`buildingBlocks.js`: the bundle in the row is what was approved. Approval takes the commit that was read; never build a block from the source app at use time.
+`agentDoor.js`: an agent cannot add an MCP server to a running session, so its texts are steps for the person. Never tell the agent itself to connect.
+
 ## Never run `caddy validate` as root (services/caddyApply.js, hostUpdate.js)
 `caddy validate` provisions every logger, creating each log file the config names. As root that file is
 root-owned and Caddy, running as `caddy`, cannot open it: every reload fails until it is handed back

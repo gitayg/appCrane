@@ -431,6 +431,8 @@ export function releaseClientCerts(row) {
     ).get(row.app_user);
     if (!appStillUsed) dropClientCert(row.app_user);
   }
+  // The read-only login, one certificate per name for the same reason.
+  if (row.ro_user && !getDb().prepare('SELECT 1 FROM managed_databases WHERE ro_user = ? AND ro_password_enc IS NOT NULL LIMIT 1').get(row.ro_user)) dropClientCert(row.ro_user);
 }
 
 /**

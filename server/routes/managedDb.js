@@ -6,7 +6,8 @@ import { requireAuth, requireAppUser, requireAppAccess, requirePlatformAdmin } f
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
 import { AppError } from '../utils/errors.js';
 import log from '../utils/logger.js';
-import { requireStepUp } from '../services/stepUp.js';
+import { requireStepUp, assertStepUp } from '../services/stepUp.js';
+import { createReadLogin, queryDatabase, readLoginViews, removeReadLogin } from '../services/managedDbRead.js';
 import { checkCapability, recordImplicit, neededEngine } from '../services/capabilities/enforce.js';
 
 /**
@@ -150,7 +151,7 @@ function assertNoTenantScope(tenant) {
  * injects them. What a human wants from this endpoint is which engine, which
  * database, which user — exactly what is here.
  */
-function publicView(row, app, tls = null) {
+function publicView(row, app, tls = null, read = null) {
   const env = envForTenant(row.tenant);
   return {
     engine: row.engine,
@@ -170,12 +171,14 @@ function publicView(row, app, tls = null) {
     client_cert_expires_at: tls?.client_cert_expires_at ?? null,
     connection_limit: tls?.connection_limit ?? null,
     statement_timeout_s: tls?.statement_timeout_s ?? null,
+    read_login: read, // managedDbRead.readLoginView: names and dates
   };
 }
 
 /** This app's managed databases, across engines and (later) tenants. */
 function listPublic(svc, app) {
-  return svc.listForApp(app.id).map((row) => publicView(row, app, typeof svc.tlsView === 'function' ? svc.tlsView(row) : null));
+  const reads = readLoginViews(app.id);
+  return svc.listForApp(app.id).map((row) => publicView(row, app, typeof svc.tlsView === 'function' ? svc.tlsView(row) : null, reads.get(row.id) || null));
 }
 
 /**
@@ -385,6 +388,36 @@ router.delete('/:slug/database', requireAppUser, auditMiddleware('managed-db-dep
         : 'Database and user removed. The app will lose its connection on the next deploy.')
       : `No ${engine} ${sandboxTarget ? 'sandbox ' : ''}database was provisioned for this app.`,
   });
+});
+
+/**
+ * Read-only access (services/managedDbRead.js), for the app owner and platform
+ * admins. POST answers with the credential once: the deliberate exception to
+ * publicView's rule, because this login exists to be used by something outside
+ * the app. Production needs a recent sign-in, like revealing one of its secrets.
+ */
+function readTarget(req, src) {
+  const env = src.env ?? 'production';
+  if (env !== 'production' && env !== 'sandbox') throw new AppError('env must be production or sandbox', 400, 'VALIDATION');
+  return { env, engine: src.engine || undefined };
+}
+const readFailed = (err) => rethrowEngineError(err);
+
+router.post('/:slug/database/read-login', requireAppUser, async (req, res) => {
+  const target = readTarget(req, req.body || {});
+  if (target.env === 'production') assertStepUp(req, 'reveal_production_secret', req.appRow);
+  res.set('Cache-Control', 'no-store');
+  res.json(await createReadLogin(req.user, req.appRow, target).catch(readFailed));
+});
+
+router.delete('/:slug/database/read-login', requireAppUser, async (req, res) => {
+  const q = queryOf(req);
+  res.json(await removeReadLogin(req.user, req.appRow, readTarget(req, { env: q.get('env') ?? undefined, engine: q.get('engine') })).catch(readFailed));
+});
+
+router.post('/:slug/database/query', requireAppUser, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await queryDatabase(req.user, req.appRow, { ...readTarget(req, req.body || {}), sql: req.body?.sql }).catch(readFailed));
 });
 
 /**

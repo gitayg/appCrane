@@ -186,6 +186,7 @@ function readSettings(db, app, kind) {
     sleep: { sandbox_idle_minutes: sleep.sandbox_idle_minutes, sandbox_schedule: sleep.sandbox_schedule, inactive_days: sleep.inactive_days },
     health: db.prepare('SELECT env, endpoint, interval_sec, fail_threshold, down_threshold, enabled FROM health_configs WHERE app_id = ?').all(app.id),
     env,
+    not_secret: Object.fromEntries(ENVS.map((e) => [e, db.prepare('SELECT key FROM env_vars WHERE app_id = ? AND env = ? AND not_secret = 1').all(app.id, e).map((r) => r.key)])),
     env_files: listStoredEnvFiles(db, app.id).map((f) => ({ env: f.env, path: f.path, content: readStoredEnvFile(db, app.id, f.env, f.path).content.toString('base64') })),
     people: db.prepare(`SELECT u.email, r.app_role, (SELECT group_concat(d.key) FROM app_role_grants g JOIN app_defined_roles d ON d.id = g.role_id WHERE g.app_id = r.app_id AND g.user_id = r.user_id) AS roles
       FROM app_user_roles r JOIN users u ON u.id = r.user_id WHERE r.app_id = ? AND r.app_role IN ('owner', 'admin', 'user') AND u.active = 1 AND COALESCE(u.kind, 'human') = 'human' AND u.email IS NOT NULL ORDER BY u.email`)

@@ -19,7 +19,7 @@ export const COLUMNS = [
   ['github_app_config', ['client_secret_enc', 'webhook_secret_enc', 'private_key_enc']],
   ['siem_sinks', ['secrets_enc']],
   ['app_audit_streams', ['secrets_enc']],
-  ['managed_databases', ['password_enc', 'app_password_enc']],
+  ['managed_databases', ['password_enc', 'app_password_enc', 'ro_password_enc']],
   ['managed_db_servers', ['admin_password_enc']],
   ['managed_db_certs', ['key_enc']],
   ['user_mfa', ['totp_secret_enc', 'pending_secret_enc']],

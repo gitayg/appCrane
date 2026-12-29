@@ -644,6 +644,31 @@ export function adoptSnapshotSync(slug, branch, { dir, commit }) {
 }
 
 /**
+ * A snapshot (snapshotForCopySync) as one git bundle file, and back
+ * (buildingBlocks.js). adoptSnapshotSync takes the bundle's path as `dir` too: git
+ * fetches from a bundle as from a repository.
+ */
+export function bundleSnapshotSync({ dir }, file) {
+  deployGitSync('bundle', ['-C', dir, 'bundle', 'create', '--quiet', file, 'refs/heads/appcrane-copy'], 'snapshot');
+}
+
+/** The files of a snapshot bundle: { list() -> [{ path, size, link }], read(path) -> Buffer }. `scratch` is an empty directory. */
+export function openSnapshotSync(file, scratch) {
+  const git = (...args) => deployGitSync(args[0], ['-C', scratch, ...args], 'snapshot');
+  deployGitSync('init', ['init', '--quiet', '--bare', '--template=', scratch], 'snapshot');
+  git('fetch', '--quiet', '--no-tags', '--', file, '+refs/heads/appcrane-copy:refs/heads/appcrane-copy');
+  const files = git('ls-tree', '-r', '-l', '-z', 'refs/heads/appcrane-copy').toString('utf8').split('\0').filter(Boolean).map((l) => {
+    const [meta, path] = [l.slice(0, l.indexOf('\t')), l.slice(l.indexOf('\t') + 1)];
+    const [mode, , sha, size] = meta.split(/\s+/);
+    return { path, size: Number(size) || 0, link: mode === '120000', sha };
+  });
+  return {
+    list: () => files.map(({ sha, ...f }) => f),
+    read: (path) => { const f = files.find((x) => x.path === path); return f ? git('cat-file', 'blob', f.sha) : null; },
+  };
+}
+
+/**
  * Check a deploy clone out at `commit` (full or abbreviated SHA), the same
  * sequence deployer.js runs against GitHub: fetch that exact commit; if that
  * fails (an abbreviated SHA cannot be fetched by name), deepen the branch to

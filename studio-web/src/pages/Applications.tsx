@@ -13,7 +13,7 @@ import { GithubExportButton } from '../components/GithubExportButton'
 import { EnvSleepCard } from '../components/EnvSleepCard'
 import { UsageCard } from '../components/UsageCard'
 import { OwnerTransferInbox } from '../components/ownership/OwnerTransferInbox'
-import ScaffoldTemplatePicker, { applyScaffoldTemplate, type ScaffoldTemplateId } from '../components/ScaffoldTemplatePicker'
+import ScaffoldTemplatePicker, { applyScaffoldTemplate, type StarterId } from '../components/ScaffoldTemplatePicker'
 import { usePeek, type PeekCtx } from '../hooks/usePeek'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useMe, isAdmin, canCreateApps } from '../hooks/useMe'
@@ -287,7 +287,7 @@ export function Applications() {
   const [framePanel, setFramePanel] = useState<'ask' | 'request' | 'bug' | null>(null)
   const [promptModal, setPromptModal] = useState<PromptModal>({ open: false })
   const [promptTab, setPromptTab] = useState(0)
-  const [scaffoldTemplate, setScaffoldTemplate] = useState<ScaffoldTemplateId | null>('node-react')
+  const [scaffoldTemplate, setScaffoldTemplate] = useState<StarterId | null>('node-react')
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
   function copyText(text: string, label: string) {
     navigator.clipboard.writeText(text).then(() => {

@@ -19,6 +19,8 @@ import { SCOPE, scopesOf } from '../services/mcpScopes.js';
 import { maybeAutoRegister } from '../services/crewAutoRegister.js';
 import { observeMcpRequest } from '../services/mcpBehaviour/index.js';
 
+import { agentHint } from '../services/agentDoor.js';
+
 const router = Router();
 
 // RFC 9728 section 5.1 / MCP authorization: a 401 from the MCP endpoint names
@@ -188,6 +190,12 @@ registration.
  * echoed in the MCP-Protocol-Version response header, so old and new clients
  * can both talk to the same endpoint.
  */
+// Streamable HTTP: this server opens no event stream, which the transport says with a
+// 405. The body is for an agent that opened the address like a page.
+router.get('/', (_req, res) => {
+  res.status(405).set('Allow', 'POST').json({ error: { code: 'METHOD_NOT_ALLOWED', message: 'This is an MCP server: it is added to an AI client, not opened as a page.' }, hint: agentHint() });
+});
+
 router.post('/', requireMcpAuth, async (req, res) => {
   const { jsonrpc, id, method, params } = req.body || {};
   // v2.193.0: MCP behaviour alerts (services/mcpBehaviour/) watch every answer

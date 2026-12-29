@@ -1,4 +1,10 @@
 {
+  "2.216.0": [
+    "Let people and AI agents look in an app's database without being able to change it. The app owner turns on read-only access per database, runs a query on the Manage page or lets their agent do it, and every query is in the audit log.",
+    "Mark a variable that is not a secret, such as a region or a feature switch, and everyone with access to the app and their agents can see it. Everything stays a secret until you say so, and passwords and keys can never be shown this way.",
+    "Offer an app's code as a building block, for example your company sign-in and layout. Once a platform admin has read and approved it, new apps can start from it with no data, secrets or history in it.",
+    "An AI agent that opens this server without its AppCrane connection now gets the steps to pass on to you, instead of a bare sign-in error."
+  ],
   "2.215.1": [
     "When an outside service sends a reply that is too large, AppCrane still refuses it, and now also ends the request at once instead of keeping a timer running for up to the connection's time limit."
   ],

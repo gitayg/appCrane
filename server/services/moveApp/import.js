@@ -164,6 +164,7 @@ export function parseSettings(text, names) {
     },
     intake: obj(s.intake), dual_approval: s.dual_approval === true, prefs: obj(s.prefs), tags: arr(s.tags).filter((t) => typeof t === 'string'),
     roles: arr(s.roles).map(obj), screenshots: arr(s.screenshots).map((c) => str(c, 140) || ''), sleep: obj(s.sleep), health: arr(s.health).map(obj), env, databases,
+    not_secret: Object.fromEntries(ENVS.map((e) => [e, arr(obj(s.not_secret)[e]).filter((k) => typeof k === 'string')])),
     env_files: arr(s.env_files).map(obj).filter((f) => ENVS.includes(f.env) && typeof f.path === 'string' && typeof f.content === 'string'),
     people: arr(s.people).map(obj).filter((p) => str(p.email, 320)).map((p) => ({ email: p.email.trim().toLowerCase(), app_role: ['owner', 'admin'].includes(p.app_role) ? 'admin' : 'user', roles: arr(p.roles).filter((k) => typeof k === 'string') })),
     left_behind: {
@@ -311,12 +312,12 @@ function applySettings(db, user, app, id, s) {
       .run(h.endpoint, inRange(h.interval_sec, 10, 86400) || 30, inRange(h.fail_threshold, 1, 100) || 3, inRange(h.down_threshold, 1, 100) || 5, flag(h.enabled), app.id, h.env);
   }
 
-  const put = db.prepare("INSERT INTO env_vars (app_id, env, key, value_encrypted, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))");
+  const put = db.prepare("INSERT INTO env_vars (app_id, env, key, value_encrypted, updated_by, not_secret, updated_at) VALUES (?, ?, ?, ?, ?, ?, datetime('now'))");
   const outside = new Set(); const old = new Set();
   for (const env of ENVS) {
     for (const [k, v] of Object.entries(s.env[env])) {
       if (isSecretRef(v)) { try { assertStorableValue(v, { app }); } catch { outside.add(k); continue; } }
-      put.run(app.id, env, k, encrypt(v), user.id);
+      put.run(app.id, env, k, encrypt(v), user.id, s.not_secret[env].includes(k) ? 1 : 0);
       if ([s.server, ...left.domains].some((d) => d && d.includes('.') && v.toLowerCase().includes(d.toLowerCase()))) old.add(k);
     }
   }

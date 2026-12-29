@@ -6,7 +6,8 @@
 //             history stays behind, and so does every .env file.
 //   Image app the same image, port, health path, command and volumes.
 //   Copied    description, category, tags, icon, data classification.
-//   Not       data, databases, variables and secrets (their names are returned),
+//   Settings  the variables marked "not a secret" (plainSettings.js).
+//   Not       data, databases, secrets (their names are returned),
 //             members, custom domain, visibility, sign-in settings, schedules' history.
 //
 // For the app's owner and platform admins who may create apps: a copy is a read of the
@@ -19,6 +20,8 @@ import { logAudit } from '../middleware/audit.js';
 import { isAppOwnerOrPlatformAdmin } from './permissions.js';
 import { usesLocalRepo } from './managedRepo.js';
 import { planEnv } from './uploadConversion.js';
+import { plainSettings } from './plainSettings.js';
+import { encrypt } from './encryption.js';
 
 /** Why this app cannot be copied, or null. */
 export function copyRefusal(db, app) {
@@ -32,6 +35,14 @@ export function copyRefusal(db, app) {
 const liveRelease = (db, app) => ['production', 'sandbox'].map((env) => planEnv(db, app, env, { fallback: false })).find((p) => p.releaseDir && existsSync(join(p.releaseDir, '.git'))) || null;
 
 const dataDir = () => resolve(process.env.DATA_DIR || './data');
+
+/** The code a copy takes (production's, else sandbox's, else the repository's tip) as one commit in `into`. */
+export async function snapshotOfApp(db, app, into, message) {
+  const git = await import('./localGit.js');
+  const live = liveRelease(db, app);
+  const snap = git.snapshotForCopySync({ source: live?.releaseDir || null, slug: app.slug, branch: app.branch || 'main', into, message });
+  return { snap, from: live ? live.env : 'repository' };
+}
 
 export async function copyApp(db, user, app, { name, slug } = {}, { call } = {}) {
   if (!isAppOwnerOrPlatformAdmin(user, app)) throw new AppError('Only the app owner or a platform admin can copy an app.', 403, 'FORBIDDEN');
@@ -59,10 +70,9 @@ export async function copyApp(db, user, app, { name, slug } = {}, { call } = {})
     mkdirSync(join(dataDir(), 'tmp'), { recursive: true });
     const scratch = mkdtempSync(join(dataDir(), 'tmp', 'copy-'));
     try {
-      const live = liveRelease(db, app);
-      from = live ? live.env : 'repository';
       // Read before the new app exists, so a copy that cannot work leaves nothing behind.
-      const snap = git.snapshotForCopySync({ source: live?.releaseDir || null, slug: app.slug, branch: app.branch || 'main', into: join(scratch, 'tree'), message: `Copied from ${app.name}` });
+      const taken = await snapshotOfApp(db, app, join(scratch, 'tree'), `Copied from ${app.name}`);
+      const { snap } = taken; from = taken.from;
       copy = await create('appcrane_create_managed_app', base);
       commit = git.adoptSnapshotSync(copy.slug, copy.branch || 'main', snap);
       db.prepare('UPDATE apps SET last_managed_push_sha = ? WHERE id = ?').run(commit, copy.id);
@@ -74,8 +84,13 @@ export async function copyApp(db, user, app, { name, slug } = {}, { call } = {})
   const dir = join(dataDir(), 'apps', app.slug);
   for (const f of existsSync(dir) ? readdirSync(dir).filter((n) => /^icon\.(png|jpg|webp|gif|svg)$/.test(n)) : []) copyFileSync(join(dir, f), join(dataDir(), 'apps', copy.slug, f));
 
-  const variables = db.prepare('SELECT DISTINCT key FROM env_vars WHERE app_id = ? ORDER BY key').all(app.id).map((r) => r.key);
+  // Variables marked "not a secret" come along; the rest are named, for the owner to set.
+  const put = db.prepare("INSERT INTO env_vars (app_id, env, key, value_encrypted, updated_by, not_secret, updated_at) VALUES (?, ?, ?, ?, ?, 1, datetime('now'))");
+  const shown = plainSettings(app, db);
+  for (const [env, vars] of Object.entries(shown)) for (const [k, v] of Object.entries(vars)) put.run(copy.id, env, k, encrypt(v), user.id);
+  const copied = [...new Set(Object.values(shown).flatMap((v) => Object.keys(v)))].sort();
+  const variables = db.prepare("SELECT env, key FROM env_vars WHERE app_id = ? ORDER BY key").all(app.id).filter((r) => shown[r.env]?.[r.key] === undefined).map((r) => r.key).filter((k, i, all) => all.indexOf(k) === i);
   logAudit(user.id, copy.id, 'app-copy', { from: app.slug, code_from: from, commit });
   logAudit(user.id, app.id, 'app-copied', { to: copy.slug });
-  return { slug: copy.slug, name: copy.name, copied_from: app.slug, code_from: from, commit, variables_to_set: variables };
+  return { slug: copy.slug, name: copy.name, copied_from: app.slug, code_from: from, commit, variables_to_set: variables, ...(copied.length && { settings_copied: copied }) };
 }

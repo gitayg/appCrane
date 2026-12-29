@@ -67,6 +67,8 @@ export function EnvVarRow({ v, canReveal, revealRefusal, busy, offerSecretsManag
             >Secrets Manager</span>
             <span data-secret-ref>{v.value}</span>
           </>
+        ) : v.not_secret ? (
+          <span title="Not a secret: everyone with access to the app can see it">{v.value === '' ? '(empty)' : v.value}</span>
         ) : (
           <SecretValue
             key={v.updated_at}

@@ -379,15 +379,15 @@ function gitReason(message, dir) {
  * because each is bound to the app it was saved for.
  */
 async function syncEnv(db, parentId, childId, share) {
-  const rows = share ? db.prepare("SELECT key, value_encrypted FROM env_vars WHERE app_id = ? AND env = 'sandbox'").all(parentId) : [];
+  const rows = share ? db.prepare("SELECT key, value_encrypted, not_secret FROM env_vars WHERE app_id = ? AND env = 'sandbox'").all(parentId) : [];
   const { decrypt } = await import('../encryption.js');
   const { isSecretRef } = await import('../secretRefs.js');
   const { isExternalRef } = await import('../externalSecrets/refs.js');
   const plain = rows.filter((r) => { const v = decrypt(r.value_encrypted); return !isSecretRef(v) && !isExternalRef(v); });
   db.transaction(() => {
     db.prepare("DELETE FROM env_vars WHERE app_id = ? AND env = 'sandbox'").run(childId);
-    const ins = db.prepare("INSERT INTO env_vars (app_id, env, key, value_encrypted) VALUES (?, 'sandbox', ?, ?)");
-    for (const r of plain) ins.run(childId, r.key, r.value_encrypted);
+    const ins = db.prepare("INSERT INTO env_vars (app_id, env, key, value_encrypted, not_secret) VALUES (?, 'sandbox', ?, ?, ?)");
+    for (const r of plain) ins.run(childId, r.key, r.value_encrypted, r.not_secret);
   })();
 }
 

@@ -4,7 +4,7 @@ import { errText } from '../appManage/format'
 import { Modal } from '../appManage/Modal'
 import { useAbout } from './AboutApp'
 
-interface Copied { slug: string; name: string; code_from: string; variables_to_set: string[] }
+interface Copied { slug: string; name: string; code_from: string; variables_to_set: string[]; settings_copied?: string[] }
 
 const slugOf = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 
@@ -36,6 +36,7 @@ export function CopyAppModal({ slug, name, onClose }: { slug: string; name: stri
             <p className="am2-mono am2-small" style={{ overflowWrap: 'anywhere' }}>{done.variables_to_set.join(', ')}</p>
           </>
         )}
+        {!!done.settings_copied?.length && <p className="am2-small am2-dim">Copied with their values, because they are marked as not secret: {done.settings_copied.join(', ')}.</p>}
         <a className="btn btn-sm btn-accent" href={`/app?slug=${encodeURIComponent(done.slug)}`}>Manage {done.name}</a>
       </Modal>
     )
@@ -48,7 +49,7 @@ export function CopyAppModal({ slug, name, onClose }: { slug: string; name: stri
         : (
           <form onSubmit={e => { e.preventDefault(); void copy() }}>
             <p>Makes a new app with the same code, description, tags and icon. You own the copy, and changing it does not change {name}.</p>
-            <p className="am2-small am2-dim">Not copied: data, people, the values of variables and secrets, custom address and the code&rsquo;s history.</p>
+            <p className="am2-small am2-dim">Not copied: data, people, secrets, custom address and the code&rsquo;s history.</p>
             <label className="am2-small am2-dim" style={{ display: 'block', marginTop: 10 }}>Name
               <input type="text" className="am2-input" style={{ display: 'block', width: '100%', marginTop: 4 }} value={newName} onChange={e => setName(e.target.value)} />
             </label>

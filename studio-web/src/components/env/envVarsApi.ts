@@ -13,6 +13,8 @@ export interface MaskedEnvVar {
   fingerprint?: string
   error?: string
   updated_at?: string
+  // The owner marked it "not a secret": value is the value itself.
+  not_secret?: boolean
   // Set on a reference: value is `secretsmanager:<NAME>` or a `ref+<store>://` reference, never the secret.
   source?: EnvStore | ExternalRefSource
 }
@@ -56,6 +58,10 @@ export const revealEnvVar = (slug: string, env: EnvName, key: string) =>
 
 export const setEnvVar = (slug: string, env: EnvName, key: string, value: string, store?: EnvStore) =>
   adminApi.put<{ message?: string }>(base(slug, env), { vars: { [key]: value }, ...(store && { store }) })
+
+/** Show a variable to everyone with access to the app, or make it a secret again. */
+export const setNotSecret = (slug: string, env: EnvName, key: string, notSecret: boolean) =>
+  adminApi.put<{ not_secret: boolean }>(`${base(slug, env)}/${encodeURIComponent(key)}/not-secret`, { not_secret: notSecret })
 
 export const deleteEnvVar = (slug: string, env: EnvName, key: string) =>
   adminApi.del<{ message?: string; aws_secret_retained?: string }>(`${base(slug, env)}/${encodeURIComponent(key)}`)
