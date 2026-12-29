@@ -104,6 +104,7 @@ const PROTECTED_ELSEWHERE = [
   { key: 'cpu_reserve_cores', route: 'PUT /api/settings/server-capacity' },
   { key: 'cpu_overcommit_ratio', route: 'PUT /api/settings/server-capacity' },
   { key: 'mcp_oauth_only', route: 'PUT /api/api-key-policy' },
+  { key: 'agent_access', route: 'PUT /api/agent-access/setting' },
   { key: 'mcp_oauth_only_exempt_user_ids', route: 'PUT /api/api-key-policy' },
   { key: 'llm_gateway_retention_days', route: 'PUT /api/ai-act/retention' },
   { prefix: 'event_retention_', route: 'PUT /api/events/retention' },

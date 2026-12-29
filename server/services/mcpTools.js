@@ -53,6 +53,7 @@ import { secretPreview, opaquePreview, secretFingerprint } from './secretMask.js
 import { REF_SOURCE, assertStorableValue, assertStoreRequest, isSecretRef, refSource, storeAppSecrets } from './secretRefs.js';
 import { deleteEnvVar } from './envVarDelete.js';
 import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpKey.js';
+import { AGENT_TOOLS, agentCallArgs, agentOf } from './agentKey.js';
 import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
 import { adoptAppTool } from './adopt/mcpTool.js';
@@ -573,6 +574,7 @@ function auditMcpCall(user, toolName, args, error) {
     const detail = JSON.stringify({
       tool: toolName,
       args: redactAuditArgs(redactFeedbackAuditArgs(toolName, redactCrewArgs(toolName, redactEnvFileContentInArgs(args || {}, toolName)))),
+      ...(user.agent_access ? { agent_access: user.agent_access.name } : {}),
       ok: !error,
       error: error ? String(error.message || error) : null,
     });
@@ -581,7 +583,7 @@ function auditMcpCall(user, toolName, args, error) {
     // truthful even if the user is later deleted or reclassified.
     const info = db.prepare(
       'INSERT INTO audit_log (user_id, app_id, action, detail, actor_kind) VALUES (?, ?, ?, ?, ?)'
-    ).run(user.id, appId, `mcp.${toolName}`, detail, user.kind || 'agent');
+    ).run(user.id, appId, `mcp.${toolName}`, detail, user.agent_access ? 'agent' : user.kind || 'agent');
     recordAuditEvent(info.lastInsertRowid, user.id, appId, `mcp.${toolName}`, detail);
   } catch (e) {
     log.warn(`MCP audit log failed: ${e.message}`);
@@ -5960,7 +5962,7 @@ export function listTools(user, userMcpKey = null) {
   const crewOk = crewAllowedFor(user);
   const coderKey = isCoderKey(user, userMcpKey);
   const scopes = scopesOf(user, userMcpKey);
-  return TOOLS.filter((t) => toolListed(scopes, t.name) && (!readOnlyKey || (t.readOnly && !t.revealsSecrets) || readOnlyKeyMayCall(user, t)) && (!t.crew || crewOk) && (!coderKey || CODER_MCP_TOOLS.includes(t.name)) && canUseTool(userView, t)).map((t) => ({
+  return TOOLS.filter((t) => toolListed(scopes, t.name) && (!readOnlyKey || (t.readOnly && !t.revealsSecrets) || readOnlyKeyMayCall(user, t)) && (!t.crew || crewOk) && (!coderKey || CODER_MCP_TOOLS.includes(t.name)) && (!agentOf(user, userMcpKey) || AGENT_TOOLS.includes(t.name)) && canUseTool(userView, t)).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: stageifySchema(t.inputSchema),
@@ -5992,6 +5994,7 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
   // admin's read-only key is still read-only.
   try {
     assertToolArgs(tool, args); // first: every gate below reads them
+    args = agentCallArgs(user, tool, args, userMcpKey); // one app, sandbox, its own tools
     assertToolAllowedForKey(user, tool, userMcpKey);
     assertToolScope(scopesOf(user, userMcpKey), tool.name, args);
     assertCoderToolAllowed(user, tool.name, args, userMcpKey);

@@ -2,6 +2,7 @@
 export const SECRET_COLUMNS = [
   ['users', ['api_key_hash', 'api_key_encrypted', 'api_key_expired_hash', 'password_hash']],
   ['user_mcp_keys', ['key_hash']],
+  ['agent_access_requests', ['secret_hash']],
   ['crew_agent_tokens', ['token_hash']],
   ['env_vars', ['value_encrypted']],
   ['apps', ['github_token_encrypted', 'claude_credentials_encrypted', 'service_token_hash', 'service_token_encrypted']],

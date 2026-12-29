@@ -19,6 +19,7 @@ interface AdminMcpKey {
   expires_at: string | null
   revoked_at: string | null
   coder_session: boolean
+  agent_access: boolean
 }
 
 const th = { textAlign: 'left' as const, color: 'var(--dim)', fontWeight: 500, padding: '4px 8px' }
@@ -115,8 +116,9 @@ function AdminMcpKeysTable() {
                     </td>
                     <td style={td}>
                       {k.label || <span style={{ color: 'var(--dim)' }}>(no label)</span>}
-                      {k.purpose && <Tag>{k.purpose}</Tag>}
+                      {k.purpose && !k.agent_access && <Tag>{k.purpose}</Tag>}
                       {k.coder_session && <Tag>coder session</Tag>}
+                      {k.agent_access && <Tag>agent access</Tag>}
                       {k.read_only && <Tag>read-only</Tag>}
                       {k.app_scope && <Tag>{k.app_scope}</Tag>}
                     </td>

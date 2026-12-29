@@ -639,3 +639,14 @@ health check. `sleepBlockers` keeps production with an unpaused worker awake.
 dependencies, served at `/api/sdk/*` and committed by apps into their repositories: keep them that way, keep both
 languages and crane dev equal to the signer in `packages/tenant` (`test/builder-tools.test.js` checks all three), and
 bump `VERSION` in a file that changes. crane dev listens on 127.0.0.1 only and checks Host and Origin.
+
+## Agent access without a connector (services/agentAccess.js, agentKey.js, routes/agentAccess.js)
+A pasted line (`acs_`, born approved) and an agent's own ask (`acr_`, approved at `/mcp/agent?code=`) both end in `redeem()`: a
+`user_mcp_keys` row with `agent_access = 1` and `app_id`, 8 hours, made at the swap (only SHA-256 of the code is stored, migration
+377). `requireAuth` opens `POST /api/mcp` and exactly `/git/<that app>.git/*` for it and nothing else; `agentCallArgs()` in `callTool`
+allows only `AGENT_TOOLS`, refuses production (stage, env, or a production `deployment_id`), `acknowledge_data_loss`, and push tools when
+the app auto-deploys production. A new tool is closed to agents until it is added to `AGENT_TOOLS`; add one only if it is safe for a
+key that an agent can send anywhere. Any query that lists or acts on people's own MCP keys needs `agent_access = 0`. `POST
+/api/agent-access/requests` and `/redeem` are open by design: never let them say whether an app or person exists. The approval page must
+keep the code, the address it came from and the warning about links from others (device-code phishing). `agentAccessOn()`: setting
+`agent_access`, else off when MCP is OAuth only.

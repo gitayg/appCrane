@@ -7,6 +7,7 @@ import { AppTimeline } from '../events/AppTimeline'
 import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
 import { LaunchPageCard } from './LaunchPageCard'
+import { AgentAccessCard } from './AgentAccessCard'
 import { AgentHintCard } from './AgentHintCard'
 import { BuildingBlockCard } from './BuildingBlockCard'
 import { NeedCheckCard } from './NeedCheckCard'
@@ -209,6 +210,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
       <div className="am2-cards">
         <PromotionRequestCard slug={slug} state={approval.data} refresh={approval.refresh} onMsg={ctx.onMsg} onPromoted={() => setTimeout(ctx.refresh, 3000)} />
         <OwnershipCard slug={slug} reload={ctx.reload} onMsg={ctx.onMsg} />
+        <AgentAccessCard ctx={ctx} />
         <AppDetailsCard ctx={ctx} />
         <LaunchPageCard ctx={ctx} />
         <UptimeCard ctx={ctx} />

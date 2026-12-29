@@ -36,6 +36,7 @@ const AppManageRoute = lazyPage(() => import('./components/appManage/AppManageRo
 const MyRequests = lazyPage(() => import('./pages/MyRequests'), 'MyRequests')
 const RequestDetail = lazyPage(() => import('./pages/RequestDetail'), 'RequestDetail')
 const Crew = lazyPage(() => import('./pages/Crew'), 'Crew')
+const AgentApprove = lazyPage(() => import('./pages/AgentApprove'), 'AgentApprove')
 const McpAuthorize = lazyPage(() => import('./pages/McpAuthorize'), 'McpAuthorize')
 const Surveys = lazyPage(() => import('./pages/Surveys'), 'Surveys')
 const Tasks = lazyPage(() => import('./pages/Tasks'), 'Tasks')
@@ -325,6 +326,7 @@ export function AdminApp() {
           <Route path="/builders"    element={<Navigate to="/requests" replace />} />
           <Route path="/appstudio"   element={<Navigate to="/requests" replace />} />
           {/* v2.13.0: MCP moved under Settings. Old links redirect. */}
+          <Route path="/mcp/agent" element={<AgentApprove />} />
           <Route path="/mcp/authorize" element={<McpAuthorize />} />
           <Route path="/mcp"         element={<Navigate to="/settings#mcp" replace />} />
           {/* v2.13.0: launcher merged into the main nav. Apps open inline here. */}

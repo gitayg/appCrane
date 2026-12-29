@@ -47,6 +47,7 @@ function requireMcpAuth(req, res, next) {
 function apiKeyRefusedByOauthOnly(req) {
   if (!req.headers['x-api-key']) return false;
   if (req.user_mcp_key?.coder || req.user?.coder_key) return false;
+  if (req.user_mcp_key?.agent) return false; // its own switch, read in requireAuth
   const db = getDb();
   if (!isMcpOauthOnly(db)) return false;
   const uid = (req.real_user || req.user)?.id;
@@ -231,7 +232,7 @@ router.post('/', requireMcpAuth, async (req, res) => {
         // thing keeping existing agents connected.
         // v2.185.0: put the person's agent on the Crew roster (or refresh it).
         // Never throws and never changes the answer (services/crewAutoRegister.js).
-        maybeAutoRegister(req, params);
+        if (!req.user_mcp_key?.agent) maybeAutoRegister(req, params);
         result = {
           protocolVersion,
           capabilities: SERVER_CAPABILITIES,

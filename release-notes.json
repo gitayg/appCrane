@@ -1,4 +1,10 @@
 {
+  "2.217.0": [
+    "Give an AI agent access by pasting one line. On an app's Manage page, press \"Copy for my agent\" and paste it into Claude Code, Codex, Cursor or another agent that can run commands. It starts working in the same session, with no connector to set up and no key to handle.",
+    "An agent that arrives without access can ask by itself. It shows you a link and a code; you pick the app and press Approve, and the agent carries on.",
+    "Either way the agent gets the sandbox of that one app for 8 hours. It can change the code, deploy to sandbox and read the logs. It cannot read secret values, reach other apps or change production. You see it on the app's page and can end its access at any time.",
+    "Platform admins can turn this off under Settings, Security. It starts off where only OAuth sign-in is allowed for agents."
+  ],
   "2.216.0": [
     "Let people and AI agents look in an app's database without being able to change it. The app owner turns on read-only access per database, runs a query on the Manage page or lets their agent do it, and every query is in the audit log.",
     "Mark a variable that is not a secret, such as a region or a feature switch, and everyone with access to the app and their agents can see it. Everything stays a secret until you say so, and passwords and keys can never be shown this way.",

@@ -14,7 +14,7 @@ export function listMcpKeys(db, { status = 'live' } = {}) {
            k.label, k.purpose, k.read_only, k.app_id, a.slug AS app_slug,
            u.mcp_app_scope AS owner_mcp_app_scope,
            k.created_at, k.issued_at, k.last_used_at, k.expires_at, k.revoked_at,
-           (k.coder_session_id IS NOT NULL) AS coder_session
+           (k.coder_session_id IS NOT NULL) AS coder_session, k.agent_access
       FROM user_mcp_keys k
       LEFT JOIN users u ON u.id = k.user_id
       LEFT JOIN apps a ON a.id = k.app_id
@@ -35,6 +35,7 @@ export function listMcpKeys(db, { status = 'live' } = {}) {
     expires_at: r.expires_at,
     revoked_at: r.revoked_at,
     coder_session: !!r.coder_session,
+    agent_access: !!r.agent_access,
   }));
 }
 
