@@ -1539,7 +1539,7 @@ export function Settings() {
       {panel('github', <GithubTab />)}
       {panel('mail', <><MailTab /><TeamsAlertsCard /><TeamsBotCard /></>)}
       {panel('backup', <BackupTab />)}
-      {panel('jobs', <><ServerCapacity />{isPlatformAdmin && <ServerRestartCard />}<AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
+      {panel('jobs', <><ServerCapacity /><AppDisksCard /><ServerRestartCard /><JobHealth /><EventRetentionCard /></>)}
       {panel('compliance', <EvidencePackPanel />)}
       {/* v2.6.9: skills tab removed from Settings — now top-level /skills */}
       {panel('branding', <><OwnBrandingCard /><BrandingTab /></>)}
