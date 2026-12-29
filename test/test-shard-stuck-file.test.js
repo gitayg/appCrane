@@ -11,17 +11,19 @@ import { fileURLToPath } from 'url';
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'test-shard.mjs');
 const DIR = mkdtempSync(join(tmpdir(), 'crane-shard-'));
 after(() => rmSync(DIR, { recursive: true, force: true }));
-writeFileSync(join(DIR, 'stuck.test.mjs'), "import { test } from 'node:test'; test('blocked', () => { while (true) {} });\n");
-writeFileSync(join(DIR, 'fine.test.mjs'), "import { test } from 'node:test'; test('fine one', () => {});\n");
+const STUCK = join(DIR, 'stuck.test.mjs');
+const FINE = join(DIR, 'fine.test.mjs');
+writeFileSync(STUCK, "import { test } from 'node:test'; test('blocked', () => { while (true) {} });\n");
+writeFileSync(FINE, "import { test } from 'node:test'; test('fine one', () => {});\n");
 
 const run = (files) => {
   const env = { ...process.env, TEST_FILE_LIMIT_SECONDS: '3' };
   delete env.NODE_TEST_CONTEXT;
-  return spawnSync(process.execPath, [SCRIPT, '--test-timeout=1000', ...files.map((f) => join(DIR, f))], { env, encoding: 'utf8', timeout: 60_000 });
+  return spawnSync(process.execPath, [SCRIPT, '--test-timeout=1000', ...files], { env, encoding: 'utf8', timeout: 60_000 });
 };
 
 test('a stuck file is named, stopped and fails the run; the other file still passes', () => {
-  const r = run(['stuck.test.mjs', 'fine.test.mjs']);
+  const r = run([STUCK, FINE]);
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /STUCK TEST FILE: .*stuck\.test\.mjs still running/);
   assert.doesNotMatch(r.stderr, /STUCK TEST FILE: .*fine\.test\.mjs/);
@@ -29,7 +31,7 @@ test('a stuck file is named, stopped and fails the run; the other file still pas
 });
 
 test('a run with no stuck file exits 0 and says nothing', () => {
-  const r = run(['fine.test.mjs']);
+  const r = run([FINE]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.doesNotMatch(r.stderr, /STUCK/);
 });
