@@ -23,7 +23,7 @@ const REBOOT_FLAGS = ['/run/reboot-required', '/var/run/reboot-required'];
 // would restart Docker or AppCrane in the middle of this.
 const APT_ENV = ['DEBIAN_FRONTEND=noninteractive', 'NEEDRESTART_MODE=l'];
 
-function defaultRun(bin, args, { timeout = 300000 } = {}) {
+export function defaultRun(bin, args, { timeout = 300000 } = {}) {
   return new Promise((resolve) => {
     execFile(bin, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || err?.message || '') });
@@ -43,7 +43,7 @@ export function rebootStatus({ exists = existsSync, read = (p) => readFileSync(p
 const lastLine = (s) => s.trim().split('\n').filter(Boolean).slice(-1)[0] || 'no output';
 
 /** Root access for `run`: directly, through passwordless sudo, or not at all (null). */
-async function rootRunner(run, isRoot) {
+export async function rootRunner(run, isRoot) {
   if (isRoot) return (bin, args, o) => run(bin, args, o);
   if ((await run('sudo', ['-n', 'true'], { timeout: 10000 })).ok) return (bin, args, o) => run('sudo', ['-n', bin, ...args], o);
   return null;
@@ -104,15 +104,19 @@ async function upgradeCaddy({ run, refresh, root, exists, log }) {
   }
 }
 
-async function reboot({ run, root, status, log }) {
-  const why = status.packages.length ? ` (${status.packages.join(', ')})` : '';
-  // A server that would not bring these back by itself must not be rebooted unattended.
+/** A server that would not bring these back by itself must not be rebooted from here: the first such unit, else null. */
+export async function unitNotEnabled(run) {
   for (const unit of ['docker', 'caddy', 'appcrane']) {
     const on = (await run('systemctl', ['is-enabled', unit], { timeout: 10000 })).out.trim();
-    if (on !== 'enabled') {
-      return { status: 'refused', message: `This server needs a reboot${why}, but ${unit}.service is not enabled (${on || 'unknown'}) and would not start again. Enable it, then run: sudo reboot` };
-    }
+    if (on !== 'enabled') return { unit, state: on || 'unknown' };
   }
+  return null;
+}
+
+async function reboot({ run, root, status, log }) {
+  const why = status.packages.length ? ` (${status.packages.join(', ')})` : '';
+  const off = await unitNotEnabled(run);
+  if (off) return { status: 'refused', message: `This server needs a reboot${why}, but ${off.unit}.service is not enabled (${off.state}) and would not start again. Enable it, then run: sudo reboot` };
   const r = await root('shutdown', ['-r', '+1', 'AppCrane: finishing installed system updates'], { timeout: 20000 });
   if (!r.ok) return { status: 'failed', message: `This server needs a reboot${why}, and scheduling it failed: ${lastLine(r.err)}. Run: sudo reboot` };
   log.warn('Reboot scheduled in 1 minute. Cancel it with: sudo shutdown -c');

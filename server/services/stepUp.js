@@ -68,6 +68,8 @@ export const ACTIONS = Object.freeze({
   // Whole-platform archives and restores (v2.147.0). The archive routes also
   // refuse every credential but a session (configArchiveGuard.js); the image
   // load and the production managed-DB restore take a key holding a grant.
+  // routes/serverReboot.js: takes every app down for a few minutes.
+  restart_server: Object.freeze({ label: 'restart the server', keys: 'grant', apiKey: 'grant', perApp: false }),
   platform_archive: Object.freeze({ label: 'export, import or restore a platform backup, or weaken a protected setting', keys: 'grant', apiKey: 'grant', perApp: false }),
 });
 

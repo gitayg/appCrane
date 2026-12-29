@@ -6,6 +6,7 @@ import { Users } from './Users'
 import { AuditLog } from './AuditLog'
 import { JobHealth } from './JobHealth'
 import { S3BackupCard } from '../components/backup/S3BackupCard'
+import { ServerRestartCard } from '../components/ServerRestartCard'
 import { AgentAccessSettingCard } from '../components/AgentAccessSettingCard'
 import { McpAuthPolicyCard } from '../components/McpAuthPolicyCard'
 import { EventRetentionCard } from '../components/events/EventRetentionCard'
@@ -1538,7 +1539,7 @@ export function Settings() {
       {panel('github', <GithubTab />)}
       {panel('mail', <><MailTab /><TeamsAlertsCard /><TeamsBotCard /></>)}
       {panel('backup', <BackupTab />)}
-      {panel('jobs', <><ServerCapacity /><AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
+      {panel('jobs', <><ServerCapacity />{isPlatformAdmin && <ServerRestartCard />}<AppDisksCard /><JobHealth /><EventRetentionCard /></>)}
       {panel('compliance', <EvidencePackPanel />)}
       {/* v2.6.9: skills tab removed from Settings — now top-level /skills */}
       {panel('branding', <><OwnBrandingCard /><BrandingTab /></>)}
