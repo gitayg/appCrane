@@ -22,6 +22,8 @@ function dockerUp() {
 // builds share one budget; past that, the docker tests skip. The budget must
 // leave room for the docker-run tests too (about a minute on CI): with 120 s
 // per file, 75 s of cold builds plus those tests timed out on 19 Nov 2026.
+// bzip2 is preinstalled so the script's gVisor step does not run apt-get update in every
+// container: on 29 Dec 2026 a slow mirror stretched each run to 48-133 s, past its limit.
 const BUILD_BUDGET_MS = 75000;
 // Docker Hub's mirror on Google's registry: anonymous Docker Hub pulls are rate
 // limited (a 429 measured from a cloud container on 18 Nov 2026), and a
@@ -40,7 +42,7 @@ if (dockerUp()) {
     const t0 = Date.now();
     try {
       execFileSync('docker', ['build', '-q', '-t', tag, '-'], {
-        input: `FROM ${BASE_IMAGE}:${rel}\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsyslog logrotate jq unattended-upgrades >/dev/null && rm -rf /var/lib/apt/lists/*\nRUN useradd --system --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy\n`,
+        input: `FROM ${BASE_IMAGE}:${rel}\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rsyslog logrotate jq unattended-upgrades bzip2 >/dev/null && rm -rf /var/lib/apt/lists/*\nRUN useradd --system --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy\n`,
         stdio: ['pipe', 'pipe', 'pipe'], timeout: Math.max(1000, buildTimeLeft()),
       });
       images[rel] = tag;

@@ -26,6 +26,11 @@ function escapeHtml(s) {
 let pageBrand = () => null;
 export function setErrorPageBrand(fn) { pageBrand = fn; }
 
+// What an AI agent that found the API without its MCP connection is told with a 401
+// (services/agentDoor.js). Set by server/index.js for the same reason as the brand.
+let agentHint = () => null;
+export function setAgentHint(fn) { agentHint = fn; }
+
 // Friendly HTML shown when a browser lands on a protected route without a valid
 // session (401) or without access (403), instead of dumping the raw JSON error.
 function authErrorPage(req, status, message) {
@@ -65,7 +70,8 @@ export function errorHandler(err, req, res, next) {
     return res.status(status).type('html').send(authErrorPage(req, status, message));
   }
 
-  res.status(status).json({ error: { code, message, ...(err.publicDetails && typeof err.publicDetails === 'object' && err.publicDetails) } });
+  const hint = status === 401 && String(req.originalUrl || '').startsWith('/api/') ? agentHint() : null;
+  res.status(status).json({ ...(hint && { hint }), error: { code, message, ...(err.publicDetails && typeof err.publicDetails === 'object' && err.publicDetails) } });
 }
 
 export function notFound(req, res) {

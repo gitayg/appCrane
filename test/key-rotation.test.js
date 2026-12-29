@@ -54,8 +54,8 @@ db.prepare("INSERT INTO github_app_config (id, github_app_id, slug, client_secre
   .run(put('github_app_config.client_secret_enc', 'cs'), put('github_app_config.webhook_secret_enc', 'whs'), put('github_app_config.private_key_enc', 'PEM'));
 db.prepare("INSERT INTO siem_sinks (name, type, secrets_enc) VALUES ('s', 'https', ?)").run(put('siem_sinks.secrets_enc', '{"token":"t"}'));
 db.prepare("INSERT INTO app_audit_streams (app_id, name, type, secrets_enc) VALUES (?, 's', 'https', ?)").run(appId, put('app_audit_streams.secrets_enc', '{"auth_value":"t"}'));
-db.prepare("INSERT INTO managed_databases (app_id, engine, db_name, db_user, password_enc, app_password_enc) VALUES (?, 'postgres', 'd', 'u', ?, ?)")
-  .run(appId, put('managed_databases.password_enc', 'pw1'), put('managed_databases.app_password_enc', 'pw2'));
+db.prepare("INSERT INTO managed_databases (app_id, engine, db_name, db_user, password_enc, app_password_enc, ro_password_enc) VALUES (?, 'postgres', 'd', 'u', ?, ?, ?)")
+  .run(appId, put('managed_databases.password_enc', 'pw1'), put('managed_databases.app_password_enc', 'pw2'), put('managed_databases.ro_password_enc', 'pw3'));
 db.prepare("INSERT INTO managed_db_servers (engine, container_name, image, host_port, admin_password_enc) VALUES ('postgres', 'c', 'i', 5432, ?)")
   .run(put('managed_db_servers.admin_password_enc', 'adminpw'));
 db.prepare("INSERT INTO managed_db_certs (name, cert_pem, key_enc, not_after) VALUES ('ca', 'CERT', ?, '2030-01-01')").run(put('managed_db_certs.key_enc', 'KEYPEM'));

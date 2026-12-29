@@ -14,6 +14,7 @@ export const MEMBER_ROUTES = new Set([
   // Using the app.
   'GET /',                                // the app row; apps.js leaves the manage parts out
   'PUT /favorite', 'DELETE /favorite',
+  'GET /plain-settings',                  // only variables the owner marked "not a secret"
   'GET /whats-new', 'POST /whats-new/seen',
   'GET /notices',
   'GET /message',                         // the owner's message to the app's users
@@ -43,6 +44,7 @@ export const MEMBER_TOOLS = new Set([
   'appcrane_get_audit',
   'appcrane_list_previews', 'appcrane_create_preview', 'appcrane_delete_preview',
   'appcrane_list_comments', 'appcrane_reply_comment',
+  'appcrane_list_settings',               // the same as GET /plain-settings
 ]);
 
 /** The key MEMBER_ROUTES uses for the matched route, or null outside one. */

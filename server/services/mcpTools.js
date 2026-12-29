@@ -62,6 +62,8 @@ import { listCommentsTool, replyCommentTool } from './appComments/mcpTools.js';
 import { notPreview } from './previews/store.js';
 import { deleteAppTool } from './mcpGaps/deleteAppTool.js';
 import { getAuditTool } from './mcpGaps/getAuditTool.js';
+import { isShown, plainRefusal, setShown } from './plainSettings.js';
+import { listBuildingBlocksTool, listSettingsTool, queryDatabaseTool } from './mcpGaps/companyTools.js';
 import { appAnalyticsTool } from './appAnalytics/mcpTool.js';
 import { submitFeedbackTool } from './feedback/mcpTool.js';
 import { requestCapabilityTool, listCapabilityRequestsTool } from './capabilities/mcpTools.js';
@@ -1167,7 +1169,7 @@ const TOOLS = [
 
       const db = getDb();
       const rows = db
-        .prepare('SELECT key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key')
+        .prepare('SELECT key, value_encrypted, not_secret, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key')
         .all(app.id, env);
       const canReveal = env !== 'production' || !isCoderKey(user, user._mcpUserKey);
       const vars = rows.map((r) => {
@@ -1175,6 +1177,7 @@ const TOOLS = [
         try { plain = decrypt(r.value_encrypted); } catch (_) { /* below */ }
         if (plain == null) return { key: r.key, is_set: true, error: 'decrypt_failed', updated_at: r.updated_at };
         const ref = isSecretRef(plain) ? { value: plain, source: refSource(plain) } : {};
+        if (isShown(r, plain)) return { key: r.key, is_set: true, not_secret: true, value: plain, updated_at: r.updated_at };
         // The coder's key sees neither a production value's length nor its tail.
         if (!canReveal) return { key: r.key, is_set: true, ...ref, preview: opaquePreview(plain), updated_at: r.updated_at };
         return { key: r.key, is_set: true, ...ref, length: plain.length, preview: secretPreview(plain), fingerprint: secretFingerprint(plain), updated_at: r.updated_at };
@@ -3963,6 +3966,9 @@ const TOOLS = [
   listCommentsTool,
   replyCommentTool,
   getAuditTool,
+  listSettingsTool,
+  queryDatabaseTool,
+  listBuildingBlocksTool,
   appAnalyticsTool,
   submitFeedbackTool,
 
@@ -3981,6 +3987,7 @@ const TOOLS = [
         max_ram_mb:      { type: 'number', description: 'Per-container memory cap. Default: 512.' },
         max_cpu_percent: { type: 'number', description: 'Per-container CPU cap. Default: 50.' },
         template: { type: 'string', enum: ['node-react', 'python-fastapi', 'static-site'], description: 'Optional. Seed the new repo with this starter template (slug and name filled in). node-react: Express + React (Vite); python-fastapi: FastAPI with its own Dockerfile; static-site: public/ served by a dependency-free Node server. Omit for an empty repo.' },
+        building_block: { type: 'string', description: 'Optional, instead of template: the key of one of this company\'s approved building blocks (appcrane_list_building_blocks). The new repo starts with exactly that approved code; read its README and CLAUDE.md, and change the names in it.' },
         intake: { type: 'object', additionalProperties: false, description: 'App intake. data_classification decides whether production waits for a platform admin\'s security approval (by default confidential and restricted do; sandbox never waits). Omitted: internal.', properties: { purpose: { type: 'string' }, data_classification: { type: 'string', enum: ['public', 'internal', 'confidential', 'restricted'] }, personal_data: { type: 'boolean', description: 'Stores personal or customer data' }, external_integrations: { type: 'string' }, access: { type: 'string', description: 'Who should have access' } } },
       },
       required: ['name', 'slug'],
@@ -3994,6 +4001,9 @@ const TOOLS = [
       normalizeIntake(args.intake || {});
       const { assertScaffoldTemplateId, seedManagedAppFromTemplate } = await import('./scaffoldTemplates.js');
       assertScaffoldTemplateId(args.template);
+      if (args.template && args.building_block) throw new Error('Pass template or building_block, not both.');
+      const { assertBuildingBlock, seedFromBlock } = await import('./buildingBlocks.js');
+      const block = assertBuildingBlock(args.building_block);
       { const slugProblem = slugRefusal(slug, user); if (slugProblem) throw new Error(slugProblem); }
       if (args.branch && !/^(?!-)[A-Za-z0-9._/\-]{1,200}$/.test(args.branch)) {
         throw new Error('branch must be alphanumeric with . _ / - (max 200 chars), not starting with -');
@@ -4047,6 +4057,7 @@ const TOOLS = [
         if (!isAdmin(user) && roleForUserOnApp(user, existing) !== 'owner') {
           throw new Error(`App slug '${slug}' already exists and you are not its owner.`);
         }
+        if (block) throw new Error(`App '${slug}' already exists. A building block starts a new app; choose another slug.`);
         // Repair where THIS app's repo belongs, per its marker — never
         // NEW_MANAGED_APP_REPO_BACKEND. Re-provisioning a GitHub-backed app
         // locally would silently move it off GitHub.
@@ -4161,10 +4172,11 @@ const TOOLS = [
       const urls = appUrls(db, slug);
       const template = args.template
         ? await seedManagedAppFromTemplate(db.prepare('SELECT * FROM apps WHERE id = ?').get(appId), args.template, { name, actorId: user.id })
-        : undefined;
+        : block ? await seedFromBlock(db.prepare('SELECT * FROM apps WHERE id = ?').get(appId), block, user) : undefined;
+      const what = template && (block ? 'building block' : 'template');
       const templateNext = template?.seeded
-        ? `The ${template.id} template is committed (${template.files} files); read its CLAUDE.md for the contract, then appcrane_deploy slug="${slug}" stage="sandbox". To change files: `
-        : template ? `Seeding the ${template.id} template failed (${template.error}); the app and its empty repo exist. ` : '';
+        ? `The ${template.id} ${what} is committed (${template.files} files); read its ${block ? 'README and ' : ''}CLAUDE.md for the contract, then appcrane_deploy slug="${slug}" stage="sandbox". To change files: `
+        : template ? `Seeding the ${template.id} ${what} failed (${template.error}); the app and its empty repo exist. ` : '';
       if (backend !== REPO_BACKEND_GITHUB) {
         return {
           app: { slug, name, branch, source_type: 'managed', repo_backend: backend },
@@ -4573,6 +4585,7 @@ const TOOLS = [
         env:   { type: 'string', enum: ['sandbox', 'production'], default: 'sandbox' },
         key:   { type: 'string', description: 'Env var name. Letters, digits, underscores; must not start with a digit.' },
         value: { type: 'string', description: 'The value to store (will be encrypted server-side).' },
+        not_secret: { type: 'boolean', description: 'true shows this value to everyone with access to the app and their agents (a region, a feature switch, a public address). Only when the user says it is not a secret. false makes it a secret again. Omit to leave it as it is; a new variable is a secret. Refused for a name or value that looks like a credential.' },
         store: { type: 'string', enum: ['secrets_manager'], description: 'Keep the value in AWS Secrets Manager instead of AppCrane\'s database. Omit for an ordinary encrypted env var.' },
       },
       required: ['slug', 'key', 'value'],
@@ -4602,6 +4615,10 @@ const TOOLS = [
       } else {
         assertStorableValue(String(args.value), { app });
       }
+      if (args.not_secret === true) {
+        const why = plainRefusal(args.key, stored ? stored.reference : args.value);
+        if (why) throw new Error(`${args.key} has to stay a secret: ${why}. Nothing was saved. Set it without not_secret.`);
+      }
       const db = getDb();
       const encrypted = encrypt(stored ? stored.reference : String(args.value));
       db.prepare(`
@@ -4612,6 +4629,7 @@ const TOOLS = [
           updated_by = excluded.updated_by,
           updated_at = excluded.updated_at
       `).run(app.id, env, args.key, encrypted, user.id);
+      if (typeof args.not_secret === 'boolean') setShown({ user, app, env, key: args.key, shown: args.not_secret });
       log.info(`MCP: env var ${args.key} set on ${app.slug}/${env} by user ${user.id}`);
       return { app: app.slug, env, key: args.key, ok: true, ...(stored && { source: REF_SOURCE, reference: stored.reference, aws_secret: stored.name }) };
     },

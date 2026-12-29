@@ -42,6 +42,7 @@ import * as redis from './managedRedis.js';
 import * as mongo from './managedMongo.js';
 import { getManagedDbSettings } from './managedDbSettings.js';
 import * as appLoginSql from './managedDbAppLogin.js';
+import { applyReadLogin, ensureReadRole } from './managedDbRead.js';
 import * as pgStats from './managedDbStats.js';
 import log from '../utils/logger.js';
 
@@ -339,6 +340,7 @@ export async function reapplyLoginPolicy(row, ops) {
     await ops.runAdminSql('postgres', cmd.pgSchemaGrantsSql(row.db_user), { database: row.db_name });
     await ops.runAdminSql('postgres', tlsCfg.loginPolicySql('postgres', row.db_user, policy));
     await reapplyAppLogin(row, ops, policy);
+    await applyReadLogin(row, ops);
     // The dump left the pg_stat_statements wiring out (managedDbStats), so
     // the restored database gets it back from the row.
     if (parseRowExtensions(row.extensions).includes('pg_stat_statements')) {
@@ -349,6 +351,7 @@ export async function reapplyLoginPolicy(row, ops) {
     await ops.runAdminSql('mariadb', cmd.mariadbGrantSql(row.db_name, row.db_user));
     await ops.runAdminSql('mariadb', tlsCfg.loginPolicySql('mariadb', row.db_user, policy));
     await reapplyAppLogin(row, ops, policy);
+    await applyReadLogin(row, ops);
   } else if (row.engine === 'mongo') {
     // Users live in admin/$external, which a --db dump does not contain and
     // dropDatabase does not touch. A converted login is re-asserted anyway
@@ -408,6 +411,7 @@ async function preparePostgresStaging(row, o) {
     // Opted out: the role only has to exist, and must stay unable to log in.
     await o.runAdminSql('postgres', appLoginSql.pgAppRoleExistsSql(row.app_user));
   }
+  await ensureReadRole(row, o);
   await o.runAdminSql('postgres', cmd.pgPrepareStagingSql(row.db_name, row.db_user));
   await o.runAdminSql('postgres', cmd.pgSchemaGrantsSql(row.db_user), { database: cmd.pgStagingName(row.db_name) });
 }
@@ -551,6 +555,8 @@ async function restoreMariadb(row, dump, o, from) {
   // Unlocked in `finally`, once the load is over.
   const appActive = Boolean(row.app_user && row.app_password_enc);
   if (appActive) await o.runAdminSql('mariadb', cmd.mariadbLockSql(row.app_user, true));
+  const readActive = Boolean(row.ro_user && row.ro_password_enc);
+  if (readActive) await o.runAdminSql('mariadb', cmd.mariadbLockSql(row.ro_user, true));
   let unlocked = false;
   try {
     // Both logins' open sessions: ACCOUNT LOCK refuses only NEW connections,
@@ -558,7 +564,7 @@ async function restoreMariadb(row, dump, o, from) {
     // across the reload. A disabled `_app` login (no password on the row) is
     // included: a session from before it was disabled is still open.
     const ids = [];
-    for (const user of [row.db_user, ...(row.app_user ? [row.app_user] : [])]) {
+    for (const user of [row.db_user, ...(row.app_user ? [row.app_user] : []), ...(row.ro_user ? [row.ro_user] : [])]) {
       ids.push(...String(await o.runAdminSql('mariadb', cmd.mariadbSessionsSql(user)) || '').split(/\s+/));
     }
     const kill = cmd.mariadbKillSql(ids);
@@ -576,6 +582,7 @@ async function restoreMariadb(row, dump, o, from) {
     // After the load (or its failure), never before: same rule as the owner.
     // A disabled `_app` login (opted out: no password on the row) stays locked.
     if (appActive) await o.runAdminSql('mariadb', cmd.mariadbLockSql(row.app_user, false));
+    if (readActive) await o.runAdminSql('mariadb', cmd.mariadbLockSql(row.ro_user, false));
   }
 }
 

@@ -238,8 +238,8 @@ export function recordRedisAclEntries(db, { container, dbName }, entries, { now 
 function ownerCache(db) {
   const known = new Set();
   const dbs = new Set();
-  for (const r of db.prepare('SELECT db_user, db_name FROM managed_databases').all()) {
-    if (r.db_user) known.add(r.db_user);
+  for (const r of db.prepare('SELECT db_user, app_user, ro_user, db_name FROM managed_databases').all()) {
+    for (const u of [r.db_user, r.app_user, r.ro_user]) if (u) known.add(u);
     if (r.db_name) { known.add(`default@${r.db_name}`); dbs.add(r.db_name); }
   }
   const isReal = (login) => known.has(login);
@@ -331,7 +331,7 @@ function appForLogin(db, login) {
   // belongs to that instance's app.
   const m = /^default@(.+)$/.exec(login || '');
   if (m) return appForDatabase(db, m[1]);
-  return db.prepare(`SELECT a.id, a.slug FROM managed_databases m JOIN apps a ON a.id = m.app_id WHERE m.db_user = ? LIMIT 1`).get(login) || null;
+  return db.prepare(`SELECT a.id, a.slug FROM managed_databases m JOIN apps a ON a.id = m.app_id WHERE ? IN (m.db_user, m.app_user, m.ro_user) LIMIT 1`).get(login) || null;
 }
 
 function appForDatabase(db, name) {

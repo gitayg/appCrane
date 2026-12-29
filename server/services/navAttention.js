@@ -6,6 +6,7 @@ import { isPlatformAdmin } from '../utils/roles.js';
 import { pendingReviewCountForUser } from './accessReviews/queries.js';
 import { overdueCampaignCount } from './accessReviews/campaigns.js';
 import { countRequests } from './capabilities/store.js';
+import { pendingBlockCount } from './buildingBlocks.js';
 import { pendingIntakeCount } from './appIntake.js';
 import { openApprovalsCount } from './governance/approvals.js';
 import { ownershipSummary } from './ownership/report.js';
@@ -22,7 +23,7 @@ export function navAttentionCounts(db, user) {
     governance: openApprovalsCount(db),
     ownership: own.orphaned + own.dormant,
     intake: pendingIntakeCount(db),
-    'capability-approvals': countRequests(db, { status: 'pending' }) + countRequests(db, { status: 'unreviewed' }),
+    'capability-approvals': countRequests(db, { status: 'pending' }) + countRequests(db, { status: 'unreviewed' }) + pendingBlockCount(db),
     'access-review-campaigns': overdueCampaignCount(db),
     reconcile: openFindingsCount(db),
     'needs-attention': attention.critical + attention.warning,

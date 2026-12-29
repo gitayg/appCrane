@@ -327,7 +327,7 @@ export async function encryption(db) {
     algorithm: 'AES-256-GCM (16-byte IV, 16-byte tag), key = instance ENCRYPTION_KEY',
     encrypted_at_rest: [
       { data: 'app environment variables', where: 'env_vars.value_encrypted', rows: count('SELECT COUNT(*) AS n FROM env_vars') },
-      { data: 'managed database passwords', where: 'managed_databases.password_enc / app_password_enc', rows: count('SELECT COUNT(*) AS n FROM managed_databases') },
+      { data: 'managed database passwords', where: 'managed_databases.password_enc / app_password_enc / ro_password_enc', rows: count('SELECT COUNT(*) AS n FROM managed_databases') },
       { data: 'SSO client secret and SAML IdP certificate', where: 'settings oidc_client_secret_enc, saml_idp_cert_enc', rows: null },
       { data: 'stored GitHub tokens and app credentials', where: 'apps.github_token_encrypted, apps.claude_credentials_encrypted, apps.service_token_encrypted', rows: null },
       { data: 'SIEM sink credentials', where: 'siem_sinks.secrets_enc', rows: count('SELECT COUNT(*) AS n FROM siem_sinks') },

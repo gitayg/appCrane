@@ -8,6 +8,7 @@ import { EnvTable, type EnvDot, type EnvRow } from './EnvTable'
 import { AppDetailsCard } from './AppDetailsCard'
 import { LaunchPageCard } from './LaunchPageCard'
 import { AgentHintCard } from './AgentHintCard'
+import { BuildingBlockCard } from './BuildingBlockCard'
 import { NeedCheckCard } from './NeedCheckCard'
 import { MaintenanceCard } from './MaintenanceCard'
 import { UptimeCard } from './UptimeCard'
@@ -215,6 +216,7 @@ export function OverviewTab({ ctx }: { ctx: ManageCtx }) {
         <UserMessageCard ctx={ctx} />
         <CostCard ctx={ctx} />
         <AgentHintCard ctx={ctx} />
+        <BuildingBlockCard ctx={ctx} />
         <IncidentsCard data={incidents} />
         <AppTimeline slug={slug} />
       </div>

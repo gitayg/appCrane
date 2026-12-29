@@ -5,7 +5,8 @@ import { fileURLToPath } from 'url';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, openSync, unlinkSync } from 'fs';
 import { execFileSync as runFile } from 'child_process';
 import { initDb, getDb } from './db.js';
-import { errorHandler, setErrorPageBrand, notFound } from './utils/errors.js';
+import { llmsTxt } from './services/agentDoor.js';
+import { errorHandler, setErrorPageBrand, setAgentHint, notFound } from './utils/errors.js';
 import log from './utils/logger.js';
 import { frameAncestorsForRedirect as frameAncestorsForRedirectFor } from './utils/embed.js';
 import { isSafeRedirect } from './utils/safeRedirect.js';
@@ -261,6 +262,7 @@ app.use('/docs', express.static(join(__dirname, '..', 'docs'), {
     }
   },
 }));
+app.get('/llms.txt', (req, res) => res.type('text/plain').send(llmsTxt())); // what an AI agent that lands here should do
 app.get('/favicon.svg', (req, res) => res.sendFile(join(__dirname, '..', 'public', 'favicon.svg')));
 // Standard browser favicon auto-requests — redirect to the canonical SVG
 for (const p of ['/favicon.ico', '/favicon.png', '/logo.svg', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/logo192.png', '/logo512.png']) {
@@ -1308,6 +1310,7 @@ app.use('/api/apps', (await import('./routes/connections.js')).appRouter); // /a
 app.use('/api/egress', (await import('./routes/egress.js')).adminRouter); // egress allow-list platform mode (platform admin)
 app.use('/api/apps', (await import('./routes/egress.js')).appRouter); // /api/apps/:slug/egress
 setErrorPageBrand((await import('./services/branding.js')).errorPageBrand);
+setAgentHint((await import('./services/agentDoor.js')).agentHint);
 app.use('/api/setup', (await import('./routes/setup.js')).default); // first steps of a new server: sign-in link (open, the token is the proof), Get started card, demo app
 app.use('/api/branding', (await import('./routes/branding.js')).default); // the customer's name, logo and colour (reads are open: the sign-in page asks)
 app.use('/api/pro', (await import('./routes/pro.js')).default); // AppCrane Pro licence + status (platform admin)
@@ -1316,6 +1319,8 @@ app.use('/api/apps', (await import('./routes/containerRuntime.js')).appRouter); 
 app.use('/api/apps', (await import('./routes/appDisk.js')).appRouter); // /api/apps/:slug/disk[/:env[/convert|/old-copy]]: per-app disk limits
 app.use('/api/platform', (await import('./routes/appDisk.js')).platformRouter); // /api/platform/app-disks (platform admin)
 app.use('/api', (await import('./routes/capabilities.js')).default); // capability approvals (migration 200)
+app.use('/api/building-blocks', (await import('./routes/buildingBlocks.js')).default); // approved starting code for new apps
+app.use('/api/apps', (await import('./routes/buildingBlocks.js')).appRouter); // /api/apps/:slug/building-blocks: offer this app's code
 app.use('/api/apps', appHealthDataRoutes);  // /api/apps/:slug/jobs, /errors
 app.use('/api/apps', accessRequestRoutes);  // /api/apps/:slug/access-requests/:id[/decide]
 app.use('/api/settings', teamsBotRoutes);  // /api/settings/teams-bot: approve from Teams (platform admin)

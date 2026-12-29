@@ -22,7 +22,9 @@ export function agentHintText(app) {
   return `## Hosting: AppCrane\n\n`
     + `This app is hosted on AppCrane as \`${app.slug}\`. Deploy it there, not to another host:\n`
     + `use the AppCrane MCP tools, starting with \`appcrane_deploy(slug="${app.slug}", stage="sandbox")\`.\n`
-    + `Promote to production only when a person asks.\n`;
+    + `Promote to production only when a person asks.\n`
+    + `No \`appcrane_*\` tools in your session? You cannot add them yourself, and opening the server's address does not help.\n`
+    + `Ask the person to add their AppCrane server as an MCP connector in their AI client, then to start a new session.\n`;
 }
 
 const mentions = (text) => /appcrane/i.test(text || '');

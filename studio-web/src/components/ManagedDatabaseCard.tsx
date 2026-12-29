@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { ReadLogin, type ReadLoginView } from './ReadLogin'
 
 // The app's managed databases (/api/apps/:slug/database), with the per-app
 // "Separate sandbox database" setting (migration 107). Rendered inside
@@ -19,6 +20,7 @@ interface Db {
   tls?: 'required' | 'tls_required' | 'offered' | 'none' | null
   client_cert_expires_at?: string | null
   connection_limit?: number | null
+  read_login?: ReadLoginView | null
 }
 interface DbResp {
   databases: Db[]
@@ -145,6 +147,9 @@ export function ManagedDatabaseCard({ slug, reload, onMsg }: Props) {
         </table>
         </div>
       )}
+      {data.can_drop_database && data.databases.filter(d => d.env && d.read_login?.supported).map(d => (
+        <ReadLogin key={`${d.engine}:${d.env}`} slug={slug} engine={d.engine} env={d.env!} view={d.read_login!} reload={load} onMsg={onMsg} />
+      ))}
       <div style={{ fontSize: '.75rem', color: 'var(--dim)', marginBottom: 8 }}>
         {/* Engines of one app share the database name (postgres and redis
             both "app_<slug>"), which read as "app_x, app_x". */}

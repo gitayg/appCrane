@@ -1,5 +1,5 @@
 {
-  "count": 95,
+  "count": 98,
   "tools": [
     {
       "name": "appcrane_adopt_app",
@@ -232,6 +232,11 @@
       "readOnly": true
     },
     {
+      "name": "appcrane_list_building_blocks",
+      "requiredRole": "create_app",
+      "readOnly": true
+    },
+    {
       "name": "appcrane_list_capability_requests",
       "requiredRole": "any",
       "readOnly": true
@@ -263,6 +268,11 @@
     },
     {
       "name": "appcrane_list_requests",
+      "requiredRole": "any",
+      "readOnly": true
+    },
+    {
+      "name": "appcrane_list_settings",
       "requiredRole": "any",
       "readOnly": true
     },
@@ -325,6 +335,11 @@
       "name": "appcrane_push_to_managed_app",
       "requiredRole": "app_admin",
       "readOnly": false
+    },
+    {
+      "name": "appcrane_query_database",
+      "requiredRole": "any",
+      "readOnly": true
     },
     {
       "name": "appcrane_rename_app",

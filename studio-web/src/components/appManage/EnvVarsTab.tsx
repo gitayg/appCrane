@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { SecretValue } from '../secret/SecretValue'
 import { EnvVarsPanel } from '../env/EnvVarsPanel'
 import { StoredEnvFilesCard } from '../StoredEnvFilesCard'
-import { loadMaskedEnv, revealEnvVar, setEnvVar, deleteEnvVar, type MaskedEnvList, type MaskedEnvVar } from '../env/envVarsApi'
+import { loadMaskedEnv, revealEnvVar, setEnvVar, setNotSecret, deleteEnvVar, type MaskedEnvList, type MaskedEnvVar } from '../env/envVarsApi'
 import { EnvTable, type EnvRow } from './EnvTable'
 import { useEnvActions } from './useEnvActions'
 import { healthOf } from './OverviewTab'
@@ -19,6 +19,7 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
   const [advanced, setAdvanced] = useState<EnvName | null>(null)
   const [newKey, setNewKey] = useState('')
   const [newVal, setNewVal] = useState('')
+  const [newPlain, setNewPlain] = useState(false)
   const [newEnvs, setNewEnvs] = useState<Record<EnvName, boolean>>({ production: false, sandbox: true })
   const act = useEnvActions(slug, ctx.onMsg, ctx.refresh)
 
@@ -53,6 +54,14 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
     } catch (e) { ctx.onMsg({ text: errText(e), ok: false }) }
   }
 
+  async function show(env: EnvName, key: string, on: boolean) {
+    try {
+      await setNotSecret(slug, env, key, on)
+      ctx.onMsg({ text: on ? `${key} is a plain setting now. Everyone with access to the app can see its value.` : `${key} is a secret again.`, ok: true })
+      load()
+    } catch (e) { ctx.onMsg({ text: errText(e), ok: false }) }
+  }
+
   async function remove(env: EnvName, key: string) {
     if (!confirm(`Delete ${key} from ${env}?`)) return
     try {
@@ -68,10 +77,13 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
     const targets = ENVS.filter(e => newEnvs[e])
     if (!targets.length) return ctx.onMsg({ text: 'Pick at least one environment', ok: false })
     try {
-      for (const env of targets) { await setEnvVar(slug, env, key, newVal); mark(env) }
+      for (const env of targets) {
+        await setEnvVar(slug, env, key, newVal); mark(env)
+        if (newPlain) await setNotSecret(slug, env, key, true)
+      }
       ctx.onMsg({ text: `Set ${key} in ${targets.join(' and ')}`, ok: true })
-      setNewKey(''); setNewVal(''); load()
-    } catch (e) { ctx.onMsg({ text: errText(e), ok: false }) }
+      setNewKey(''); setNewVal(''); setNewPlain(false); load()
+    } catch (e) { ctx.onMsg({ text: errText(e), ok: false }); load() }
   }
 
   function differs(key: string): boolean | null {
@@ -89,13 +101,18 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
     const canReveal = list?.can_reveal !== false && !v.source
     return (
       <span className="am2-row">
-        {v.source
+        {v.not_secret
+          ? <span className="am2-mono" style={{ wordBreak: 'break-all' }}>{v.value === '' ? '(empty)' : v.value}</span>
+          : v.source
           ? <code className="am2-mono" style={{ wordBreak: 'break-all' }}>{v.value}</code>
           : <SecretValue key={`${env}/${key}/${v.updated_at || ''}/${n}`} name={`${key} (${env})`} masked={v.preview || '••••••••'} fingerprint={v.fingerprint}
               disabled={!canReveal} disabledReason={canReveal ? undefined : 'You cannot reveal values in this environment'}
               compact reveal={() => reveal(env, key)} onError={m => ctx.onMsg({ text: m, ok: false })} />}
         {v.error && <span className="am2-pill bad">{v.error}</span>}
         <button className="btn btn-xs" onClick={() => edit(env, key, true)}>Edit</button>
+        {v.not_secret
+          ? <button className="btn btn-xs" title="Hide the value from everyone but the app owner and platform admins" onClick={() => show(env, key, false)}>Make secret</button>
+          : !v.source && !v.error && <button className="btn btn-xs" title="Show the value to everyone with access to the app, and to their AI agents" onClick={() => { if (confirm(`Show the value of ${key} (${env}) to everyone with access to this app, and to their AI agents?`)) void show(env, key, true) }}>Not a secret</button>}
         <button className="btn btn-xs btn-red" onClick={() => remove(env, key)} aria-label={`Delete ${key} from ${env}`}>✕</button>
       </span>
     )
@@ -114,7 +131,7 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
   return (
     <>
       <div className="am2-toolbar">
-        <span className="am2-small am2-dim">Highlighted rows differ between environments or exist in only one.</span>
+        <span className="am2-small am2-dim">Every variable is a secret, seen by the app owner and platform admins, until you mark it “Not a secret”. Highlighted rows differ between environments.</span>
         <span className="grow" />
       </div>
       {ENVS.filter(e => changed[e]).map(e => (
@@ -134,6 +151,7 @@ export function EnvVarsTab({ ctx }: { ctx: ManageCtx }) {
           {ENVS.map(e => (
             <label key={e} className="am2-row am2-small"><input type="checkbox" checked={newEnvs[e]} onChange={ev => setNewEnvs(s => ({ ...s, [e]: ev.target.checked }))} />{ENV_LABEL[e]}</label>
           ))}
+          <label className="am2-row am2-small" title="Everyone with access to the app, and their AI agents, can see the value"><input type="checkbox" checked={newPlain} onChange={e => setNewPlain(e.target.checked)} />Not a secret</label>
           <button className="btn btn-sm btn-accent" onClick={add} disabled={!newKey.trim()}>Add</button>
         </div>
       </div>

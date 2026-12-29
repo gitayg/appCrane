@@ -9,7 +9,7 @@ import { getDb } from '../db.js';
 // check at all, so ?reveal=true handed a platform admin the plaintext of every
 // app on the box. Closed in v2.39.0 — assignment is now authoritative for every
 // role, and an admin who needs access assigns themselves, which is auditable.
-import { requireAuth, requireAppUser } from '../middleware/auth.js';
+import { requireAuth, requireAppAccess, requireAppUser } from '../middleware/auth.js';
 import { auditMiddleware, logAudit } from '../middleware/audit.js';
 import log from '../utils/logger.js';
 import { encrypt, decrypt } from '../services/encryption.js';
@@ -21,6 +21,7 @@ import {
   REF_SOURCE, SecretRefError, assertStorableValue, assertStoreRequest, isSecretRef, refSource, storeAppSecrets,
 } from '../services/secretRefs.js';
 import { deleteEnvVar } from '../services/envVarDelete.js';
+import { isShown, plainSettings, setShown } from '../services/plainSettings.js';
 
 const router = Router();
 
@@ -56,7 +57,7 @@ router.get('/:slug/env/:env', requireAppUser, requireSecretsAccess, (req, res) =
   const db = getDb();
 
   const vars = db.prepare(
-    'SELECT id, key, value_encrypted, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key'
+    'SELECT id, key, value_encrypted, not_secret, updated_at FROM env_vars WHERE app_id = ? AND env = ? ORDER BY key'
   ).all(req.appRow.id, env);
 
   // v2.42.1: a plaintext read is an event worth recording. Writes were audited
@@ -72,7 +73,7 @@ router.get('/:slug/env/:env', requireAppUser, requireSecretsAccess, (req, res) =
   const result = vars.map(v => {
     if (showValues) {
       const value = decrypt(v.value_encrypted);
-      return { id: v.id, key: v.key, value, ...(isSecretRef(value) && { source: refSource(value) }), updated_at: v.updated_at };
+      return { id: v.id, key: v.key, value, ...(isSecretRef(value) && { source: refSource(value) }), ...(isShown(v, value) && { not_secret: true }), updated_at: v.updated_at };
     }
     let plain = null;
     try { plain = decrypt(v.value_encrypted); } catch (_) { /* reported below */ }
@@ -86,6 +87,7 @@ router.get('/:slug/env/:env', requireAppUser, requireSecretsAccess, (req, res) =
       length: plain.length,
       fingerprint: secretFingerprint(plain),
       preview: secretPreview(plain),
+      ...(isShown(v, plain) && { not_secret: true, value: plain, preview: plain }),
       updated_at: v.updated_at,
     };
   });
@@ -201,6 +203,20 @@ router.put('/:slug/env/:env', requireAppUser, requireSecretsAccess, auditMiddlew
     message: `Set ${results.length} env var(s) for ${env}`, keys: results,
     ...(stored && { source: REF_SOURCE, secrets: stored.map((s) => ({ key: s.key, reference: s.reference, aws_secret: s.name })) }),
   });
+});
+
+/**
+ * PUT /api/apps/:slug/env/:env/:key/not-secret { not_secret } - show a variable's
+ * value to everyone with access to the app, or keep it a secret (the default).
+ */
+router.put('/:slug/env/:env/:key/not-secret', requireAppUser, requireSecretsAccess, (req, res) => {
+  res.json(setShown({ user: req.user, app: req.appRow, env: req.params.env, key: req.params.key, shown: req.body?.not_secret }));
+});
+
+/** GET /api/apps/:slug/plain-settings - only the variables marked "not a secret". */
+router.get('/:slug/plain-settings', requireAppAccess, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ settings: plainSettings(req.appRow) });
 });
 
 /**
