@@ -110,7 +110,7 @@ export function renderHostVulnMail(r, kind, fresh) {
   const { pkgs, status } = lines(r, fresh);
   const howTo = [
     ...(n ? ['Install: sudo apt update && sudo apt upgrade (or let unattended-upgrades do it)'] : []),
-    ...(r.reboot.required ? ['Reboot when convenient: sudo reboot'] : []),
+    ...(r.reboot.required ? ['Reboot when convenient: Settings > Job Health > Restart the server, or sudo reboot'] : []),
   ];
 
   let text = `${intro}\n\n`;

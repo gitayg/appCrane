@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import type { ReactElement } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { adminApi } from '../adminApi'
 import { Icon } from './icons'
@@ -818,10 +818,10 @@ export function Layout({ children, subItems, activeSub }: Props) {
               )}
               <LastUpdateNotice />
               {updateInfo?.reboot?.required && (
-                <div className="sidebar-update-notice sidebar-update-notice-bad"
-                  title="Installed system updates take effect after a reboot. Updating AppCrane offers to do it; on the server, crane host-update or sudo reboot.">
-                  Server reboot needed{updateInfo.reboot.packages.length ? ` (${updateInfo.reboot.packages.join(', ')})` : ''}
-                </div>
+                <Link to="/settings#jobs" className="sidebar-update-notice sidebar-update-notice-bad" style={{ display: 'block' }}
+                  title="Installed system updates take effect after a restart. Open Settings, Job Health to restart the server.">
+                  Server restart needed{updateInfo.reboot.packages.length ? ` (${updateInfo.reboot.packages.join(', ')})` : ''}
+                </Link>
               )}
             </div>
           )}

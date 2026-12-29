@@ -1,4 +1,8 @@
 {
+  "2.218.0": [
+    "Restart the server from AppCrane. When installed system updates need a restart, a platform admin opens Settings, Job Health and presses \"Restart the server\". No command line is needed.",
+    "The restart starts after one minute and can be cancelled until then. You confirm it's you first, and it is in the audit log. AppCrane refuses while an app is being deployed, or if Docker, the web server or AppCrane would not start again by itself."
+  ],
   "2.217.0": [
     "Give an AI agent access by pasting one line. On an app's Manage page, press \"Copy for my agent\" and paste it into Claude Code, Codex, Cursor or another agent that can run commands. It starts working in the same session, with no connector to set up and no key to handle.",
     "An agent that arrives without access can ask by itself. It shows you a link and a code; you pick the app and press Approve, and the agent carries on.",

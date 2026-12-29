@@ -1156,6 +1156,7 @@ app.use('/.well-known', appMcpWellKnownRouter); // MCP front door: per-app RFC 9
 app.use('/oauth', oauthRoutes);          // MCP OAuth: register / authorize / token / revoke
 {
   const agentAccess = await import('./routes/agentAccess.js');
+  app.use('/api/server/reboot', (await import('./routes/serverReboot.js')).default); // restart the server itself; platform admins
   app.use('/api/agent-access', agentAccess.default); // an AI agent's way in without a connector; two routes are open
   app.use('/api/apps', agentAccess.appAgentAccess); // /api/apps/:slug/agent-access
 }
