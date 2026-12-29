@@ -406,3 +406,45 @@ test('verify sets the state cookie on the app host and sends only its hash; hand
   const none = await call('/api/identity/handoff?app=hub&env=production&return=%2F', { headers: { Cookie: `__Host-cc_token=${platformSession()}` } });
   assert.equal(none.status, 400);
 });
+
+// The report behind these: "This sign-in link was started in another browser",
+// in the browser that started it. Every signed-out request used to set a new state.
+const jar = (state, more = '') => ({ Cookie: `__Host-cc_handoff=${state}${more}` });
+const codeFor = async (location) => new URL((await call(new URL(location).pathname + new URL(location).search, { headers: { Cookie: `__Host-cc_token=${platformSession()}` } })).headers.location).searchParams.get('code');
+
+test('two tabs and a polling page in one browser do not spoil a sign-in in progress', async () => {
+  const first = await verifyIsolated('hub', 'production', { 'X-Forwarded-Uri': '/reports' });
+  const state = cookieValue(first, '__Host-cc_handoff');
+  const second = await verifyIsolated('hub', 'production', { ...jar(state), 'Sec-Fetch-Mode': 'navigate' });
+  assert.equal(cookieValue(second, '__Host-cc_handoff'), state, 'the value is reused');
+  const poll = await verifyIsolated('hub', 'production', { 'Sec-Fetch-Mode': 'cors' });
+  assert.equal(cookieValue(poll, '__Host-cc_handoff'), null, 'a fetch never sets it');
+  for (const r of [first, second]) {
+    const done = await land(await codeFor(r.headers.location), `hub.${DOMAIN}`, state);
+    assert.equal(done.status, 302, done.body);
+    assert.ok(cookieValue(done, '__Host-cc_app'));
+  }
+  const junk = await verifyIsolated('hub', 'production', jar('attacker'));
+  assert.match(cookieValue(junk, '__Host-cc_handoff'), /^[\w-]{43}$/, 'a value AppCrane did not make is replaced');
+});
+
+test('a replaced sign-in starts over by itself, and without a cookie it waits for a click', async () => {
+  const lost = await land((await issueCode(platformSession(), { ret: '/reports?x=1&y="2' })).code, `hub.${DOMAIN}`, 'newer');
+  assert.equal(lost.status, 403);
+  assert.match(lost.body, /http-equiv="refresh" content="1;url=\/reports\?x=1&amp;y=&quot;2"/);
+  assert.equal(cookieValue(lost, '__Host-cc_handoff'), null, 'the cookie the next try needs is kept');
+  const none = await land((await issueCode(platformSession(), { ret: '/reports' })).code, `hub.${DOMAIN}`, null);
+  assert.equal(none.status, 403);
+  assert.doesNotMatch(none.body, /http-equiv/);
+  assert.match(none.body, /href="\/reports"/);
+});
+
+test('reloading a used link opens the app when this browser is signed in to it, and only then', async () => {
+  const { code } = await issueCode(platformSession());
+  const app = cookieValue(await land(code), '__Host-cc_app');
+  const at = (host, cookie) => call(`/__appcrane/session?code=${encodeURIComponent(code)}`, { host, headers: { Cookie: cookie } });
+  const again = await at(`hub.${DOMAIN}`, `__Host-cc_app=${app}`);
+  assert.deepEqual([again.status, again.headers.location], [302, '/']);
+  assert.equal((await at(`hub-sandbox.${DOMAIN}`, `__Host-cc_app=${app}`)).status, 403, 'another environment');
+  assert.equal((await at(`hub.${DOMAIN}`, '__Host-cc_app=made-up')).status, 403);
+});

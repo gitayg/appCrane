@@ -69,14 +69,15 @@ function safeReturn(value) {
 // Shown inside the dashboard's app tab too, so the platform may frame it;
 // with the global X-Frame-Options SAMEORIGIN the browser would hide the
 // message behind "refused to connect".
-function page(res, status, title, message, retry) {
+function page(res, status, title, message, retry, { again = '/', auto = false } = {}) {
   res.removeHeader('X-Frame-Options');
   res.setHeader('Content-Security-Policy', `frame-ancestors https://${craneDomain()}`);
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   res.status(status).type('html').send(`<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>`
+    + (auto ? `<meta http-equiv="refresh" content="1;url=${esc(again)}">` : '')
     + `<body style="font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem">`
     + `<h1>${esc(title)}</h1><p>${esc(message)}</p>`
-    + (retry ? `<p><a href="/">Open the app again</a></p>` : '')
+    + (retry ? `<p><a href="${esc(again)}">Open the app again</a></p>` : '')
     + `</body>`);
 }
 
@@ -138,6 +139,14 @@ router.get('/tls-ask', (req, res) => {
   res.status(known ? 200 : 404).end();
 });
 
+// Back, reload or a second tab: the link is spent, but this browser is already signed in to the app.
+function signedInHere(db, req, site) {
+  const token = readCookie(req, APP_SESSION_COOKIE);
+  return !!token && !!db.prepare(`SELECT 1 FROM identity_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.scope = 'app' AND s.app_id = ? AND s.app_env = ? AND datetime(s.expires_at) > datetime('now') AND u.active = 1`)
+    .get(hashApiKey(token), site.app.id, site.env);
+}
+
 appHostRouter.get('/session', (req, res) => {
   noStore(res);
   const db = getDb();
@@ -156,15 +165,21 @@ appHostRouter.get('/session', (req, res) => {
     return won ? db.prepare('SELECT * FROM app_handoff_codes WHERE code_hash = ?').get(codeHash) : null;
   })();
   if (!row || row.app_id !== site.app.id || row.app_env !== site.env) {
+    if (signedInHere(db, req, site)) return res.redirect(302, '/');
     return page(res, 403, 'Sign-in link not valid', 'This sign-in link has expired, was already used, or belongs to another app.', true);
   }
-  // The code must come back to the browser that asked for it.
+  // The code must come back to the browser that asked for it. The cookie stays:
+  // another tab of this browser may be signing in with the same value.
   const state = readCookie(req, HANDOFF_STATE_COOKIE);
-  res.clearCookie(HANDOFF_STATE_COOKIE, { httpOnly: true, secure: true, sameSite: 'lax', path: '/' });
   const want = Buffer.from(row.state_hash, 'hex');
   const got = Buffer.from(state ? hashApiKey(state) : '', 'hex');
   if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) {
-    return page(res, 403, 'Sign-in link not valid', 'This sign-in link was started in another browser. Open the app again to sign in.', true);
+    // Someone else's code never signs this browser in. Starting over does, as
+    // the person it belongs to; it cannot loop, because the next try carries the
+    // cookie this browser holds. With no cookie at all it could, so that waits for a click.
+    const again = safeReturn(row.return_path);
+    if (state) return page(res, 403, 'Signing you in again', 'This sign-in was replaced by a newer one. The app opens in a moment.', true, { again, auto: true });
+    return page(res, 403, 'Sign-in not finished', 'This sign-in took too long, was started in another browser, or your browser blocks cookies for this app. Open the app again to sign in.', true, { again });
   }
 
   const parent = db.prepare(`
