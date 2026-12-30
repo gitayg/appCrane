@@ -29,6 +29,8 @@ export const MEMBER_ROUTES = new Set([
   'GET /previews', 'POST /previews', 'POST /previews/:/redeploy', 'DELETE /previews/:', // its own page per branch; failure text is left out
   'GET /comments', 'POST /comments', 'POST /comments/:/replies', 'PATCH /comments/:', 'DELETE /comments/:', // delete checks the author
   'POST /promotion-requests/:/cancel',
+  // accessDecision.js lets an app admin answer, as 'user' only; a member is refused there.
+  'GET /access-requests/:', 'POST /access-requests/:/decide',
   // app.audit.view decides; secret names are masked (services/secretNames.js).
   'GET /audit',
 ]);
@@ -44,6 +46,7 @@ export const MEMBER_TOOLS = new Set([
   'appcrane_get_audit',
   'appcrane_list_previews', 'appcrane_create_preview', 'appcrane_delete_preview',
   'appcrane_list_comments', 'appcrane_reply_comment',
+  'appcrane_list_access_requests',        // app admins and owners: only their own apps' requests
   'appcrane_list_settings',               // the same as GET /plain-settings
 ]);
 

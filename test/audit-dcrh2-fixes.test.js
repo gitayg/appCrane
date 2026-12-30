@@ -113,7 +113,7 @@ test('owner: an app admin cannot make themselves owner, nor demote or remove an 
   // The self-approval route to the same place.
   const reqId = db.prepare("INSERT INTO enhancement_requests (app_slug, user_id, user_name, message) VALUES ('dfix', ?, 'appadmin', 'Access request for app dfix')")
     .run(APPADMIN.id).lastInsertRowid;
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: reqId, role: 'owner' }), /only the app owner or a platform admin/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: reqId, role: 'owner' }), /Only the app's owner or a platform admin can make someone an admin or owner/);
   assert.equal(roleOf(APP, APPADMIN), 'admin');
 
   // Below the owner tier too, by grant or by approving a request; the owner can.
@@ -121,8 +121,10 @@ test('owner: an app admin cannot make themselves owner, nor demote or remove an 
   assert.equal(roleOf(APP, MEMBER2), undefined);
   const ask2 = db.prepare("INSERT INTO enhancement_requests (app_slug, user_id, user_name, message) VALUES ('dfix', ?, 'member2', 'Access request for app dfix')")
     .run(MEMBER2.id).lastInsertRowid;
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: ask2, role: 'user' }), /only the app owner or a platform admin/);
-  await assert.rejects(callTool(APPADMIN.row, 'appcrane_deny_access_request', { request_id: ask2 }), /only the app owner or a platform admin/);
+  await assert.rejects(callTool(APPADMIN.row, 'appcrane_approve_access_request', { request_id: ask2, role: 'admin' }), /can make someone an admin or owner/);
+  assert.equal(roleOf(APP, MEMBER2), undefined);
+  assert.notEqual(db.prepare('SELECT status FROM enhancement_requests WHERE id = ?').get(ask2).status, 'done', 'a refused approval leaves it open');
+  for (const t of ['approve', 'deny']) await assert.rejects(callTool(MEMBER2.row, `appcrane_${t}_access_request`, { request_id: ask2 }), /Forbidden|not found|access/i);
   await callTool(OWNER.row, 'appcrane_approve_access_request', { request_id: ask2, role: 'admin' });
   assert.equal(roleOf(APP, MEMBER2), 'admin');
   await callTool(OWNER.row, 'appcrane_grant_app_access', { slug: 'dfix', user: String(MEMBER2.id), role: 'owner' });

@@ -230,7 +230,7 @@ test('nobody else can decide, whatever the button says', async () => {
   const { u, id } = await postAccess();
   const go = (name, over) => press(name, { kind: 'access', id, decision: 'approve' }, undefined, over);
   const said = {
-    plain: /owner or a platform admin/, appadmin: /owner or a platform admin/, visitor: /this company/, elsewhere: /this company/, gone: /does not match/,
+    plain: /app admin or a platform admin/, visitor: /this company/, elsewhere: /this company/, gone: /does not match/,
   };
   for (const [name, re] of Object.entries(said)) {
     const r = await go(name);
@@ -338,15 +338,22 @@ test('settings: platform admin only, checked with Microsoft, and the secret neve
   assert.equal(channel(), undefined);
 });
 
-test('the page behind the link: owner and platform admin, for that app\'s own request', async () => {
+test('the page behind the link: owner, app admin and platform admin, for that app\'s own request', async () => {
   const u = asker();
   const id = askAccess(u, 'for month end');
   const p = `/api/apps/expenses/access-requests/${id}`;
-  for (const who of [plain, appAdmin, u]) {
+  for (const who of [plain, u]) {
     assert.equal((await call(who, 'GET', p)).status, 403, who.name);
     assert.equal((await call(who, 'POST', `${p}/decide`, { decision: 'approve' })).status, 403, who.name);
   }
-  assert.equal((await call(owner, 'GET', p)).body.request.note, 'for month end');
+  const seen = (await call(owner, 'GET', p)).body;
+  assert.equal(seen.request.note, 'for month end');
+  assert.equal(seen.app.can_manage, true);
+  assert.equal((await call(appAdmin, 'GET', p)).body.app.can_manage, false);
+  const other = asker();
+  const byAdmin = `/api/apps/expenses/access-requests/${askAccess(other)}/decide`;
+  assert.equal((await call(appAdmin, 'POST', byAdmin, { decision: 'approve' })).body.request.status, 'approved');
+  assert.equal(roleOf(other), 'user', 'an app admin lets people in as users');
   const second = Number(db.prepare("INSERT INTO apps (name,slug,slot,source_type,github_url,branch) VALUES ('Other','other',202,'managed','https://github.com/x/z','main')").run().lastInsertRowid);
   db.prepare("INSERT INTO app_user_roles (app_id,user_id,app_role) VALUES (?,?,'owner')").run(second, owner.id);
   assert.equal((await call(owner, 'GET', `/api/apps/other/access-requests/${id}`)).status, 404);

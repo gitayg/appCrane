@@ -8,7 +8,7 @@ import type { PromotionRequest, ProductionApprovalState } from '../components/ap
 // The server checks the role, and for a release a recent sign-in.
 
 type Access = { id: number; requested_by: { name: string | null }; note: string | null; created_at: string; status: 'open' | 'approved' | 'closed'; role: string | null }
-type Loaded = { name: string; release: PromotionRequest | null } | { name: string; access: Access }
+type Loaded = { name: string; release: PromotionRequest | null } | { name: string; access: Access; canManage: boolean }
 
 const dim = { color: 'var(--dim)', fontSize: '.85rem' } as const
 const text = (e: unknown) => (e instanceof Error ? e.message : 'Request failed')
@@ -32,8 +32,8 @@ export function Decide() {
 
   const load = useCallback(async () => {
     if (access) {
-      const r = await adminApi.get<{ request: Access; app: { name: string } }>(`${base}/access-requests/${access}`)
-      setData({ name: r.app.name, access: r.request })
+      const r = await adminApi.get<{ request: Access; app: { name: string; can_manage: boolean } }>(`${base}/access-requests/${access}`)
+      setData({ name: r.app.name, access: r.request, canManage: r.app.can_manage })
     } else {
       const r = await adminApi.get<ProductionApprovalState>(`${base}/production-approval`)
       setData({ name: slug, release: [r.pending, ...r.recent].find(x => x?.id === release) ?? null })
@@ -71,7 +71,7 @@ export function Decide() {
       {a.note && <blockquote style={{ margin: '8px 0', paddingLeft: 12, borderLeft: '3px solid var(--border)', whiteSpace: 'pre-wrap' }}>{a.note}</blockquote>}
       {a.status === 'approved' && <p>{who} has access.</p>}
       {a.status === 'closed' && <p>This request was closed without access.</p>}
-      {open && <p style={dim}>Approving lets them open the app as a user. You can change their role later in the app's Access tab.</p>}
+      {open && <p style={dim}>Approving lets them open the app as a user.{data.canManage ? " You can change their role later in the app's Access tab." : ''}</p>}
     </>
   } else if (data) {
     const r = data.release
@@ -112,7 +112,7 @@ export function Decide() {
       )}
       {said && <p role="status">{said}</p>}
       {error && <p role="alert" style={{ color: 'var(--red)' }}>{error}</p>}
-      {data && <p style={dim}><Link style={{ color: 'var(--accent)' }} to={`/app?slug=${encodeURIComponent(slug)}&tab=${access ? 'access' : 'overview'}`}>Open the app's page</Link></p>}
+      {data && !('canManage' in data && !data.canManage) && <p style={dim}><Link style={{ color: 'var(--accent)' }} to={`/app?slug=${encodeURIComponent(slug)}&tab=${access ? 'access' : 'overview'}`}>Open the app's page</Link></p>}
     </div>
   )
 }

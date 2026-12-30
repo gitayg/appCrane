@@ -100,12 +100,12 @@ test('3: presence is shared only among people who can open the app', async () =>
   assert.deepEqual(names, ['member'], 'the outsider was never listed');
 });
 
-test('4: list_access_requests on a personal key lists only owned apps', async () => {
+test('4: list_access_requests on a personal key lists only the apps its person may answer for', async () => {
   db.prepare("INSERT INTO enhancement_requests (app_slug,user_id,user_name,message,status) VALUES ('bravo',?,'outsider','Access request for app bravo','new')").run(outsider.id);
   const viaPersonal = JSON.parse((await callTool(admin.row, 'appcrane_list_access_requests', {}, personal)).content[0].text);
-  assert.equal(viaPersonal.count, 0);
+  assert.deepEqual([...new Set(viaPersonal.requests.map((r) => r.app_slug))], ['bravo'], 'an app admin sees their own app');
   const viaOwner = JSON.parse((await callTool(owner.row, 'appcrane_list_access_requests', {}, personal)).content[0].text);
   assert.ok(viaOwner.requests.some((r) => r.app_slug === 'bravo'));
-  const unscoped = JSON.parse((await callTool(admin.row, 'appcrane_list_access_requests', {})).content[0].text);
-  assert.equal(unscoped.count, 0, 'nor on an unscoped key: requests are the owner\'s to answer');
+  const viaMember = JSON.parse((await callTool(member.row, 'appcrane_list_access_requests', { slug: 'bravo' })).content[0].text);
+  assert.equal(viaMember.count, 0, 'a member sees none');
 });

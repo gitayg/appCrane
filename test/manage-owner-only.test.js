@@ -127,13 +127,13 @@ test('every app tool is closed to app admins, members and scoped keys unless MEM
 });
 
 const unwrap = (r) => JSON.stringify(r);
-test('capability and access requests asked for without an app show an app admin nothing', async () => {
+test('capability requests show an app admin nothing, access requests of their app do', async () => {
   db.prepare("INSERT INTO enhancement_requests (app_slug,user_id,user_name,message,status) VALUES ('vaulted',?,'scoped','Access request for app vaulted','new')").run(SCOPED.id);
   const { createRequest } = await import('../server/services/capabilities/store.js');
   createRequest(db, { app: db.prepare('SELECT * FROM apps WHERE id = ?').get(APP), user: OWNER.row(), capability: 'outbound_email', scope: { recipient_domains: ['*'] }, reason: 'canary-reason' });
   for (const [who, sees] of [[APPADMIN, false], [MEMBER, false], [OWNER, true], [PLATFORM, true]]) {
     assert.equal(/canary-reason/.test(unwrap(await callTool(who.row(), 'appcrane_list_capability_requests', {}))), sees, `${who.name} capability requests`);
-    assert.equal(/Access request/.test(unwrap(await callTool(who.row(), 'appcrane_list_access_requests', {}))), sees, `${who.name} access requests`);
+    assert.equal(/Access request/.test(unwrap(await callTool(who.row(), 'appcrane_list_access_requests', {}))), sees || who === APPADMIN, `${who.name} access requests`);
   }
 });
 

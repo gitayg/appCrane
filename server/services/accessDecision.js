@@ -1,8 +1,10 @@
 // Approve or deny one "let me into this app" request. The dashboard, the MCP
 // tools and the Teams card all decide here, so who may do it and what it does
-// cannot differ between them: the app's owner or a platform admin, for a request
-// of that app which is still open. Approving gives the role and nothing takes one
-// away: someone who already has a higher role keeps it.
+// cannot differ between them: the app's owner, an app admin or a platform admin, for a
+// request of that app which is still open. An app admin lets people in as users;
+// only the owner or a platform admin makes someone an admin or owner.
+// Approving gives the role and nothing takes one away: someone who already has
+// a higher role keeps it.
 
 import { AppError } from '../utils/errors.js';
 import { isPlatformAdmin } from '../utils/roles.js';
@@ -17,7 +19,10 @@ export const ACCESS_RE = /^Access request for app/i;
 const RANK = { user: 1, admin: 2, owner: 3 };
 const MAX_REASON = 500;
 
-export const mayDecideAccess = (user, app) => isPlatformAdmin(user) || roleForUserOnApp(user, app) === 'owner';
+export const DECIDE_REFUSAL = "Only the app's owner, an app admin or a platform admin can decide who gets access.";
+
+const maySetAnyRole = (user, app) => isPlatformAdmin(user) || roleForUserOnApp(user, app) === 'owner';
+export const mayDecideAccess = (user, app) => maySetAnyRole(user, app) || roleForUserOnApp(user, app) === 'admin';
 
 export function accessRequest(db, app, id) {
   const n = Number(id);
@@ -51,7 +56,8 @@ function mailDenied(db, app, row, reason) {
 export async function decideAccess({ db, app, user, requestId, decision, role = 'user', reason = '', via = 'dashboard' }) {
   if (!['approve', 'deny'].includes(decision)) throw new AppError("decision must be 'approve' or 'deny'", 400, 'VALIDATION');
   if (!RANK[role]) throw new AppError('role must be user, admin or owner', 400, 'VALIDATION');
-  if (!mayDecideAccess(user, app)) throw new AppError("Only the app's owner or a platform admin can decide who gets access.", 403, 'FORBIDDEN');
+  if (!mayDecideAccess(user, app)) throw new AppError(DECIDE_REFUSAL, 403, 'FORBIDDEN');
+  if (decision === 'approve' && role !== 'user' && !maySetAnyRole(user, app)) throw new AppError("An app admin can give access as a user. Only the app's owner or a platform admin can make someone an admin or owner.", 403, 'FORBIDDEN');
   const row = accessRequest(db, app, requestId);
   const closed = () => new AppError('This access request was already decided.', 409, 'ALREADY_DECIDED');
   if (['done', 'no_changes_needed'].includes(row.status)) throw closed();

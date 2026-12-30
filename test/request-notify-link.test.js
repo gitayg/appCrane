@@ -84,3 +84,20 @@ test('platform request mail links to the request page, and keeps the sentence wi
   assert.ok(row.body_text.includes('Review it in AppCrane -> Requests.'), row.body_text);
   assert.ok(!row.body_text.includes('Open the request'), row.body_text);
 });
+
+test('access request mail opens the page with Approve and Deny, or has no link without an address', () => {
+  const ask = () => { const id = request('linky'); db.prepare("UPDATE enhancement_requests SET kind = 'access', message = 'Access request for app linky' WHERE id = ?").run(id); return id; };
+  process.env.CRANE_DOMAIN = 'crane.example.test';
+  const id = ask();
+  notifyAppAdminsOfNewRequest(id);
+  const [row] = body('access-request');
+  const link = `https://crane.example.test/decide?app=linky&access=${id}`;
+  assert.ok(row.body_text.includes(`Approve or deny it: ${link}\n`), row.body_text);
+  assert.ok(row.body_html.includes('>Approve or deny</a>'), row.body_html);
+  assert.ok(!row.body_html.includes('/app?slug='), 'not the Manage page, which an app admin cannot open');
+  delete process.env.CRANE_DOMAIN;
+  db.prepare('DELETE FROM email_queue').run();
+  notifyAppAdminsOfNewRequest(ask());
+  const [plain] = body('access-request');
+  assert.ok(!/localhost|https?:\/\/[^"]*decide/.test(plain.body_text + plain.body_html), plain.body_text);
+});
