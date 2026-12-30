@@ -23,6 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_SRC = readFileSync(join(ROOT, 'scripts', 'host-hardening.sh'), 'utf8');
 const PUB_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-publish-chain.sh'), 'utf8');
 const DB_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-db-chain.sh'), 'utf8');
+const DISK_SRC = readFileSync(join(ROOT, 'scripts', 'appcrane-app-disk.sh'), 'utf8');
 
 const { initDb, getDb } = await import('../server/db.js');
 const { hashApiKey } = await import('../server/services/encryption.js');
@@ -59,6 +60,7 @@ const HARDENED = {
     [`${REPO}/scripts/host-hardening.sh`]: REPO_SRC,
     [`${REPO}/scripts/appcrane-publish-chain.sh`]: PUB_SRC,
     [`${REPO}/scripts/appcrane-db-chain.sh`]: DB_SRC,
+    [`${REPO}/scripts/appcrane-app-disk.sh`]: DISK_SRC,
     '/var/lib/appcrane/host-network.state': '# Written by AppCrane scripts/host-hardening.sh\napplied_at=2026-11-25T06:08:17Z\nresult=ok\next=eth0\nfamilies=IPv4+IPv6\ninput_mode=appcrane-input\ninput_policy=DROP\nallow=22/tcp 80/tcp 443/tcp 443/udp\napp_port=5001\nuncovered=\nrun_user=root\ndocker_user=skeleton\npublish_drop=yes\npublish_drop_reason=\n',
   },
   dirs: {
@@ -121,7 +123,8 @@ const item = (items, id) => items.find((i) => i.id === id);
 const installedCopy = H.expectedInstalledCopy(REPO_SRC, REPO);
 const PUB_COPY = '/usr/local/lib/appcrane/appcrane-publish-chain.sh';
 const DB_COPY = '/usr/local/lib/appcrane/appcrane-db-chain.sh';
-const SUDO_FILES = { [H.INSTALLED_SCRIPT]: installedCopy, [PUB_COPY]: PUB_SRC, [DB_COPY]: DB_SRC };
+const DISK_COPY = '/usr/local/lib/appcrane/appcrane-app-disk.sh';
+const SUDO_FILES = { [H.INSTALLED_SCRIPT]: installedCopy, [PUB_COPY]: PUB_SRC, [DB_COPY]: DB_SRC, [DISK_COPY]: DISK_SRC };
 
 // ---- status ----
 
@@ -320,6 +323,7 @@ test('mode: a root-owned helper that differs from the checkout, or is missing, m
   for (const [name, files] of [
     ['old database-chain helper', { ...SUDO_FILES, [DB_COPY]: DB_SRC.replace('10/min', '6/min') }],
     ['old publish-chain helper', { ...SUDO_FILES, [PUB_COPY]: `${PUB_SRC}# old\n` }],
+    ['old app-disk helper', { ...SUDO_FILES, [DISK_COPY]: `${DISK_SRC}# old\n` }],
     ['no database-chain helper', { ...SUDO_FILES, [DB_COPY]: null }],
   ]) {
     const r = await H.detectRunMode(host({ files }).deps);

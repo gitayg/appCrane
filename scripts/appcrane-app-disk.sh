@@ -38,8 +38,8 @@
 # grow, mount, umount, rename and release print the status line afterwards.
 # Exit 3: refused (image exists or is missing, too small, shrinking, chattr
 # unsupported, or the disk is in use: a running container bind-mounts shared/,
-# or the image is mounted in another mount namespace; grow refuses only the
-# latter, and not for a running container's namespace). Exit 4: another
+# or the image is mounted in another mount namespace; neither stops a grow).
+# Exit 4: another
 # operation on the same app env holds its lock. Exit 1: failed (a convert that
 # fails after creating the image removes it and leaves shared/ as it was; a
 # release that fails leaves the image and its unit in place).
@@ -181,9 +181,8 @@ fs_total() {
 # bind mount, a process that unshared it), unless it is a propagation peer or
 # slave of the mount at $2, which an unmount of $2 takes with it. A loop device
 # attached but mounted nowhere is still held (a lazy unmount) and counts.
-# Namespaces listed in $3 (space-separated mnt:[N]) are not counted.
 only_here() {
-  local img="$1" mp="$2" skip=" ${3:-} " l mm self here peer p ns pt tags seen found
+  local img="$1" mp="$2" l mm self here peer p ns pt tags seen found
   self="$(readlink /proc/self/ns/mnt)"
   here="$(loop_of "$mp" "$img")"
   for l in $(loops_of "$img"); do
@@ -199,7 +198,6 @@ only_here() {
       while read -r pt tags; do
         [[ -n "$pt" ]] || continue
         found=1
-        [[ "$skip" == *" $ns "* ]] && continue
         [[ "$ns" == "$self" && "$l" == "$here" && "$pt" == "$mp" ]] && continue
         [[ "$ns" != "$self" && -n "$peer" && " $tags " =~ \ (shared|master):$peer\  ]] && continue
         if [[ "$ns" == "$self" ]]; then refuse "$img is in use: $l is also mounted at $pt"; fi
@@ -290,23 +288,6 @@ no_container_uses() {
   while IFS= read -r src; do
     [[ "$src" == "$1" || "$src" == "$1"/* ]] && refuse "a running container mounts $src: stop it first"
   done <<<"$srcs"
-}
-
-# Mount namespaces (mnt:[N]) of the running containers that bind-mount $1 or
-# anything in it.
-container_ns() {
-  command -v docker >/dev/null 2>&1 || return 0
-  local ids info pid rest src out=""
-  ids="$(docker ps -q --no-trunc 2>/dev/null)" || refuse "cannot list containers (docker ps failed)"
-  [[ -n "$ids" ]] || return 0
-  info="$(docker inspect -f '{{.State.Pid}}{{range .Mounts}}{{"\t"}}{{.Source}}{{end}}' $ids 2>/dev/null)" || refuse "cannot inspect containers"
-  while IFS=$'\t' read -r pid rest; do
-    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
-    while IFS= read -r src; do
-      if [[ "$src" == "$1" || "$src" == "$1"/* ]]; then out+=" $(readlink "/proc/$pid/ns/mnt" 2>/dev/null)"; break; fi
-    done < <(tr '\t' '\n' <<<"$rest")
-  done <<<"$info"
-  printf '%s' "$out"
 }
 
 file_count() { find "$1" -mindepth 1 \( -path "$1/lost+found" -prune -o -printf '.' \) | wc -c; }
@@ -435,10 +416,10 @@ do_grow() {
   [[ -n "$loop" && -f "$UNIT_DIR/$UNIT" ]] && systemctl is-active --quiet "$UNIT" \
     || refuse "$IMG is not mounted at $MP by $UNIT: grow is online only, mount it first"
   [[ "$(loops_of "$IMG" | wc -l)" == 1 ]] || refuse "$IMG is attached to more than one loop device"
-  # The app's containers hold bind mounts of this same filesystem, which an
-  # online resize grows with it; any other namespace's private copy refuses.
-  local cns; cns="$(container_ns "$MP")" || exit 3
-  only_here "$IMG" "$MP" "$cns"
+  # Mounts of it in other namespaces do not matter here: there is one loop
+  # device, so one superblock, and an online resize grows every view of it. A
+  # gVisor container's file proxy (runsc-gofer) and a browser's own sandbox
+  # both hold such a mount outside the namespace of the container's main pid.
   file="$(stat -c %s "$IMG")"
   fs="$(fs_total "$loop")"
   [[ "$fs" =~ ^[0-9]+$ ]] || fail "cannot read the filesystem size of $loop"

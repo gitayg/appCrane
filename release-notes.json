@@ -1,4 +1,8 @@
 {
+  "2.218.2": [
+    "Raising an app's hard disk limit works while the app is running, also under gVisor or when the app runs its own browser. It used to stop with \"mounted at /data in another mount namespace\". On an existing server that runs AppCrane without root, run sudo bash scripts/install-host-hardening.sh once from the AppCrane directory after updating, so the root helper gets the fix.",
+    "The Disk card shows the real hard limit when an app's disk image is larger than AppCrane had recorded."
+  ],
   "2.218.1": [
     "Opening an app no longer stops at \"This sign-in link was started in another browser\" when you have the app open in two tabs, or an open page refreshes in the background while you sign in. If a sign-in is interrupted, it starts again by itself."
   ],
