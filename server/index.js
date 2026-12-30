@@ -159,8 +159,10 @@ sweepLegacyAskSessions();
 {
   const { startProChecks } = await import('./pro/index.js');
   startProChecks();
-  const { startEmbeddingLicenceWatch } = await import('./services/embeddingLicence.js');
+  const { startEmbeddingLicenceWatch, checkEmbeddingLicence } = await import('./services/embeddingLicence.js');
   startEmbeddingLicenceWatch();
+  const { startLicenceRequestWatch } = await import('./services/licenceRequest.js');
+  startLicenceRequestWatch({ onInstalled: checkEmbeddingLicence });
 }
 
 const app = express();

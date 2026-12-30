@@ -1145,8 +1145,14 @@ a key, copy the server's install ID (a key is issued for one install ID), or sta
 trial** with unlimited apps: the address given gets a link, and opening it shows the key. A licensed server shows a
 "Pro" badge next to the logo ("Pro trial" during a trial). Prices are per server: Pro $99 a month
 or $1,000 a year (25 apps), Unlimited $499 a month or $5,000 a year; see
-https://appcrane.dev/pricing.html. To request a key:
-https://appcrane.dev/contact.html#pro-licence
+https://appcrane.dev/pricing.html.
+
+**Upgrade from the dashboard** (2.219.0): on the same card, choose a plan, enter your company and
+e-mail and press "Request licence". AppCrane sends that with the install ID and its version to the
+licence service; nothing is charged, you get an invoice. Once the request is approved the server
+fetches the licence (it looks every 10 minutes while a request is waiting), verifies it offline like
+a pasted key and turns it on. A server without internet access: request a key at
+https://appcrane.dev/contact.html#pro-licence and paste it.
 
 | Route | Who | What |
 |---|---|---|
@@ -1154,6 +1160,7 @@ https://appcrane.dev/contact.html#pro-licence
 | `GET /api/pro` | platform admin | licence status (licensee, expiry, grace, trial), the app limit, the install ID. Never the licence text. |
 | `PUT /api/pro/licence` `{ licence }` | platform admin, step-up | checks the key before storing it; an invalid key is refused with the reason (400) and the current one is kept. Audited `pro-licence-set`. |
 | `DELETE /api/pro/licence` | platform admin, step-up | removes it. Audited `pro-licence-removed`. |
+| `POST /api/pro/licence-request` `{ company, email, plan, billing, note? }` | platform admin, step-up | asks for a licence (`APPCRANE_LICENCE_URL`, default `https://trial.appcrane.dev`). `plan`: `pro` or `unlimited`; `billing`: `yearly` or `monthly`. Audited `pro-licence-requested`. `POST .../check` looks for the answer now; `DELETE` stops waiting. |
 | `POST /api/pro/trial` `{ email }` | platform admin, step-up | asks the trial service (`APPCRANE_TRIAL_URL`, default `https://trial.appcrane.dev/v1/trial`) to email a confirmation link; opening it issues a 30-day key for this install ID. |
 
 Licences are verified offline. A v1 key (`appcrane-pro-1.<payload>.<Ed25519 sig>`) carries one Ed25519 signature; a v2

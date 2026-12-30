@@ -201,9 +201,14 @@ test('Caddy follows the licence: a save/remove reloads after the answer, and the
   await new Promise((r) => setImmediate(r)); // let the after-response handler record its state
   assert.deepEqual(calls, ['licence saved']);
   const src = readFileSync(join(REPO, 'server/routes/pro.js'), 'utf8');
-  assert.equal((src.match(/reloadCaddyForLicenceChange\(res,/g) || []).length, 2, 'both licence routes reload Caddy');
+  const handler = (start) => { const i = src.indexOf(start); assert.ok(i >= 0, start); return src.slice(i, src.indexOf('\n});', i)); };
+  assert.match(handler("router.put('/licence',"), /reloadCaddyForLicenceChange\(res, 'licence saved'\)/);
+  assert.match(handler("router.delete('/licence',"), /reloadCaddyForLicenceChange\(res, 'licence removed'\)/);
+  assert.match(handler("router.post('/licence-request/check',"), /if \(result === 'installed'\) reloadCaddyForLicenceChange\(res,/);
+  assert.equal((src.match(/reloadCaddyForLicenceChange\(res,/g) || []).length, 3, 'no route beyond these three changes the licence');
   const boot = readFileSync(join(REPO, 'server/index.js'), 'utf8');
   assert.match(boot, /startEmbeddingLicenceWatch\(\)/);
+  assert.match(boot, /startLicenceRequestWatch\(\{ onInstalled: checkEmbeddingLicence \}\)/, 'a licence that arrives by itself reloads Caddy too');
 
   // The watcher: the first tick records, a change reloads once, no change does nothing.
   E._resetEmbeddingWatchForTests();

@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { useFlash, FocusTextarea, FocusInput } from '../formHelpers'
+import { UpgradeForm, type LicenceRequest } from './UpgradeForm'
 import { LICENCE_CONTACT_URL, LICENCE_TERMS_URL, announceLicenceChanged, type AppsLimit } from './appsLimit'
 
-type Status = {
+export type Status = {
+  request?: LicenceRequest | null
   licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; trial?: boolean }
   apps?: AppsLimit
   install_id: string
 }
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
+
+/** Within 30 days of the end, or past it: the renewal form opens by itself. */
+const endsSoon = (iso: string | null) => !!iso && Date.parse(iso) - Date.now() < 30 * 864e5
 
 function AppsLine({ apps, licence }: { apps: AppsLimit; licence: Status['licence'] }) {
   if (!apps.unlimited && apps.limit != null) {
@@ -77,15 +82,15 @@ export function ProCard() {
 
   const lic = status?.licence
   const fullLicence = !!(lic?.present && lic.valid && !lic.trial)
-  const freeLimit = status?.apps && !status.apps.unlimited && status.apps.limit != null ? status.apps.limit : 5
+  const freeLimit = status?.apps?.source === 'free' && status.apps.limit != null ? status.apps.limit : 5
   return (
     <div className="setting-card">
       <h3>AppCrane licence</h3>
       <p>
         Every AppCrane feature is free except single sign-on through an outside identity provider
         (OIDC, Google, Microsoft, Okta, SAML, SCIM) and embedding (other websites showing apps in a frame, the
-        Launcher API, sign-in inside another site's frame). Without a licence this server can have up to {freeLimit} apps,
-        offers no single sign-on and lets no other website frame its apps; a licence removes the app limit and turns both on. Apps above the limit keep running and deploying; only
+        Launcher API, sign-in inside another site's frame). Without a licence a server can have up to {freeLimit} apps,
+        offers no single sign-on and lets no other website frame its apps; a licence raises the app limit (Pro: 25 apps) or removes it (Unlimited), turns both on and lets you use your own branding. Apps above the limit keep running and deploying; only
         adding a new app is refused. Backups, AppCrane's own sign-in (password and two-factor, API keys, the sign-in in front of apps) and its own app launcher are free.
       </p>
       {status && (
@@ -110,6 +115,8 @@ export function ProCard() {
           </div>
         </div>
       )}
+
+      {status && <UpgradeForm request={status.request ?? null} renew={fullLicence} soon={endsSoon(lic?.expires_at ?? null)} onStatus={s => { setStatus(s); announceLicenceChanged() }} />}
 
       {status && !fullLicence && (
         <form onSubmit={startTrial} style={{ margin: '10px 0', fontSize: '.85rem' }}>
@@ -139,13 +146,13 @@ export function ProCard() {
       <FocusTextarea
         value={text}
         onChange={e => setText(e.target.value)}
-        placeholder="Paste a licence key (appcrane-pro-1...)"
+        placeholder="Or paste a licence key (appcrane-pro-...)"
         style={{ minHeight: 70, fontFamily: 'monospace', fontSize: '.8rem', width: '100%' }}
       />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
         <button className="btn btn-accent" onClick={save} disabled={busy || !text.trim()}>{busy ? 'Saving...' : 'Save'}</button>
         {lic?.present && <button className="btn" onClick={remove} disabled={busy}>Remove</button>}
-        <a href={LICENCE_CONTACT_URL} target="_blank" rel="noopener noreferrer">Request a licence key</a>
+        <a href={LICENCE_CONTACT_URL} target="_blank" rel="noopener noreferrer">No internet on this server? Ask with the contact form</a>
         {saved && <span className="saved-msg">Saved</span>}
       </div>
       {error && <div style={{ fontSize: '.82rem', color: 'var(--red)', marginTop: 6 }}>{error}</div>}
