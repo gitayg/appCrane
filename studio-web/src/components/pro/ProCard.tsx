@@ -82,15 +82,15 @@ export function ProCard() {
 
   const lic = status?.licence
   const fullLicence = !!(lic?.present && lic.valid && !lic.trial)
-  const freeLimit = status?.apps && !status.apps.unlimited && status.apps.limit != null ? status.apps.limit : 5
+  const freeLimit = status?.apps?.source === 'free' && status.apps.limit != null ? status.apps.limit : 5
   return (
     <div className="setting-card">
       <h3>AppCrane licence</h3>
       <p>
         Every AppCrane feature is free except single sign-on through an outside identity provider
         (OIDC, Google, Microsoft, Okta, SAML, SCIM) and embedding (other websites showing apps in a frame, the
-        Launcher API, sign-in inside another site's frame). Without a licence this server can have up to {freeLimit} apps,
-        offers no single sign-on and lets no other website frame its apps; a licence removes the app limit and turns both on. Apps above the limit keep running and deploying; only
+        Launcher API, sign-in inside another site's frame). Without a licence a server can have up to {freeLimit} apps,
+        offers no single sign-on and lets no other website frame its apps; a licence raises the app limit (Pro: 25 apps) or removes it (Unlimited), turns both on and lets you use your own branding. Apps above the limit keep running and deploying; only
         adding a new app is refused. Backups, AppCrane's own sign-in (password and two-factor, API keys, the sign-in in front of apps) and its own app launcher are free.
       </p>
       {status && (
