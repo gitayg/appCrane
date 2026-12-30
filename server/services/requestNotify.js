@@ -30,6 +30,12 @@ function reviewLine(requestId) {
 /** The page with the two buttons for one access request. */
 const decidePage = (row) => `${dashboardBaseUrl()}/decide?app=${encodeURIComponent(row.app_slug)}&access=${row.id}`;
 
+const hasAddress = () => !!(process.env.CRANE_DOMAIN || process.env.BASE_URL);
+const accessCta = (row) => (hasAddress() ? { label: 'Approve or deny', url: decidePage(row) } : null);
+const reviewAccessLine = (row) => (hasAddress()
+  ? `Approve or deny it: ${decidePage(row)}\n\nApproving lets them open the app as a user.`
+  : 'Ask your agent to list the access requests of this app, and approve or deny it there.');
+
 export function notifyRequesterFulfilled(enhancementId, actorUserId) {
   try {
     const db = getDb();
@@ -157,7 +163,7 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
     if (isAccess) {
       sendPlatformAlert('access_request', {
         key: String(row.id), title: `${row.user_name || 'Someone'} asked for access to ${appLabel({ name: app.name, slug: row.app_slug })}`,
-        lines: ["The app's owner or a platform admin can answer."], url: decidePage(row), button: 'Review', subject: { kind: 'access', id: row.id },
+        lines: ["The app's owner, an app admin or a platform admin can answer."], url: decidePage(row), button: 'Review', subject: { kind: 'access', id: row.id },
       }, { db });
     }
     const recipients = newRequestRecipients(db, app.id, isAccess);
@@ -172,8 +178,7 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
       const text = isAccess
         ? hi +
           `${who} has requested access to ${appName}.\n\n` +
-          `Approve or deny it from AppCrane (it appears in the app's requests), or an agent ` +
-          `can handle it via appcrane_list_access_requests.\n\n— AppCrane`
+          `${reviewAccessLine(row)}\n\n— AppCrane`
         : hi +
           `${who} submitted a new request for ${appName}:\n\n` +
           `  "${msg.slice(0, 500)}"\n\n` +
@@ -181,7 +186,7 @@ export function notifyAppAdminsOfNewRequest(enhancementId) {
       const html = brandedFromText({
         text,
         preheader: isAccess ? `${who} has requested access to ${appName}.` : `${who} submitted a new request for ${appName}.`,
-        cta: isAccess ? { label: 'Open the app', url: `${dashboardBaseUrl()}/app?slug=${encodeURIComponent(row.app_slug)}` } : requestCta(row.id),
+        cta: isAccess ? accessCta(row) : requestCta(row.id),
         footer: `You get this because you ${isAccess ? 'grant access to' : 'own'} ${appName}, or administer this AppCrane.`,
       });
       try { enqueueEmail({ to: a.email, subject, text, html, source: isAccess ? 'access-request' : 'new-request' }); } catch (_) { /* skip bad recipient */ }

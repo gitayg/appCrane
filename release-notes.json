@@ -1,4 +1,9 @@
 {
+  "2.218.4": [
+    "App admins can approve or deny requests for access to their app. Before, they got the e-mail but only the owner or a platform admin could answer.",
+    "The button in that e-mail now opens the request with Approve and Deny.",
+    "An app admin lets people in as users. Only the owner or a platform admin can make someone an admin or owner."
+  ],
   "2.218.3": [
     "Launch is now called Applications, in the side menu and on its tab. The page works as before and saved links still open it."
   ],
