@@ -38,7 +38,7 @@
     "follow-redirects": "^1.16.0"
   },
   "dependencies": {
-    "@aws-sdk/client-secrets-manager": "^3.1194.0",
+    "@aws-sdk/client-secrets-manager": "^3.1197.0",
     "@node-saml/node-saml": "^5.2.0",
     "@xmldom/xmldom": "^0.8.15",
     "adm-zip": "^0.6.1",
