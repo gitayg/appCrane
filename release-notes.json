@@ -1,4 +1,9 @@
 {
+  "2.218.2": [
+    "You can raise an app's disk limit while the app is running. Before, it was sometimes refused because the disk was in use.",
+    "The Disk card now shows the right limit after a disk was made larger.",
+    "Server admins: if AppCrane does not run as root, run the host hardening installer once after this update (see the README)."
+  ],
   "2.218.1": [
     "Opening an app no longer stops at \"This sign-in link was started in another browser\" when you have the app open in two tabs, or an open page refreshes in the background while you sign in. If a sign-in is interrupted, it starts again by itself."
   ],

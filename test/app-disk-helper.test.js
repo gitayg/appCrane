@@ -193,7 +193,9 @@ test('real Linux: install, convert, ENOSPC, grow (and a failed grow), locks, in-
       echo @@NS; unshare --mount --propagation private bash -c "cd ${MP('demo')}/data && exec sleep 60" & NSP=$!; sleep 1
       ${as('umount demo production')}; ${as('release demo production')}
       mkdir -p ${MP('demo3')}; ${as('rename demo demo3 production')}; rm -r ${D}/apps/demo3
-      ${as('grow demo production 160')}
+      echo @@NSGROW; ${as('grow demo production 144')}
+      nsenter -t $NSP -m df -B1 ${MP('demo')} | awk 'NR == 2 { print "in namespace: " $2 + 0 }'
+      echo @@NSEND
       kill $NSP; wait; sleep 1
       ${as('status demo production')}
       echo @@CONTAINER; docker run -d --name c1 -v ${MP('demo')}/data:/data bb sleep 600 >/dev/null
@@ -259,10 +261,14 @@ test('real Linux: install, convert, ENOSPC, grow (and a failed grow), locks, in-
     const lk = section(out, 'LOCK');
     assert.equal((lk.match(/busy: another disk operation on demo production is running\nrc=4/g) || []).length, 3, `a held lock refuses umount, grow and release with exit 4: ${lk}`);
     const ns = section(out, 'NS');
-    assert.equal((ns.match(/in use: \/dev\/loop\d+ is mounted at \S+shared in another mount namespace[^\n]*\nrc=3\n/g) || []).length, 4,
-      `umount, release, rename and grow refuse while a process in another mount namespace holds a private copy of the disk: ${ns}`);
-    assert.equal(json(out, 'NS').image_bytes, 128 * MiB, 'the refused grow changed nothing');
-    assert.equal(json(out, 'NS').fs_bytes, json(out, 'NS').used_bytes + json(out, 'NS').avail_bytes);
+    assert.equal((ns.match(/in use: \/dev\/loop\d+ is mounted at \S+shared in another mount namespace[^\n]*\nrc=3(?:\n|$)/g) || []).length, 3,
+      `umount, release and rename refuse while a process in another mount namespace holds a private copy of the disk: ${ns}`);
+    // What a gVisor container's gofer looks like from the host: a private copy in a namespace that is not the container pid's.
+    const ng = section(out, 'NSGROW');
+    assert.match(ng, /^\{[^\n]*\}\nrc=0\n/, `grow works while another namespace holds the disk: ${ng}`);
+    assert.equal(json(out, 'NSGROW').image_bytes, 144 * MiB);
+    assert.ok(Number(ng.match(/in namespace: (\d+)/)?.[1]) > 125 * MiB, `the other namespace sees the grown filesystem: ${ng}`);
+    assert.equal(json(out, 'NSEND').fs_bytes, json(out, 'NSEND').used_bytes + json(out, 'NSEND').avail_bytes);
     const ct = section(out, 'CONTAINER');
     const ctl = ct.split('\n');
     assert.ok(ctl[0].startsWith('tags:'), ct);

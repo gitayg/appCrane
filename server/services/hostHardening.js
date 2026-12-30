@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { DEFAULT_DEPS as VULN_DEPS, unattended } from './hostVulns.js';
 import { HELPER } from './hostFirewall/rules.js';
 import { DB_HELPER } from './hostFirewall/dbRules.js';
+import { DISK_HELPER } from './appDisk/helper.js';
 
 export const INSTALLED_SCRIPT = '/usr/local/lib/appcrane/host-hardening.sh';
 export const SUDOERS_FILE = '/etc/sudoers.d/appcrane-host-hardening';
@@ -388,7 +389,7 @@ export async function detectRunMode(deps = {}) {
     };
   }
   const repo = readState(d, repoScript);
-  const helperStale = [HELPER, DB_HELPER].some((p) => {
+  const helperStale = [HELPER, DB_HELPER, DISK_HELPER].some((p) => {
     const copy = readState(d, p).text;
     const src = readState(d, join(d.repoDir, 'scripts', basename(p))).text;
     return copy == null || src == null || sha256(copy) !== sha256(src);

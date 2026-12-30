@@ -194,3 +194,17 @@ test('the 24 h peak: kept when a later reading is lower, in the soft-limit mail,
   const third = peakRow();
   assert.deepEqual([third.peak_used_bytes, third.peak_used_at], [12 * 1024, third.measured_at], 'a peak older than 24 h was kept');
 });
+
+test('an image larger than recorded (AppCrane stopped between a grow and its database write) raises the hard limit to the image; a half-failed grow does not', async () => {
+  const grown = mkApp('sw-grown');
+  const half = mkApp('sw-half');
+  for (const a of [grown, half]) db.prepare("INSERT INTO app_disk_limits (app_id, env, state, image_mb) VALUES (?, 'production', 'active', 5120)").run(a.id);
+  STATUS['sw-grown'] = { image: true, mounted: true, unit: true, image_bytes: 8000 * MiB, fs_bytes: 7600 * MiB, used_bytes: 5900 * MiB, avail_bytes: 1700 * MiB };
+  STATUS['sw-half'] = { image: true, mounted: true, unit: true, image_bytes: 8000 * MiB, fs_bytes: 4900 * MiB, used_bytes: 100 * MiB, avail_bytes: 4800 * MiB };
+  notes = [];
+  await disk.runDiskSweep();
+  const row = (a) => Object.values(db.prepare("SELECT image_mb, hard_mb FROM app_disk_limits WHERE app_id = ? AND env = 'production'").get(a.id));
+  assert.deepEqual(row(grown), [8000, 8000]);
+  assert.deepEqual(row(half), [5120, null], 'a longer file around an unchanged filesystem is not a larger limit');
+  assert.equal(notes.find((n) => n.slug === 'sw-grown' && n.kind === 'disk-soft-limit').d.hard_bytes, 8000 * MiB, 'the mail names the real limit');
+});

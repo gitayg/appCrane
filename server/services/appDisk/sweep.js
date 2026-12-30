@@ -4,7 +4,7 @@ import { getDb } from '../../db.js';
 import log from '../../utils/logger.js';
 import { deps } from './deps.js';
 import { helperInstalled, helperJson, ENVS } from './helper.js';
-import { getRow, MiB } from './store.js';
+import { getRow, setState, saveLimits, MiB } from './store.js';
 import { getDiskLimits } from './limits.js';
 import { sharedDir } from './lifecycle.js';
 import { noteMeasured, noteLayerStop, lockOf } from './cache.js';
@@ -105,6 +105,22 @@ async function stopForLayer(db, app, env, c) {
   return null;
 }
 
+// The image is larger than recorded when AppCrane stopped between a grow and
+// its database write. The hard limit is the image's size, so it follows. The
+// filesystem's own size decides, not the file's: a grow that failed half way
+// leaves a longer file around an unchanged filesystem.
+function followImage(db, { app, env, st, fs }) {
+  const row = getRow(db, app.id, env);
+  if (!st?.image_bytes || !fs || lockOf(app.id, env) || row?.state !== 'active') return false;
+  const known = row.image_mb ?? row.hard_mb;
+  if (known == null || fs <= known * MiB) return false;
+  const mb = Math.floor(st.image_bytes / MiB);
+  setState(db, app.id, env, { image_mb: mb });
+  saveLimits(db, app.id, env, { hard_mb: mb });
+  log.warn(`[app-disk] ${app.slug} ${env}: its disk image is ${mb} MB, not the recorded ${known} MB; the hard limit now says so`);
+  return true;
+}
+
 export async function sweepOnce() {
   const db = getDb();
   const helper = helperInstalled();
@@ -135,7 +151,9 @@ export async function sweepOnce() {
   const layers = await layerSizes();
 
   for (const t of targets) {
-    const { app, env, limits } = t;
+    const { app, env } = t;
+    if (t.image && t.mounted && followImage(db, t)) t.limits = getDiskLimits(app.id, env, db);
+    const { limits } = t;
     const layer = layers?.get(`appcrane-${app.slug}-${env}`) || null;
     const reading = { used_bytes: t.used ?? null, layer_bytes: layer ? layer.bytes : null };
     noteMeasured(app.id, env, reading);
