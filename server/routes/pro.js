@@ -8,6 +8,7 @@ import { AppError } from '../utils/errors.js';
 import { getDb } from '../db.js';
 import { checkLicence, loadPro, proStatus, LICENCE_SETTING } from '../pro/index.js';
 import { appLimitStatus, LICENCE_CONTACT_URL } from '../services/appLimit.js';
+import { checkLicenceRequest, clearLicenceRequest, licenceRequestView, requestLicence } from '../services/licenceRequest.js';
 import { reloadCaddyForLicenceChange } from '../services/embeddingLicence.js';
 
 // AppCrane licence and status (server/pro/). Platform admin only, except
@@ -20,13 +21,18 @@ import { reloadCaddyForLicenceChange } from '../services/embeddingLicence.js';
 //   DELETE /api/pro/licence    removes it (step-up)
 //   POST   /api/pro/trial      { email }: asks the trial issuer to mail a
 //                              30-day trial licence for this install (step-up)
+//   POST   /api/pro/licence-request  { company, email, plan, billing, note? }: asks
+//                              for a licence; it turns on by itself once approved
+//                              (services/licenceRequest.js; step-up)
+//   POST   /api/pro/licence-request/check   looks for the answer now
+//   DELETE /api/pro/licence-request  stops waiting for it
 // Saving or removing the licence re-applies Caddy once the answer is sent:
 // an app's "Allowed embedders" is in the Caddyfile only while licensed
 // (services/embeddingLicence.js, v2.190.0).
 
 const router = Router();
 const guard = [requireAuth, requirePlatformAdmin];
-const view = () => ({ ...proStatus(), install_id: installId(), apps: appLimitStatus() });
+const view = () => ({ ...proStatus(), install_id: installId(), request: licenceRequestView(), apps: appLimitStatus() });
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const TRIAL_TIMEOUT_MS = 10_000;
 const EMAIL_RE = /^[^\s@"<>,;]+@[^\s@"<>,;]+\.[^\s@"<>,;]+$/;
@@ -47,6 +53,7 @@ router.put('/licence', ...guard, requireStepUp('security_settings'), async (req,
   if (!v.valid) throw new AppError(`This licence key was not accepted: ${v.reason}. The current licence is unchanged.`, 400, 'INVALID_LICENCE');
   getDb().prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`).run(LICENCE_SETTING, text.trim());
+  clearLicenceRequest();
   logAudit(req.user.id, null, 'pro-licence-set', { licensee: v.licensee, features: v.features, expires_at: v.expires_at });
   await loadPro();
   reloadCaddyForLicenceChange(res, 'licence saved');
@@ -55,6 +62,7 @@ router.put('/licence', ...guard, requireStepUp('security_settings'), async (req,
 
 router.delete('/licence', ...guard, requireStepUp('security_settings'), async (req, res) => {
   const had = getDb().prepare('DELETE FROM settings WHERE key = ?').run(LICENCE_SETTING).changes > 0;
+  clearLicenceRequest();
   logAudit(req.user.id, null, 'pro-licence-removed', { had_licence: had });
   await loadPro();
   reloadCaddyForLicenceChange(res, 'licence removed');
@@ -91,6 +99,22 @@ router.post('/trial', ...guard, requireStepUp('security_settings'), async (req, 
     throw err;
   }
   throw new AppError(`The trial service did not answer as expected (HTTP ${r.status}). Request a licence key with the contact form instead: ${LICENCE_CONTACT_URL}`, 502, 'TRIAL_UNAVAILABLE');
+});
+
+router.post('/licence-request', ...guard, requireStepUp('security_settings'), async (req, res) => {
+  await requestLicence(req.user, req.body, VERSION);
+  res.json(view());
+});
+
+router.post('/licence-request/check', ...guard, async (req, res) => {
+  const result = await checkLicenceRequest();
+  if (result === 'installed') reloadCaddyForLicenceChange(res, 'licence saved');
+  res.json({ ...view(), result });
+});
+
+router.delete('/licence-request', ...guard, (req, res) => {
+  if (clearLicenceRequest()) logAudit(req.user.id, null, 'pro-licence-request-cancelled', {});
+  res.json(view());
 });
 
 export default router;

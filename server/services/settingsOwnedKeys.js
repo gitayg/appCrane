@@ -27,6 +27,7 @@ const OWNED = [
   { key: 'classification_policy', route: 'PUT /api/data-classification/policy' },
   { key: 'access_review_policy', route: 'PUT /api/access-reviews/policy' },
   { key: 'graph_client_secret_encrypted', route: 'PUT /api/settings/mail/config' },
+  { key: 'pro_licence_request', route: 'POST /api/pro/licence-request' },
   { key: 'pro_licence', route: 'PUT /api/pro/licence' },
   { key: 'platform_branding', route: 'PUT /api/branding' },
   { key: 'guest_access_policy', route: 'PUT /api/guest-access/policy' },

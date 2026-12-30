@@ -51,6 +51,8 @@ const SENSITIVE_KEYS = new Set([
   // The AppCrane Pro licence text (server/pro/). Written through /api/pro/licence;
   // GET /api/pro reports its status, never the text.
   'pro_licence',
+  // A waiting licence request with its pick-up token (services/licenceRequest.js).
+  'pro_licence_request',
 ]);
 
 /**

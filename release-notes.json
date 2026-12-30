@@ -1,4 +1,9 @@
 {
+  "2.219.0": [
+    "Get a licence from inside AppCrane. In Settings, Security, choose a plan and press \"Request licence\". Once it is approved, your server turns the licence on by itself: no key to copy or paste.",
+    "Renewing works the same way. Nothing is charged automatically; you get an invoice.",
+    "The request sends your company name, e-mail address, chosen plan, install ID and AppCrane version. Servers without internet access can still paste a key."
+  ],
   "2.218.4": [
     "App admins can approve or deny requests for access to their app. Before, they got the e-mail but only the owner or a platform admin could answer.",
     "The button in that e-mail now opens the request with Approve and Deny.",

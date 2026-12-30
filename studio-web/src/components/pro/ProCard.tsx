@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { adminApi } from '../../adminApi'
 import { useFlash, FocusTextarea, FocusInput } from '../formHelpers'
+import { UpgradeForm, type LicenceRequest } from './UpgradeForm'
 import { LICENCE_CONTACT_URL, LICENCE_TERMS_URL, announceLicenceChanged, type AppsLimit } from './appsLimit'
 
-type Status = {
+export type Status = {
+  request?: LicenceRequest | null
   licence: { present: boolean; valid: boolean; reason: string | null; licensee: string | null; expires_at: string | null; in_grace: boolean; trial?: boolean }
   apps?: AppsLimit
   install_id: string
 }
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '')
+
+/** Within 30 days of the end, or past it: the renewal form opens by itself. */
+const endsSoon = (iso: string | null) => !!iso && Date.parse(iso) - Date.now() < 30 * 864e5
 
 function AppsLine({ apps, licence }: { apps: AppsLimit; licence: Status['licence'] }) {
   if (!apps.unlimited && apps.limit != null) {
@@ -111,6 +116,8 @@ export function ProCard() {
         </div>
       )}
 
+      {status && <UpgradeForm request={status.request ?? null} renew={fullLicence} soon={endsSoon(lic?.expires_at ?? null)} onStatus={s => { setStatus(s); announceLicenceChanged() }} />}
+
       {status && !fullLicence && (
         <form onSubmit={startTrial} style={{ margin: '10px 0', fontSize: '.85rem' }}>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>Start a 30-day trial</div>
@@ -139,13 +146,13 @@ export function ProCard() {
       <FocusTextarea
         value={text}
         onChange={e => setText(e.target.value)}
-        placeholder="Paste a licence key (appcrane-pro-1...)"
+        placeholder="Or paste a licence key (appcrane-pro-...)"
         style={{ minHeight: 70, fontFamily: 'monospace', fontSize: '.8rem', width: '100%' }}
       />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
         <button className="btn btn-accent" onClick={save} disabled={busy || !text.trim()}>{busy ? 'Saving...' : 'Save'}</button>
         {lic?.present && <button className="btn" onClick={remove} disabled={busy}>Remove</button>}
-        <a href={LICENCE_CONTACT_URL} target="_blank" rel="noopener noreferrer">Request a licence key</a>
+        <a href={LICENCE_CONTACT_URL} target="_blank" rel="noopener noreferrer">No internet on this server? Ask with the contact form</a>
         {saved && <span className="saved-msg">Saved</span>}
       </div>
       {error && <div style={{ fontSize: '.82rem', color: 'var(--red)', marginTop: 6 }}>{error}</div>}
