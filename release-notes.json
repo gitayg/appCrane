@@ -1,4 +1,7 @@
 {
+  "2.218.3": [
+    "Launch is now called Applications, in the side menu and on its tab. The page works as before and saved links still open it."
+  ],
   "2.218.2": [
     "You can raise an app's disk limit while the app is running. Before, it was sometimes refused because the disk was in use.",
     "The Disk card now shows the right limit after a disk was made larger.",

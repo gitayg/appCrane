@@ -5,7 +5,7 @@ import { Screenshot, useAbout } from '../launch/AboutApp'
 import { errText } from './format'
 import type { ManageCtx } from './types'
 
-/** What people see on the Launch page: tags to filter by, and screenshots under "About this app". */
+/** What people see on the Applications page: tags to filter by, and screenshots under "About this app". */
 export function LaunchPageCard({ ctx }: { ctx: ManageCtx }) {
   const { slug } = ctx
   const [about, , reload] = useAbout(slug)
@@ -33,7 +33,7 @@ export function LaunchPageCard({ ctx }: { ctx: ManageCtx }) {
 
   return (
     <div className="am-card">
-      <h3 style={{ marginBottom: 6 }}>On the Launch page</h3>
+      <h3 style={{ marginBottom: 6 }}>On the Applications page</h3>
       <p className="am2-small am2-dim" style={{ marginBottom: 10 }}>People with access can filter by tags and see the screenshots under &ldquo;About this app&rdquo;.</p>
       <form className="am2-row" onSubmit={e => { e.preventDefault(); void run(() => adminApi.put(`${url}/tags`, { tags: tags.split(',') }), 'Tags saved') }}>
         <input type="text" className="am2-input" style={{ flex: 1, minWidth: 180 }} aria-label="Tags, separated by commas" placeholder="Tags, separated by commas" value={tags} onChange={e => setTags(e.target.value)} />
