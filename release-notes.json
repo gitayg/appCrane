@@ -1,4 +1,8 @@
 {
+  "2.219.1": [
+    "After you request a licence, the card in Settings, Security now tells you to open the link we e-mail you. Your request is sent once you confirm the address.",
+    "If the link was not opened within 3 days, the card says so and you can ask again."
+  ],
   "2.219.0": [
     "Get a licence from inside AppCrane. In Settings, Security, choose a plan and press \"Request licence\". Once it is approved, your server turns the licence on by itself: no key to copy or paste.",
     "Renewing works the same way. Nothing is charged automatically; you get an invoice.",

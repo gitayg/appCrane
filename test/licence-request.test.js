@@ -35,7 +35,7 @@ const svc = http.createServer((req, res) => {
   let data = ''; req.on('data', (c) => { data += c; });
   req.on('end', () => {
     const say = (s, b) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(b)); };
-    if (req.url === '/v1/licence/request') { asked.push(JSON.parse(data)); return say(askStatus, askStatus === 202 ? { status: 'pending' } : { error: 'too many today' }); }
+    if (req.url === '/v1/licence/request') { asked.push(JSON.parse(data)); return say(askStatus, askStatus === 202 ? { status: 'pending', confirm: true } : { error: 'too many today' }); }
     polled.push(req.headers.authorization);
     return say(200, answer);
   });
@@ -106,6 +106,18 @@ test('a licence the owner did not sign for this server is never stored', async (
     assert.equal((await call(ADMIN, 'POST', '/api/pro/licence-request/check')).body.result, 'refused', name);
     assert.equal(stored('pro_licence'), undefined, name);
   }
+});
+
+test('the card asks to open the e-mailed link until the service says it was', async () => {
+  assert.equal((await ask()).body.request.confirm, true);
+  answer = { status: 'pending', confirm: true };
+  assert.equal((await call(ADMIN, 'POST', '/api/pro/licence-request/check')).body.request.confirm, true);
+  answer = { status: 'pending' };
+  assert.equal((await call(ADMIN, 'POST', '/api/pro/licence-request/check')).body.request.confirm, false);
+  answer = { status: 'expired' };
+  const r = (await call(ADMIN, 'POST', '/api/pro/licence-request/check')).body;
+  assert.deepEqual([r.result, r.request.status, r.request.confirm], ['expired', 'expired', false]);
+  assert.equal((await ask()).status, 200, 'a new one may follow');
 });
 
 test('declined, cancelled, replaced by a pasted key, and given up', async () => {

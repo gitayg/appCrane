@@ -47,7 +47,7 @@ const save = (r) => put(REQUEST_SETTING, r && JSON.stringify(r));
 /** What the card shows: never the token. */
 export function licenceRequestView() {
   const r = readRequest();
-  return r && { status: r.status, company: r.company, email: r.email, plan: r.plan, billing: r.billing, requested_at: r.requested_at };
+  return r && { status: r.status, company: r.company, email: r.email, plan: r.plan, billing: r.billing, requested_at: r.requested_at, confirm: r.status === 'pending' && !!r.confirm };
 }
 
 /** Forget the request: it was cancelled, or a licence was pasted or removed by hand. */
@@ -85,7 +85,9 @@ export async function requestLicence(user, body, version) {
     if (res.status >= 400 && res.status < 500 && res.status !== 404) throw new AppError(typeof error === 'string' ? error.slice(0, 300) : `The licence service refused the request (HTTP ${res.status}).`, 400, 'LICENCE_REQUEST_REFUSED');
     throw unavailable();
   }
-  save({ status: 'pending', token, company, email, plan: body.plan, billing: body.billing, requested_at: new Date().toISOString(), requested_by: user.id });
+  // confirm: the service e-mailed a link to `email`; it passes the request on once that is opened.
+  const { confirm } = await answerOf(res).catch(() => ({}));
+  save({ status: 'pending', confirm: confirm === true, token, company, email, plan: body.plan, billing: body.billing, requested_at: new Date().toISOString(), requested_by: user.id });
   logAudit(user.id, null, 'pro-licence-requested', { company, plan: body.plan, billing: body.billing });
   return licenceRequestView();
 }
@@ -110,7 +112,11 @@ async function check({ now = Date.now(), onInstalled } = {}) {
   // Cancelled, or answered by a pasted key, while the call was out.
   if (readRequest()?.token !== r.token) return 'none';
   if (answer.status === 'declined') { save({ ...r, status: 'declined', token: null }); return 'declined'; }
-  if (answer.status !== 'approved') return 'pending';
+  if (answer.status === 'expired') { save({ ...r, status: 'expired', token: null }); return 'expired'; }
+  if (answer.status !== 'approved') {
+    if (!!r.confirm !== (answer.confirm === true)) save({ ...r, confirm: answer.confirm === true });
+    return 'pending';
+  }
 
   const v = checkLicence(answer.licence);
   if (!v.valid || v.trial) {

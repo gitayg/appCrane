@@ -51,7 +51,7 @@ process.env.LOG_LEVEL = 'error';
 process.env.MANAGED_DB_CONTAINER_PREFIX = PREFIX;
 // Well clear of the 46379-46878 default range, so a run cannot take a port a
 // real instance on a developer's machine is already holding.
-process.env.MANAGED_DB_REDIS_PORT_MIN = '48411';
+process.env.MANAGED_DB_REDIS_PORT_MIN = '28411';
 // Small on purpose: the assertions below check the derived maxmemory, and a
 // non-default ceiling proves the derivation rather than a hard-coded constant.
 process.env.MANAGED_DB_REDIS_MEMORY_MB = '128';

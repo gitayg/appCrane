@@ -11,13 +11,15 @@ export type LicenceRequest = {
   plan: 'pro' | 'unlimited'
   billing: 'yearly' | 'monthly'
   requested_at: string
+  /** The link we e-mailed has not been opened yet. */
+  confirm?: boolean
 }
 
 const PRICES_URL = 'https://appcrane.dev/pricing.html'
 const dim = { color: 'var(--dim)', fontSize: '.82rem' } as const
 const PLAN = { pro: 'Pro (up to 25 apps)', unlimited: 'Unlimited apps' } as const
 const CHECKED: Record<string, string> = {
-  pending: 'Not approved yet.', unreachable: 'The licence service could not be reached. AppCrane keeps trying.',
+  pending: 'No answer yet.', unreachable: 'The licence service could not be reached. AppCrane keeps trying.',
   refused: 'A licence arrived but this server did not accept it. Update AppCrane, or contact us.',
 }
 
@@ -47,8 +49,9 @@ export function UpgradeForm({ request, renew, soon, onStatus }: { request: Licen
     return (
       <div style={{ margin: '10px 0', fontSize: '.85rem' }} role="status">
         <div style={{ fontWeight: 600 }}>Licence requested on {request.requested_at.slice(0, 10)}</div>
+        {request.confirm && <div style={{ color: 'var(--yellow, #f59e0b)', margin: '4px 0' }}>One more step: open the link we e-mailed to {request.email} and press the button. Your request is sent after that.</div>}
         <div style={{ ...dim, margin: '4px 0 6px' }}>
-          {PLAN[request.plan]}, {request.billing}, for {request.company}. We will contact {request.email} about the invoice. This server turns the licence on by itself once it is approved.
+          {PLAN[request.plan]}, {request.billing}, for {request.company}. The invoice goes to {request.email}. This server turns the licence on by itself once it is approved.
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <button className="btn" disabled={busy} onClick={() => run(() => adminApi.post<Status & { result: string }>('/api/pro/licence-request/check', {}))}>{busy ? 'Checking...' : 'Check now'}</button>
@@ -69,9 +72,9 @@ export function UpgradeForm({ request, renew, soon, onStatus }: { request: Licen
     <form onSubmit={send} style={{ margin: '10px 0', fontSize: '.85rem' }}>
       <div style={{ fontWeight: 600, marginBottom: 4 }}>{renew ? 'Renew or change the licence' : 'Upgrade'}</div>
       {request?.status === 'declined' && <div style={{ color: 'var(--yellow, #f59e0b)', marginBottom: 6 }}>Your last request was not approved. You can send a new one.</div>}
-      {request?.status === 'expired' && <div style={{ color: 'var(--yellow, #f59e0b)', marginBottom: 6 }}>Your last request got no answer. You can send a new one.</div>}
+      {request?.status === 'expired' && <div style={{ color: 'var(--yellow, #f59e0b)', marginBottom: 6 }}>Your last request ended without an answer. The link in the e-mail has to be opened within 3 days. You can send a new one.</div>}
       <div style={{ ...dim, marginBottom: 6 }}>
-        Nothing is charged now: we send an invoice. Once approved, this server turns the licence on by itself. <a href={PRICES_URL} target="_blank" rel="noopener noreferrer">See prices</a>
+        We e-mail you a link to confirm the request. Nothing is charged now: we send an invoice. Once approved, this server turns the licence on by itself. <a href={PRICES_URL} target="_blank" rel="noopener noreferrer">See prices</a>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <select className="am-input" style={{ width: 'auto' }} aria-label="Plan" value={plan} onChange={e => setPlan(e.target.value as LicenceRequest['plan'])}>

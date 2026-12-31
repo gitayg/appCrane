@@ -40,8 +40,8 @@ process.env.LOG_LEVEL = 'error';
 // Distinct container names and ports so a run on a developer's machine cannot
 // adopt, and later delete, the platform's real database servers.
 process.env.MANAGED_DB_CONTAINER_PREFIX = PREFIX;
-process.env.MANAGED_DB_POSTGRES_PORT = '45599';
-process.env.MANAGED_DB_MARIADB_PORT = '43399';
+process.env.MANAGED_DB_POSTGRES_PORT = '25599';
+process.env.MANAGED_DB_MARIADB_PORT = '23399';
 
 let dockerOk = false;
 try {

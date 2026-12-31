@@ -29,9 +29,9 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-tlsbook-real-'));
 process.env.ENCRYPTION_KEY = 'b'.repeat(64);
 process.env.LOG_LEVEL = 'error';
 process.env.MANAGED_DB_CONTAINER_PREFIX = PREFIX;
-process.env.MANAGED_DB_POSTGRES_PORT = '45721';
-process.env.MANAGED_DB_MARIADB_PORT = '43721';
-process.env.MANAGED_DB_REDIS_PORT_MIN = '49721';
+process.env.MANAGED_DB_POSTGRES_PORT = '25721';
+process.env.MANAGED_DB_MARIADB_PORT = '23721';
+process.env.MANAGED_DB_REDIS_PORT_MIN = '29721';
 
 let skip = process.env.APPCRANE_LIVE_BOOKSTACK === '1' ? false : 'set APPCRANE_LIVE_BOOKSTACK=1 to run the real BookStack image';
 if (!skip) {

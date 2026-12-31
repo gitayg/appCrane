@@ -23,7 +23,7 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-applogin-real-'));
 process.env.ENCRYPTION_KEY = 'd'.repeat(64);
 process.env.LOG_LEVEL = 'error';
 process.env.MANAGED_DB_CONTAINER_PREFIX = PREFIX;
-process.env.MANAGED_DB_POSTGRES_PORT = '45633';
+process.env.MANAGED_DB_POSTGRES_PORT = '25633';
 
 let dockerOk = false;
 try {

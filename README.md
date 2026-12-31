@@ -1149,7 +1149,8 @@ https://appcrane.dev/pricing.html.
 
 **Upgrade from the dashboard** (2.219.0): on the same card, choose a plan, enter your company and
 e-mail and press "Request licence". AppCrane sends that with the install ID and its version to the
-licence service; nothing is charged, you get an invoice. Once the request is approved the server
+licence service, which e-mails you a link: open it within 3 days to confirm the address (2.219.1 says
+so on the card). Nothing is charged, you get an invoice. Once the request is approved the server
 fetches the licence (it looks every 10 minutes while a request is waiting), verifies it offline like
 a pasted key and turns it on. A server without internet access: request a key at
 https://appcrane.dev/contact.html#pro-licence and paste it.
