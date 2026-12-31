@@ -23,9 +23,9 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'crane-strict-real-'));
 process.env.ENCRYPTION_KEY = 'f'.repeat(64);
 process.env.LOG_LEVEL = 'error';
 process.env.MANAGED_DB_CONTAINER_PREFIX = PREFIX;
-process.env.MANAGED_DB_POSTGRES_PORT = '45634';
-process.env.MANAGED_DB_MARIADB_PORT = '43398';
-process.env.MANAGED_DB_REDIS_PORT_MIN = '49311';
+process.env.MANAGED_DB_POSTGRES_PORT = '25634';
+process.env.MANAGED_DB_MARIADB_PORT = '23398';
+process.env.MANAGED_DB_REDIS_PORT_MIN = '29311';
 
 let dockerOk = false;
 try {
