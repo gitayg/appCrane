@@ -38,10 +38,10 @@
     "follow-redirects": "^1.16.0"
   },
   "dependencies": {
-    "@aws-sdk/client-secrets-manager": "^3.1194.0",
+    "@aws-sdk/client-secrets-manager": "^3.1197.0",
     "@node-saml/node-saml": "^5.2.0",
     "@xmldom/xmldom": "^0.8.15",
-    "adm-zip": "^0.6.1",
+    "adm-zip": "^0.7.2",
     "better-sqlite3": "^12.11.1",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
