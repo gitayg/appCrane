@@ -37,6 +37,14 @@ export function appResourceMetadataUrlOf(req, slug, env) {
   return `${issuerOf(req)}/.well-known/oauth-protected-resource${appMcpPathOf(slug, env)}`;
 }
 
+/** { slug, env } when a resource is one app's own MCP server, else null (the platform endpoint). */
+export function appOfResource(resource) {
+  let path;
+  try { path = new URL(resource).pathname; } catch (_) { return null; }
+  const prefix = appMcpPathOf('', 'production');
+  return path.startsWith(prefix) ? parseTarget(path.slice(prefix.length)) : null;
+}
+
 /** Does a stored grant resource name exactly this app endpoint? */
 export function resourceIsApp(req, resource, slug, env) {
   const c = canonicalResource(resource);

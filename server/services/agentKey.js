@@ -39,6 +39,14 @@ export const AGENT_TOOLS = Object.freeze([
   'appcrane_set_secret', 'appcrane_submit_feedback', ...PUSH_TOOLS,
 ]);
 
+/** What a connection limited to sandbox work may call (grantAccess.js): the agent's tools, for several apps. */
+export const SANDBOX_TOOLS = Object.freeze([...AGENT_TOOLS, 'appcrane_list_apps']);
+
+/** A push with this tool reaches production by itself on an app that deploys every push there. */
+export function pushesToProduction(db, toolName, slug) {
+  return PUSH_TOOLS.has(toolName) && !!db.prepare('SELECT 1 FROM webhook_configs w JOIN apps a ON a.id = w.app_id WHERE a.slug = ? AND w.auto_deploy_prod = 1').get(slug ?? null);
+}
+
 export const agentOf = (user, key = null) => key?.agent || user?.agent_access || null;
 
 /** Paths an agent key opens. `path` is the full request path. */
@@ -74,7 +82,7 @@ export function agentCallArgs(user, tool, args, key = null) {
   if (out.stage == null && out.env == null && ('stage' in props || 'env' in props)) out.stage = 'sandbox';
   if (tool.name === 'appcrane_get_guide' && out.topic == null) out.topic = 'operations'; // the default is about creating apps
   if (out.acknowledge_data_loss) no('cannot accept data loss. Tell the person what would be lost; they can deploy it from AppCrane');
-  if (PUSH_TOOLS.has(tool.name) && db.prepare('SELECT 1 FROM webhook_configs WHERE app_id = ? AND auto_deploy_prod = 1').get(agent.appId)) {
+  if (pushesToProduction(db, tool.name, agent.slug)) {
     no('cannot push with this tool, because this app sends every push straight to production. Push with git instead, then deploy to sandbox');
   }
   return out;

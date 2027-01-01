@@ -55,6 +55,7 @@ import { REF_SOURCE, assertStorableValue, assertStoreRequest, isSecretRef, refSo
 import { deleteEnvVar } from './envVarDelete.js';
 import { isCoderKey, assertCoderToolAllowed, CODER_MCP_TOOLS } from './coderMcpKey.js';
 import { AGENT_TOOLS, agentCallArgs, agentOf } from './agentKey.js';
+import { limitCallArgs, limitListed, outsideGrant } from './grantAccess.js';
 import { coderRequestsView } from './coderRequestView.js';
 import { recordAuditEvent } from './eventStore.js';
 import { adoptAppTool } from './adopt/mcpTool.js';
@@ -5963,7 +5964,7 @@ export function listTools(user, userMcpKey = null) {
   const crewOk = crewAllowedFor(user);
   const coderKey = isCoderKey(user, userMcpKey);
   const scopes = scopesOf(user, userMcpKey);
-  return TOOLS.filter((t) => toolListed(scopes, t.name) && (!readOnlyKey || (t.readOnly && !t.revealsSecrets) || readOnlyKeyMayCall(user, t)) && (!t.crew || crewOk) && (!coderKey || CODER_MCP_TOOLS.includes(t.name)) && (!agentOf(user, userMcpKey) || AGENT_TOOLS.includes(t.name)) && canUseTool(userView, t)).map((t) => ({
+  return TOOLS.filter((t) => toolListed(scopes, t.name) && (!readOnlyKey || (t.readOnly && !t.revealsSecrets) || readOnlyKeyMayCall(user, t)) && (!t.crew || crewOk) && (!coderKey || CODER_MCP_TOOLS.includes(t.name)) && (!agentOf(user, userMcpKey) || AGENT_TOOLS.includes(t.name)) && limitListed(user, t, userMcpKey) && canUseTool(userView, t)).map((t) => ({
     name: t.name,
     description: t.description,
     inputSchema: stageifySchema(t.inputSchema),
@@ -5996,6 +5997,7 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
   try {
     assertToolArgs(tool, args); // first: every gate below reads them
     args = agentCallArgs(user, tool, args, userMcpKey); // one app, sandbox, its own tools
+    args = limitCallArgs(user, tool, args, userMcpKey); // what the person allowed this connection
     assertToolAllowedForKey(user, tool, userMcpKey);
     assertToolScope(scopesOf(user, userMcpKey), tool.name, args);
     assertCoderToolAllowed(user, tool.name, args, userMcpKey);
@@ -6043,7 +6045,7 @@ export async function callTool(user, name, args, userMcpKey = null, stepUpCtx = 
     : typeof args?.slug === 'string' && !scope.includes(args.slug) ? `app ${args.slug}`
       : appsNamedBy(getDb(), args).some((app) => !scope.includes(app.slug)) ? 'that deployment' : null;
   if (outside) {
-    const err = new Error(`Forbidden: ${outside} is outside this key's MCP scope`);
+    const err = new Error(outsideGrant(user, userMcpKey, outside, scope) || `Forbidden: ${outside} is outside this key's MCP scope`);
     auditMcpCall(user, name, args, err);
     throw err;
   }
