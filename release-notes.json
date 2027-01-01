@@ -1,6 +1,6 @@
 {
   "2.219.2": [
-    "Updated the parts that send e-mail, open zip files and read AWS secrets. The zip update fixes several security problems, including damaged or malicious zip files that could stop a server.",
+    "Updated the parts that send e-mail, open zip files and read AWS secrets. The zip update fixes several security problems around damaged and malicious zip files.",
     "E-mail addresses that are not written correctly are now refused instead of being guessed."
   ],
   "2.219.1": [
