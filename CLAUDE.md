@@ -357,6 +357,15 @@ Code's client metadata document lists `http://localhost/callback` and the CLI se
 default port and dot segments. The token endpoint keeps comparing against the URI the authorization
 request stored, exactly, port included; never use the loose match there.
 
+## MCP connections carry the person's own limits (server/services/grantAccess.js)
+The consent screen asks which apps, which level (`LEVELS`: read, sandbox, manage, full) and for how
+long; migration 378 stores it on `oauth_codes` / `oauth_grants` (`app_ids` holds apps.id, never slugs).
+Every reader of a grant must pass `appIds` and `level` to `effectiveScopes()` and use
+`GRANT_EXPIRY_SQL`, or the limit is silently dropped. Scopes cannot say "sandbox only", so
+`limitCallArgs` / `limitListed` enforce that from `SANDBOX_TOOLS` (agentKey.js): a new tool is refused to
+sandbox connections until it is added there. The screen never starts on every app or on "full". A new
+tool without a `slug` must honour `mcp_app_scope`; `test/oauth-grant-access.test.js` calls them all.
+
 ## Idle reclaim (services/envSleeper.js inactive_days, on by default)
 An app env with no visitors for `inactive_days` (platform default 7 since migration 342; 0 off)
 is stopped until the next visit wakes it. A visit is an HTTP request Caddy routes to the env,

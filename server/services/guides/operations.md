@@ -520,6 +520,10 @@ Free, always: the platform's same-site embedding default, the dashboard's own ap
 - **Scopes.** A key or OAuth connection may be limited to a blueprint (a set
   of `mcp:*` scopes and, optionally, apps). A tool outside it is refused and
   is not listed; ask the user to widen the blueprint rather than switching keys.
+- **Limits picked when connecting.** An error saying "this connection was
+  limited to" or "is for sandbox only" means the person chose that on the
+  approval screen. If the task needs more, tell them what and why; they
+  disconnect, connect again and pick it there. Do not look for another route.
 
 ## Launcher for another app
 

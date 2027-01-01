@@ -7,10 +7,12 @@ import { hashApiKey, verifyPassword } from '../services/encryption.js';
 import { guardPasswordAttempt, onPasswordFailure } from '../services/signinRisk/index.js';
 import { issuerOf, isLoopbackRedirect, resolveScope, scopeFor, SCOPE_READ, CONSENT_FRESH_MINUTES } from '../services/oauthPolicy.js';
 import {
-  getAuthRequest, takeAuthRequest, createCode, listGrantsForUser, revokeGrantForUser, getClient,
+  getAuthRequest, takeAuthRequest, createCode, grantLifetimeDays, listGrantsForUser, revokeGrantForUser, getClient,
 } from '../services/oauthStore.js';
 import { clientRefusal } from '../services/oauthClientPolicy.js';
-import { consentScope } from '../services/oauthScopeSummary.js';
+import { consentChoices, consentScope, pickableApps } from '../services/oauthScopeSummary.js';
+import { parseChoice } from '../services/grantAccess.js';
+import { appOfResource } from '../services/appMcp/oauthResource.js';
 import { listBlueprints, getBlueprint } from '../services/mcpBlueprints.js';
 import { cimdConsentView } from '../services/oauthCimd.js';
 import adminRouter from './oauthAdmin.js';
@@ -72,7 +74,7 @@ router.get('/authorize-requests/:id', (req, res) => {
     client_verified: !!r.client_approved_at,
     client_id_document: r.is_cimd ? cimdConsentView(r) : null,
     requested_scopes: resolved.scoped ? r.scope.split(' ') : null,
-    blueprints: listBlueprints().map(({ id, name, description, scopes, apps }) => ({ id, name, description, scopes, apps })),
+    blueprints: listBlueprints().map(({ id, name, description, scopes, apps, builtin }) => ({ id, name, description, scopes, apps, builtin })),
     client_blueprint: r.client_blueprint_id == null ? null : (getBlueprint(r.client_blueprint_id)?.name ?? 'deleted'),
     redirect_uri: r.redirect_uri,
     redirect_host: hostOf(r.redirect_uri),
@@ -80,16 +82,23 @@ router.get('/authorize-requests/:id', (req, res) => {
     scope: r.scope,
     read_only_requested: r.scope === SCOPE_READ,
     expires_at: r.expires_at,
+    app_endpoint: appOfResource(r.resource), // one app's own MCP server: nothing of AppCrane's to choose
+    choices: consentChoices((req.real_user || req.user).id, r.client_id),
     access: consentScope((req.real_user || req.user).id),
     reauth: { required: !f.fresh, reason: f.why || null, has_password: hasPassword((req.real_user || req.user).id), fresh_minutes: CONSENT_FRESH_MINUTES },
   });
 });
 
 router.post('/authorize-requests/:id', (req, res) => {
-  const { decision, read_only, blueprint_id } = req.body || {};
+  const { decision, read_only, blueprint_id, access } = req.body || {};
   if (decision !== 'approve' && decision !== 'deny') throw new AppError("decision must be 'approve' or 'deny'", 400, 'VALIDATION');
   if (read_only != null && typeof read_only !== 'boolean') throw new AppError('read_only must be a boolean', 400, 'VALIDATION');
   if (blueprint_id != null && (!Number.isInteger(blueprint_id) || !getBlueprint(blueprint_id))) throw new AppError('blueprint_id must be the id of an existing blueprint', 400, 'VALIDATION');
+  let chosen = null;
+  if (decision === 'approve' && access != null) {
+    const user = getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+    try { chosen = parseChoice(access, { reachable: pickableApps(user).map((a) => a.id), maxDays: grantLifetimeDays() }); } catch (e) { throw new AppError(e.message, 400, 'VALIDATION'); }
+  }
   if (decision === 'approve') {
     const f = freshness(req);
     if (f.why === 'api_key') throw new AppError('An API key cannot approve an MCP connection. Sign in to the dashboard and approve it there.', 403, 'REAUTH_REQUIRED');
@@ -113,6 +122,7 @@ router.post('/authorize-requests/:id', (req, res) => {
   }
   const r = takeAuthRequest(req.params.id);
   if (!r) throw new AppError('This connection request expired or was already answered. Start again from the app.', 404, 'NOT_FOUND');
+  if (chosen && appOfResource(r.resource)) throw new AppError("access does not apply to an app's own MCP server; use read_only", 400, 'VALIDATION');
   const client = getClient(r.client_id);
   const refusal = decision === 'approve' && client ? clientRefusal(client, r.redirect_uri) : null;
   if (refusal) throw new AppError(refusal, 403, 'CLIENT_NOT_ALLOWED');
@@ -125,17 +135,18 @@ router.post('/authorize-requests/:id', (req, res) => {
     return res.json({ redirect_to: back.toString() });
   }
   const resolved = resolveScope(r.scope);
-  const readOnly = resolved.readOnly || read_only === true;
+  const readOnly = resolved.readOnly || read_only === true || chosen?.level === 'read';
   const scope = resolved.scoped ? r.scope : scopeFor(readOnly);
   // A blueprint a platform admin pinned to the client wins over the user's pick.
   const blueprintId = client?.blueprint_id ?? blueprint_id ?? null;
   const code = createCode({
     clientId: r.client_id, userId: req.user.id, redirectUri: r.redirect_uri,
-    codeChallenge: r.code_challenge, scope, resource: r.resource, readOnly, blueprintId,
+    codeChallenge: r.code_challenge, scope, resource: r.resource, readOnly, blueprintId, access: chosen || {},
   });
   try {
     logAudit(req.user.id, null, 'oauth-client-authorized', {
       client_name: r.client_name, client_id: r.client_id, redirect_host: hostOf(r.redirect_uri), scope, blueprint_id: blueprintId,
+      ...(chosen ? { level: chosen.level, app_ids: chosen.appIds ? JSON.parse(chosen.appIds) : 'all', days: chosen.maxDays } : {}),
     });
   } catch (_) { /* best effort, as auditMiddleware */ }
   back.searchParams.set('code', code);

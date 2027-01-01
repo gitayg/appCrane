@@ -1,4 +1,10 @@
 {
+  "2.220.0": [
+    "When you connect Claude or another AI tool, you now choose which apps it may work on. One app is enough; every app is a separate choice you have to make.",
+    "You also choose what it may do: look only, work in sandbox, work in production too, or everything you can do. It starts on sandbox only.",
+    "Each connection ends after 30 days unless you pick another length. Your connected apps list shows what each one may do and where.",
+    "Connections you already approved keep what they had. To narrow one, disconnect it and connect again."
+  ],
   "2.219.2": [
     "Updated the parts that send e-mail, open zip files and read AWS secrets. The zip update fixes several security problems around damaged and malicious zip files.",
     "E-mail addresses that are not written correctly are now refused instead of being guessed."

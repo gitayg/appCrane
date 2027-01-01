@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
 import { ClientBlueprintSelect } from './oauth/ClientBlueprintSelect'
+import { grantText, type GrantAccess } from '../lib/grantText'
 import type { Blueprint } from './oauth/blueprintTypes'
 import { TableScroll } from './TableScroll'
 
@@ -13,6 +14,7 @@ interface Grant {
   client_name: string
   redirect_hosts: string[]
   read_only: boolean
+  access?: GrantAccess
   created_at: string
   last_used_at: string | null
   expires_at: string
@@ -108,7 +110,7 @@ export function OAuthAdminCard() {
                 <td style={cell}>{g.user.name}</td>
                 <td style={cell}>{g.client_name}{!g.client_approved && <span style={{ color: 'var(--dim)' }}> (unverified)</span>}</td>
                 <td style={{ ...cell, ...mono }}>{g.redirect_hosts.join(', ')}</td>
-                <td style={cell}>{g.read_only ? 'Read-only' : 'Full'}</td>
+                <td style={cell}>{grantText(g)}</td>
                 <td style={cell}>{g.last_used_at || 'never'}</td>
                 <td style={cell}>{g.expires_at.slice(0, 10)}</td>
                 <td style={{ ...cell, textAlign: 'right' }}>

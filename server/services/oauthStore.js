@@ -6,7 +6,8 @@ import {
   OAuthError, ACCESS_PREFIX, REFRESH_PREFIX, ACCESS_TOKEN_TTL_SECONDS, REFRESH_TOKEN_TTL_DAYS,
   CODE_TTL_SECONDS, AUTH_REQUEST_TTL_SECONDS, pkceMatches, canonicalResource, scopeFor,
 } from './oauthPolicy.js';
-import { effectiveScopes } from './mcpBlueprints.js';
+import { effectiveScopes, getBlueprint } from './mcpBlueprints.js';
+import { LEVELS, grantSlugs } from './grantAccess.js';
 
 // Persistence for the MCP OAuth authorization server. Every secret is stored
 // as its SHA-256 (hashApiKey) and returned in plaintext exactly once.
@@ -16,8 +17,9 @@ const rand = (n = 32) => randomBytes(n).toString('base64url');
 // A grant's absolute lifetime is the API key window (api_key_max_age_days):
 // refresh rotation never moves it, so a connection has to be approved again,
 // by a person, at least that often. Read at use, so shortening the window
-// shortens every connection already approved.
-const GRANT_EXPIRY_SQL = "datetime(g.created_at, '+' || ? || ' days')";
+// shortens every connection already approved. max_days is the shorter time the
+// person picked on the consent screen, if any.
+export const GRANT_EXPIRY_SQL = "datetime(g.created_at, '+' || MIN(?, COALESCE(g.max_days, 36500)) || ' days')";
 export const grantLifetimeDays = (db = getDb()) => maxAgeDays(db);
 const toIso = (s) => (s ? `${String(s).replace(' ', 'T')}Z` : null);
 
@@ -113,12 +115,12 @@ export function takeAuthRequest(id) {
   })();
 }
 
-export function createCode({ clientId, userId, redirectUri, codeChallenge, scope, resource, readOnly, blueprintId = null }) {
+export function createCode({ clientId, userId, redirectUri, codeChallenge, scope, resource, readOnly, blueprintId = null, access = {} }) {
   const code = rand(32);
   getDb().prepare(`
-    INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scope, resource, read_only, blueprint_id, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))
-  `).run(hashApiKey(code), clientId, userId, redirectUri, codeChallenge, scope, resource, readOnly ? 1 : 0, blueprintId, CODE_TTL_SECONDS);
+    INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scope, resource, read_only, blueprint_id, app_ids, access_level, max_days, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', '+' || ? || ' seconds'))
+  `).run(hashApiKey(code), clientId, userId, redirectUri, codeChallenge, scope, resource, readOnly ? 1 : 0, blueprintId, access.appIds ?? null, access.level ?? null, access.maxDays ?? null, CODE_TTL_SECONDS);
   return code;
 }
 
@@ -145,7 +147,7 @@ export function revokeGrantById(grantId) {
 }
 
 function tokenResponse(grant, pair) {
-  const eff = effectiveScopes({ scope: grant.scope, blueprintId: grant.blueprint_id ?? null });
+  const eff = effectiveScopes({ scope: grant.scope, blueprintId: grant.blueprint_id ?? null, appIds: grant.app_ids, level: grant.access_level });
   return {
     access_token: pair.access,
     token_type: 'Bearer',
@@ -179,8 +181,8 @@ export function redeemCode({ code, client, redirectUri, verifier, resource }) {
     const user = db.prepare('SELECT active FROM users WHERE id = ?').get(row.user_id);
     if (!user?.active) throw new OAuthError('invalid_grant', 'The approving account is deactivated');
     const grantId = db.prepare(`
-      INSERT INTO oauth_grants (user_id, client_id, scope, resource, read_only, blueprint_id) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(row.user_id, row.client_id, row.scope, row.resource, row.read_only, row.blueprint_id ?? null).lastInsertRowid;
+      INSERT INTO oauth_grants (user_id, client_id, scope, resource, read_only, blueprint_id, app_ids, access_level, max_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(row.user_id, row.client_id, row.scope, row.resource, row.read_only, row.blueprint_id ?? null, row.app_ids, row.access_level, row.max_days).lastInsertRowid;
     db.prepare("UPDATE oauth_codes SET used_at = datetime('now'), grant_id = ? WHERE code_hash = ?").run(grantId, hash);
     return { ok: tokenResponse(row, issueTokens(db, grantId)) };
   })();
@@ -202,7 +204,7 @@ export function refreshTokens({ refreshToken, client, resource }) {
   const out = db.transaction(() => {
     const hash = hashApiKey(refreshToken);
     const row = db.prepare(`
-      SELECT t.*, g.client_id, g.user_id, g.read_only, g.resource, g.scope, g.blueprint_id, g.revoked_at AS grant_revoked_at,
+      SELECT t.*, g.client_id, g.user_id, g.read_only, g.resource, g.scope, g.blueprint_id, g.app_ids, g.access_level, g.max_days, g.revoked_at AS grant_revoked_at,
              ${GRANT_EXPIRY_SQL} <= datetime('now') AS grant_expired
       FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id
       WHERE t.token_hash = ? AND t.kind = 'refresh'
@@ -213,7 +215,7 @@ export function refreshTokens({ refreshToken, client, resource }) {
       return { err: new OAuthError('invalid_grant', 'Refresh token was already used or revoked; the connection is revoked') };
     }
     if (row.grant_expired) {
-      throw new OAuthError('invalid_grant', `This connection reached its maximum lifetime of ${grantLifetimeDays(db)} days; approve it again from the app`);
+      throw new OAuthError('invalid_grant', `This connection reached its maximum lifetime of ${Math.min(grantLifetimeDays(db), row.max_days ?? Infinity)} days; approve it again from the app`);
     }
     if (Date.parse(row.expires_at.replace(' ', 'T') + 'Z') <= Date.now()) throw new OAuthError('invalid_grant', 'Refresh token expired');
     if (resource != null && canonicalResource(resource) !== canonicalResource(row.resource)) {
@@ -264,7 +266,7 @@ export function lookupAccessToken(token) {
   if (typeof token !== 'string' || !token.startsWith(ACCESS_PREFIX)) return null;
   const db = getDb();
   const row = db.prepare(`
-    SELECT g.id AS grant_id, g.client_id, g.resource, g.read_only, g.scope, g.blueprint_id, g.via, c.client_name,
+    SELECT g.id AS grant_id, g.client_id, g.resource, g.read_only, g.scope, g.blueprint_id, g.app_ids, g.access_level, g.via, c.client_name,
            u.id AS uid, u.name, u.email, u.role, u.active, u.kind, u.username, u.mcp_app_scope
     FROM oauth_tokens t
     JOIN oauth_grants g ON g.id = t.grant_id
@@ -289,16 +291,23 @@ function grantView(g) {
   return {
     id: g.id, client_name: g.client_name, redirect_hosts: hosts, scope: g.scope,
     read_only: !!g.read_only, created_at: g.created_at, last_used_at: g.last_used_at,
+    access: { level: g.access_level ? LEVELS[g.access_level]?.label ?? null : null, apps: grantSlugs(g.app_ids), blueprint: g.blueprint_id == null ? null : getBlueprint(g.blueprint_id)?.name ?? 'deleted' },
     expires_at: g.expires_at, client_approved: !!g.approved_at,
     ...(g.user_id !== undefined ? { user: { id: g.user_id, name: g.user_name, email: g.user_email } } : {}),
   };
+}
+
+/** What this person last allowed this client, to offer again on the consent screen; null if never chosen. */
+export function lastChoice(userId, clientId) {
+  return getDb().prepare(`SELECT app_ids, access_level, max_days FROM oauth_grants
+    WHERE user_id = ? AND client_id = ? AND access_level IS NOT NULL ORDER BY id DESC LIMIT 1`).get(userId, clientId) || null;
 }
 
 /** Live (not revoked, not past their lifetime) grants of one user. */
 export function listGrantsForUser(userId) {
   const db = getDb();
   return db.prepare(`
-    SELECT g.id, g.scope, g.read_only, g.created_at, g.last_used_at, c.client_name, c.redirect_uris, c.approved_at,
+    SELECT g.id, g.scope, g.read_only, g.app_ids, g.access_level, g.blueprint_id, g.created_at, g.last_used_at, c.client_name, c.redirect_uris, c.approved_at,
            ${GRANT_EXPIRY_SQL} AS expires_at
     FROM oauth_grants g JOIN oauth_clients c ON c.client_id = g.client_id
     WHERE g.user_id = ? AND g.revoked_at IS NULL AND ${GRANT_EXPIRY_SQL} > datetime('now')
@@ -311,7 +320,7 @@ export function listAllGrants({ userId = null } = {}) {
   const db = getDb();
   const days = grantLifetimeDays(db);
   return db.prepare(`
-    SELECT g.id, g.user_id, g.scope, g.read_only, g.created_at, g.last_used_at, c.client_name, c.redirect_uris, c.approved_at,
+    SELECT g.id, g.user_id, g.scope, g.read_only, g.app_ids, g.access_level, g.blueprint_id, g.created_at, g.last_used_at, c.client_name, c.redirect_uris, c.approved_at,
            ${GRANT_EXPIRY_SQL} AS expires_at, u.name AS user_name, u.email AS user_email
     FROM oauth_grants g JOIN oauth_clients c ON c.client_id = g.client_id JOIN users u ON u.id = g.user_id
     WHERE g.revoked_at IS NULL AND ${GRANT_EXPIRY_SQL} > datetime('now') AND (? IS NULL OR g.user_id = ?)

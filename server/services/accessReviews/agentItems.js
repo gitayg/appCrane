@@ -3,7 +3,7 @@ import { AppError } from '../../utils/errors.js';
 import { logAudit } from '../../middleware/audit.js';
 import { recordEvent } from '../eventStore.js';
 import { effectiveScopes } from '../mcpBlueprints.js';
-import { grantLifetimeDays, revokeGrantAsAdmin } from '../oauthStore.js';
+import { GRANT_EXPIRY_SQL, grantLifetimeDays, revokeGrantAsAdmin } from '../oauthStore.js';
 import { adminRevokeMcpKey } from '../adminMcpKeys.js';
 import { revokeTokenById } from '../crewTokens.js';
 import { expireUserKey, isExpiredHash } from '../apiKeyExpiry.js';
@@ -99,12 +99,12 @@ function mcpKeys(db) {
 function oauthGrants(db) {
   const days = grantLifetimeDays(db);
   return db.prepare(`
-    SELECT g.id, g.user_id, g.scope, g.read_only, g.blueprint_id, g.created_at, g.last_used_at, c.client_name,
-           datetime(g.created_at, '+' || ? || ' days') AS expires_at
+    SELECT g.id, g.user_id, g.scope, g.read_only, g.blueprint_id, g.app_ids, g.access_level, g.created_at, g.last_used_at, c.client_name,
+           ${GRANT_EXPIRY_SQL} AS expires_at
       FROM oauth_grants g JOIN oauth_clients c ON c.client_id = g.client_id
-     WHERE g.revoked_at IS NULL AND datetime(g.created_at, '+' || ? || ' days') > datetime('now')
+     WHERE g.revoked_at IS NULL AND ${GRANT_EXPIRY_SQL} > datetime('now')
      ORDER BY g.id`).all(days, days).map((g) => {
-    const eff = effectiveScopes({ scope: g.scope, blueprintId: g.blueprint_id ?? null }, db);
+    const eff = effectiveScopes({ scope: g.scope, blueprintId: g.blueprint_id ?? null, appIds: g.app_ids, level: g.access_level }, db);
     return {
       kind: 'oauth_grant', credential_id: g.id, owner_user_id: g.user_id, label: g.client_name,
       scopes: scopeText(eff, g.scope || (g.read_only ? 'mcp:read' : 'mcp')), blueprint: eff?.blueprint ?? null,
@@ -238,8 +238,8 @@ export function revokeCredential(db, item, actorId, ctx) {
     case 'oauth_grant': {
       const days = grantLifetimeDays(db);
       const g = db.prepare(`SELECT id, user_id, revoked_at,
-          datetime(created_at, '+' || ? || ' days') > datetime('now') AS live
-          FROM oauth_grants WHERE id = ?`).get(days, item.credential_id);
+          ${GRANT_EXPIRY_SQL} > datetime('now') AS live
+          FROM oauth_grants g WHERE id = ?`).get(days, item.credential_id);
       if (!g || g.revoked_at || !g.live) return 'already_gone';
       revokeGrantAsAdmin(g.id);
       logAudit(actorId, null, 'oauth-grant-revoked-by-admin', { grant_id: g.id, user_id: g.user_id, ...extra });

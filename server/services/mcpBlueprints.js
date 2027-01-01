@@ -1,4 +1,5 @@
 import { getDb } from '../db.js';
+import { grantSlugs, levelScopes, limitFlags } from './grantAccess.js';
 import { ALL_SCOPES, SCOPE, expandScopes, parseScopeString } from './mcpScopes.js';
 
 // Named scope sets ("blueprints") for agent credentials, and the one function
@@ -92,9 +93,25 @@ export function isLegacyScope(scope) {
  * checks, today's role-based behaviour. Otherwise { scopes, apps, blueprint }:
  * scopes is the expanded set the credential asked for, intersected with the
  * blueprint's current scopes; apps is the blueprint's app list or null.
+ * `appIds` and `level` are what the person chose on the consent screen
+ * (grantAccess.js) and narrow both further.
  */
-export function effectiveScopes({ scope = null, blueprintId = null } = {}, db = getDb()) {
-  if (blueprintId == null && isLegacyScope(scope)) return null;
+export function effectiveScopes({ scope = null, blueprintId = null, appIds = null, level = null } = {}, db = getDb()) {
+  const chosen = appIds != null || (level != null && level !== 'full');
+  const base = scopesOfGrant({ scope, blueprintId, chosen }, db);
+  if (!base || !chosen) return base;
+  const allowed = levelScopes(level, appIds != null);
+  const slugs = grantSlugs(appIds, db);
+  return {
+    scopes: new Set([...base.scopes].filter((s) => allowed.has(s))),
+    apps: slugs == null ? base.apps : base.apps == null ? slugs : slugs.filter((s) => base.apps.includes(s)),
+    blueprint: base.blueprint,
+    limit: limitFlags({ appIds, level }),
+  };
+}
+
+function scopesOfGrant({ scope, blueprintId, chosen }, db) {
+  if (blueprintId == null && isLegacyScope(scope) && !chosen) return null;
   const asked = expandScopes(scope == null ? [SCOPE.FULL] : parseScopeString(scope));
   if (blueprintId == null) return { scopes: asked, apps: null, blueprint: null };
   const bp = getBlueprint(blueprintId, db);
@@ -133,8 +150,10 @@ export function applyCredentialScopes(user, key, eff) {
   const list = [...eff.scopes].sort();
   user.mcp_scopes = list;
   user.mcp_app_scope = narrowAppScope(user.mcp_app_scope, eff.apps);
+  user.mcp_grant_limit = eff.limit || null;
   if (key) {
     key.scopes = list;
     key.blueprint = eff.blueprint;
+    key.grant_limit = eff.limit || null;
   }
 }

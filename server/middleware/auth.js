@@ -249,7 +249,7 @@ function oauthAccessToken(req, token, next) {
   if (canonicalResource(row.resource) !== canonicalResource(mcpResourceOf(req))) {
     return refuse(req, next, new AppError('This access token was issued for a different resource', 401, 'UNAUTHORIZED'), { ...who, reason: 'wrong_resource' });
   }
-  const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id });
+  const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id, appIds: row.app_ids, level: row.access_level });
   // A legacy grant (no blueprint, scope exactly mcp or mcp:read) has no
   // effective scope set; read what it was issued for.
   const held = eff ? eff.scopes : expandScopes(row.scope == null ? [SCOPE.FULL] : parseScopeString(row.scope));

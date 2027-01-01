@@ -1,7 +1,8 @@
 import { getDb } from '../db.js';
 import { isAdmin } from '../utils/roles.js';
 import { listTools, getToolCatalog, isMcpLockedOut } from './mcpTools.js';
-import { grantLifetimeDays } from './oauthStore.js';
+import { grantLifetimeDays, lastChoice } from './oauthStore.js';
+import { DEFAULT_DAYS, DEFAULT_LEVEL, LEVELS, LEVEL_IDS } from './grantAccess.js';
 
 // What an MCP OAuth connection approved by this user can actually do, for the
 // consent screen. Computed from the same functions that answer the token's
@@ -24,6 +25,34 @@ function reachableApps(db, user) {
                   WHERE aur.user_id = ? AND aur.app_role = 'owner' ORDER BY a.slug`).all(user.id).map(r => r.slug);
   const ceiling = scopeList(user.mcp_app_scope);
   return { slugs: ceiling ? slugs.filter(s => ceiling.includes(s)) : slugs, limited: !!ceiling, all: admin && !ceiling };
+}
+
+/** The apps this person may give a connection: what it would reach unlimited. Their own first. */
+export function pickableApps(user, db = getDb()) {
+  const own = new Set(db.prepare("SELECT app_id FROM app_user_roles WHERE user_id = ? AND app_role = 'owner'").all(user.id).map(r => r.app_id));
+  const get = db.prepare('SELECT id, slug, name FROM apps WHERE slug = ?');
+  return reachableApps(db, user).slugs.map(s => get.get(s)).map(a => ({ ...a, own: own.has(a.id) })).sort((a, b) => b.own - a.own);
+}
+
+/** What the consent screen offers, and what it starts with: never everything. */
+export function consentChoices(userId, clientId, db = getDb()) {
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const apps = user ? pickableApps(user, db) : [];
+  const max = grantLifetimeDays(db);
+  const last = lastChoice(userId, clientId);
+  let ids = [];
+  try { ids = JSON.parse(last?.app_ids || '[]').filter(id => apps.some(a => a.id === id)); } catch (_) { /* start empty */ }
+  if (!ids.length && apps.length === 1) ids = [apps[0].id];
+  return {
+    apps, max_days: max,
+    every_app: isAdmin(user) && reachableApps(db, user).all,
+    levels: LEVEL_IDS.map(id => ({ id, label: LEVELS[id].label, description: LEVELS[id].description })),
+    start: {
+      apps: ids,
+      level: last && last.access_level !== 'full' && LEVELS[last.access_level] ? last.access_level : (apps.length ? DEFAULT_LEVEL : 'manage'), // no app yet: the first need is creating one
+      days: Math.min(last?.max_days ?? DEFAULT_DAYS, max),
+    },
+  };
 }
 
 function toolsFor(user, readOnly) {

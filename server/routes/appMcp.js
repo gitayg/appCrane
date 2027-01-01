@@ -125,7 +125,7 @@ function requireAppMcpAuth(req, res, next) {
       kind: row.kind, username: row.username, mcp_app_scope: row.mcp_app_scope, mcp_read_only: !!row.read_only,
     };
     req.user_mcp_key = { id: `oauth-${row.grant_id}`, label: row.client_name, read_only: !!row.read_only };
-    const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id });
+    const eff = effectiveScopes({ scope: row.scope, blueprintId: row.blueprint_id, appIds: row.app_ids, level: row.access_level });
     applyCredentialScopes(req.user, req.user_mcp_key, eff);
     if (eff && !eff.scopes.has(SCOPE.APP_WRITE)) {
       req.user.mcp_read_only = true;

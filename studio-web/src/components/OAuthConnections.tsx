@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { adminApi } from '../adminApi'
+import { grantText, type GrantAccess } from '../lib/grantText'
 import { TableScroll } from './TableScroll'
 
 interface Connection {
@@ -8,6 +9,7 @@ interface Connection {
   redirect_hosts: string[]
   scope: string
   read_only: boolean
+  access?: GrantAccess
   created_at: string
   last_used_at: string | null
   expires_at: string
@@ -45,8 +47,8 @@ export function OAuthConnections({ endpoint }: { endpoint: string }) {
       <p style={{ marginBottom: 8 }}>
         MCP clients that support OAuth (Claude.ai connectors, Claude Code) can connect with a browser sign-in instead
         of a key. Add <code style={code}>{endpoint}</code> with no key; your browser opens, you sign in and approve.
-        The connection reaches the same apps a personal key does, and you can make it read-only when you approve.
-        Each connection ends on its expiry date (the API key window) and has to be approved again; changing your
+        When you approve, you pick which apps it may work on, what it may do there and for how long.
+        Each connection ends on its expiry date and has to be approved again; changing your
         password or rotating your API key ends all of them.
       </p>
       <pre style={{ ...code, background: 'var(--surface2)', padding: '8px 10px', borderRadius: 6, overflowX: 'auto', margin: '0 0 12px' }}>
@@ -72,7 +74,7 @@ export function OAuthConnections({ endpoint }: { endpoint: string }) {
               <tr key={c.id} style={{ borderTop: '1px solid var(--border)' }}>
                 <td style={{ padding: '6px' }}>{c.client_name}</td>
                 <td style={{ padding: '6px', ...code }}>{c.redirect_hosts.join(', ')}</td>
-                <td style={{ padding: '6px' }}>{c.read_only ? 'Read-only' : 'Full'}</td>
+                <td style={{ padding: '6px' }}>{grantText(c)}</td>
                 <td style={{ padding: '6px' }}>{c.last_used_at || 'never'}</td>
                 <td style={{ padding: '6px' }}>{c.expires_at.slice(0, 10)}</td>
                 <td style={{ padding: '6px', textAlign: 'right' }}>

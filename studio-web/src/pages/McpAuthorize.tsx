@@ -1,14 +1,17 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState } from 'react'
 import { adminApi, ApiError } from '../adminApi'
 import { useMe } from '../hooks/useMe'
 import { PasswordInput } from '../components/secret/PasswordInput'
+import { ConsentChoices, choiceBody, startChoice, type Choice, type Choices, type Preset } from '../components/oauth/ConsentChoices'
 
 interface AuthRequest {
   client_name: string
   client_verified: boolean
   client_id_document: { url: string; host: string; client_uri: string | null; logo_uri: string | null } | null
   requested_scopes: string[] | null
-  blueprints: { id: number; name: string; description: string; scopes: string[]; apps: string[] | null }[]
+  blueprints: Preset[]
+  app_endpoint: { slug: string; env: string } | null
+  choices: Choices
   client_blueprint: string | null
   redirect_uri: string
   redirect_host: string | null
@@ -18,11 +21,6 @@ interface AuthRequest {
   expires_at: string
   access: { role: string | null; lines_full: string[]; lines_read_only: string[]; lifetime_days: number }
   reauth: { required: boolean; reason: 'api_key' | 'view_as' | 'stale_session' | null; has_password: boolean; fresh_minutes: number }
-}
-
-const card: CSSProperties = {
-  maxWidth: 480, margin: '48px auto', padding: 24, background: 'var(--surface)',
-  border: '1px solid var(--border)', borderRadius: 12, boxShadow: 'var(--shadow)',
 }
 
 /**
@@ -39,12 +37,12 @@ export function McpAuthorize() {
   const [readOnly, setReadOnly] = useState(false)
   const [busy, setBusy] = useState(false)
   const [password, setPassword] = useState('')
-  const [blueprintId, setBlueprintId] = useState<number | null>(null)
+  const [choice, setChoice] = useState<Choice | null>(null)
 
   useEffect(() => {
     if (!id) { setError('This page needs a connection request. Start again from the app.'); return }
     adminApi.get<AuthRequest>(`/api/oauth/authorize-requests/${encodeURIComponent(id)}`)
-      .then(r => { setReq(r); setReadOnly(r.read_only_requested) })
+      .then(r => { setReq(r); setReadOnly(r.read_only_requested); setChoice(startChoice(r.choices, r.read_only_requested)) })
       .catch(e => setError(e?.message || 'Could not load the connection request'))
   }, [id])
 
@@ -55,7 +53,7 @@ export function McpAuthorize() {
       const r = await adminApi.post<{ redirect_to: string }>(
         `/api/oauth/authorize-requests/${encodeURIComponent(id)}`,
         decision === 'approve'
-          ? { decision, read_only: readOnly, ...(password ? { password } : {}), ...(blueprintId != null ? { blueprint_id: blueprintId } : {}) }
+          ? { decision, ...(password ? { password } : {}), ...(choice && !req?.app_endpoint ? choiceBody(choice) : { read_only: readOnly }) }
           : { decision },
       )
       window.location.assign(r.redirect_to)
@@ -74,46 +72,46 @@ export function McpAuthorize() {
   }
 
   if (error && !req) {
-    return <div style={card}><h1 style={{ fontSize: '1.15rem', marginTop: 0 }}>Connection request</h1><p role="alert">{error}</p></div>
+    return <div className="consent-card"><h1>Connection request</h1><p role="alert">{error}</p></div>
   }
-  if (!req) return <div style={card}>Loading...</div>
+  if (!req) return <div className="consent-card">Loading...</div>
 
-  const effectiveReadOnly = req.read_only_requested || readOnly
-  const lines = effectiveReadOnly ? req.access.lines_read_only : req.access.lines_full
   const r = req.reauth
+  const c = choice
+  const appPicker = !req.app_endpoint && c
+  const nothingPicked = !!appPicker && !c.all && c.apps.length === 0
+  const everything = !!appPicker && c.all && c.level === 'full' && c.preset == null && !req.client_blueprint
   return (
-    <div style={card}>
-      <h1 style={{ fontSize: '1.15rem', marginTop: 0 }}>Connect {req.client_name} to AppCrane?</h1>
+    <div className="consent-card">
+      <h1>Connect {req.client_name} to AppCrane?</h1>
       <ClientIdentity doc={req.client_id_document} />
-      {!req.client_verified && (
-        <p role="note" style={{ fontSize: '.8rem', margin: '0 0 10px', padding: '6px 10px', borderRadius: 6, border: '1px solid var(--yellow-text, #a16207)', color: 'var(--yellow-text, #a16207)' }}>
-          <strong>Unverified app.</strong> Anyone can register an app under any name, so "{req.client_name}" is only what it calls
-          itself. Check where it returns to below before you approve.
-        </p>
-      )}
-      <p style={{ fontSize: '.88rem', margin: '0 0 6px' }}>
-        It sends you back to <strong style={{ fontFamily: 'monospace', fontSize: '1rem', wordBreak: 'break-all' }}>{req.redirect_host || req.redirect_uri}</strong>
-      </p>
-      <p style={{ fontSize: '.75rem', fontFamily: 'monospace', color: 'var(--dim)', wordBreak: 'break-all', margin: '0 0 12px' }}>{req.redirect_uri}</p>
-      <p style={{ fontSize: '.88rem', margin: '0 0 4px' }}>
-        If you approve, it can act as <strong>{me?.user?.name || 'you'}</strong>{req.access.role === 'platform_admin' ? ', a platform admin,' : ''} with
-        {effectiveReadOnly ? ' read-only (mcp:read)' : ' read and change (mcp)'} access to:
-      </p>
-      <ul style={{ fontSize: '.85rem', margin: '0 0 12px', paddingLeft: 20 }}>
-        {lines.map(l => <li key={l} style={{ margin: '3px 0' }}>{l}</li>)}
-      </ul>
-      {req.loopback && (
-        <p role="note" style={{ fontSize: '.8rem', color: 'var(--yellow-text, #a16207)' }}>
-          This app returns to a program on your own computer ({req.redirect_host}). Approve only if you just started
-          this connection yourself, for example from Claude Code.
-        </p>
-      )}
-      <BlueprintChoice req={req} value={blueprintId} onChange={setBlueprintId} />
-      {!req.read_only_requested && (
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: '.85rem', margin: '12px 0' }}>
-          <input type="checkbox" checked={readOnly} onChange={e => setReadOnly(e.target.checked)} />
-          Read-only: allow reading, refuse every change and every plaintext secret (deploys, env vars, access, secret values, container files)
-        </label>
+      <div role="note" className={req.client_verified ? 'consent-note' : 'consent-note warn'}>
+        {req.loopback
+          ? <p>Approve only if you just started this yourself, in a program on this computer.</p>
+          : <p>It sends you back to <strong>{req.redirect_host || req.redirect_uri}</strong>. Approve only if you know that address.</p>}
+        {!req.client_verified && <p>"{req.client_name}" is the name it gave itself; nobody has checked it.</p>}
+        <p><code>{req.redirect_uri}</code></p>
+      </div>
+      {appPicker ? (
+        <>
+          <ConsentChoices choices={req.choices} presets={req.blueprints.filter(b => !b.builtin)} pinned={req.client_blueprint} readOnly={req.read_only_requested} value={c} onChange={setChoice} />
+          {req.requested_scopes && <p className="consent-hint" style={{ marginBottom: 12 }}>It asked only for <code>{req.requested_scopes.join(' ')}</code>, so it gets no more than that.</p>}
+          {everything && (
+            <div role="note" className="consent-note warn">
+              <p><strong>This is as much as you can do yourself{req.access.role === 'platform_admin' ? ', as a platform admin' : ''}.</strong></p>
+              <ul className="consent-full">{req.access.lines_full.slice(0, -1).map(l => <li key={l}>{l}</li>)}</ul>
+            </div>
+          )}
+        </>
+      ) : req.app_endpoint && (
+        <>
+          <p style={{ fontSize: '.88rem' }}>It will use the tools of <strong>{req.app_endpoint.slug}</strong> ({req.app_endpoint.env}) as {me?.user?.name || 'you'}, and nothing else.</p>
+          {!req.read_only_requested && (
+            <label className="consent-seg" style={{ margin: '12px 0' }}>
+              <input type="checkbox" checked={readOnly} onChange={e => setReadOnly(e.target.checked)} />Let it look only, and change nothing
+            </label>
+          )}
+        </>
       )}
       {r.required && (
         <div role="note" style={{ fontSize: '.82rem', margin: '12px 0', padding: '8px 10px', borderRadius: 6, background: 'var(--surface2)' }}>
@@ -136,10 +134,10 @@ export function McpAuthorize() {
         </div>
       )}
       {error && <p role="alert" style={{ color: 'var(--red)', fontSize: '.82rem' }}>{error}</p>}
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+      <div className="consent-actions">
         <button type="button" className="btn" onClick={() => decide('deny')} disabled={busy}>Deny</button>
         <button type="button" className="btn btn-primary" onClick={() => decide('approve')}
-          disabled={busy || (r.required && !(r.reason === 'stale_session' && r.has_password && password))}>Approve</button>
+          disabled={busy || nothingPicked || (r.required && !(r.reason === 'stale_session' && r.has_password && password))}>Approve</button>
       </div>
     </div>
   )
@@ -155,28 +153,6 @@ function ClientIdentity({ doc }: { doc: AuthRequest['client_id_document'] }) {
         Published by <strong style={{ fontFamily: 'monospace', fontSize: '1rem' }}>{doc.host}</strong>
         <div style={{ fontSize: '.72rem', fontFamily: 'monospace', color: 'var(--dim)', wordBreak: 'break-all' }}>{doc.url}</div>
       </div>
-    </div>
-  )
-}
-
-/** Requested fine-grained scopes, and the optional blueprint that narrows them. */
-function BlueprintChoice({ req, value, onChange }: { req: AuthRequest; value: number | null; onChange: (v: number | null) => void }) {
-  return (
-    <div style={{ fontSize: '.85rem', margin: '0 0 12px' }}>
-      {req.requested_scopes && (
-        <p style={{ margin: '0 0 6px' }}>It asks only for: <code>{req.requested_scopes.join(' ')}</code></p>
-      )}
-      {req.client_blueprint ? (
-        <p style={{ margin: 0 }}>A platform admin limits this app to the <strong>{req.client_blueprint}</strong> blueprint.</p>
-      ) : req.blueprints.length > 0 && (
-        <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          Limit to
-          <select value={value ?? ''} onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}>
-            <option value="">no blueprint (what it asks for, within your role)</option>
-            {req.blueprints.map(b => <option key={b.id} value={b.id}>{b.name}: {b.description}</option>)}
-          </select>
-        </label>
-      )}
     </div>
   )
 }
