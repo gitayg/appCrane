@@ -338,7 +338,15 @@ router.get('/verify', (req, res) => {
   // users.api_key_hash, not identity_sessions — same as the rest of
   // the codebase's middleware/auth.js path.
   const apiKey = (req.headers['x-api-key'] || '').toString().trim();
-  const isApiClient = !!(authHeader || apiKey); // browsers/Caddy don't send either header
+  // A page's own fetch, XHR or WebSocket cannot follow a redirect to the sign-in
+  // page: the browser blocks it as cross-origin and the app sees only "Failed to
+  // fetch". So those get a plain 401/403, like an API client. Opening a page
+  // (navigate, iframes included) still goes to sign in, as does a browser too old
+  // to send Sec-Fetch-Dest, unless it says it is an XHR.
+  const background = req.headers['sec-fetch-dest']
+    ? ['empty', 'websocket'].includes(req.headers['sec-fetch-dest']) && req.headers['sec-fetch-mode'] !== 'navigate' // a download link is empty + navigate
+    : !!req.headers['sec-websocket-key'] || req.headers['x-requested-with'] === 'XMLHttpRequest'; // Chrome sends no Sec-Fetch-* on a WebSocket
+  const isApiClient = !!(authHeader || apiKey) || background; // browsers/Caddy don't send either header
 
   // Per-app origins (services/appOrigin.js): Caddy calls with host=isolated
   // from an app's own host. There only a session issued for THIS app and
@@ -456,8 +464,9 @@ router.get('/verify', (req, res) => {
   // there) and its hash rides along, binding the code to this browser.
   // One value per browser, reused: a value per request let a second tab, or an
   // open page polling after its session ended, replace the one a sign-in in
-  // progress was waiting for. A fetch cannot finish a sign-in (it stops at the
-  // cross-origin redirect), so it never sets the cookie.
+  // progress was waiting for. A page's fetch never gets here (`background`
+  // above); a module script does and cannot finish a sign-in either, so it never
+  // sets the cookie.
   function handoffRedirect() {
     const domain = String(process.env.CRANE_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
     const base = domain ? `https://${domain}` : craneUrl;
@@ -476,6 +485,12 @@ router.get('/verify', (req, res) => {
       ...(req.headers['x-forwarded-host'] && { site: String(req.headers['x-forwarded-host']) }),
     });
     return res.redirect(302, `${base}/api/identity/handoff?${p}`);
+  }
+
+  function signedOut(message, code) {
+    res.set('Cache-Control', 'no-store');
+    if (background && !authHeader && !apiKey) return new AppError('You are signed out. Reload the page to sign in again.', 401, 'SIGNED_OUT');
+    return new AppError(message, 401, code);
   }
 
   function signIn() {
@@ -498,7 +513,7 @@ router.get('/verify', (req, res) => {
 
   if (!token && !apiKey) {
     if (!isApiClient) return signIn();
-    throw new AppError('Authorization: Bearer TOKEN, X-API-Key, or cc_token cookie required', 401, 'NO_TOKEN');
+    throw signedOut('Authorization: Bearer TOKEN, X-API-Key, or cc_token cookie required', 'NO_TOKEN');
   }
 
   const db = getDb();
@@ -570,13 +585,13 @@ router.get('/verify', (req, res) => {
     if (session && session.expires_at && new Date(session.expires_at) < new Date()) {
       db.prepare('DELETE FROM identity_sessions WHERE token_hash = ?').run(tokenHash);
       if (!isApiClient) return signIn();
-      throw new AppError('Token expired', 401, 'TOKEN_EXPIRED');
+      throw signedOut('Token expired', 'TOKEN_EXPIRED');
     }
   }
 
   if (!session) {
     if (!isApiClient) return signIn();
-    throw new AppError('Invalid or expired token', 401, 'INVALID_TOKEN');
+    throw signedOut('Invalid or expired token', 'INVALID_TOKEN');
   }
 
   // Refuse the session if the user has been deactivated since login. The
@@ -618,7 +633,7 @@ router.get('/verify', (req, res) => {
   // Deny access if user has no role for the requested app
   if (appRole === 'none') {
     if (!isApiClient && session.user_kind === 'guest') return res.redirect(302, `${craneUrl}/guest?denied=1`);
-    if (!isApiClient && isolated) return refuseNoAccess(req, res, appName || appSlug, appSlug);
+    if (isolated && (!isApiClient || background)) return refuseNoAccess(req, res, appName || appSlug, appSlug);
     if (!isApiClient) return loginRedirect({ denied: '1', app: appSlug || '', name: appName || '' });
     throw new AppError('You do not have access to this app', 403, 'FORBIDDEN');
   }

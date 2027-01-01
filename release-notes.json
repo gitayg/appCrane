@@ -1,4 +1,8 @@
 {
+  "2.220.1": [
+    "When your sign-in ends while an app is open, the app is now told clearly that you are signed out, instead of showing errors such as \"Failed to fetch\".",
+    "Opening or reloading a page still takes you to sign in, as before."
+  ],
   "2.220.0": [
     "When you connect Claude or another AI tool, you now choose which apps it may work on. One app is enough; every app is a separate choice you have to make.",
     "You also choose what it may do: look only, work in sandbox, work in production too, or everything you can do. It starts on sandbox only.",
