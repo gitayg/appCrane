@@ -410,6 +410,17 @@ app.use((req, res, next) => {
 
 Use `/api/me` (next section) when you need *more* than the basics — full user object, the user's apps list, or you're a non-proxied caller (CLI, scripts, dashboard SPA).
 
+### When the sign-in ends while your page is open
+
+A `fetch`, XHR or WebSocket your page makes after the sign-in ended gets
+`401` with `{ "error": { "code": "SIGNED_OUT" } }` (2.220.1; before that it got a
+redirect the browser blocks, seen as "Failed to fetch"). Handle it once, where
+you call your API: `if (res.status === 401) location.reload()`, or show a "Sign in
+again" button that reloads if the person may have unsaved work. Reloading goes
+through sign-in and comes back. Calls your page makes keep the sign-in from going
+idle, so a page that polls stays signed in until the hard limit set by the
+platform admin.
+
 ## Authenticating the user inside your app
 
 Apps deployed on AppCrane run behind a Caddy proxy that has already

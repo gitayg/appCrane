@@ -448,3 +448,43 @@ test('reloading a used link opens the app when this browser is signed in to it, 
   assert.equal((await at(`hub-sandbox.${DOMAIN}`, `__Host-cc_app=${app}`)).status, 403, 'another environment');
   assert.equal((await at(`hub.${DOMAIN}`, '__Host-cc_app=made-up')).status, 403);
 });
+
+test('a page\'s own call gets a clear 401 when signed out; opening a page still goes to sign in', async () => {
+  const fetchHeaders = { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin', Accept: '*/*' };
+  const { token } = await appSession();
+  db.prepare("UPDATE identity_sessions SET expires_at = datetime('now','-1 minute') WHERE token_hash = ?").run(hashApiKey(token));
+  const ended = { Cookie: `__Host-cc_app=${token}` };
+  const platformPath = (headers) => call('/api/identity/verify?app=hub&prefix=/hub', { headers: { 'X-Forwarded-Uri': '/', 'X-Forwarded-Host': PLATFORM, ...headers } });
+  const isolated = (headers) => verifyIsolated('hub', 'production', headers);
+  for (const [name, get, cookie] of [['expired', isolated, ended], ['unknown', isolated, ended], ['none', isolated, {}], ['none, on the platform host', platformPath, {}]]) {
+    for (const h of [fetchHeaders, { 'Sec-WebSocket-Key': 'x' }, { 'X-Requested-With': 'XMLHttpRequest' }]) {
+      const r = await get({ ...cookie, ...h });
+      assert.equal(r.status, 401, `${name}: ${r.headers.location}`);
+      assert.equal(JSON.parse(r.body).error.code, 'SIGNED_OUT');
+      assert.equal(r.headers['cache-control'], 'no-store');
+      assert.equal(r.headers['set-cookie'], undefined);
+    }
+    for (const dest of ['document', 'iframe', 'empty']) { // 'empty' + navigate: a download link
+      const r = await get({ ...cookie, 'Sec-Fetch-Dest': dest, 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' });
+      assert.equal(r.status, 302, `${name} ${dest}`);
+    }
+    assert.equal((await get({ ...cookie, Accept: 'text/html' })).status, 302, `${name}: a client that says nothing keeps the redirect`);
+  }
+  const live = await appSession();
+  assert.equal((await isolated({ Cookie: `__Host-cc_app=${live.token}`, ...fetchHeaders })).status, 200);
+});
+
+test('a page\'s own call without access is a 403, never a redirect', async () => {
+  const { lastInsertRowid: bob } = db.prepare("INSERT INTO users (name,email,role,active,api_key_hash) VALUES ('bob2','bob2@example.test','user',1,'kb2')").run();
+  const r = await call('/api/identity/verify?app=secret&prefix=/secret', { headers: { Cookie: `__Host-cc_token=${platformSession(bob)}`, 'X-Forwarded-Uri': '/', 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' } });
+  assert.equal(r.status, 403, r.headers.location);
+});
+
+test('background calls from an open app keep its session from going idle', async () => {
+  const { token } = await appSession();
+  const soon = new Date(Date.now() + 120_000).toISOString().slice(0, 19).replace('T', ' ') + 'Z';
+  db.prepare("UPDATE identity_sessions SET expires_at = ?, last_seen_at = datetime('now','-10 minutes') WHERE token_hash = ?").run(soon, hashApiKey(token));
+  assert.equal((await verifyIsolated('hub', 'production', { Cookie: `__Host-cc_app=${token}`, 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' })).status, 200);
+  const after = db.prepare('SELECT expires_at FROM identity_sessions WHERE token_hash = ?').get(hashApiKey(token)).expires_at;
+  assert.ok(Date.parse(after.replace(' ', 'T')) > Date.now() + 60 * 60_000, after);
+});
