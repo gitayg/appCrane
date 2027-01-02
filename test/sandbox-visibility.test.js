@@ -1,4 +1,5 @@
 import { test, after } from 'node:test';
+import { opensIn } from '../studio-web/src/components/appViewer/envLive.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -159,7 +160,11 @@ test('the launch surfaces honour sandbox_visible', () => {
 
   const picker = src('components/AppPicker.tsx');
   assert.match(picker, /sandbox_visible !== false/);
-  assert.match(picker, /prodLive \|\| !sandboxOffered\(a\) \? 'production' : 'sandbox'/);
+  assert.match(picker, /const env = opensIn\(a\) \?\? 'production'/, 'the tile link follows the same rule');
+  const live = { live: true };
+  assert.equal(opensIn({ sandbox: live, sandbox_visible: true }), 'sandbox');
+  assert.equal(opensIn({ sandbox: live, sandbox_visible: false }), null, 'a hidden sandbox is never opened from a tile');
+  assert.equal(opensIn({ production: live, sandbox: live, sandbox_visible: false }), 'production');
 
   const appsPage = src('pages/Applications.tsx');
   const open = appsPage.slice(appsPage.indexOf('function openAppFrame'), appsPage.indexOf('async function uploadIcon'));

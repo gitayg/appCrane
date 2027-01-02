@@ -1,4 +1,5 @@
 import { Fragment, useState, useEffect, useCallback } from 'react'
+import { envLive } from '../components/appViewer/envLive'
 import { Navigate, Link } from 'react-router-dom'
 import { adminApi } from '../adminApi'
 import { setVisibleInterval } from '../utils/visibleInterval'
@@ -306,12 +307,10 @@ export function Dashboard() {
   const s = health?.system
   const allApps = apps
   const prodLive = allApps.filter(a => {
-    const st = a.production?.deploy?.status?.toLowerCase()
-    return st === 'live' || st === 'deployed' || a.production?.health?.status?.toLowerCase() === 'healthy'
+    return envLive(a.production) || a.production?.health?.status?.toLowerCase() === 'healthy'
   }).length
   const sandLive = allApps.filter(a => {
-    const st = a.sandbox?.deploy?.status?.toLowerCase()
-    return st === 'live' || st === 'deployed' || a.sandbox?.health?.status?.toLowerCase() === 'healthy'
+    return envLive(a.sandbox) || a.sandbox?.health?.status?.toLowerCase() === 'healthy'
   }).length
   const totalUsers = users.length
   const totalEnhReqs = enhancements.length
