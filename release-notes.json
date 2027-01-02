@@ -1,4 +1,7 @@
 {
+  "2.220.3": [
+    "Files that an agent uploads in parts or from a link are now deleted from the server when they expire, about 2 hours later. Before, they stayed on the disk for good. Old ones already left behind are removed too."
+  ],
   "2.220.2": [
     "Apps stay on the Applications page while a new version is being deployed, and after a deploy fails, as long as an earlier version still runs. Before, they disappeared until a deploy succeeded.",
     "If the page cannot load your apps, for example while AppCrane restarts, it now says so and tries again by itself instead of saying you have no apps."
