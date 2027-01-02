@@ -16,3 +16,12 @@ export function envLive(e: EnvRow | undefined): boolean {
 export function envDeploying(e: EnvRow | undefined): boolean {
   return !envLive(e) && ['pending', 'building', 'deploying'].includes(e?.deploy?.status ?? '')
 }
+
+interface AppEnvs { production?: EnvRow; sandbox?: EnvRow; sandbox_visible?: boolean }
+
+/** Which env a click on an app's tile opens, or null when neither runs. Production first. */
+export function opensIn(a: AppEnvs): NoticeEnv | null {
+  if (envLive(a.production)) return 'production'
+  // sandbox_visible is absent on an older server's payload, which hid nothing.
+  return a.sandbox_visible !== false && envLive(a.sandbox) ? 'sandbox' : null
+}

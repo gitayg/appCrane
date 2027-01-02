@@ -6,6 +6,7 @@ import { GetStarted } from './GetStarted'
 import { ClassificationBadge } from './intake/ClassificationBadge'
 import type { Level } from './intake/types'
 import { appOpenUrl } from '../lib/appLinks'
+import { envLive, opensIn } from './appViewer/envLive'
 import './appManage/appManage.css'
 import { AboutAppModal } from './launch/AboutApp'
 import { CopyAppModal } from './launch/CopyApp'
@@ -41,8 +42,8 @@ interface PickerApp {
   favorite?: boolean
   /** Only on app_role 'none': this user already has a pending access request. */
   access_requested?: boolean
-  production?: { deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
-  sandbox?: { deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
+  production?: { live?: boolean; deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
+  sandbox?: { live?: boolean; deploy?: { status?: string; version?: string }; health?: { status?: string; note?: string | null } }
   /** Server-computed: false when the app hides Sandbox from this caller. */
   sandbox_visible?: boolean
   url?: string
@@ -52,6 +53,7 @@ interface PickerApp {
 // Absent on an older server's payload, which hid nothing.
 const sandboxOffered = (a: PickerApp) => a.sandbox_visible !== false
 
+const RETRY_MS = 5000
 const UNCATEGORIZED = 'Uncategorized'
 
 function builderOf(a: PickerApp): string {
@@ -73,18 +75,13 @@ function initials(name: string): string {
   return parts.map(p => p[0]?.toUpperCase() || '').join('') || name[0].toUpperCase()
 }
 
-// An app is openable once either env has a live deployment. Showing a tile for
-// something that can only 503 is worse than not showing it.
-function isLive(a: PickerApp): boolean {
-  return a.production?.deploy?.status === 'live' || (sandboxOffered(a) && a.sandbox?.deploy?.status === 'live')
-}
-
 const canOpen = (a: PickerApp) => a.app_role !== 'none'
 
 export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   const me = useMe()
   const myId = me?.user?.id
   const [apps, setApps] = useState<PickerApp[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [levels, setLevels] = useState<Record<string, Level>>({})
   const [requested, setRequested] = useState<Record<string, 'sending' | 'sent' | 'failed'>>({})
   const [menuFor, setMenuFor] = useState<string | null>(null)
@@ -107,14 +104,21 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   const reload = useCallback(() => setRound(n => n + 1), [])
   useEffect(() => {
     let cancelled = false
+    let retry: ReturnType<typeof setTimeout> | undefined
     adminApi.get<{ apps: PickerApp[] }>('/api/apps')
-      .then(r => { if (!cancelled) setApps(r?.apps ?? []) })
-      .catch(() => { if (!cancelled) setApps([]) })
+      .then(r => { if (!cancelled) { setApps(r?.apps ?? []); setLoadFailed(false) } })
+      // Not an empty list: that reads as "you have no apps". A restart after an
+      // update is the usual cause and is over in a minute, so it tries again.
+      .catch(() => {
+        if (cancelled) return
+        setLoadFailed(true)
+        retry = setTimeout(reload, RETRY_MS)
+      })
     adminApi.get<{ levels: Record<string, Level> }>('/api/data-classification/apps')
       .then(r => { if (!cancelled) setLevels(r?.levels ?? {}) })
       .catch(() => {})
-    return () => { cancelled = true }
-  }, [round])
+    return () => { cancelled = true; clearTimeout(retry) }
+  }, [round, reload])
 
   // Close the open menu on any outside click or Escape. Registered only while
   // a menu is actually open, so the picker isn't holding global listeners for
@@ -149,6 +153,18 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
     if (a) setDialog({ kind: 'phone', slug: a.slug, name: a.name })
   }, [install, apps])
 
+  if (apps === null && loadFailed) {
+    return (
+      <div className="lstage-empty">
+        <div className="lstage-empty-inner" role="alert">
+          <h3>Could not load your apps</h3>
+          <p>AppCrane did not answer. It may be restarting after an update. This page tries again by itself.</p>
+          <button type="button" className="btn" onClick={reload}>Try again</button>
+        </div>
+      </div>
+    )
+  }
+
   // Render nothing while loading rather than flashing "no apps" at someone who
   // has plenty.
   if (apps === null) return null
@@ -157,7 +173,7 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
   // read from the owners list.
   const isOwned = (a: PickerApp) =>
     a.app_role === 'owner' || (myId !== undefined && (a.owners ?? []).some(o => o.id === myId))
-  const openable = apps.filter(a => canOpen(a) && isLive(a))
+  const openable = apps.filter(a => canOpen(a) && opensIn(a) !== null)
   const requestable = apps.filter(a => !canOpen(a))
 
   const getStarted = isAdmin(me) && <GetStarted onOpen={onOpen} onChange={reload} />
@@ -297,13 +313,13 @@ export function AppPicker({ onOpen }: { onOpen: (slug: string) => void }) {
             const sandV = sandboxOffered(a) ? a.sandbox?.deploy?.version : undefined
             // Which env a click actually lands on — mirrors buildStage in
             // AppFrame, so the menu can't promise an env the frame won't open.
-            const prodLive = a.production?.deploy?.status === 'live'
-            const opensIn = prodLive || !sandboxOffered(a) ? 'production' : 'sandbox'
-            const directUrl = appOpenUrl(a, opensIn)
+            const prodLive = envLive(a.production)
+            const env = opensIn(a) ?? 'production'
+            const directUrl = appOpenUrl(a, env)
             // Idle reclaim's note ("Stopped after 7 days without visitors on
             // ..."), for the people who run the app; a visitor just opens it.
             const runsIt = a.app_role === 'owner' || a.app_role === 'admin'
-            const idleNote = runsIt ? (a[opensIn]?.health?.note || null) : null
+            const idleNote = runsIt ? (a[env]?.health?.note || null) : null
 
             return (
               // The tile is a <button>; the menu control must be a sibling, not

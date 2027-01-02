@@ -1,4 +1,8 @@
 {
+  "2.220.2": [
+    "Apps stay on the Applications page while a new version is being deployed, and after a deploy fails, as long as an earlier version still runs. Before, they disappeared until a deploy succeeded.",
+    "If the page cannot load your apps, for example while AppCrane restarts, it now says so and tries again by itself instead of saying you have no apps."
+  ],
   "2.220.1": [
     "When your sign-in ends while an app is open, the app is now told clearly that you are signed out, instead of showing errors such as \"Failed to fetch\".",
     "Opening or reloading a page still takes you to sign in, as before."
