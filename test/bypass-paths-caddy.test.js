@@ -77,8 +77,10 @@ test('an exempt path cannot be used to reach the rest of the app without sign-in
   const httpPort = await freePort();
   const text = generateCaddyfile()
     .replace(/^crane\.test\.local \{/m, `http://crane.test.local:${httpPort} {`)
-    .replace(/^\{\n/, '{\n    admin off\n    auto_https off\n')
-    .replace(/127\.0\.0\.1:5001|localhost:5001/g, `127.0.0.1:${process.env.PORT}`);
+    .replace(/^\{\n/, '{\n    admin off\n    auto_https off\n');
+  // The generator writes crane's upstream from PORT. Rewriting ":5001" here instead
+  // also moved the app's own upstream whenever its slot gave it that port (slot 501).
+  assert.ok(text.includes(`:${process.env.PORT}`), 'crane is not where the mock listens');
   assert.match(text, /handle \/shop\/hooks\/in\*/, 'the generated Caddyfile has no exempt route');
   const file = join(process.env.DATA_DIR, 'Caddyfile');
   writeFileSync(file, text);
