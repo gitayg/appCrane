@@ -29,8 +29,8 @@ import { Router } from 'express';
 import { logAudit } from '../middleware/audit.js';
 import { requireAuth } from '../middleware/auth.js';
 import { getDb } from '../db.js';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, rmSync } from 'fs';
-import { join, resolve } from 'path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'fs';
+import { basename, dirname, join, resolve } from 'path';
 import crypto from 'crypto';
 import { reserveStagingRoom } from '../services/stagingQuota.js';
 import log from '../utils/logger.js';
@@ -45,6 +45,19 @@ function dataDir() {
 }
 function stagedRoot() {
   return join(dataDir(), 'staged');
+}
+// The name of the folder a staged file sits in. Uploads over HTTP name it after
+// the token; the MCP tools use `mcp-XXXXXX` / `url-XXXXXX`, known only from
+// scratch_path. Names are only ever matched against what the staged root holds,
+// so a stored path can never lead a delete anywhere else.
+const scratchNames = (rows) => new Set(rows.flatMap((r) => [r.token, basename(dirname(r.scratch_path || ''))]));
+function removeScratch(rows) {
+  const root = stagedRoot();
+  if (!existsSync(root)) return;
+  const names = scratchNames(rows);
+  for (const name of readdirSync(root)) {
+    if (names.has(name)) rmSync(join(root, name), { recursive: true, force: true });
+  }
 }
 function sanitizeFilename(name) {
   const stripped = String(name || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
@@ -153,7 +166,7 @@ router.delete('/staged/:token', (req, res) => {
     return res.status(404).json({ error: { code: 'NOT_FOUND' } });
   }
   try {
-    rmSync(join(stagedRoot(), row.token), { recursive: true, force: true });
+    removeScratch([row]);
   } catch (e) {
     log.warn(`staged cleanup: rm ${row.token} failed: ${e.message}`);
   }
@@ -161,27 +174,53 @@ router.delete('/staged/:token', (req, res) => {
   res.status(204).end();
 });
 
+// Far past the longest life of a staged file (2 hours), so nothing still
+// arriving or about to get its row is ever taken for a leftover.
+const ORPHAN_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Sweep expired staged rows + their scratch dirs. Called by a 5-min
  * setInterval registered in server/index.js. Idempotent; safe to invoke
- * repeatedly. Also cleans orphan scratch dirs that don't have a matching
- * row (defensive — shouldn't happen but disk is cheap).
+ * repeatedly. Also removes folders older than a day that no row names: until
+ * v2.220.3 files staged by the MCP tools lost their row here and kept their
+ * folder forever, and deleting a user drops the rows by cascade.
  */
-export function sweepStagedFiles() {
+export function sweepStagedFiles(now = Date.now()) {
   const db = getDb();
   let removed = 0;
   try {
-    const expired = db.prepare("SELECT token FROM staged_files WHERE expires_at < datetime('now')").all();
-    for (const { token } of expired) {
-      try { rmSync(join(stagedRoot(), token), { recursive: true, force: true }); } catch (_) {}
-      db.prepare('DELETE FROM staged_files WHERE token = ?').run(token);
+    const expired = db.prepare("SELECT token, scratch_path FROM staged_files WHERE expires_at < datetime('now')").all();
+    for (const row of expired) {
+      try { removeScratch([row]); } catch (_) { /* the orphan pass retries */ }
+      db.prepare('DELETE FROM staged_files WHERE token = ?').run(row.token);
       removed++;
     }
   } catch (e) {
     log.warn(`staged sweep failed: ${e.message}`);
   }
+  let orphans = 0;
+  try {
+    const root = stagedRoot();
+    if (existsSync(root)) {
+      const kept = scratchNames(db.prepare('SELECT token, scratch_path FROM staged_files').all());
+      for (const name of readdirSync(root)) {
+        if (kept.has(name)) continue;
+        const dir = join(root, name);
+        try {
+          const st = lstatSync(dir);
+          // An unfinished chunked upload has its own expiry and sweeper (stagedFiles.js).
+          if (!st.isDirectory() || now - st.mtimeMs < ORPHAN_MS || existsSync(join(dir, 'upload.json'))) continue;
+          rmSync(dir, { recursive: true, force: true });
+          orphans++;
+        } catch (e) { log.warn(`staged orphan sweep: ${name}: ${e.message}`); }
+      }
+    }
+  } catch (e) {
+    log.warn(`staged orphan sweep failed: ${e.message}`);
+  }
   if (removed > 0) log.info(`staged sweep: reaped ${removed} expired upload(s)`);
-  return removed;
+  if (orphans > 0) log.info(`staged sweep: removed ${orphans} leftover upload folder(s)`);
+  return removed + orphans;
 }
 
 export default router;
