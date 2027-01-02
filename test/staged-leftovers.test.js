@@ -19,9 +19,9 @@ const { sweepStagedFiles } = await import('../server/routes/files.js');
 const ROOT = join(DATA, 'staged');
 
 function folder(name, { daysOld = 0, file = 'b.zip' } = {}) {
-  const dir = join(ROOT, name);
+  const dir = `${ROOT}/${name}`;
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, file), 'x');
+  writeFileSync(`${dir}/${file}`, 'x');
   if (daysOld) { const t = new Date(Date.now() - daysOld * 86400_000); utimesSync(dir, t, t); }
   return dir;
 }
@@ -30,7 +30,7 @@ const row = (token, path, when) => db.prepare(`INSERT INTO staged_files (token, 
 
 test('an expired file staged by an MCP tool goes with its folder; a live one stays', () => {
   const gone = ['mcp-aaaaaa', 'url-bbbbbb', 'tokennamed'].map((n) => folder(n));
-  gone.forEach((d, i) => row(i === 2 ? 'tokennamed' : `t${i}`, join(d, 'b.zip'), '-1 minute'));
+  gone.forEach((d, i) => row(i === 2 ? 'tokennamed' : `t${i}`, `${d}/b.zip`, '-1 minute'));
   const live = folder('mcp-cccccc', { daysOld: 3 });
   row('live', join(live, 'b.zip'), '+1 hour');
   assert.equal(sweepStagedFiles(), 3);

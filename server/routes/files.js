@@ -30,7 +30,7 @@ import { logAudit } from '../middleware/audit.js';
 import { requireAuth } from '../middleware/auth.js';
 import { getDb } from '../db.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'fs';
-import { dirname, join, resolve } from 'path';
+import { basename, dirname, join, resolve } from 'path';
 import crypto from 'crypto';
 import { reserveStagingRoom } from '../services/stagingQuota.js';
 import log from '../utils/logger.js';
@@ -46,13 +46,18 @@ function dataDir() {
 function stagedRoot() {
   return join(dataDir(), 'staged');
 }
-// The folder a staged file sits in. Uploads over HTTP name it after the token;
-// the MCP tools use `mcp-XXXXXX` / `url-XXXXXX`, known only from scratch_path.
-// Never anything but a direct child of the staged root.
-function scratchDir(row) {
+// The name of the folder a staged file sits in. Uploads over HTTP name it after
+// the token; the MCP tools use `mcp-XXXXXX` / `url-XXXXXX`, known only from
+// scratch_path. Names are only ever matched against what the staged root holds,
+// so a stored path can never lead a delete anywhere else.
+const scratchNames = (rows) => new Set(rows.flatMap((r) => [r.token, basename(dirname(r.scratch_path || ''))]));
+function removeScratch(rows) {
   const root = stagedRoot();
-  const dir = dirname(resolve(row.scratch_path || ''));
-  return dirname(dir) === root ? dir : join(root, row.token);
+  if (!existsSync(root)) return;
+  const names = scratchNames(rows);
+  for (const name of readdirSync(root)) {
+    if (names.has(name)) rmSync(join(root, name), { recursive: true, force: true });
+  }
 }
 function sanitizeFilename(name) {
   const stripped = String(name || 'file').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 200);
@@ -161,7 +166,7 @@ router.delete('/staged/:token', (req, res) => {
     return res.status(404).json({ error: { code: 'NOT_FOUND' } });
   }
   try {
-    rmSync(scratchDir(row), { recursive: true, force: true });
+    removeScratch([row]);
   } catch (e) {
     log.warn(`staged cleanup: rm ${row.token} failed: ${e.message}`);
   }
@@ -186,7 +191,7 @@ export function sweepStagedFiles(now = Date.now()) {
   try {
     const expired = db.prepare("SELECT token, scratch_path FROM staged_files WHERE expires_at < datetime('now')").all();
     for (const row of expired) {
-      try { rmSync(scratchDir(row), { recursive: true, force: true }); } catch (_) { /* the orphan pass retries */ }
+      try { removeScratch([row]); } catch (_) { /* the orphan pass retries */ }
       db.prepare('DELETE FROM staged_files WHERE token = ?').run(row.token);
       removed++;
     }
@@ -197,10 +202,10 @@ export function sweepStagedFiles(now = Date.now()) {
   try {
     const root = stagedRoot();
     if (existsSync(root)) {
-      const kept = new Set(db.prepare('SELECT token, scratch_path FROM staged_files').all().map(scratchDir));
+      const kept = scratchNames(db.prepare('SELECT token, scratch_path FROM staged_files').all());
       for (const name of readdirSync(root)) {
+        if (kept.has(name)) continue;
         const dir = join(root, name);
-        if (kept.has(dir)) continue;
         try {
           const st = lstatSync(dir);
           // An unfinished chunked upload has its own expiry and sweeper (stagedFiles.js).
