@@ -176,7 +176,7 @@ test('owned apps are not repeated under Your apps', () => {
 
 test('no-access apps are never openable and the count covers only openable apps', () => {
   assert.match(pickerSrc, /const canOpen = \(a: PickerApp\) => a\.app_role !== 'none'/);
-  assert.match(pickerSrc, /const openable = apps\.filter\(a => canOpen\(a\) && isLive\(a\)\)/);
+  assert.match(pickerSrc, /const openable = apps\.filter\(a => canOpen\(a\) && opensIn\(a\) !== null\)/);
   assert.match(pickerSrc, /const requestable = apps\.filter\(a => !canOpen\(a\)\)/);
   assert.match(pickerSrc, /`\$\{openable\.length\} app\$\{openable\.length === 1 \? '' : 's'\} available/);
   const tile = pickerSrc.slice(pickerSrc.indexOf('const renderRequestTile'), pickerSrc.indexOf('const renderSection'));
